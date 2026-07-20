@@ -90,6 +90,7 @@ import androidx.compose.ui.platform.OhosLtpoDiagnostics
 import androidx.compose.ui.platform.OhosLtpoFrameRateController
 import androidx.compose.ui.platform.OhosLtpoReportingContext
 import androidx.compose.ui.platform.OhosLtpoAnimationAggregator
+import androidx.compose.ui.platform.OhosPlatformWindowInsets
 import androidx.compose.ui.platform.LtpoControllerRegistry
 import androidx.compose.ui.platform.installOhosLtpoHybridRouting
 import androidx.compose.ui.res.internal.OhosAssetReader
@@ -488,6 +489,9 @@ internal class ComposeArkUIViewContainer(
     internal val insetsHolder by lazy {
         PlatformInsetsHolder(this)
     }
+    private val platformWindowInsets by lazy {
+        OhosPlatformWindowInsets(insetsHolder)
+    }
     internal val deviceInfoManager by lazy {
         DeviceInfoManager(messenger)
     }
@@ -740,6 +744,7 @@ internal class ComposeArkUIViewContainer(
             windowContext = windowContext,
             coroutineContext = mainDispatcher,
             frameRecomposer = frameRecomposer,
+            platformWindowInsets = platformWindowInsets,
             frameRateSink = frameRateSink,
             accessibilityProviderHost = if (component != null) {
                 XComponentAccessibilityProviderHost(component)

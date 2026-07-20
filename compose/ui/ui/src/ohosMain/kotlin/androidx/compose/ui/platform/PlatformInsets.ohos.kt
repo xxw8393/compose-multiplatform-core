@@ -54,6 +54,7 @@ import androidx.compose.ui.platform.AvoidAreaType.*
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.InternalComposeUiApi
 
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.ComposeArkUIViewContainer
@@ -87,6 +88,54 @@ val LocalLayoutMargins: ProvidableCompositionLocal<PlatformInsets> = staticCompo
 @InternalComposeApi
 val LocalPlatformInsetsHolder = staticCompositionLocalOf<PlatformInsetsHolder> {
     error("No PlatformInsetsHolder provided")
+}
+
+@InternalComposeUiApi
+internal class OhosPlatformWindowInsets(
+    private val holder: PlatformInsetsHolder,
+    private val excludedSafeInsets: Boolean = false,
+    private val excludedIme: Boolean = false,
+) : PlatformWindowInsets {
+    private val statusBarInsets = dynamicInsets(excludedSafeInsets) { statusBars }
+    private val navigationBarInsets = dynamicInsets(excludedSafeInsets) { navigationBars }
+
+    override val displayCutout = dynamicInsets(excludedSafeInsets) { displayCutout }
+    override val ime = dynamicInsets(excludedIme) { ime }
+    override val navigationBars: PlatformInsets = navigationBarInsets
+    override val statusBars: PlatformInsets = statusBarInsets
+    override val systemBars: PlatformInsets = statusBarInsets.union(navigationBarInsets)
+    override val systemGestures = dynamicInsets(excludedSafeInsets) { systemGestures }
+    override val tappableElement: PlatformInsets = navigationBarInsets
+
+    override fun excluding(safeInsets: Boolean, ime: Boolean): PlatformWindowInsets {
+        val nextExcludedSafeInsets = excludedSafeInsets || safeInsets
+        val nextExcludedIme = excludedIme || ime
+        if (
+            nextExcludedSafeInsets == excludedSafeInsets &&
+            nextExcludedIme == excludedIme
+        ) {
+            return this
+        }
+        return OhosPlatformWindowInsets(
+            holder = holder,
+            excludedSafeInsets = nextExcludedSafeInsets,
+            excludedIme = nextExcludedIme,
+        )
+    }
+
+    private fun dynamicInsets(
+        excluded: Boolean,
+        values: PlatformInsetsHolder.() -> PlatformInsetsValues,
+    ): PlatformInsets = if (excluded) {
+        PlatformInsets.Zero
+    } else {
+        PlatformInsets(
+            getLeft = { holder.values().left },
+            getTop = { holder.values().top },
+            getRight = { holder.values().right },
+            getBottom = { holder.values().bottom },
+        )
+    }
 }
 
 @InternalComposeApi
