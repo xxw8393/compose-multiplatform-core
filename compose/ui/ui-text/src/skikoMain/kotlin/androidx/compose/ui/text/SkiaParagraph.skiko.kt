@@ -470,7 +470,20 @@ internal class SkiaParagraph(
         }
 
         val leftX = rects?.firstOrNull()?.rect?.left ?: expectedLine.left.toFloat()
-        val rightX = rects?.lastOrNull()?.rect?.right ?: expectedLine.right.toFloat()
+        // The last line's right edge is resolved through a platform seam ([lastLineRightEdge]).
+        // On OHOS/fusion getRectsForRange(start, endIndex - 1) omits the line's last glyph box, so
+        // the rects-based edge falls one glyph short and pulls far-right taps to the second-to-last
+        // character; the OHOS actual clamps it up to the measured content width. Every other skiko
+        // platform keeps the original rects-based edge (byte-identical). Non-last lines keep the
+        // original edge everywhere - extending it there would resolve to the next line's start
+        // offset and jump the caret to the following line.
+        val rectsRight = rects?.lastOrNull()?.rect?.right
+        val isLastLine = expectedLine.endIndex >= text.length
+        val rightX = if (isLastLine) {
+            lastLineRightEdge(rectsRight, expectedLine.right.toFloat())
+        } else {
+            rectsRight ?: expectedLine.right.toFloat()
+        }
 
         if (leftX == rightX) {
             return glyphPosition

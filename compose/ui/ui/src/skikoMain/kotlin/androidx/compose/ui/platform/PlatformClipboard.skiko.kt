@@ -17,7 +17,11 @@
 package androidx.compose.ui.platform
 
 // TODO: https://youtrack.jetbrains.com/issue/CMP-1260
-actual class ClipMetadata private constructor()
+actual class ClipMetadata private constructor() {
+    internal companion object {
+        fun empty(): ClipMetadata = ClipMetadata()
+    }
+}
 
 @Suppress("DEPRECATION")
 internal expect fun createPlatformClipboardManager(): ClipboardManager

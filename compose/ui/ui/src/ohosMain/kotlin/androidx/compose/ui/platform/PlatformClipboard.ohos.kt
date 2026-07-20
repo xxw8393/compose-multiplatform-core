@@ -100,7 +100,7 @@ actual class ClipEntry
 internal constructor() {
 
     actual val clipMetadata: ClipMetadata
-        get() = TODO("ClipMetadata is not implemented. Consider using nativeClipboard")
+        get() = ClipMetadata.empty()
 
     internal var getPlainTextLambda: () -> String? = { null }
     internal var hasPlainText: Boolean = false
