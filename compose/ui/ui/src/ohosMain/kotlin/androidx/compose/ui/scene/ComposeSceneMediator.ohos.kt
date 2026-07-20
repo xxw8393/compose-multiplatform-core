@@ -59,6 +59,7 @@ import androidx.compose.ui.platform.PlatformContextImpl
 import androidx.compose.ui.platform.PlatformDragAndDropManager
 import androidx.compose.ui.platform.PlatformSizeChangeDispatcher
 import androidx.compose.ui.platform.PlatformTextToolbar
+import androidx.compose.ui.platform.PlatformWindowInsets
 import androidx.compose.ui.platform.ScrollGesturePerformanceHook
 import androidx.compose.ui.platform.ScrollJankPageNameRegistry
 import androidx.compose.ui.platform.PlatformWindowContext
@@ -98,6 +99,7 @@ internal class ComposeSceneMediator(
     private val interopContext: ArkUIInteropContext,
     val coroutineContext: CoroutineContext,
     private val frameRecomposer: FrameRecomposer,
+    private val platformWindowInsets: PlatformWindowInsets,
     private val frameRateSink: OhosFrameRateSink? = null,
     accessibilityProviderHost: AccessibilityProviderHost,
     composeSceneFactory: (
@@ -180,6 +182,7 @@ internal class ComposeSceneMediator(
             semanticsOwnerListener,
             densityProvider = { scene.density },
             dragAndDropManager = tempDragAndDropManager, // Use temporary manager instead of Empty
+            windowInsets = platformWindowInsets,
             accessibilityManager = accessibilityManager,
         )
     }
@@ -209,6 +212,7 @@ internal class ComposeSceneMediator(
             semanticsOwnerListener,
             densityProvider = { scene.density },
             dragAndDropManager = dragAndDropManager,
+            windowInsets = platformWindowInsets,
             accessibilityManager = accessibilityManager,
         )
     }
