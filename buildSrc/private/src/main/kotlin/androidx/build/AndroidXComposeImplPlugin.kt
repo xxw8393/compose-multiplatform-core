@@ -204,6 +204,13 @@ private fun configureComposeCompilerPlugin(project: Project) {
                 }
                 .files
 
+        if (project.findProperty("print.compose.compiler.plugin") == "true") {
+            project.logger.lifecycle(
+                "Compose compiler plugin for ${project.path}: " +
+                    "version=$compilerPluginVersion, files=${kotlinPlugin.files.joinToString { it.absolutePath }}"
+            )
+        }
+
         project.tasks.withType(KotlinCompilationTask::class.java).configureEach { compile ->
             compile.applyPlugin(kotlinPlugin)
 

@@ -16,13 +16,22 @@
 
 package androidx.compose.runtime.internal
 
+import androidx.compose.runtime.isTraceInProgress
+import androidx.compose.runtime.traceEventEnd
+import androidx.compose.runtime.traceEventStart
+
 internal actual object Trace {
     actual fun beginSection(name: String): Any? {
-        // Do nothing.
-        return null
+        if (!isTraceInProgress()) return null
+        // Non-Android hosts can install a CompositionTracer that bridges runtime sections to the
+        // platform trace implementation.
+        traceEventStart(name.hashCode(), -1, -1, name)
+        return Unit
     }
 
     actual fun endSection(token: Any?) {
-        // Do nothing.
+        if (token != null) {
+            traceEventEnd()
+        }
     }
 }

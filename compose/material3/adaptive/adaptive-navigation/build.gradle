@@ -41,7 +41,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -50,8 +54,8 @@ androidXMultiplatform {
     sourceSets {
         commonMain.dependencies {
             api(project(":compose:material3:adaptive:adaptive-layout"))
-            implementation("org.jetbrains.compose.foundation:foundation:1.10.0")
-            implementation("org.jetbrains.compose.ui:ui-util:1.10.0")
+            implementation(project(":compose:foundation:foundation"))
+            implementation(project(":compose:ui:ui-util"))
         }
 
         androidMain.dependencies {

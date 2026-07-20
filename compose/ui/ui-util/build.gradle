@@ -40,7 +40,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -48,7 +52,7 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            implementation("androidx.collection:collection:1.5.0")
+            implementation(project(":collection:collection"))
             implementation(project(":compose:runtime:runtime"))
         }
 
@@ -72,13 +76,18 @@ androidXMultiplatform {
         nonJvmMain {
             dependencies {
                 // To comply with Klib resolver until https://youtrack.jetbrains.com/issue/KT-61096 is fixed
-                implementation("org.jetbrains.compose.collection-internal:collection:1.10.0")
+                implementation(project(":collection:collection"))
             }
         }
 
         nativeMain {
             dependsOn(nonJvmMain)
         }
+
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
 
         nativeTest {
             dependsOn(nonJvmTest)

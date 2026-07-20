@@ -14,31 +14,60 @@ plugins {
 }
 
 androidXMultiplatform {
-    redirect("androidx.lifecycle") {
-        androidLibrary {
-            namespace = "org.jetbrains.lifecycle.runtime"
-            withJava()
-            androidResources.enable = true
-        }
-        desktop()
-        mac()
-        linux()
-        ios()
-        watchos()
-        tvos()
-        mingwX64()
-        js()
-        wasmJs()
+    androidLibrary {
+        namespace = "androidx.lifecycle.runtime"
+        withJava()
+        androidResources.enable = true
     }
+    desktop()
+    mac()
+    linux()
+    ios()
+    watchos()
+    tvos()
+    mingwX64()
+    js()
+    wasmJs()
+    ohosArm64()
+    ohosX64()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
-        commonMain {
+        configureEach {
+            languageSettings.optIn("kotlin.experimental.ExperimentalNativeApi")
+        }
+        commonMain.dependencies {
+            api(project(":lifecycle:lifecycle-common"))
+            api(project(":annotation:annotation"))
+            implementation(project(":collection:collection"))
+        }
+
+        commonTest.dependencies {
+            implementation(project(":internal-testutils-lifecycle"))
+            implementation(libs.kotlinCoroutinesTest)
+            implementation(libs.kotlinTest)
+            implementation(project(":kruth:kruth"))
+            implementation(libs.atomicFu)
+        }
+
+        jvmAndAndroidMain.dependencies {
+            api("androidx.arch.core:core-common:2.2.0")
+        }
+
+        desktopTest.dependencies {
+            implementation(libs.kotlinCoroutinesSwing)
+        }
+
+        androidMain {
+            kotlin.srcDirs += "src/androidMain/java"
             dependencies {
-                // Keep direct references to fork versions to correctly resolve
-                // new redirections to Google's artifacts.
                 api(project(":lifecycle:lifecycle-common"))
+                api(libs.kotlinCoroutinesAndroid)
+                api(libs.jspecify)
+                implementation("androidx.core:core-viewtree:1.0.0")
+                implementation("androidx.arch.core:core-runtime:2.2.0")
+                implementation("androidx.profileinstaller:profileinstaller:1.4.0")
             }
         }
     }

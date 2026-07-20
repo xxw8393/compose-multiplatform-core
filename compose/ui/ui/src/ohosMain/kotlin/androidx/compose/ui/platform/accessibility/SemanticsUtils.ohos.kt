@@ -1,0 +1,144 @@
+/*
+ * Tencent is pleased to support the open source community by making ovCompose available.
+ * Copyright (C) 2025 Tencent. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.ui.platform.accessibility
+
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.semantics.SemanticsNode
+import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
+
+internal class SemanticsNodeWithAdjustedBounds(
+    val semanticsNode: SemanticsNode,
+    val adjustedBounds: Rect
+)
+
+internal val DefaultFakeNodeBounds = Rect(0f, 0f, 10f, 10f)
+
+/**
+ * Counts semantics nodes without computing bounds (cheap). Used to avoid calling
+ * [getAllHierarchicalTraversalSemanticsNodesToMap] on huge trees when the count already exceeds our cap.
+ */
+internal fun SemanticsOwner.countSemanticsNodesInHierarchy(): Int =
+    unmergedRootSemanticsNode
+        .hierarchicalTraversal {
+            (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake
+        }
+        .count()
+
+internal fun SemanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap(): Map<Int, SemanticsNodeWithAdjustedBounds> =
+    unmergedRootSemanticsNode
+        .hierarchicalTraversal {
+            (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake
+        }
+        .associateBy(
+            keySelector = { it.id },
+            valueTransform = { node ->
+                node.toSemanticsNodeWithAdjustedBounds()
+            }
+        )
+
+/**
+ * Finds the node with [SemanticsProperties.Focused] == true without computing adjusted bounds for every
+ * traversed node (stops at first match).
+ */
+internal fun SemanticsOwner.findFocusedInputSemanticsNodeWithAdjustedBounds(): SemanticsNodeWithAdjustedBounds? {
+    val node = unmergedRootSemanticsNode
+        .hierarchicalTraversal {
+            (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake
+        }
+        .firstOrNull { it.unmergedConfig.getOrNull(SemanticsProperties.Focused) == true }
+    return node?.toSemanticsNodeWithAdjustedBounds()
+}
+
+internal fun SemanticsOwner.findSemanticsNodeWithAdjustedBoundsById(
+    id: Int,
+    allowUnplaced: Boolean = false
+): SemanticsNodeWithAdjustedBounds? {
+    if (unmergedRootSemanticsNode.id == id) {
+        return unmergedRootSemanticsNode.toSemanticsNodeWithAdjustedBounds()
+    }
+    val sequence = unmergedRootSemanticsNode.hierarchicalTraversal {
+        (it.layoutNode.isAttached && (allowUnplaced || it.layoutNode.isPlaced)) || it.isFake
+    }
+    val node = sequence.firstOrNull { it.id == id }
+    return node?.toSemanticsNodeWithAdjustedBounds()
+}
+
+internal fun SemanticsNode.toSemanticsNodeWithAdjustedBounds(): SemanticsNodeWithAdjustedBounds {
+    // P0 Fix: If the node itself is not placed, it's invisible.
+    // This happens for recycled items in LazyRow/LazyColumn.
+    if (!isFake && !layoutNode.isPlaced) {
+        return SemanticsNodeWithAdjustedBounds(this, Rect.Zero)
+    }
+
+    val bounds = if (isFake) {
+        val parentNode = parent
+        // use parent bounds for fake node
+        if (parentNode?.layoutInfo?.isPlaced == true) {
+            parentNode.boundsInWindow
+        } else {
+            DefaultFakeNodeBounds
+        }
+    } else {
+        // P0 Fix: boundsInRoot is not clipped by scroll containers.
+        // We must manually intersect with all parent bounds to get the actual visible area.
+        var currentBounds = boundsInWindow
+        var p = parent
+        while (p != null) {
+            if (p.layoutNode.isPlaced) {
+                val pr = p.boundsInWindow
+                val newL = maxOf(currentBounds.left, pr.left)
+                val newT = maxOf(currentBounds.top, pr.top)
+                val newR = minOf(currentBounds.right, pr.right)
+                val newB = minOf(currentBounds.bottom, pr.bottom)
+
+                if (newL >= newR || newT >= newB) {
+                    currentBounds = Rect.Zero
+                    break
+                }
+                currentBounds = Rect(newL, newT, newR, newB)
+            } else {
+                currentBounds = Rect.Zero
+                break
+            }
+            p = p.parent
+        }
+        currentBounds
+    }
+    return SemanticsNodeWithAdjustedBounds(this, bounds)
+}
+
+internal fun SemanticsNode.hierarchicalTraversal(predicate: (SemanticsNode) -> Boolean) =
+    hierarchicalTraversal(predicate) { replacedChildren }
+
+// hierarchical traversal.
+private fun <T> T.hierarchicalTraversal(
+    predicate: (T) -> Boolean,
+    children: T.() -> Collection<T>
+) = sequence {
+    val queue = mutableListOf(this@hierarchicalTraversal)
+    while (queue.isNotEmpty()) {
+        val node = queue.removeFirst()
+        if (predicate(node)) {
+            yield(node)
+            queue.addAll(node.children())
+        }
+    }
+}

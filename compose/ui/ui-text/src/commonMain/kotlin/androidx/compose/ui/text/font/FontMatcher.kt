@@ -16,8 +16,6 @@
 
 package androidx.compose.ui.text.font
 
-import androidx.compose.ui.util.fastFilter
-
 /**
  * Given a [FontFamily], [FontWeight] and [FontStyle], matches the best font in the [FontFamily]
  * that satisfies the requirements of [FontWeight] and [FontStyle].
@@ -42,17 +40,17 @@ internal class FontMatcher {
      */
     fun matchFont(fontList: List<Font>, fontWeight: FontWeight, fontStyle: FontStyle): List<Font> {
         // check for exact match first
-        fontList
-            .fastFilter { it.weight == fontWeight && it.style == fontStyle }
-            .let {
-                // TODO(b/130797349): IR compiler bug was here
-                if (it.isNotEmpty()) {
-                    return it
-                }
-            }
+        val exactMatches = fontList.filterForOhosFontMatching {
+            it.weight == fontWeight && it.style == fontStyle
+        }
+        // TODO(b/130797349): IR compiler bug was here
+        if (exactMatches.isNotEmpty()) {
+            return exactMatches
+        }
 
         // if no exact match, filter with style
-        val fontsToSearch = fontList.fastFilter { it.style == fontStyle }.ifEmpty { fontList }
+        val styleMatches = fontList.filterForOhosFontMatching { it.style == fontStyle }
+        val fontsToSearch = styleMatches.ifEmpty { fontList }
 
         val result =
             when {
@@ -109,8 +107,7 @@ internal class FontMatcher {
     ): List<Font> {
         var bestWeightAbove: FontWeight? = null
         var bestWeightBelow: FontWeight? = null
-        for (index in indices) {
-            val font = get(index)
+        for (font in this) {
             val possibleWeight = font.weight
             if (minSearchRange != null && possibleWeight < minSearchRange) {
                 continue
@@ -139,7 +136,7 @@ internal class FontMatcher {
             } else {
                 bestWeightAbove ?: bestWeightBelow
             }
-        return fastFilter { it.weight == bestWeight }
+        return filterForOhosFontMatching { it.weight == bestWeight }
     }
 
     /** @see matchFont */
@@ -168,4 +165,14 @@ internal class FontMatcher {
     ): List<Font> {
         return matchFont(fontFamily.fonts, fontWeight, fontStyle)
     }
+}
+
+private inline fun List<Font>.filterForOhosFontMatching(predicate: (Font) -> Boolean): List<Font> {
+    val result = ArrayList<Font>(size)
+    for (font in this) {
+        if (predicate(font)) {
+            result.add(font)
+        }
+    }
+    return result
 }

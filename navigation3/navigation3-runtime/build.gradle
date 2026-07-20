@@ -27,6 +27,7 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 plugins {
     id("AndroidXPlugin")
     id("AndroidXComposePlugin")
+    id("JetBrainsAndroidXPlugin")
     alias(libs.plugins.kotlinSerialization)
 }
 
@@ -43,6 +44,8 @@ androidXMultiplatform {
     ios()
     tvos()
     watchos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -51,13 +54,13 @@ androidXMultiplatform {
     sourceSets {
         commonMain.dependencies {
             api(libs.kotlinSerializationCore)
-            api("androidx.compose.runtime:runtime:1.9.5")
-            api("androidx.compose.runtime:runtime-saveable:1.9.5")
-            api("androidx.savedstate:savedstate:1.4.0")
-            api("androidx.savedstate:savedstate-compose:1.4.0")
-            implementation("androidx.collection:collection:1.5.0")
-            implementation("androidx.lifecycle:lifecycle-runtime:2.10.0")
-            api("androidx.navigationevent:navigationevent:1.1.2")
+            api(project(":compose:runtime:runtime"))
+            api(project(":compose:runtime:runtime-saveable"))
+            api(project(":savedstate:savedstate"))
+            api(project(":savedstate:savedstate-compose"))
+            implementation(project(":collection:collection"))
+            implementation(project(":lifecycle:lifecycle-runtime"))
+            api(project(":navigationevent:navigationevent"))
         }
 
         commonTest.dependencies {
@@ -86,6 +89,11 @@ androidXMultiplatform {
         desktopMain.dependsOn(nonAndroidMain)
         nativeMain.dependsOn(nonAndroidMain)
         webMain.dependsOn(nonAndroidMain)
+
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
 
         create("nonAndroidTest").dependsOn(commonTest)
         desktopTest.dependsOn(nonAndroidTest)

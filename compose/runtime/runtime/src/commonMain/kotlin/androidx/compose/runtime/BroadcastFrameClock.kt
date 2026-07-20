@@ -17,6 +17,7 @@
 package androidx.compose.runtime
 
 import androidx.compose.runtime.internal.AwaiterQueue
+import androidx.compose.runtime.internal.trace
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.CancellationException
@@ -53,7 +54,12 @@ public class BroadcastFrameClock(private val onNewAwaiters: (() -> Unit)? = null
 
         fun resume(timeNanos: Long) {
             val onFrame = onFrame ?: return
-            continuation?.resumeWith(runCatching { onFrame(timeNanos) })
+            val result = trace("BroadcastFrameClock:onFrame") {
+                runCatching { onFrame(timeNanos) }
+            }
+            trace("BroadcastFrameClock:resumeContinuation") {
+                continuation?.resumeWith(result)
+            }
         }
     }
 
@@ -68,7 +74,16 @@ public class BroadcastFrameClock(private val onNewAwaiters: (() -> Unit)? = null
      * callback for each caller is invoked synchronously during the call to [sendFrame].
      */
     public fun sendFrame(timeNanos: Long) {
-        queue.flushAndDispatchAwaiters { awaiter -> awaiter.resume(timeNanos) }
+        val awaiterCount = queue.awaiterCount
+        trace("BroadcastFrameClock:flushAwaiters:count=$awaiterCount") {
+            var awaiterIndex = 0
+            queue.flushAndDispatchAwaiters { awaiter ->
+                trace("BroadcastFrameClock:resumeAwaiter:$awaiterIndex") {
+                    awaiter.resume(timeNanos)
+                }
+                awaiterIndex++
+            }
+        }
     }
 
     override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =

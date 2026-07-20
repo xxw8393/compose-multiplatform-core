@@ -1,0 +1,278 @@
+/*
+ * Tencent is pleased to support the open source community by making ovCompose available.
+ * Copyright (C) 2025 Tencent. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.ui.platform.textinput
+
+import androidx.compose.ui.napi.JsEnv
+import androidx.compose.ui.napi.JsFunction
+import androidx.compose.ui.napi.JsObject
+import androidx.compose.ui.napi.jsFunction
+import androidx.compose.ui.napi.nApiValue
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.Runnable
+
+internal object InputMethodManager {
+
+    private const val TAG = "InputMethodManager"
+    private const val EVENT_INSERT_TEXT = "insertText"
+    private const val EVENT_DELETE_LEFT = "deleteLeft"
+    private const val EVENT_SEND_FUNCTION_KEY = "sendFunctionKey"
+
+    /**
+     * Session token to guard against out-of-order async callbacks when switching focus quickly.
+     * If a previous session finishes detaching after a new session is attached, we must ignore it.
+     */
+    private var nextToken: Long = 1
+    private var activeToken: Long = 0
+    private var listenedToken: Long = 0
+    private var activeTextConfig: OhosTextConfig? = null
+    private var inputConnection: InputConnection? = null
+    private var pendingHideToken: Long = 0
+    private val hideExecutor = DelayExecutor(80.milliseconds)
+    private var hideFrameCallback: Runnable? = null
+
+    private var onInsertTextCallback: JsFunction<InputMethodManager, Unit?>? = null
+    private var onDeleteLeftCallback: JsFunction<InputMethodManager, Unit?>? = null
+    private var onSendFunctionKeyCallback: JsFunction<InputMethodManager, Boolean?>? = null
+
+    /**
+     * @return token representing this show request; pass it to [hideSoftKeyboard] to avoid
+     *         detaching a newer session.
+     */
+    fun showSoftKeyboard(textConfig: OhosTextConfig?, inputConnection: InputConnection): Long {
+        val token = nextToken++
+        activeToken = token
+        activeTextConfig = textConfig
+
+        log(TAG, "showSoftKeyboard")
+
+        // controller.attach()
+        val controller = getController()
+        val attachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("attach"))
+        val jsTextConfig = runCatching { textConfig?.asJSValue() }.getOrNull()
+
+        // Create callback bound to this token to prevent stale attach callbacks from registering
+        // listeners for an old session.
+        val attachCallback = jsFunction(this) { error: JsObject? ->
+            if (token != activeToken) {
+                return@jsFunction
+            }
+            if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                log(TAG, "Failed to show softKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                return@jsFunction
+            }
+            log(TAG, "Success to show softKeyboard")
+            registerListeners(token)
+        }
+
+        JsEnv.callFunction(
+            controller, attachFunc, JsEnv.getBoolean(true),
+            jsTextConfig, attachCallback.jsValue
+        )
+
+        InputMethodManager.inputConnection = inputConnection
+        return token
+    }
+
+    /**
+     * Best-effort re-show for the current session after the user manually closes the keyboard while
+     * the text field is still focused. Reuses the last active text config and input connection.
+     */
+    fun showCurrentKeyboard(): Long? {
+        val activeInputConnection = inputConnection ?: return null
+        return showSoftKeyboard(activeTextConfig, activeInputConnection)
+    }
+
+    fun hideSoftKeyboard() {
+        // Invalidate current token so any pending attach callbacks are ignored.
+        val token = activeToken
+        hideSoftKeyboard(token)
+    }
+
+    fun hideSoftKeyboard(token: Long) {
+        // Debounce: when switching focus quickly, stop->hide can race with the next start->show.
+        // If we detach immediately, the new session may end up in "not editable / textListener nullptr".
+        pendingHideToken = token
+
+        if (hideFrameCallback == null) {
+            hideFrameCallback = Runnable {
+                hideFrameCallback = null
+                performHideIfStillActive()
+            }.also(hideExecutor::execute)
+        }
+    }
+
+    fun hasActiveSession(): Boolean = inputConnection != null
+
+    /**
+     * Called when the system hides the keyboard externally — e.g. the user pressed the
+     * back key or dismissed the IME panel — outside of our own [hideSoftKeyboard] path.
+     *
+     * In that case our session state (activeToken / inputConnection / pendingHide) still
+     * points at an already-dead session. If we don't reset it:
+     *   - any subsequent [hideSoftKeyboard] that slips through (e.g. the blur path fired
+     *     by Compose after we clearFocus) would call `controller.detach()` on the shared
+     *     singleton controller, which at that point may be bound to a different editor
+     *     (a freshly attached ArkUI CAPI TextInput) and detach the new session;
+     *   - show path assumes we're starting fresh, so stale token bookkeeping can let
+     *     an older `attach` callback leak past the `token != activeToken` guard.
+     *
+     * We intentionally do NOT call `controller.detach()` here — the system has already
+     * torn the keyboard down.
+     */
+    fun invalidateExternalSession() {
+        if (activeToken == 0L && inputConnection == null && pendingHideToken == 0L) {
+            return
+        }
+        log(TAG, "invalidateExternalSession")
+        activeToken = 0
+        pendingHideToken = 0
+        inputConnection = null
+    }
+
+    private fun performHideIfStillActive() {
+        val token = pendingHideToken
+        pendingHideToken = 0
+        // Only detach if this hide still corresponds to the active session.
+        if (token == 0L) return
+        if (token != activeToken) {
+            return
+        }
+
+        log(TAG, "hideSoftKeyboard")
+
+        // controller.detach()
+        val controller = getController()
+        val detachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("detach"))
+        val detachCallback = jsFunction(this) { error: JsObject? ->
+            if (token == listenedToken) {
+                // Only unregister if this token is still the listened one.
+                if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                    log(TAG, "Failed to hide softKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                    return@jsFunction
+                }
+                log(TAG, "Success to hide softKeyboard")
+                unregisterListeners(token)
+            }
+        }
+        JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
+
+        activeTextConfig = null
+        inputConnection = null
+    }
+
+    private fun getController(): napi_value? {
+        val global = JsEnv.getGlobal()
+
+        // const inputMethod = global.requireNapi('inputMethod')
+        val requireNapiFunc = JsEnv.getProperty(global, JsEnv.createStringUtf8("requireNapi"))
+        val inputMethod = JsEnv.callFunction(global, requireNapiFunc, JsEnv.createStringUtf8("inputMethod"))
+
+        // const controller = inputMethod.getController
+        val getControllerFunc = JsEnv.getProperty(inputMethod, JsEnv.createStringUtf8("getController"))
+        val controller = JsEnv.callFunction(inputMethod, getControllerFunc)
+
+        return controller
+    }
+
+    private fun bindListener(controller: napi_value?, event: String, callback: napi_value?) {
+        // controller.on(event, callback)
+        val onFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("on"))
+        JsEnv.callFunction(controller, onFunc, JsEnv.createStringUtf8(event), callback)
+    }
+
+    private fun unbindListener(controller: napi_value?, event: String, callback: napi_value?) {
+        // controller.off(event, callback)
+        val offFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("off"))
+        // Try to unregister with callback first to satisfy system checks; then fallback to off(event)
+        // because some runtimes have reference identity issues.
+        JsEnv.callFunction(controller, offFunc, JsEnv.createStringUtf8(event), callback)
+        JsEnv.callFunction(controller, offFunc, JsEnv.createStringUtf8(event))
+    }
+
+    private fun registerListeners(token: Long) {
+        if (token != activeToken) {
+            return
+        }
+        // Always re-register for the active token.
+        if (listenedToken != 0L && listenedToken != token) {
+            // Best-effort cleanup of previous token's listeners.
+            unregisterListeners(listenedToken)
+        }
+        listenedToken = token
+
+        log(TAG, "registerListeners")
+        val controller = getController()
+
+        // controller.on('insertText', callback)
+        onInsertTextCallback = jsFunction<InputMethodManager, String, Unit?>(this) { text: String? ->
+            if (token != listenedToken) return@jsFunction
+            log(TAG, "insertText, text: $text")
+            text?.let { inputConnection?.insertText(it) }
+            null
+        }.apply {
+            bindListener(controller, EVENT_INSERT_TEXT, jsValue)
+        }
+
+        // controller.on('deleteLeft', callback)
+        onDeleteLeftCallback = jsFunction<InputMethodManager, Int, Unit?>(this) { _: Int? ->
+            if (token != listenedToken) return@jsFunction
+            log(TAG, "deleteLeft")
+            inputConnection?.deleteBackward()
+            null
+        }.apply {
+            bindListener(controller, EVENT_DELETE_LEFT, jsValue)
+        }
+
+        // controller.on('sendFunctionKey', callback)
+        onSendFunctionKeyCallback = jsFunction(this) { functionKey: JsObject? ->
+            val enterKeyType = JsEnv.getValueInt32(functionKey?.get("enterKeyType"))
+                ?: return@jsFunction false
+            if (token != listenedToken) return@jsFunction false
+            log(TAG, "sendFunctionKey, enterKeyType: $enterKeyType")
+            inputConnection?.performEditorAction(enterKeyType)
+        }.apply {
+            bindListener(controller, EVENT_SEND_FUNCTION_KEY, jsValue)
+        }
+    }
+
+    private fun unregisterListeners(token: Long) {
+        if (token != listenedToken) {
+            return
+        }
+        listenedToken = 0L
+        log(TAG, "unregisterListeners")
+        val controller = getController()
+        onInsertTextCallback?.apply {
+            unbindListener(controller, EVENT_INSERT_TEXT, jsValue)
+            dispose()
+            onInsertTextCallback = null
+        }
+        onDeleteLeftCallback?.apply {
+            unbindListener(controller, EVENT_DELETE_LEFT, jsValue)
+            dispose()
+            onDeleteLeftCallback = null
+        }
+        onSendFunctionKeyCallback?.apply {
+            unbindListener(controller, EVENT_SEND_FUNCTION_KEY, jsValue)
+            dispose()
+            onSendFunctionKeyCallback = null
+        }
+    }
+}

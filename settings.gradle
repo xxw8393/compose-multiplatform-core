@@ -11,10 +11,26 @@ pluginManagement {
         }
          */
         if (true /* In JetBrains Fork */) {
+            // Use the joint-dev Maven proxy for OHOS-adapted build plugins.
+            def composeKotlinLocalRepo =
+                    gradle.startParameter.projectProperties["compose.kotlin.local.repo"] ?:
+                            System.getProperty("compose.kotlin.local.repo") ?:
+                                    System.getenv("KOTLIN_LOCAL_REPO")
+            if (composeKotlinLocalRepo != null && !composeKotlinLocalRepo.trim().isEmpty()) {
+                maven {
+                    url = file(composeKotlinLocalRepo).toURI()
+                    content {
+                        includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
+                    }
+                }
+            }
+            google()
+            maven {
+                url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public"
+            }
             mavenCentral {
                 url = "https://cache-redirector.jetbrains.com/maven-central"
             }
-            google()
             maven {
                 url = "https://plugins.gradle.org/m2/"
             }
@@ -405,6 +421,10 @@ def includeProject(String name, filePath, List<BuildType> filter = []) {
 //  ideally this list should be same as in AOSP, but there should be another mode or a root project that loads projects
 //  needed only for the fork
 
+includeProject(":annotation:annotation")
+includeProject(":collection:collection")
+includeProject(":navigationevent:navigationevent")
+includeProject(":navigationevent:navigationevent-testing")
 includeProject(":annotation:annotation-sampled")
 includeProject(":compose:animation")
 includeProject(":compose:animation:animation")
@@ -425,6 +445,7 @@ includeProject(":compose:desktop:desktop:desktop-samples-material3", "compose/de
 includeProject(":compose:mpp")
 includeProject(":compose:mpp:demo")
 includeProject(":compose:mpp:demo-swiftui")
+includeProject(":compose:export:export")
 
 includeProject(":compose:foundation")
 includeProject(":compose:foundation:foundation")
@@ -467,9 +488,14 @@ includeProject(":compose:material:material:material-samples", "compose/material/
 includeProject(":compose:material3:material3:material3-samples", "compose/material3/material3/samples")
 includeProject(":compose:runtime")
 includeProject(":compose:runtime:runtime")
+includeProject(":compose:runtime:runtime-annotation")
+includeProject(":compose:runtime:runtime-annotation:runtime-annotation-samples", "compose/runtime/runtime-annotation/samples")
 includeProject(":compose:runtime:runtime-lint")
 includeProject(":compose:runtime:runtime-livedata")
 includeProject(":compose:runtime:runtime-livedata:runtime-livedata-samples", "compose/runtime/runtime-livedata/samples")
+includeProject(":compose:runtime:runtime-retain")
+includeProject(":compose:runtime:runtime-retain:runtime-retain-samples", "compose/runtime/runtime-retain/samples")
+includeProject(":compose:runtime:runtime-retain-lint")
 includeProject(":compose:runtime:runtime-tracing")
 includeProject(":compose:runtime:runtime-rxjava2")
 includeProject(":compose:runtime:runtime-rxjava2:runtime-rxjava2-samples", "compose/runtime/runtime-rxjava2/samples")
@@ -508,8 +534,11 @@ includeProject(":compose:ui:ui-viewbinding")
 includeProject(":compose:ui:ui-viewbinding:ui-viewbinding-samples", "compose/ui/ui-viewbinding/samples")
 includeProject(":compose:ui:ui:integration-tests:ui-demos")
 includeProject(":compose:ui:ui:ui-samples", "compose/ui/ui/samples")
+includeProject(":compose:ui:ui-arkui")
 includeProject(":compose:ui:ui-uikit")
 includeProject(":compose:ui:ui-backhandler")
+
+includeProject(":graphics:graphics-shapes")
 
 includeProject(":kruth:kruth")
 
@@ -531,6 +560,7 @@ includeProject(":navigation:navigation-common")
 includeProject(":navigation:navigation-compose")
 includeProject(":navigation:navigation-runtime")
 includeProject(":navigation:navigation-testing")
+includeProject(":navigation3:navigation3-runtime")
 includeProject(":navigation3:navigation3-ui")
 includeProject(":navigationevent:navigationevent-compose")
 includeProject(":savedstate:savedstate")
@@ -581,13 +611,15 @@ includeProject(":navigation:navigation-compose-lint", "mpp/stub-project")
 includeProject(":navigation:navigation-compose:integration-tests:navigation-demos", "mpp/stub-project")
 includeProject(":navigation:navigation-compose:navigation-compose-samples", "mpp/stub-project")
 includeProject(":navigation:navigation-runtime-lint", "mpp/stub-project")
+includeProject(":navigation3:navigation3-runtime:navigation3-runtime-samples", "mpp/stub-project")
 includeProject(":navigationevent:navigationevent-samples", "mpp/stub-project")
 includeProject(":paging:paging-compose", "mpp/stub-project")
 includeProject(":paging:paging-compose:integration-tests", "mpp/stub-project")
 includeProject(":paging:paging-compose:integration-tests:paging-demos", "mpp/stub-project")
 includeProject(":savedstate:savedstate-ktx", "mpp/stub-project")
 includeProject(":test:screenshot:screenshot", "mpp/stub-project")
-includeProject(":window:window-core", "mpp/stub-project")
+includeProject(":window:window-core")
+includeProject(":window:window-core-samples", "window/window-core/samples")
 includeProject(":window:window-testing", "mpp/stub-project")
 
 // ---------------------------------------------------------------------

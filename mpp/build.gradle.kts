@@ -3,9 +3,9 @@ import org.jetbrains.androidx.build.ComposePlatforms
 import org.jetbrains.androidx.build.ComposeProperties
 import org.jetbrains.androidx.build.JetBrainsPublication
 
-// this module depends on all other modules info, so we need to initialize them first
-(rootProject.allprojects - project).forEach {
-    evaluationDependsOn(it.path)
+// this module depends on publishing modules info, so we need to initialize them first
+JetBrainsPublication.projectPathToComponent.keys.forEach {
+    evaluationDependsOn(it)
 }
 
 val libraryToComponents = JetBrainsPublication.libraryToComponents

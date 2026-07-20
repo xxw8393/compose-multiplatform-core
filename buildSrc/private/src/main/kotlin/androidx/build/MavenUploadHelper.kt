@@ -34,6 +34,7 @@ import org.gradle.api.GradleException
 import org.gradle.api.Project
 import org.gradle.api.XmlProvider
 import org.gradle.api.component.SoftwareComponent
+import org.gradle.api.artifacts.repositories.PasswordCredentials
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.provider.Provider
 import org.gradle.api.publish.PublishingExtension
@@ -144,8 +145,23 @@ private fun Project.configureComponentPublishing(
 
     configure<PublishingExtension> {
         repositories {
-            it.maven { repo -> repo.setUrl(getRepositoryDirectory()) }
-            it.maven { repo -> repo.setUrl(getPerProjectRepositoryDirectory()) }
+            it.maven { repo ->
+                repo.name = "Maven"
+                val composeRepoUrl = providers.environmentVariable("COMPOSE_REPO_URL").orNull
+                if (composeRepoUrl.isNullOrBlank()) {
+                    repo.setUrl(getRepositoryDirectory())
+                } else {
+                    repo.setUrl(composeRepoUrl)
+                    repo.credentials(PasswordCredentials::class.java) {
+                        it.username = providers.environmentVariable("COMPOSE_REPO_USERNAME").orNull
+                        it.password = providers.environmentVariable("COMPOSE_REPO_KEY").orNull
+                    }
+                }
+            }
+            it.maven { repo ->
+                repo.name = "PerProjectMaven"
+                repo.setUrl(getPerProjectRepositoryDirectory())
+            }
         }
         publications {
             if (appliesJavaGradlePluginPlugin()) {

@@ -1,0 +1,120 @@
+# the minimum version of CMake.
+cmake_minimum_required(VERSION 3.5.0)
+project(compose_arkui_utils)
+
+if(DEFINED INCLUDE_DIRS)
+    foreach(include_path ${INCLUDE_DIRS})
+        include_directories(${include_path})
+    endforeach()
+endif()
+
+set(NATIVERENDER_ROOT_PATH ${CMAKE_CURRENT_SOURCE_DIR})
+
+if(DEFINED PACKAGE_FIND_FILE)
+    include(${PACKAGE_FIND_FILE})
+endif()
+
+add_definitions(-DDEBUG) # Add DEBUG definition
+add_definitions(-std=c++17)
+
+include_directories(${NATIVERENDER_ROOT_PATH}
+                    ${NATIVERENDER_ROOT_PATH}/include)
+
+file(
+GLOB_RECURSE SOURCES
+${NATIVERENDER_ROOT_PATH}/compose/*
+)
+
+find_library(
+    # Sets the name of the path variable.
+    EGL-lib
+    EGL
+)
+
+find_library(
+    # Sets the name of the path variable.
+    GLES-lib
+    GLESv3
+)
+
+find_library(
+    # Sets the name of the path variable.
+    libace-lib
+    ace_ndk.z
+)
+
+find_library(
+    # Sets the name of the path variable.
+    hilog-lib
+    hilog_ndk.z
+)
+
+find_library(
+    # Sets the name of the path variable.
+    libnapi-lib
+    ace_napi.z
+)
+
+find_library(
+    # Sets the name of the path variable.
+    libuv-lib
+    uv
+)
+
+find_library(libnative_vsync-lib native_vsync)
+find_library(libhitrace-lib hitrace_ndk.z)
+
+find_library(OHOS_IMAGE_SOURCE_LIB image_source)
+find_library(OHOS_PIXELMAP_LIB pixelmap_ndk.z)
+if(NOT OHOS_PIXELMAP_LIB)
+    find_library(OHOS_PIXELMAP_LIB pixelmap)
+endif()
+find_library(OHOS_NATIVE_BUFFER_LIB native_buffer)
+find_library(OHOS_HIAPPEVENT_LIB hiappevent_ndk.z)
+if(NOT OHOS_HIAPPEVENT_LIB)
+    find_library(OHOS_HIAPPEVENT_LIB hiappevent_ndk)
+endif()
+
+# ------------------------------------------------------------------------------
+# compose_arkui_utils (static, existing)
+# ------------------------------------------------------------------------------
+add_library(compose_arkui_utils STATIC napi_init.cpp ${SOURCES})
+target_link_libraries(compose_arkui_utils PUBLIC libace_napi.z.so)
+target_link_libraries(compose_arkui_utils PUBLIC libdeviceinfo_ndk.z.so)
+target_link_libraries(
+    compose_arkui_utils PUBLIC
+    ${EGL-lib}
+    ${GLES-lib}
+    ${hilog-lib}
+    ${libace-lib}
+    ${libnapi-lib}
+    ${libuv-lib}
+    ${OHOS_IMAGE_SOURCE_LIB}
+    ${OHOS_PIXELMAP_LIB}
+    ${OHOS_NATIVE_BUFFER_LIB}
+    ${OHOS_HIAPPEVENT_LIB}
+    ${libnative_vsync-lib}
+)
+
+# ------------------------------------------------------------------------------
+# skikobridge (shared, merged from former subproject)
+# ------------------------------------------------------------------------------
+set(SKIKOBRIDGE_ROOT ${NATIVERENDER_ROOT_PATH}/skikobridge)
+include_directories(${SKIKOBRIDGE_ROOT} ${SKIKOBRIDGE_ROOT}/include ${SKIKOBRIDGE_ROOT}/include/skikobridge ${SKIKOBRIDGE_ROOT}/src)
+
+set(SKIKOBRIDGE_SOURCES
+    ${SKIKOBRIDGE_ROOT}/napi_init.cpp
+    ${SKIKOBRIDGE_ROOT}/src/ohosMain/event/SkikoBridgeTouchEvent.cpp
+    ${SKIKOBRIDGE_ROOT}/src/ohosMain/dispatcher/ComposeDispatcher.cpp
+    ${SKIKOBRIDGE_ROOT}/src/ohosMain/dispatcher/Performance.cpp
+)
+
+add_library(skikobridge SHARED ${SKIKOBRIDGE_SOURCES})
+target_compile_options(skikobridge PRIVATE -Wno-nonportable-include-path -Wno-unused-command-line-argument)
+string(REPLACE "-Wl,--no-undefined" "" CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
+string(REPLACE "-Wl,--fatal-warnings" "-Wl,--no-fatal-warnings" CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
+
+target_link_libraries(skikobridge PUBLIC libace_napi.z.so)
+target_link_libraries(skikobridge PUBLIC ${libnative_vsync-lib})
+target_link_libraries(skikobridge PUBLIC ${libhitrace-lib})
+target_link_libraries(skikobridge PUBLIC ${EGL-lib} ${GLES-lib} ${hilog-lib} ${libace-lib} ${libnapi-lib} ${libuv-lib})

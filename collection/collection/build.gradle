@@ -27,6 +27,7 @@ import androidx.build.PlatformIdentifier
 
 plugins {
     id("AndroidXPlugin")
+    id("JetBrainsAndroidXPlugin")
 }
 
 androidXMultiplatform {
@@ -36,6 +37,8 @@ androidXMultiplatform {
     linux()
     mac()
     mingwX64()
+    ohosArm64()
+    ohosX64()
     tvos()
     wasmJs()
     watchos()
@@ -49,7 +52,7 @@ androidXMultiplatform {
         }
 
         commonMain.dependencies {
-            api("androidx.annotation:annotation:1.9.1")
+            api(project(":annotation:annotation"))
         }
 
         commonTest.dependencies {
@@ -75,6 +78,14 @@ androidXMultiplatform {
         unixMain.dependsOn(nativeMain)
         appleMain.dependsOn(unixMain)
         linuxMain.dependsOn(unixMain)
+
+        def jbMain = maybeCreate("jbMain")
+        jbMain.dependsOn(commonMain)
+        jbMain.dependencies {
+            implementation(libs.atomicFu)
+        }
+        jvmMain.dependsOn(jbMain)
+        nativeMain.dependsOn(jbMain)
 
         nativeTest.dependsOn(nonJsTest)
         wasmJsTest.dependsOn(nonJsTest)

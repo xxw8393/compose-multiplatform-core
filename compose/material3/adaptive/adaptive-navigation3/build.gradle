@@ -42,7 +42,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -51,9 +55,9 @@ androidXMultiplatform {
     sourceSets {
         commonMain.dependencies {
             api(project(":compose:material3:adaptive:adaptive-navigation"))
-            api("org.jetbrains.androidx.navigation3:navigation3-ui:1.1.0")
-            implementation("androidx.collection:collection:1.5.0")
-            implementation("org.jetbrains.androidx.navigationevent:navigationevent-compose:1.0.1")
+            api(project(":navigation3:navigation3-ui"))
+            implementation(project(":collection:collection"))
+            implementation(project(":navigationevent:navigationevent-compose"))
         }
 
         androidMain.dependencies {
@@ -94,6 +98,16 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(nonAndroidTest)
         }
+
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
+
+        def ohosTest = maybeCreate("ohosTest")
+        ohosTest.dependsOn(nativeTest)
+        ohosArm64Test.dependsOn(ohosTest)
+        ohosX64Test.dependsOn(ohosTest)
 
         webMain {
             dependsOn(nonAndroidMain)

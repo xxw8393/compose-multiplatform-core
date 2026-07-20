@@ -47,7 +47,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -63,7 +67,7 @@ androidXMultiplatform {
             implementation(project(":compose:ui:ui"))
             implementation(project(":compose:ui:ui-util"))
             implementation(project(":compose:ui:ui-graphics"))
-            implementation("androidx.collection:collection:1.5.0")
+            implementation(project(":collection:collection"))
         }
 
         commonTest.dependencies {
@@ -125,6 +129,16 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(nonJvmTest)
         }
+
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
+
+        def ohosTest = maybeCreate("ohosTest")
+        ohosTest.dependsOn(nativeTest)
+        ohosArm64Test.dependsOn(ohosTest)
+        ohosX64Test.dependsOn(ohosTest)
     }
 }
 
