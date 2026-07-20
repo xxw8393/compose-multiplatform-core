@@ -8,20 +8,11 @@ package androidx.compose.foundation.text.input.internal.selection
 import androidx.compose.foundation.gestures.detectTapAndPress
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.foundation.internal.hasText
 import androidx.compose.foundation.text.Handle
 import androidx.compose.foundation.text.TextDragObserver
-import androidx.compose.foundation.internal.hasText
-import androidx.compose.foundation.text.determineCursorDesiredOffset
 import androidx.compose.foundation.text.input.TextFieldCharSequence
-import androidx.compose.foundation.text.input.internal.IndexTransformationType.Deletion
-import androidx.compose.foundation.text.input.internal.IndexTransformationType.Insertion
-import androidx.compose.foundation.text.input.internal.IndexTransformationType.Replacement
-import androidx.compose.foundation.text.input.internal.IndexTransformationType.Untransformed
-import androidx.compose.foundation.text.input.internal.SelectionWedgeAffinity
-import androidx.compose.foundation.text.input.internal.WedgeAffinity
-import androidx.compose.foundation.text.input.internal.findClosestRect
 import androidx.compose.foundation.text.input.internal.fromDecorationToTextLayout
-import androidx.compose.foundation.text.input.internal.getIndexTransformationType
 import androidx.compose.foundation.text.input.internal.selection.TextFieldSelectionState.InputType
 import androidx.compose.foundation.text.input.internal.selection.TextToolbarState.Cursor
 import androidx.compose.foundation.text.input.internal.selection.TextToolbarState.None
@@ -62,18 +53,13 @@ internal actual suspend fun TextFieldSelectionState.detectTextFieldTapGestures(
                     }
                 }
 
-                updateTextToolbarState(None)
-
                 val coercedOffset =
                     textLayoutState.coercedInVisibleBoundsOfInputText(offset)
-                val cursorMoved = placeCursorAtDesiredOffset(
+                placeCursorAtNearestOffset(
                     textLayoutState.fromDecorationToTextLayout(coercedOffset)
                 )
 
-                // TODO: It should be toggleable
-                if (!cursorMoved) {
-                    updateTextToolbarState(Cursor)
-                }
+                updateTextToolbarState(None)
             }
         },
         onPress = { offset ->
@@ -108,223 +94,185 @@ internal actual suspend fun TextFieldSelectionState.detectTextFieldTapGestures(
     )
 }
 
-// Copied from common part and added adjusting cursor position in iOS-style
-private fun TextFieldSelectionState.placeCursorAtDesiredOffset(offset: Offset): Boolean {
-    val layoutResult = textLayoutState.layoutResult ?: return false
-
-    // First step: calculate the proposed cursor index.
-    val proposedIndex = layoutResult.getOffsetForPosition(offset)
-    if (proposedIndex == -1) return false
-
-    // Second step: adjust proposed cursor position as iOS does
-    val previousIndex = layoutResult.getOffsetForPosition(handleDragPosition)
-    val currentText = textFieldState.untransformedText.text as String
-    val index = if (textFieldState.untransformedText != textFieldState.visualText) {
-        // BTF1 on iOS doesn't apply custom cursor positioning in case of any transformation,
-        // so BTF2 should handle cursor positioning the same
-        proposedIndex
-    } else {
-        determineCursorDesiredOffset(proposedIndex, previousIndex, layoutResult, currentText)
-    }
-
-    // Third step: if a transformation is applied, determine if the proposed cursor position
-    // would be in a range where the cursor is not allowed to be. If so, push it to the
-    // appropriate edge of that range.
-    var newAffinity: SelectionWedgeAffinity? = null
-    val untransformedCursor =
-        textFieldState.getIndexTransformationType(index) { type, untransformed, retransformed ->
-            when (type) {
-                Untransformed -> untransformed.start
-
-                // Deletion. Doesn't matter which end of the deleted range we put the cursor,
-                // they'll both map to the same transformed offset.
-                Deletion -> untransformed.start
-
-                // The untransformed offset will be the same no matter which side we put the
-                // cursor on, so we need to set the affinity to the closer edge.
-                Insertion -> {
-                    val wedgeStartCursorRect = layoutResult.getCursorRect(retransformed.start)
-                    val wedgeEndCursorRect = layoutResult.getCursorRect(retransformed.end)
-                    newAffinity =
-                        if (
-                            offset.findClosestRect(wedgeStartCursorRect, wedgeEndCursorRect) < 0
-                        ) {
-                            SelectionWedgeAffinity(WedgeAffinity.Start)
-                        } else {
-                            SelectionWedgeAffinity(WedgeAffinity.End)
-                        }
-                    untransformed.start
-                }
-
-                // Set the untransformed cursor to the edge that corresponds to the closer edge
-                // in the transformed text.
-                Replacement -> {
-                    val wedgeStartCursorRect = layoutResult.getCursorRect(retransformed.start)
-                    val wedgeEndCursorRect = layoutResult.getCursorRect(retransformed.end)
-                    if (offset.findClosestRect(wedgeStartCursorRect, wedgeEndCursorRect) < 0) {
-                        untransformed.start
-                    } else {
-                        untransformed.end
-                    }
-                }
-            }
-        }
-    val untransformedCursorRange = TextRange(untransformedCursor)
-
-    // Nothing changed, skip onValueChange and hapticFeedback.
-    if (
-        untransformedCursorRange == textFieldState.untransformedText.selection &&
-        (newAffinity == null || newAffinity == textFieldState.selectionWedgeAffinity)
-    ) {
-        return false
-    }
-
-    textFieldState.selectUntransformedCharsIn(untransformedCursorRange)
-    newAffinity?.let { textFieldState.selectionWedgeAffinity = it }
-    return true
-}
-
 /** Runs platform-specific text selection gestures logic. */
 internal actual suspend fun TextFieldSelectionState.textFieldSelectionGestures(
     pointerInputScope: PointerInputScope,
     mouseSelectionObserver: MouseSelectionObserver,
     textDragObserver: TextDragObserver
 ) {
-    val selectionState = this
-    val uiKitTextDragObserver = UIKitTextFieldTextDragObserver(selectionState)
     pointerInputScope.awaitSelectionGestures(
         mouseSelectionObserver = mouseSelectionObserver,
-        textDragObserver = uiKitTextDragObserver,
+        textDragObserver = OhosTextFieldTextDragObserver(this),
     )
 }
 
-private fun TextFieldSelectionState.moveCaretByLongPress(
-    touchPointOffset: Offset,
-) {
-    hapticFeedBack?.performHapticFeedback(HapticFeedbackType.LongPress)
-    // Long Press at the blank area, the cursor should show up at the end of the line.
-    if (!textLayoutState.isPositionOnText(touchPointOffset)) {
-        val offset = textLayoutState.getOffsetForPosition(touchPointOffset)
-        textFieldState.placeCursorBeforeCharAt(offset)
-    } else {
-        if (textFieldState.visualText.isEmpty()) return
-        val coercedOffset =
-            textLayoutState.coercedInVisibleBoundsOfInputText(touchPointOffset)
-        placeCursorAtNearestOffset(
-            textLayoutState.fromDecorationToTextLayout(coercedOffset)
-        )
-    }
-    showCursorHandle = true
-    updateHandleDragging(Handle.Cursor, touchPointOffset)
-}
-
-private fun TextFieldSelectionState.doRepeatingTapSelection(
-    touchPointOffset: Offset,
-    selectionAdjustment: SelectionAdjustment
-) {
-    clearSelection(touchPointOffset) // otherwise it won't be changed by triple tap
-
-    val selectionOffset = textLayoutState.getOffsetForPosition(
-        position = touchPointOffset
-    )
-
-    val newSelection = updateSelection(
-        textFieldState.visualText,
-        selectionOffset,
-        selectionOffset,
-        isStartHandle = false,
-        adjustment = selectionAdjustment,
-        hapticFeedbackType = HapticFeedbackType.TextHandleMove,
-    )
-
-    textFieldState.selectCharsIn(newSelection)
-    updateTextToolbarState(Selection)
-}
-
-private fun TextFieldSelectionState.clearSelection(
-    touchPointOffset: Offset,
-) {
-    val selectionOffset = textLayoutState.getOffsetForPosition(
-        position = touchPointOffset
-    )
-    val clearedSelection = updateSelection(
-        TextFieldCharSequence(textFieldState.visualText, TextRange.Zero),
-        selectionOffset,
-        selectionOffset,
-        isStartHandle = false,
-        adjustment = SelectionAdjustment.None,
-        hapticFeedbackType = HapticFeedbackType.TextHandleMove,
-    )
-    textFieldState.selectCharsIn(clearedSelection)
-}
-
-private class UIKitTextFieldTextDragObserver(
+private class OhosTextFieldTextDragObserver(
     private val textFieldSelectionState: TextFieldSelectionState,
 ) : TextDragObserver {
+    private var dragBeginOffsetInText = -1
     private var dragBeginPosition: Offset = Offset.Unspecified
     private var dragTotalDistance: Offset = Offset.Zero
-    private var selectionAtLongPressStart: TextRange? = null
+    private var actingHandle: Handle = Handle.SelectionEnd
+    private var selectionAdjustmentMode: SelectionAdjustment = SelectionAdjustment.Word
 
-    private fun onDragStop(showContextMenu: Boolean) {
-        // Only execute clear-up if drag was actually ongoing.
+    private fun onDragStop() {
         if (dragBeginPosition.isSpecified) {
             textFieldSelectionState.clearHandleDragging()
+            dragBeginOffsetInText = -1
             dragBeginPosition = Offset.Unspecified
             dragTotalDistance = Offset.Zero
+            selectionAdjustmentMode = SelectionAdjustment.Word
             textFieldSelectionState.directDragGestureInitiator = InputType.None
-            textFieldSelectionState.clearHandleDragging()
-
-            val isSelectionUnchanged =
-                textFieldSelectionState.textFieldState.visualText.selection == selectionAtLongPressStart
-            if (showContextMenu && isSelectionUnchanged) {
-                textFieldSelectionState.updateTextToolbarState(Cursor)
-            }
         }
-        selectionAtLongPressStart = null
     }
 
     override fun onDown(point: Offset) = Unit
 
     override fun onUp() = Unit
 
-    override fun onStop() = onDragStop(showContextMenu = true)
+    override fun onStop() = onDragStop()
 
-    override fun onCancel() = onDragStop(showContextMenu = false)
+    override fun onCancel() = onDragStop()
 
     override fun onStart(startPoint: Offset, selectionAdjustment: SelectionAdjustment) {
         if (!textFieldSelectionState.enabled) return
 
         textFieldSelectionState.directDragGestureInitiator = InputType.Touch
+        textFieldSelectionState.showCursorHandle = false
+        textFieldSelectionState.updateHandleDragging(actingHandle, startPoint)
 
+        dragBeginOffsetInText = -1
         dragBeginPosition = startPoint
         dragTotalDistance = Offset.Zero
+        selectionAdjustmentMode = selectionAdjustment
 
-        if (selectionAdjustment != SelectionAdjustment.None) {
-            textFieldSelectionState.doRepeatingTapSelection(startPoint, selectionAdjustment)
-            selectionAtLongPressStart = null
-        } else {
-            textFieldSelectionState.moveCaretByLongPress(startPoint)
-            selectionAtLongPressStart = textFieldSelectionState.textFieldState.visualText.selection
+        if (textFieldSelectionState.textLayoutState.layoutResult == null) return
+
+        val visualText = textFieldSelectionState.textFieldState.visualText
+        val offset = textFieldSelectionState.textLayoutState.getOffsetForPosition(startPoint)
+        val isAtTextEnd = offset >= visualText.length
+
+        if (
+            visualText.isEmpty() ||
+                isAtTextEnd ||
+                !textFieldSelectionState.textLayoutState.isPositionOnText(startPoint)
+        ) {
+            textFieldSelectionState.hapticFeedBack?.performHapticFeedback(
+                HapticFeedbackType.TextHandleMove
+            )
+            textFieldSelectionState.textFieldState.placeCursorBeforeCharAt(offset)
+            textFieldSelectionState.showCursorHandle = visualText.isNotEmpty()
+            textFieldSelectionState.updateTextToolbarState(Cursor)
+            return
         }
+
+        val newSelection =
+            textFieldSelectionState.updateSelection(
+                textFieldCharSequence =
+                    TextFieldCharSequence(
+                        visualText,
+                        TextRange.Zero,
+                    ),
+                startOffset = offset,
+                endOffset = offset,
+                isStartHandle = false,
+                adjustment = selectionAdjustmentMode,
+                hapticFeedbackType = HapticFeedbackType.TextHandleMove,
+            )
+        textFieldSelectionState.textFieldState.selectCharsIn(newSelection)
+        textFieldSelectionState.updateTextToolbarState(Selection)
+        dragBeginOffsetInText = newSelection.start
     }
 
     override fun onDrag(delta: Offset) {
-        if (!textFieldSelectionState.enabled || textFieldSelectionState.textFieldState.visualText.isEmpty()) return
+        if (
+            !textFieldSelectionState.enabled ||
+                textFieldSelectionState.textLayoutState.layoutResult == null ||
+                textFieldSelectionState.textFieldState.visualText.isEmpty()
+        ) {
+            return
+        }
 
         dragTotalDistance += delta
-
         val currentDragPosition = dragBeginPosition + dragTotalDistance
 
-        val coercedOffset =
-            textFieldSelectionState.textLayoutState.coercedInVisibleBoundsOfInputText(
-                currentDragPosition
+        val startOffset: Int
+        val endOffset: Int
+        val adjustment: SelectionAdjustment
+
+        if (
+            dragBeginOffsetInText < 0 &&
+                !textFieldSelectionState.textLayoutState.isPositionOnText(currentDragPosition)
+        ) {
+            startOffset =
+                textFieldSelectionState.textLayoutState.getOffsetForPosition(dragBeginPosition)
+            endOffset =
+                textFieldSelectionState.textLayoutState.getOffsetForPosition(currentDragPosition)
+            adjustment =
+                if (startOffset == endOffset) {
+                    SelectionAdjustment.None
+                } else {
+                    selectionAdjustmentMode
+                }
+        } else {
+            startOffset =
+                dragBeginOffsetInText.takeIf { it >= 0 }
+                    ?: textFieldSelectionState.textLayoutState.getOffsetForPosition(
+                        position = dragBeginPosition,
+                        coerceInVisibleBounds = false,
+                    )
+            endOffset =
+                textFieldSelectionState.textLayoutState.getOffsetForPosition(
+                    position = currentDragPosition,
+                    coerceInVisibleBounds = false,
+                )
+            if (dragBeginOffsetInText < 0 && startOffset == endOffset) return
+            adjustment = selectionAdjustmentMode
+            textFieldSelectionState.updateTextToolbarState(Selection)
+        }
+
+        val previousSelection = textFieldSelectionState.textFieldState.visualText.selection
+        var newSelection =
+            textFieldSelectionState.updateSelection(
+                textFieldCharSequence = textFieldSelectionState.textFieldState.visualText,
+                startOffset = startOffset,
+                endOffset = endOffset,
+                isStartHandle = false,
+                adjustment = adjustment,
+                allowPreviousSelectionCollapsed = false,
+                hapticFeedbackType = HapticFeedbackType.TextHandleMove,
             )
-        // A common function must be used here because in iOS during a drag the cursor should move without adjustments,
-        // as it does with a single tap
-        textFieldSelectionState.placeCursorAtNearestOffset(
-            textFieldSelectionState.textLayoutState.fromDecorationToTextLayout(coercedOffset)
-        )
-        textFieldSelectionState.updateHandleDragging(Handle.Cursor, currentDragPosition)
+
+        if (dragBeginOffsetInText == -1 && !newSelection.collapsed) {
+            dragBeginOffsetInText = newSelection.start
+        }
+        if (newSelection.reversed) {
+            newSelection = TextRange(newSelection.end, newSelection.start)
+        }
+        if (newSelection != previousSelection) {
+            actingHandle =
+                when {
+                    newSelection.start != previousSelection.start &&
+                        newSelection.end == previousSelection.end -> Handle.SelectionStart
+                    newSelection.start == previousSelection.start &&
+                        newSelection.end != previousSelection.end -> Handle.SelectionEnd
+                    else -> {
+                        val newMiddle = (newSelection.start + newSelection.end) / 2f
+                        val previousMiddle =
+                            (previousSelection.start + previousSelection.end) / 2f
+                        if (newMiddle > previousMiddle) {
+                            Handle.SelectionEnd
+                        } else {
+                            Handle.SelectionStart
+                        }
+                    }
+                }
+        }
+
+        if (previousSelection.collapsed || !newSelection.collapsed) {
+            textFieldSelectionState.textFieldState.selectCharsIn(newSelection)
+        }
+        textFieldSelectionState.updateHandleDragging(actingHandle, currentDragPosition)
     }
 }
 

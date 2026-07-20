@@ -45,7 +45,9 @@ internal fun Modifier.cupertinoTextFieldPointer(
     state: LegacyTextFieldState,
     focusRequester: FocusRequester,
     readOnly: Boolean,
-    offsetMapping: OffsetMapping
+    offsetMapping: OffsetMapping,
+    preciseCursorOnTap: Boolean = false,
+    keepCursorAtTextEndOnLongPress: Boolean = false,
 ): Modifier = if (enabled) {
     this
         .updateSelectionTouchMode { state.isInTouchMode = it }
@@ -59,21 +61,31 @@ internal fun Modifier.cupertinoTextFieldPointer(
                 )
                 if (state.handleState != HandleState.Selection) {
                     state.layoutResult?.let { layoutResult ->
-                        TextFieldDelegate.cupertinoSetCursorOffsetFocused(
-                            position = offset,
-                            textLayoutResult = layoutResult,
-                            editProcessor = state.processor,
-                            offsetMapping = offsetMapping,
-                            showContextMenu = { show ->
-                                // it shouldn't be selection, but this is a way to call a context menu in BasicTextField
-                                if (show) {
-                                    manager.enterSelectionMode()
-                                } else {
-                                    manager.exitSelectionMode()
-                                }
-                            },
-                            onValueChange = state.onValueChange
-                        )
+                        if (preciseCursorOnTap) {
+                            TextFieldDelegate.setCursorOffset(
+                                position = offset,
+                                textLayoutResult = layoutResult,
+                                editProcessor = state.processor,
+                                offsetMapping = offsetMapping,
+                                onValueChange = state.onValueChange,
+                            )
+                        } else {
+                            TextFieldDelegate.cupertinoSetCursorOffsetFocused(
+                                position = offset,
+                                textLayoutResult = layoutResult,
+                                editProcessor = state.processor,
+                                offsetMapping = offsetMapping,
+                                showContextMenu = { show ->
+                                    // it shouldn't be selection, but this is a way to call a context menu in BasicTextField
+                                    if (show) {
+                                        manager.enterSelectionMode()
+                                    } else {
+                                        manager.exitSelectionMode()
+                                    }
+                                },
+                                onValueChange = state.onValueChange
+                            )
+                        }
                     }
                 } else {
                     manager.deselect(offset)
@@ -98,22 +110,56 @@ internal fun Modifier.cupertinoTextFieldPointer(
                 state.handleState = HandleState.Cursor
             }
         }
-        .then(CupertinoSelectionGesturesModifierElement(manager, state, offsetMapping))
+        .then(
+            CupertinoSelectionGesturesModifierElement(
+                manager,
+                state,
+                offsetMapping,
+                keepCursorAtTextEndOnLongPress,
+            )
+        )
         .pointerHoverIcon(PointerIcon.Text)
 } else {
     this
 }
 
+internal fun Modifier.cupertinoTapOnlyTextFieldPointer(
+    manager: TextFieldSelectionManager,
+    enabled: Boolean,
+    interactionSource: MutableInteractionSource?,
+    state: LegacyTextFieldState,
+    focusRequester: FocusRequester,
+    readOnly: Boolean,
+    offsetMapping: OffsetMapping,
+): Modifier =
+    cupertinoTextFieldPointer(
+        manager = manager,
+        enabled = enabled,
+        interactionSource = interactionSource,
+        state = state,
+        focusRequester = focusRequester,
+        readOnly = readOnly,
+        offsetMapping = offsetMapping,
+        preciseCursorOnTap = true,
+        keepCursorAtTextEndOnLongPress = true,
+    )
+
 private data class CupertinoSelectionGesturesModifierElement(
     private val manager: TextFieldSelectionManager,
     private val state: LegacyTextFieldState,
     private val offsetMapping: OffsetMapping,
+    private val keepCursorAtTextEndOnLongPress: Boolean,
 ) : ModifierNodeElement<CupertinoSelectionGesturesModifierNode>() {
     override fun create(): CupertinoSelectionGesturesModifierNode =
-        CupertinoSelectionGesturesModifierNode(manager, state, offsetMapping)
+        CupertinoSelectionGesturesModifierNode(
+            manager,
+            state,
+            offsetMapping,
+            keepCursorAtTextEndOnLongPress,
+        )
 
     override fun update(node: CupertinoSelectionGesturesModifierNode) {
-        node.update(manager, state, offsetMapping)
+        node.update(manager, state, offsetMapping, keepCursorAtTextEndOnLongPress)
     }
 
     override fun InspectorInfo.inspectableProperties() {
@@ -125,6 +171,7 @@ private class CupertinoSelectionGesturesModifierNode(
     private var manager: TextFieldSelectionManager,
     private var state: LegacyTextFieldState,
     private var offsetMapping: OffsetMapping,
+    private var keepCursorAtTextEndOnLongPress: Boolean,
 ) : DelegatingNode() {
     private val longPressDragObserver = object : TextDragObserver {
         var dragTotalDistance = Offset.Zero
@@ -133,7 +180,17 @@ private class CupertinoSelectionGesturesModifierNode(
         var selectionAtLongPressStart = TextRange.Zero
 
         override fun onStart(startPoint: Offset, selectionAdjustment: SelectionAdjustment) {
-            isSingleLongPressWithMagnifier = selectionAdjustment == SelectionAdjustment.None
+            val layoutResult = state.layoutResult
+            val shouldKeepCursorAtTextEnd =
+                layoutResult?.let {
+                    val transformedOffset = it.getOffsetForPosition(startPoint)
+                    keepCursorAtTextEndOnLongPress &&
+                        offsetMapping.transformedToOriginal(transformedOffset) >=
+                            manager.value.text.length
+                } ?: (keepCursorAtTextEndOnLongPress && manager.value.text.isEmpty())
+            isSingleLongPressWithMagnifier =
+                selectionAdjustment == SelectionAdjustment.None || shouldKeepCursorAtTextEnd
+
             if (isSingleLongPressWithMagnifier) {
                 manager.draggingHandle = Handle.SelectionEnd
                 manager.currentDragPosition = startPoint
@@ -143,15 +200,18 @@ private class CupertinoSelectionGesturesModifierNode(
                 manager.currentDragPosition = null
             }
 
-            state.layoutResult?.let { layoutResult ->
+            layoutResult?.let {
                 TextFieldDelegate.setCursorOffset(
                     startPoint,
-                    layoutResult,
+                    it,
                     state.processor,
                     offsetMapping,
                     state.onValueChange
                 )
-                if (selectionAdjustment != SelectionAdjustment.None) {
+                if (
+                    selectionAdjustment != SelectionAdjustment.None &&
+                        !shouldKeepCursorAtTextEnd
+                ) {
                     manager.doRepeatingTapSelection(startPoint, selectionAdjustment)
                 }
                 dragBeginOffset = startPoint
@@ -210,6 +270,7 @@ private class CupertinoSelectionGesturesModifierNode(
         manager: TextFieldSelectionManager,
         state: LegacyTextFieldState,
         offsetMapping: OffsetMapping,
+        keepCursorAtTextEndOnLongPress: Boolean,
     ) {
         if (this.manager != manager) {
             pointerInputNode.resetPointerInputHandler()
@@ -217,6 +278,7 @@ private class CupertinoSelectionGesturesModifierNode(
         this.manager = manager
         this.state = state
         this.offsetMapping = offsetMapping
+        this.keepCursorAtTextEndOnLongPress = keepCursorAtTextEndOnLongPress
     }
 }
 

@@ -43,7 +43,7 @@ internal actual fun Modifier.textFieldPointer(
     readOnly: Boolean,
     offsetMapping: OffsetMapping
 //endregion
-): Modifier = Modifier.cupertinoTextFieldPointer(
+): Modifier = Modifier.cupertinoTapOnlyTextFieldPointer(
     manager,
     enabled,
     interactionSource,
