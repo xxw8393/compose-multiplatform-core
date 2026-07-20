@@ -188,6 +188,12 @@ object SemanticsProperties {
             },
         )
 
+    /** @see SemanticsPropertyReceiver.accessibilityRoute */
+    val IsRouteNode = AccessibilityKey<Unit>("IsRouteNode")
+
+    /** Stable route owner id used by platform accessibility bridges across semantics id reuse. */
+    val NavigationBackStackEntryId = AccessibilityKey<String>("NavigationBackStackEntryId")
+
     /**
      * The type of user interface element. Accessibility services might use this to describe the
      * element or do customizations. Most roles can be automatically resolved by the semantics
@@ -1148,6 +1154,14 @@ fun SemanticsPropertyReceiver.popup() {
  */
 fun SemanticsPropertyReceiver.dialog() {
     this[SemanticsProperties.IsDialog] = Unit
+}
+
+/** Marks a navigation boundary and optionally associates it with a stable route owner id. */
+fun SemanticsPropertyReceiver.accessibilityRoute(backStackEntryId: String? = null) {
+    this[SemanticsProperties.IsRouteNode] = Unit
+    if (backStackEntryId != null) {
+        this[SemanticsProperties.NavigationBackStackEntryId] = backStackEntryId
+    }
 }
 
 /**

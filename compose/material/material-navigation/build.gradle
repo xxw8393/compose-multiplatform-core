@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-
 import androidx.build.PlatformIdentifier
 import androidx.build.SoftwareType
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -37,7 +36,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -45,7 +48,7 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            api("org.jetbrains.androidx.navigation:navigation-compose:2.9.2")
+            api(project(":navigation:navigation-compose"))
             implementation(project(":compose:material:material"))
             implementation(libs.kotlinSerializationCore)
         }
@@ -84,6 +87,11 @@ androidXMultiplatform {
         nativeMain {
             dependsOn(nonAndroidMain)
         }
+
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
 
         nativeTest {
             dependsOn(nonAndroidTest)

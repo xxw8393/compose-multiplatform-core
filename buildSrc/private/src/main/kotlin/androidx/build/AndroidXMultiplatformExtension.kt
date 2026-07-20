@@ -228,22 +228,25 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
      * identifier for that platform.
      */
     var defaultPlatform: String? = null
-        get() = field ?: supportedPlatforms.singleOrNull()?.id
+        get() {
+            if (field != null) return field
+            val singlePlatform = supportedPlatforms.singleOrNull()?.id
+            return singlePlatform?.takeIf { platform ->
+                targetPlatforms.any { it.equals(platform, ignoreCase = true) }
+            }
+        }
         set(value) {
             if (value != null) {
                 if (supportedPlatforms.none { it.id == value }) {
                     throw GradleException(
                         "Platform $value has not been requested as a target. " +
-                            "Available platforms are: " +
-                            supportedPlatforms.joinToString(", ") { it.id }
+                        "Available platforms are: " +
+                        supportedPlatforms.joinToString(", ") { it.id }
                     )
                 }
                 if (targetPlatforms.none { it == value }) {
-                    throw GradleException(
-                        "Platform $value is not available in this build " +
-                            "environment. Available platforms are: " +
-                            targetPlatforms.joinToString(", ")
-                    )
+                    field = null
+                    return
                 }
             }
             field = value
@@ -731,6 +734,32 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
             }
         }
 
+    /** Configures all OHOS targets supported by the OHOS-adapted Kotlin distribution. */
+    @JvmOverloads
+    fun ohos(block: Action<KotlinNativeTarget>? = null): List<KotlinNativeTarget> {
+        return listOfNotNull(ohosArm64(block), ohosX64(block))
+    }
+
+    @JvmOverloads
+    fun ohosArm64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
+        supportedPlatforms.add(PlatformIdentifier.OHOS_ARM_64)
+        return if (project.enableOhos()) {
+            kotlinExtension.ohosArm64().also { block?.execute(it) }
+        } else {
+            null
+        }
+    }
+
+    @JvmOverloads
+    fun ohosX64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
+        supportedPlatforms.add(PlatformIdentifier.OHOS_X_64)
+        return if (project.enableOhos()) {
+            kotlinExtension.ohosX64().also { block?.execute(it) }
+        } else {
+            null
+        }
+    }
+
     @JvmOverloads
     fun linuxX64Stubs(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
         supportedPlatforms.add(PlatformIdentifier.LINUX_X_64_STUBS)
@@ -1043,12 +1072,21 @@ private fun Project.configureKotlinJsTests() {
 fun Project.validatePublishedMultiplatformHasDefault() {
     val extension = project.extensions.getByType(AndroidXMultiplatformExtension::class.java)
     if (extension.defaultPlatform == null && extension.supportedPlatforms.isNotEmpty()) {
+        if (extension.hasOnlyOhosTargets()) return
         throw GradleException(
             "Project is published and multiple platforms are requested. You " +
                 "must explicitly specify androidXMultiplatform.defaultPlatform as one of: " +
                 extension.targetPlatforms.joinToString(", ") {
-                    "PlatformIdentifier.${PlatformIdentifier.fromId(it)!!.name}"
+                    PlatformIdentifier.fromId(it)?.let { platform ->
+                        "PlatformIdentifier.${platform.name}"
+                    } ?: it
                 }
         )
     }
 }
+
+private fun AndroidXMultiplatformExtension.hasOnlyOhosTargets(): Boolean =
+    targetPlatforms.isNotEmpty() &&
+        targetPlatforms.all { target ->
+            target.filter(Char::isLetterOrDigit).lowercase() in setOf("ohosarm64", "ohosx64")
+        }

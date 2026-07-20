@@ -45,6 +45,9 @@ internal class AwaiterQueue<A : Awaiter> {
     val hasAwaiters: Boolean
         get() = pendingAwaitersCountUnlocked.hasAwaiters()
 
+    val awaiterCount: Int
+        get() = pendingAwaitersCountUnlocked.count()
+
     fun addAwaiter(awaiter: A, onFirstAwaiter: (() -> Unit)?): CancellationHandle {
         var awaitersVersion = -1
         var hasNewAwaiters = false
@@ -132,6 +135,8 @@ private value class AtomicAwaitersCount private constructor(private val value: A
     constructor() : this(AtomicInt(0))
 
     inline fun hasAwaiters(): Boolean = value.get().count > 0
+
+    inline fun count(): Int = value.get().count
 
     inline fun incrementVersionAndResetCount() {
         update { pack(version = it.version + 1, count = 0) }

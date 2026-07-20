@@ -96,6 +96,7 @@ import androidx.compose.ui.unit.toRect
 import androidx.compose.ui.useLegacyRenderNodeLayers
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.trace
+import androidx.compose.ui.util.traceValue
 import androidx.compose.ui.viewinterop.InteropPointerInputModifier
 import androidx.compose.ui.viewinterop.InteropView
 import androidx.compose.ui.viewinterop.pointerInteropFilter
@@ -724,23 +725,41 @@ internal class RootNodeOwner(
 
         private val endApplyChangesListeners = mutableVectorOf<(() -> Unit)?>()
 
-        override fun onEndApplyChanges() {
-            clearInvalidObservations()
+        override fun onEndApplyChanges() = trace("RootNodeOwner:onEndApplyChanges") {
+            trace("RootNodeOwner:clearInvalidObservations") {
+                clearInvalidObservations()
+            }
 
             // Listeners can add more items to the list and we want to ensure that they
             // are executed after being added, so loop until the list is empty
-            while (endApplyChangesListeners.isNotEmpty()) {
-                val size = endApplyChangesListeners.size
-                for (i in 0 until size) {
-                    val listener = endApplyChangesListeners[i]
-                    // null out the item so that if the listener is re-added then we execute it again.
-                    endApplyChangesListeners[i] = null
-                    listener?.invoke()
+            var listenerRounds = 0
+            var listenerCount = 0
+            trace("RootNodeOwner:endApplyListeners") {
+                while (endApplyChangesListeners.isNotEmpty()) {
+                    val size = endApplyChangesListeners.size
+                    listenerRounds++
+                    listenerCount += size
+                    trace("RootNodeOwner:endApplyListeners:round=$listenerRounds:count=$size") {
+                        for (i in 0 until size) {
+                            val listener = endApplyChangesListeners[i]
+                            // null out the item so that if the listener is re-added then we execute it again.
+                            endApplyChangesListeners[i] = null
+                            listener?.invoke()
+                        }
+                    }
+                    // Remove all the items that were visited. Removing items shifts all items after
+                    // to the front of the list, so removing in a chunk is cheaper than removing one-by-one
+                    endApplyChangesListeners.removeRange(0, size)
                 }
-                // Remove all the items that were visited. Removing items shifts all items after
-                // to the front of the list, so removing in a chunk is cheaper than removing one-by-one
-                endApplyChangesListeners.removeRange(0, size)
             }
+            traceValue(
+                "CMP:ui:root_node_owner:end_apply_listener_rounds",
+                listenerRounds.toLong(),
+            )
+            traceValue(
+                "CMP:ui:root_node_owner:end_apply_listener_count",
+                listenerCount.toLong(),
+            )
         }
 
         override fun registerOnEndApplyChangesListener(listener: () -> Unit) {

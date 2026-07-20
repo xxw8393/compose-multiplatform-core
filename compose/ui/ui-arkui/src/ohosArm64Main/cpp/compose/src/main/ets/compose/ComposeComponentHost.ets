@@ -1,0 +1,227 @@
+/*
+ * Copyright 2025-2025 Huawei Technologies Co., Ltd. and Kotlin Programming Language contributors.
+ * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
+ */
+
+import { Configuration } from '@ohos.app.ability.Configuration';
+import { InternalArkUIViewController } from 'libcompose_arkui_utils.so';
+import { ArkUIRootView } from './ArkUIRootView';
+import { RotateScreenManager } from './RotateScreenManager';
+import { TextToolbarParams } from './texttoolbar/TextToolbar';
+import { common } from '@kit.AbilityKit';
+import { window } from '@kit.ArkUI';
+import observer from '@ohos.arkui.observer';
+import { KeyboardManager } from './keyboard/KeyboardManager';
+import { ComponentLifecycleImpl } from './lifecycle/ComponentLifecycle';
+import { initLocaleAndStringProviders } from './locale/LocaleProvider';
+import { ControllerManager } from './ControllerManager';
+import { ComposeMessengerServices } from './ComposeMessengerServices';
+import ComposeLogger from './logger/ComposeLogger';
+import 'libskikobridge.so';   // init skikobridge napi (merged into compose cpp)
+
+/**
+ * Component host for OHRenderCompose and SkiaRenderCompose.
+ *
+ * Owns the ArkUI node slots (back/fore/touchable root views), the component
+ * lifecycle, screen-change listener, keyboard manager, and the messenger
+ * services bundle (via ComposeMessengerServices).
+ *
+ * ArkTS @Component structs cannot share state/logic through inheritance.
+ * This class uses the Composition pattern to consolidate the initialization,
+ * lifecycle, and infrastructure plumbing present in both render-mode components.
+ *
+ * @State / @Prop / @Require decorated properties must remain in each @Component
+ * struct — only non-decorated fields and methods live here.
+ */
+export class ComposeComponentHost {
+  readonly touchableRootView = new ArkUIRootView();
+  readonly foreRootView = new ArkUIRootView();
+  readonly backRootView = new ArkUIRootView();
+  readonly lifecycle: ComponentLifecycleImpl = new ComponentLifecycleImpl();
+  readonly msgService: ComposeMessengerServices = new ComposeMessengerServices();
+  keyboardManager: KeyboardManager | null = null;
+  private readonly screenChangeManager = new RotateScreenManager();
+  private refreshId: number | undefined = undefined;
+  private controller: InternalArkUIViewController | null = null;
+  private uiCtx: UIContext | null = null;
+  /** Best-effort: updated from [windowStage] events (same source as [WindowStageManager]). */
+  private appInForegroundByWindowStage: boolean = true;
+  private windowStageForegroundRelease: (() => void) | null = null;
+
+  private readonly pageStateListener: (info: observer.RouterPageInfo) => void = (info) => {
+    if (this.controller) {
+      if (info.state === observer.RouterPageState.ON_PAGE_SHOW) {
+        ComposeLogger.i('ComposeComponentHost', `Auto-detect: ON_PAGE_SHOW for component`);
+        this.controller.onPageShow();
+      } else if (info.state === observer.RouterPageState.ON_PAGE_HIDE) {
+        ComposeLogger.i('ComposeComponentHost', `Auto-detect: ON_PAGE_HIDE for component`);
+        this.controller.onPageHide();
+      }
+    }
+  }
+
+  /**
+   * Lifecycle entry point: locale init, controller binding, messenger services, context setup.
+   * Call this at the start of @Component.aboutToAppear(), before any mode-specific setup.
+   */
+  onAppear(
+    componentId: string,
+    ctrl: InternalArkUIViewController,
+    uiCtx: UIContext,
+    abilityCtx: common.UIAbilityContext,
+    onBackPressed: (() => boolean) | undefined,
+    onTextToolbarUpdate: (params: TextToolbarParams) => void,
+    onTextToolbarReset: () => void
+  ): void {
+    this.controller = ctrl;
+    this.uiCtx = uiCtx;
+    const localeAndStringProvider = initLocaleAndStringProviders(getContext() as common.UIAbilityContext)
+    ctrl.init(componentId, this.backRootView, this.foreRootView, this.touchableRootView);
+    ctrl.registerLocaleAndStringProvider(localeAndStringProvider);
+    ControllerManager.setInstance(ctrl);
+    this.msgService.init(ctrl, uiCtx, abilityCtx, this.lifecycle, onBackPressed, onTextToolbarUpdate, onTextToolbarReset);
+    ctrl.initContext(abilityCtx);
+    ctrl.initUIContext(uiCtx);
+    ctrl.aboutToAppear();
+
+    this.registerWindowStageForegroundHint(abilityCtx);
+
+    // Application-level low memory; payload `rawLevel,foreground` (1/0). [level] is
+    // AbilityConstant.MemoryLevel (typically 0=moderate, 1=low, 2=critical — verify in SDK).
+    try {
+      const appCtx = abilityCtx.getApplicationContext();
+      const hostRef = this;
+      appCtx.on('environment', {
+        onConfigurationUpdated(_config: Configuration): void {
+          // Full density/font path lives in DensityManager; required for EnvironmentCallback shape.
+        },
+        onMemoryLevel(level: number): void {
+          const fg = hostRef.appInForegroundByWindowStage ? '1' : '0';
+          const payload = `${level},${fg}`;
+          ComposeLogger.i(
+            'ComposeComponentHost',
+            `LowMemory event received level=${level} foreground=${fg}, payload=${payload}`
+          );
+          hostRef.msgService.messenger.send('compose.ui:LowMemory.notify', payload);
+        },
+      });
+      ComposeLogger.i('ComposeComponentHost', 'ApplicationContext environment registered (onMemoryLevel → LowMemory.notify)');
+    } catch (e) {
+      ComposeLogger.w('ComposeComponentHost', `ApplicationContext environment register failed: ${e}`);
+    }
+
+    // API 12+ Automatic lifecycle detection
+    try {
+      uiCtx.getUIObserver().on('routerPageUpdate', this.pageStateListener);
+      ComposeLogger.i('ComposeComponentHost', `UIObserver routerPageUpdate registered`);
+    } catch (e) {
+      ComposeLogger.w('ComposeComponentHost', `UIObserver not supported or failed: ${e}`);
+    }
+  }
+
+  /**
+   * Register screen rotation callbacks.
+   * @param ctx  The @Component struct instance — used as a stable key for unregistration.
+   * @param ctrl The controller for requestSyncRefresh / cancelSyncRefresh.
+   */
+  registerScreenChange(ctx: object, ctrl: InternalArkUIViewController): void {
+    this.screenChangeManager.registerScreenChange(ctx, {
+      onScreenChangeStart: (): void => {
+        this.refreshId && ctrl.cancelSyncRefresh(this.refreshId);
+        this.refreshId = ctrl.requestSyncRefresh();
+      },
+      onScreenChangeEnd: (): void => {
+        this.refreshId && ctrl.cancelSyncRefresh(this.refreshId);
+        this.refreshId = undefined;
+      },
+    });
+  }
+
+  /**
+   * Create and start keyboard manager + lifecycle. Call after registerScreenChange().
+   */
+  startKeyboard(abilityCtx: common.UIAbilityContext, ctrl: InternalArkUIViewController): void {
+    this.keyboardManager = new KeyboardManager(abilityCtx, ctrl);
+    this.keyboardManager.aboutToAppear();
+    this.lifecycle.aboutToAppear();
+  }
+
+  /**
+   * Configuration update: delegate to messenger services.
+   */
+  onConfigurationUpdate(config: Configuration, ctrl: InternalArkUIViewController): void {
+    this.msgService.onConfigurationUpdate(config, ctrl);
+  }
+
+  /**
+   * Unregister screen change listener. Use the same struct instance passed to registerScreenChange().
+   */
+  unregisterScreenChange(ctx: object): void {
+    this.screenChangeManager.unregisterScreenChange(ctx);
+  }
+
+  /**
+   * Lifecycle exit point: keyboard manager + lifecycle teardown.
+   * Call from @Component.aboutToDisappear() after any mode-specific cleanup.
+   */
+  onDisappear(): void {
+    this.windowStageForegroundRelease?.();
+    this.windowStageForegroundRelease = null;
+
+    // Unregister automatic lifecycle detection
+    try {
+      this.uiCtx?.getUIObserver().off('routerPageUpdate', this.pageStateListener);
+    } catch (e) {
+      // ignore
+    }
+    this.keyboardManager?.aboutToDisappear();
+    this.lifecycle.aboutToDisappear();
+  }
+
+  private registerWindowStageForegroundHint(abilityCtx: common.UIAbilityContext): void {
+    try {
+      const ws = abilityCtx.windowStage;
+      const hostRef = this;
+      const cb = (event: window.WindowStageEventType): void => {
+        let changed = false;
+        switch (event) {
+          case window.WindowStageEventType.RESUMED:
+          case window.WindowStageEventType.SHOWN:
+          case window.WindowStageEventType.ACTIVE:
+            if (!hostRef.appInForegroundByWindowStage) {
+              hostRef.appInForegroundByWindowStage = true;
+              changed = true;
+            }
+            break;
+          case window.WindowStageEventType.PAUSED:
+          case window.WindowStageEventType.HIDDEN:
+          case window.WindowStageEventType.INACTIVE:
+            if (hostRef.appInForegroundByWindowStage) {
+              hostRef.appInForegroundByWindowStage = false;
+              changed = true;
+            }
+            break;
+          default:
+            break;
+        }
+        if (changed) {
+          ComposeLogger.i(
+            'ComposeComponentHost',
+            `WindowStage foreground hint updated by event=${event}, foreground=${hostRef.appInForegroundByWindowStage}`
+          );
+        }
+      };
+      ws.on('windowStageEvent', cb);
+      this.windowStageForegroundRelease = (): void => {
+        try {
+          ws.off('windowStageEvent', cb);
+        } catch (_e) {
+          // ignore
+        }
+      };
+      ComposeLogger.i('ComposeComponentHost', 'WindowStage foreground hint listener registered');
+    } catch (e) {
+      ComposeLogger.w('ComposeComponentHost', `WindowStage foreground hint register failed: ${e}`);
+    }
+  }
+}

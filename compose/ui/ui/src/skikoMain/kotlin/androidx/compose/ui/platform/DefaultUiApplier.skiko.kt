@@ -18,23 +18,38 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.AbstractApplier
 import androidx.compose.ui.node.LayoutNode
+import androidx.compose.ui.util.trace
+import androidx.compose.ui.util.traceValue
 
 internal class DefaultUiApplier(
     root: LayoutNode
 ) : AbstractApplier<LayoutNode>(root) {
+    private var insertCount = 0
+    private var removeCount = 0
+    private var moveCount = 0
+
+    override fun onBeginChanges() {
+        insertCount = 0
+        removeCount = 0
+        moveCount = 0
+    }
+
     override fun insertTopDown(index: Int, instance: LayoutNode) {
         // ignored. Building tree bottom-up
     }
 
     override fun insertBottomUp(index: Int, instance: LayoutNode) {
+        insertCount++
         current.insertAt(index, instance)
     }
 
     override fun remove(index: Int, count: Int) {
+        removeCount += count
         current.removeAt(index, count)
     }
 
     override fun move(from: Int, to: Int, count: Int) {
+        moveCount += count
         current.move(from, to, count)
     }
 
@@ -43,7 +58,12 @@ internal class DefaultUiApplier(
     }
 
     override fun onEndChanges() {
-        super.onEndChanges()
-        root.owner?.onEndApplyChanges()
+        trace("DefaultUiApplier:onEndChanges") {
+            super.onEndChanges()
+            traceValue("CMP:ui:applier:insert_count", insertCount.toLong())
+            traceValue("CMP:ui:applier:remove_count", removeCount.toLong())
+            traceValue("CMP:ui:applier:move_count", moveCount.toLong())
+            root.owner?.onEndApplyChanges()
+        }
     }
 }

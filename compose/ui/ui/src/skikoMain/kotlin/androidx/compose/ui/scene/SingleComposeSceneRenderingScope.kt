@@ -19,6 +19,7 @@ package androidx.compose.ui.scene
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.platform.FrameComposePhaseMetrics
 import androidx.compose.ui.platform.FrameRecomposer
 
 /**
@@ -72,9 +73,11 @@ class SingleComposeSceneRenderingScope(
      */
     fun ComposeScene.render(frameRecomposer: FrameRecomposer, canvas: Canvas, nanoTime: Long) {
         postponingSceneInvalidations {
-            frameRecomposer.performFrame(nanoTime)
-            measureAndLayout()
-            draw(canvas)
+            FrameComposePhaseMetrics.recordSplitSceneFrame(
+                runFrame = { frameRecomposer.performFrame(nanoTime) },
+                runMeasureAndLayout = ::measureAndLayout,
+                runDraw = { draw(canvas) },
+            )
         }
         if (hasInvalidations()) {
             scheduleFrame()

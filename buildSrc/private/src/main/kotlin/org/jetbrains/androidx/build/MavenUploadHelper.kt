@@ -50,6 +50,7 @@ import org.gradle.api.internal.component.SoftwareComponentInternal
 import org.gradle.api.internal.component.UsageContext
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.provider.Provider
+import org.gradle.api.artifacts.repositories.PasswordCredentials
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPom
 import org.gradle.api.publish.maven.MavenPublication
@@ -130,7 +131,17 @@ private fun Project.configureComponentPublishing(
     configure<PublishingExtension> {
         repositories {
             it.maven { repo ->
-                repo.setUrl(getRepositoryDirectory())
+                repo.name = "Maven"
+                val composeRepoUrl = providers.environmentVariable("COMPOSE_REPO_URL").orNull
+                if (composeRepoUrl.isNullOrBlank()) {
+                    repo.setUrl(getRepositoryDirectory())
+                } else {
+                    repo.setUrl(composeRepoUrl)
+                    repo.credentials(PasswordCredentials::class.java) {
+                        it.username = providers.environmentVariable("COMPOSE_REPO_USERNAME").orNull
+                        it.password = providers.environmentVariable("COMPOSE_REPO_KEY").orNull
+                    }
+                }
             }
         }
         publications {

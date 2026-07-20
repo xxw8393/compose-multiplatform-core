@@ -39,7 +39,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -82,4 +86,3 @@ androidx {
     description = "Compose classes related to dimensions without units"
     legacyDisableKotlinStrictApiMode = true
 }
-

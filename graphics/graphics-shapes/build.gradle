@@ -22,36 +22,42 @@
  * modifying its settings.
  */
 
-import androidx.build.LibraryType
 import androidx.build.PlatformIdentifier
-import org.jetbrains.androidx.build.JetBrainsAndroidXPlugin
+import androidx.build.SoftwareType
+import androidx.build.KmpPlatformsKt
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
 plugins {
     id("AndroidXPlugin")
-    id("com.android.library")
     id("JetBrainsAndroidXPlugin")
 }
 
-JetBrainsAndroidXPlugin.applyAndConfigure(project)
-
 androidXMultiplatform {
-    android()
+    androidLibrary {
+        compileSdk = 35
+        namespace = "androidx.graphics.shapes"
+    }
     desktop()
     mac()
     linux()
     ios()
+    ohosArm64()
+    ohosX64()
     js()
-    wasm()
+    wasmJs()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 }
 
 kotlin {
-    js {
-        browser()
+    if (KmpPlatformsKt.enableJs(project)) {
+        js {
+            browser()
+        }
     }
-    wasmJs()
+    if (KmpPlatformsKt.enableWasmJs(project)) {
+        wasmJs()
+    }
 
     watchosArm64()
     watchosArm32()
@@ -136,28 +142,28 @@ kotlin {
         jsMain {
             dependsOn(nonJvmMain)
             dependencies {
-                implementation(libs.kotlinStdlibJs)
+                implementation(libs.kotlinStdlib)
             }
         }
 
         jsTest {
             dependencies {
-                implementation(libs.kotlinStdlibJs)
-                implementation(libs.kotlinTestJs)
+                implementation(libs.kotlinStdlib)
+                implementation(libs.kotlinTest)
             }
         }
 
         wasmJsMain {
             dependsOn(nonJvmMain)
             dependencies {
-                implementation(libs.kotlinStdlibWasm)
+                implementation(libs.kotlinStdlib)
             }
         }
 
         wasmJsTest {
             dependencies {
-                implementation(libs.kotlinStdlibWasm)
-                implementation(libs.kotlinTestWasm)
+                implementation(libs.kotlinStdlib)
+                implementation(libs.kotlinTest)
             }
         }
 
@@ -170,13 +176,9 @@ kotlin {
     }
 }
 
-android {
-    namespace "androidx.graphics.shapes"
-}
-
 androidx {
     name = "Graphics Shapes"
-    type = LibraryType.PUBLISHED_LIBRARY
+    type = SoftwareType.PUBLISHED_LIBRARY
     mavenVersion = LibraryVersions.GRAPHICS_SHAPES
     inceptionYear = "2022"
     description = "create and render rounded polygonal shapes"

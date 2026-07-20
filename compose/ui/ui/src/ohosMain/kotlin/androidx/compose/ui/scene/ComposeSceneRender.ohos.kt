@@ -1,0 +1,162 @@
+/*
+ * Tencent is pleased to support the open source community by making ovCompose available.
+ * Copyright (C) 2025 Tencent. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.ui.scene
+
+import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.interop.OhosTrace
+import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
+import org.jetbrains.skia.BackendRenderTarget
+import org.jetbrains.skia.Color
+import org.jetbrains.skia.ColorSpace
+import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.PictureRecorder
+import org.jetbrains.skia.PixelGeometry
+import org.jetbrains.skia.Rect
+import org.jetbrains.skia.Surface
+import org.jetbrains.skia.SurfaceColorFormat
+import org.jetbrains.skia.SurfaceOrigin
+import org.jetbrains.skia.SurfaceProps
+
+class ComposeSceneRender(
+    val onDraw: (canvas: Canvas, timestamp: Long) -> Unit
+) {
+    private var directContext: DirectContext? = null
+    private var renderTarget: BackendRenderTarget? = null
+    private var surface: Surface? = null
+    private var surfaceCanvas: Canvas? = null
+    private var pictureRecorder: PictureRecorder? = null
+    private var renderRect = Rect(0f, 0f, 0f, 0f)
+    var width: Int = 0
+    var height: Int = 0
+
+    fun setSize(width: Int, height: Int) {
+        if (this.width != width || this.height != height) {
+            this.width = width
+            this.height = height
+            this.renderRect = Rect(0f, 0f, width.toFloat(), height.toFloat())
+            clearSurface()
+            clearRecorder()
+        }
+    }
+
+    fun resetSurface() {
+        clearSurface()
+        clearRecorder()
+        disposeDirectContext()
+    }
+
+    fun draw(timestamp: Long) {
+        ensureSurface()
+        // Some OHOS devices may reuse the previous frame buffer content without clearing it.
+        // If the current frame doesn't fully cover the surface (e.g. due to transparency),
+        // it can lead to visible trails/ghosting during scrolling. Clear explicitly to make
+        // rendering deterministic across devices.
+        surface?.canvas?.apply {
+            clear(Color.TRANSPARENT)
+            resetMatrix()
+        }
+        onDraw(surfaceCanvas!!, timestamp)
+        flush()
+    }
+
+    fun drawWithCanvas(canvas: org.jetbrains.skia.Canvas, timestamp: Long) {
+        onDraw(canvas.asComposeCanvas(), timestamp)
+    }
+
+    fun drawByPictureRecorder(timestamp: Long) {
+        ensureRecorder()
+        val recorderCanvas = pictureRecorder!!.beginRecording(renderRect)
+        recorderCanvas.clear(Color.TRANSPARENT)
+        recorderCanvas.resetMatrix()
+        onDraw(recorderCanvas.asComposeCanvas(), timestamp)
+
+        ensureSurface()
+        surface?.canvas?.drawPicture(pictureRecorder!!.finishRecordingAsPicture())
+        flush()
+    }
+
+    fun close() {
+        clearSurface()
+        clearRecorder()
+        disposeDirectContext()
+    }
+
+    private fun ensureSurface() {
+        if (directContext == null) {
+            directContext = DirectContext.makeGL()
+            OhosSkiaDirectContextRegistry.update(directContext)
+        }
+        if (renderTarget == null) {
+            // NOTE:
+            // We don't currently query the real EGL surface stencil bits from the OHOS XComponent.
+            // Some devices appear to have 0 stencil bits; passing a non-zero value here can cause
+            // undefined behavior in Skia's internal assumptions on certain GPU/driver combinations.
+            // Prefer a conservative value to improve cross-device determinism.
+            renderTarget = BackendRenderTarget.makeGL(width, height, 1, 0, 0, 0x8058)
+        }
+        if (surface == null) {
+            surface = Surface.makeFromBackendRenderTarget(
+                directContext!!, // Safe: only accessed from main thread
+                renderTarget!!,
+                // Self-render (XComponent/GL) uses OpenGL backend where the framebuffer origin is bottom-left.
+                // Using TOP_LEFT here will flip the output vertically (appears rotated/inverted on screen).
+                SurfaceOrigin.BOTTOM_LEFT,
+                SurfaceColorFormat.RGBA_8888,
+                ColorSpace.sRGB,
+                SurfaceProps(pixelGeometry = PixelGeometry.UNKNOWN)
+            )
+            surfaceCanvas = surface?.canvas?.asComposeCanvas()
+            // Sign for test: grep "Skia render init" to verify Skia rendering is ready
+            kLog.d("Skia render init: Surface and DirectContext created (ComposeSceneRender)")
+        }
+    }
+
+    private fun disposeDirectContext() {
+        OhosSkiaDirectContextRegistry.update(null)
+        directContext?.abandon()
+        directContext = null
+    }
+
+    private fun clearSurface() {
+        renderTarget?.close()
+        renderTarget = null
+        surface?.close()
+        surface = null
+        surfaceCanvas = null
+    }
+
+    private fun ensureRecorder() {
+        if (pictureRecorder == null) {
+            pictureRecorder = PictureRecorder()
+        }
+    }
+
+    private fun clearRecorder() {
+        pictureRecorder?.close()
+        pictureRecorder = null
+    }
+
+    private fun flush() {
+        val ctx = directContext ?: return
+        OhosTrace.traceSync("ui", "frame", "direct_context_flush") {
+            ctx.flush()
+        }
+    }
+}

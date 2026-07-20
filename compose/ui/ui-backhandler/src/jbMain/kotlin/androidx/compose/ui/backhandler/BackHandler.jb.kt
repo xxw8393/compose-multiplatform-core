@@ -51,6 +51,7 @@ actual fun PredictiveBackHandler(
         dispatcher.addHandler(handler)
         onDispose { handler.remove() }
     }
+
 }
 
 @OptIn(InternalComposeUiApi::class)
@@ -71,5 +72,17 @@ actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
     DisposableEffect(dispatcher, handler) {
         dispatcher.addHandler(handler)
         onDispose { handler.remove() }
+    }
+
+    DisposableEffect(enabled, onBack) {
+        val provider = PlatformBackHandlerDispatcherProviderRegistry.getProvider()
+        if (!enabled || provider == null) {
+            return@DisposableEffect onDispose {}
+        }
+        val cancel = provider.addOnBackPressedCallback {
+            onBack()
+            true
+        }
+        onDispose { cancel() }
     }
 }

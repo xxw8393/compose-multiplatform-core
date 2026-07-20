@@ -171,11 +171,13 @@ fun configureDarwinFlags(project: Project) {
              it.freeCompilerArgs += flags
         }
     }
-    project.multiplatformExtension!!.run {
-        macosArm64 { configureFreeCompilerArgs() }
-        iosArm64 { configureFreeCompilerArgs() }
-        iosSimulatorArm64 { configureFreeCompilerArgs() }
-    }
+    val darwinTargets =
+        setOf(KonanTarget.MACOS_ARM64, KonanTarget.IOS_ARM64, KonanTarget.IOS_SIMULATOR_ARM64)
+    project.multiplatformExtension!!.targets
+        .withType(KotlinNativeTarget::class.java)
+        .configureEach { target ->
+            if (target.konanTarget in darwinTargets) target.configureFreeCompilerArgs()
+        }
 }
 
 /**

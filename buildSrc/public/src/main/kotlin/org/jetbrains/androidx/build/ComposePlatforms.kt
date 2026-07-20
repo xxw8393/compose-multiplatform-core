@@ -2,6 +2,7 @@
  * Copyright 2020-2021 JetBrains s.r.o. and respective authors and developers.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE.txt file.
  */
+
 package org.jetbrains.androidx.build
 
 import java.util.*
@@ -28,6 +29,8 @@ enum class ComposePlatforms(vararg val alternativeNames: String) {
     LinuxX64("Linux"),
     LinuxArm64("Linux"),
     MingwX64("Mingw"),
+    OhosArm64("Ohos", "ohosArm64"),
+    OhosX64("Ohos", "ohosX64"),
     ;
 
     private val namesLowerCased by lazy {
@@ -86,14 +89,27 @@ enum class ComposePlatforms(vararg val alternativeNames: String) {
             WasmJs
         )
 
+        val OHOS = EnumSet.of(
+            OhosArm64,
+            OhosX64
+        )
+
         val DARWIN = IOS + WATCH_OS + TV_OS + MACOS_NATIVE
 
-        val GENERATE_KLIB = WEB + LINUX_NATIVE + WINDOWS_NATIVE + DARWIN
+        val GENERATE_KLIB = WEB + LINUX_NATIVE + WINDOWS_NATIVE + DARWIN + OHOS
 
         val SKIKO_SUPPORT =
-            EnumSet.of(KotlinMultiplatform) + JVM_BASED + IOS + MACOS_NATIVE + WEB
+            EnumSet.of(KotlinMultiplatform) +
+                JVM_BASED +
+                IOS +
+                MACOS_NATIVE +
+                LINUX_NATIVE +
+                TV_OS +
+                OHOS
 
-        val ALL = EnumSet.allOf(ComposePlatforms::class.java)
+        private val PARSABLE = EnumSet.allOf(ComposePlatforms::class.java)
+
+        val ALL = PARSABLE - OHOS
 
         /**
          * Maps comma separated list of platforms into a set of [ComposePlatforms]
@@ -110,7 +126,7 @@ enum class ComposePlatforms(vararg val alternativeNames: String) {
                     return ALL
                 }
 
-                val matchingPlatforms = ALL.filter { it.matches(name) }
+                val matchingPlatforms = PARSABLE.filter { it.matches(name) }
                 if (matchingPlatforms.isNotEmpty()) {
                     platforms.addAll(matchingPlatforms)
                 } else {

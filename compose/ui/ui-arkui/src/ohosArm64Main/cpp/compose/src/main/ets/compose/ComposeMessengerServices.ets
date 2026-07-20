@@ -1,0 +1,124 @@
+/*
+ * Copyright 2025-2025 Huawei Technologies Co., Ltd. and Kotlin Programming Language contributors.
+ * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
+ */
+
+import { Configuration } from '@ohos.app.ability.Configuration';
+import { InternalArkUIViewController } from 'libcompose_arkui_utils.so';
+import { MessengerImpl } from './messenger/Messenger';
+import { TextToolbar, TextToolbarParams } from './texttoolbar/TextToolbar';
+import { ClipboardProxy } from './clipboard/ClipboardProxy';
+import { HapticFeedbackProxy } from './hapticfeedback/HapticFeedbackProxy';
+import { common } from '@kit.AbilityKit';
+import { BackHandler } from './backhandler/BackHandler';
+import { DensityManager } from './density/DensityManager';
+import { ComponentLifecycleImpl } from './lifecycle/ComponentLifecycle';
+import { WindowStageManager } from './window/WindowStageManager';
+import { DragAndDropProxy } from './draganddrop/DragAndDropProxy';
+import { AppIconProxy } from './appicon/AppIconProxy';
+import { DeviceInfoProxy } from './device/DeviceInfoProxy';
+import { AccessibilityStateManager, syncAccessibilityEnabledToKotlin } from './accessibility/AccessibilityStateManager';
+import { SystemShareProxy } from './share/SystemShareProxy';
+import ComposeLogger from './logger/ComposeLogger';
+
+const TAG = 'ComposeMessengerServices';
+
+/**
+ * Messenger-based proxy services for OHRenderCompose and SkiaRenderCompose.
+ *
+ * Encapsulates the messenger bus and all feature proxies that depend on it:
+ * text toolbar, clipboard, haptic feedback, back handler, density, window state,
+ * drag-and-drop, and accessibility state sync (shared across render backends).
+ *
+ * Owned by ComposeComponentHost; never instantiated directly by @Component structs.
+ */
+export class ComposeMessengerServices {
+  readonly messenger: MessengerImpl = new MessengerImpl();
+  textToolbar: TextToolbar | null = null;
+  clipboardProxy: ClipboardProxy | null = null;
+  hapticFeedbackProxy: HapticFeedbackProxy | null = null;
+  backHandler: BackHandler | null = null;
+  densityManager: DensityManager | null = null;
+  windowStateManager: WindowStageManager | null = null;
+  /** Shared by FusionRenderer and SkiaRender — not tied to either render backend. */
+  accessibilityStateManager: AccessibilityStateManager | null = null;
+  dragAndDropProxy: DragAndDropProxy | null = null;
+  appIconProxy: AppIconProxy | null = null;
+  deviceInfoProxy: DeviceInfoProxy | null = null;
+  systemShareProxy: SystemShareProxy | null = null;
+
+  /**
+   * Wire the messenger bus and create all proxy services.
+   */
+  init(
+    ctrl: InternalArkUIViewController,
+    uiCtx: UIContext,
+    abilityCtx: common.UIAbilityContext,
+    lifecycle: ComponentLifecycleImpl,
+    onBackPressed: (() => boolean) | undefined,
+    onTextToolbarUpdate: (params: TextToolbarParams) => void,
+    onTextToolbarReset: () => void
+  ): void {
+    ctrl.initMessenger(this.messenger);
+    this.messenger.controller = ctrl;
+    // Kotlin onPageShow / 生命周期侧请求重查无障碍扩展列表（见 BasicArkUIViewController.onPageShow）
+    this.messenger.onReceive('compose.ui:Accessibility.requestSync', (_msg: string) => {
+      syncAccessibilityEnabledToKotlin(this.messenger, 'kotlinPageShow');
+      return '';
+    });
+    this.messenger.onReceive('compose.ui:Accessibility.notifyPageChanged', (msg: string) => {
+      const trimmed = (msg ?? '').trim();
+      ComposeLogger.i(TAG, `Messenger received notifyPageChanged: msg=${msg}`);
+      // 完整载荷交由 AccessibilityStateManager.parsePageNotifyPayload（支持 "103" 与 "103;rf=1000000103"）
+      this.accessibilityStateManager?.dispatchPageUpdateEvent(trimmed.length > 0 ? trimmed : undefined);
+      return '';
+    });
+    this.textToolbar = new TextToolbar(this.messenger, onTextToolbarUpdate, onTextToolbarReset);
+    this.clipboardProxy = new ClipboardProxy(this.messenger);
+    this.hapticFeedbackProxy = new HapticFeedbackProxy(this.messenger);
+    this.backHandler = new BackHandler(this.messenger, () => onBackPressed?.() ?? false);
+    this.densityManager = new DensityManager(this.messenger, uiCtx);
+    this.windowStateManager = new WindowStageManager(abilityCtx.windowStage, this.messenger, lifecycle);
+    this.accessibilityStateManager = new AccessibilityStateManager(this.messenger, lifecycle, abilityCtx.abilityInfo.bundleName);
+    this.dragAndDropProxy = new DragAndDropProxy(this.messenger, uiCtx);
+    this.appIconProxy = new AppIconProxy(this.messenger, abilityCtx);
+    this.deviceInfoProxy = new DeviceInfoProxy(this.messenger);
+    this.systemShareProxy = new SystemShareProxy(this.messenger);
+    this.systemShareProxy.initContext(abilityCtx);
+  }
+
+  /**
+   * Wire drag-and-drop builder callbacks into DragAndDropProxy.
+   * Must be called after init().
+   *
+   * Callers should pass lambdas that invoke @Builder methods on their @Component struct (not module-level
+   * @Builder): createDragAction CustomBuilder runs outside normal build(); Image and similar widgets need
+   * component decoration context or runtime fails (e.g. observeComponentCreation2 undefined).
+   */
+  setupDragBuilders(
+    mirrorBuilder: (width: number, height: number) => void,
+    previewBuilder: (width: number, height: number, base64Data: string) => void
+  ): void {
+    this.dragAndDropProxy!.setDragMirrorBuilder(mirrorBuilder);
+    this.dragAndDropProxy!.setDragPreviewBuilder(previewBuilder);
+  }
+
+  /**
+   * Clear drag-and-drop builder callbacks.
+   * Call from @Component.aboutToDisappear() to release builder references.
+   */
+  clearDragBuilders(): void {
+    this.dragAndDropProxy?.setDragMirrorBuilder(null);
+    this.dragAndDropProxy?.setDragPreviewBuilder(null);
+  }
+
+  /**
+   * Configuration update: propagate density changes and notify the Kotlin layer.
+   */
+  onConfigurationUpdate(config: Configuration, ctrl: InternalArkUIViewController): void {
+    ComposeLogger.i(TAG, `Compose: onConfigurationUpdate triggered`);
+    this.densityManager?.updateConfig(config);
+    ctrl.requestSyncRefresh();
+    this.messenger.send('compose.ui:Density.onConfigurationUpdate', '');
+  }
+}

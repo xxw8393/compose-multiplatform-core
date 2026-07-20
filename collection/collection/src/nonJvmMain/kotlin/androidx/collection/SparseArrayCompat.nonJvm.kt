@@ -19,9 +19,6 @@ package androidx.collection
 import androidx.collection.internal.EMPTY_INTS
 import androidx.collection.internal.EMPTY_OBJECTS
 import androidx.collection.internal.idealIntArraySize
-import kotlin.jvm.JvmField
-import kotlin.jvm.JvmOverloads
-import kotlin.jvm.JvmSynthetic
 
 /**
  * SparseArrays map integers to Objects. Unlike a normal array of Objects, there can be gaps in the
@@ -57,21 +54,13 @@ import kotlin.jvm.JvmSynthetic
  */
 public actual open class SparseArrayCompat<E>
 // JvmOverloads is required on constructor to match expect declaration
-@JvmOverloads public actual constructor(initialCapacity: Int) {
-    @JvmSynthetic // Hide from Java callers.
-    @JvmField
+public actual constructor(initialCapacity: Int) {
     internal actual var garbage = false
 
-    @JvmSynthetic // Hide from Java callers.
-    @JvmField
     internal actual var keys: IntArray
 
-    @JvmSynthetic // Hide from Java callers.
-    @JvmField
     internal actual var values: Array<Any?>
 
-    @JvmSynthetic // Hide from Java callers.
-    @JvmField
     internal actual var size = 0
 
     init {

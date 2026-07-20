@@ -43,7 +43,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -51,15 +55,15 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            api("androidx.collection:collection:1.5.0") // TODO: keep it fork until we bump the foundation version which brings the collections transitively
+            api(project(":collection:collection")) // TODO: keep it fork until we bump the foundation version which brings the collections transitively
             api(project(":compose:material3:adaptive:adaptive"))
-            api("org.jetbrains.compose.animation:animation-core:1.10.0")
-            api("org.jetbrains.compose.ui:ui:1.10.0")
-            implementation("org.jetbrains.compose.animation:animation:1.10.0")
-            implementation("org.jetbrains.compose.foundation:foundation:1.10.0")
-            implementation("org.jetbrains.compose.foundation:foundation-layout:1.10.0")
-            implementation("org.jetbrains.compose.ui:ui-geometry:1.10.0")
-            implementation("org.jetbrains.androidx.window:window-core:1.5.0")
+            api(project(":compose:animation:animation-core"))
+            api(project(":compose:ui:ui"))
+            implementation(project(":compose:animation:animation"))
+            implementation(project(":compose:foundation:foundation"))
+            implementation(project(":compose:foundation:foundation-layout"))
+            implementation(project(":compose:ui:ui-geometry"))
+            implementation(project(":window:window-core"))
         }
 
         commonTest.dependencies {
@@ -122,6 +126,16 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(skikoTest)
         }
+
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
+
+        def ohosTest = maybeCreate("ohosTest")
+        ohosTest.dependsOn(nativeTest)
+        ohosArm64Test.dependsOn(ohosTest)
+        ohosX64Test.dependsOn(ohosTest)
 
         webMain {
             dependsOn(skikoMain)

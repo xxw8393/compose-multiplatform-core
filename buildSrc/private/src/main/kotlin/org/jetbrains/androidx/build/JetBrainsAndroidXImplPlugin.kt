@@ -20,6 +20,7 @@ package org.jetbrains.androidx.build
 
 import androidx.build.AndroidXMultiplatformExtension
 import androidx.build.ProjectLayoutType.Companion.isJetBrainsFork
+import androidx.build.multiplatformExtension
 import javax.inject.Inject
 import kotlinx.validation.ApiValidationExtension
 import kotlinx.validation.ExperimentalBCVApi
@@ -87,6 +88,17 @@ private fun Project.configureTests() {
 private fun enableBinaryCompatibilityValidator(project: Project) {
     project.afterEvaluate {
         if (JetBrainsPublication.shouldPublish(project)) {
+            val hasOhosTarget =
+                project.multiplatformExtension?.targets?.any {
+                    it.name == "ohosArm64" || it.name == "ohosX64"
+                } == true
+            if (hasOhosTarget) {
+                project.logger.lifecycle(
+                    "KOTLIN-VERSION-RISK: Skip BCV for ${project.path} because " +
+                        "kotlinx.binary-compatibility-validator cannot map OHOS targets."
+                )
+                return@afterEvaluate
+            }
             project.apply(plugin = "org.jetbrains.kotlinx.binary-compatibility-validator")
             project.extensions.getByType(ApiValidationExtension::class.java).apply {
                 klib.enabled = true

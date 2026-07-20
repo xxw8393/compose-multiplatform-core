@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
 plugins {
     id("AndroidXPlugin")
+    id("JetBrainsAndroidXPlugin")
 }
 
 androidXMultiplatform {
@@ -21,6 +22,8 @@ androidXMultiplatform {
     linux()
     mac()
     mingwX64()
+    ohosArm64()
+    ohosX64()
     tvos()
     wasmJs()
     watchos()
@@ -28,7 +31,7 @@ androidXMultiplatform {
     defaultPlatform(PlatformIdentifier.JVM)
 }
 
-jvmJar {
+tasks.matching { it.name == "jvmJar" }.configureEach {
     // Strip out typedef classes. For Android libraries, this is done
     // automatically by the Gradle plugin, but the Annotation library is a
     // plain jar, built by the regular Gradle java plugin. The typedefs
@@ -46,7 +49,10 @@ task annotationsZip(type: Zip) {
 
 // add annotations jar task as artifacts
 artifacts {
-    archives jvmJar
+    def jvmJarTask = tasks.findByName("jvmJar")
+    if (jvmJarTask != null) {
+        archives jvmJarTask
+    }
     archives annotationsZip
 }
 

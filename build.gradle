@@ -35,3 +35,20 @@ buildscript {
 
 apply plugin: AndroidXRootPlugin
 apply plugin: JetBrainsAndroidXRootPlugin
+
+def ohosSkikoVersion = providers.gradleProperty("ohosSkikoVersion")
+        .orElse(libs.versions.ohosSkiko)
+        .get()
+
+subprojects { subproject ->
+    subproject.configurations.configureEach { configuration ->
+        if (configuration.name.toLowerCase(Locale.ROOT).contains("ohos")) {
+            configuration.resolutionStrategy.eachDependency { details ->
+                if (details.requested.group == "org.jetbrains.skiko" && details.requested.name.startsWith("skiko")) {
+                    details.useVersion(ohosSkikoVersion)
+                    details.because("OHOS targets require the fusion-renderer Skiko snapshot.")
+                }
+            }
+        }
+    }
+}

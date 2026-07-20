@@ -26,6 +26,7 @@ import androidx.build.PlatformIdentifier
 
 plugins {
     id("AndroidXPlugin")
+    id("JetBrainsAndroidXPlugin")
 }
 
 androidXMultiplatform {
@@ -37,6 +38,8 @@ androidXMultiplatform {
     linux()
     mingwX64()
     ios()
+    ohosArm64()
+    ohosX64()
     watchos()
     tvos()
     js()

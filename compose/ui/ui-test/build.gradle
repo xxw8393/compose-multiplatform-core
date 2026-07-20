@@ -44,7 +44,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -59,7 +63,7 @@ androidXMultiplatform {
             api(libs.kotlinCoroutinesCore)
             api(libs.kotlinCoroutinesTest)
             implementation(project(":compose:ui:ui-util"))
-            implementation("androidx.collection:collection:1.5.0")
+            implementation(project(":collection:collection"))
         }
 
         commonTest.dependencies {
@@ -131,15 +135,14 @@ androidXMultiplatform {
 
                 // Required to properly resolve supertypes of DefaultArchitectureComponentsOwner
                 // Keep in sync with :ui:ui module
-                implementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.9.6")
-                implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel:2.9.6")
-                implementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-savedstate:2.9.6")
+                implementation(project(":lifecycle:lifecycle-runtime-compose"))
+                implementation(project(":lifecycle:lifecycle-viewmodel"))
+                implementation(project(":lifecycle:lifecycle-viewmodel-savedstate"))
 
                 // Use direct dependency to AOSP's artifact instead of using project reference
                 // because this module supports all KMP platforms from the beginning
                 // Project dependency (commented out version) is required for `integration` branch setup
-                // implementation(project(":navigationevent:navigationevent"))
-                implementation("androidx.navigationevent:navigationevent:1.0.1")
+                implementation(project(":navigationevent:navigationevent"))
             }
         }
 
@@ -184,6 +187,16 @@ androidXMultiplatform {
             dependsOn(nonJvmTest)
         }
 
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
+
+        def ohosTest = maybeCreate("ohosTest")
+        ohosTest.dependsOn(nativeTest)
+        ohosArm64Test.dependsOn(ohosTest)
+        ohosX64Test.dependsOn(ohosTest)
+
         darwinMain {
             dependsOn(nativeMain)
         }
@@ -205,6 +218,18 @@ androidXMultiplatform {
         }
 
         iosTest {
+            dependsOn(darwinTest)
+        }
+
+        linuxMain {
+            kotlin.srcDir("src/linuxMain/kotlin")
+        }
+
+        tvosMain {
+            dependsOn(darwinMain)
+            kotlin.srcDir("src/tvosMain/kotlin")
+        }
+        tvosTest {
             dependsOn(darwinTest)
         }
     }

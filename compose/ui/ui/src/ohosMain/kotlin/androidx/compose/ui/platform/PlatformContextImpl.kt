@@ -1,0 +1,116 @@
+/*
+ * Tencent is pleased to support the open source community by making ovCompose available.
+ * Copyright (C) 2025 Tencent. All rights reserved.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@file:OptIn(
+    androidx.compose.runtime.ExperimentalComposeApi::class,
+    androidx.compose.runtime.InternalComposeApi::class,
+    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    androidx.compose.ui.InternalComposeUiApi::class
+)
+package androidx.compose.ui.platform
+
+import androidx.compose.ui.platform.textinput.EnterKeyType
+import androidx.compose.ui.platform.textinput.InputConnection
+import androidx.compose.ui.platform.textinput.InputMethodManager
+import androidx.compose.ui.platform.textinput.OhosTextConfig
+import androidx.compose.ui.text.input.BackspaceCommand
+import androidx.compose.ui.text.input.CommitTextCommand
+import androidx.compose.ui.text.input.EditCommand
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PlatformTextInputService
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.awaitCancellation
+
+/**
+ * PlatformContextImpl
+ *
+ * @author gavinbaoliu
+ * @since 2024/5/14
+ */
+internal class PlatformContextImpl(
+    override val windowInfo: WindowInfo,
+    override val textInputService: PlatformTextInputService,
+    override val textToolbar: TextToolbar,
+    override val semanticsOwnerListener: PlatformContext.SemanticsOwnerListener?,
+    densityProvider: () -> Density,
+    override val dragAndDropManager: PlatformDragAndDropManager,
+    val accessibilityManager: AccessibilityManager,
+    override val prefetchScheduler: PlatformPrefetchScheduler = OhosPlatformPrefetchScheduler,
+) : PlatformContext by PlatformContext.Empty() {
+
+    override val viewConfiguration = object : ViewConfiguration by super.viewConfiguration {
+
+        override val maximumFlingVelocity: Float
+            get() = with(densityProvider()) { MAXIMUM_FLING_VELOCITY.toPx() }
+    }
+
+    override suspend fun startInputMethod(request: PlatformTextInputMethodRequest): Nothing {
+        // This is the "new" text input session API in CMP 1.9.x (PlatformTextInputModifierNode).
+        // On OHOS we bridge it to inputMethod.getController().attach(...) and translate events back
+        // to Compose via request.onEditCommand / request.onImeAction.
+
+        val inputConnection = object : InputConnection {
+            override fun insertText(text: String) {
+                val cmds: List<EditCommand> = listOf(CommitTextCommand(text, 1))
+                request.onEditCommand(cmds)
+            }
+
+            override fun deleteBackward() {
+                request.onEditCommand(listOf(BackspaceCommand()))
+            }
+
+            override fun performEditorAction(editorAction: Int): Boolean {
+                if (editorAction == EnterKeyType.NEWLINE.value) {
+                    // TODO(OHOS-IME): Consolidate newline submission into a single path.
+                    // Some IMEs may send both insertText("\n") and performEditorAction(NEWLINE)
+                    // for one Enter press, which can cause duplicate newlines.
+                    request.onEditCommand(listOf(CommitTextCommand("\n", 1)))
+                    return true
+                }
+                // Best-effort mapping: OHOS sends EnterKeyType values.
+                val imeAction = when (editorAction) {
+                    EnterKeyType.UNSPECIFIED.value -> ImeAction.Default
+                    EnterKeyType.GO.value -> ImeAction.Go
+                    EnterKeyType.SEARCH.value -> ImeAction.Search
+                    EnterKeyType.SEND.value -> ImeAction.Send
+                    EnterKeyType.NEXT.value -> ImeAction.Next
+                    EnterKeyType.DONE.value -> ImeAction.Done
+                    EnterKeyType.PREVIOUS.value -> ImeAction.Previous
+                    else -> ImeAction.Default
+                }
+                request.onImeAction?.invoke(imeAction)
+                return true
+            }
+        }
+
+        val textConfig = OhosTextConfig(request.imeOptions)
+        val token = InputMethodManager.showSoftKeyboard(textConfig, inputConnection)
+
+        try {
+            awaitCancellation()
+        } finally {
+            InputMethodManager.hideSoftKeyboard(token)
+        }
+    }
+
+    companion object {
+        // android.view.ViewConfiguration#MAXIMUM_FLING_VELOCITY = 8000dp.
+        // 参考iOS fling体验， 低初速度，低摩擦力
+        private val MAXIMUM_FLING_VELOCITY = 5000.dp
+    }
+}

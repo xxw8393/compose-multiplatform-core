@@ -2,6 +2,7 @@
  * Copyright 2020-2021 JetBrains s.r.o. and respective authors and developers.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE.txt file.
  */
+
 package org.jetbrains.androidx.build
 
 import org.gradle.api.DefaultTask
@@ -28,6 +29,7 @@ open class ComposePublishingTask : DefaultTask() {
     fun publish(rootProject: Project, component: ComposeComponent) {
         if (component.customTasks.isNotEmpty()) {
             publish(
+                rootProject,
                 component.path,
                 onlyWithPlatforms = component.supportedPlatforms,
                 publications = component.customTasks
@@ -38,26 +40,30 @@ open class ComposePublishingTask : DefaultTask() {
     }
 
     private fun publish(
-        project: String,
+        rootProject: Project,
+        projectPath: String,
         publications: Collection<String>
     ) {
         for (publication in publications) {
-            dependsOnComposeTask("$project:publish${publication}PublicationTo$repository")
+            dependsOnComposeTask("$projectPath:publish${publication}PublicationTo$repository")
         }
-        dependsOnComposeTask("$project:jbVerifyDependencyVersions")
+        dependsOnDependencyVerification(rootProject, projectPath)
     }
 
     private fun publish(
-        project: String,
+        rootProject: Project,
+        projectPath: String,
         publications: Collection<String>,
         onlyWithPlatforms: Set<ComposePlatforms>
     ) {
         if (onlyWithPlatforms.any { it in targetPlatforms }) {
-            publish( project, publications)
+            publish(rootProject, projectPath, publications)
         }
     }
 
     private fun publishMultiplatform(rootProject: Project, component: ComposeComponent) {
+        if (component.supportedPlatforms.none { it in targetPlatforms }) return
+
         val project = rootProject.findProject(component.path) ?:
             throw IllegalArgumentException("Cannot find project ${component.path}")
 
@@ -66,27 +72,42 @@ open class ComposePublishingTask : DefaultTask() {
         for (platform in component.supportedPlatforms) {
             if (platform !in targetPlatforms) continue
 
-            // Fall back to a platform's alternative names if the primary task doesn't exist.
-            // Some canonical stubs declare `jvm()` instead of `desktop()` (e.g. annotation,
-            // collection, lifecycle-common); their publish task is then
-            // `publishJvmPublicationToMavenLocal`, not `publishDesktopPublicationToMavenLocal`.
-            val publicationName = resolvePublicationName(project, platform, repository)
-            dependsOnComposeTask("${component.path}:publish${publicationName}PublicationTo$repository")
+            dependsOnComposePublication(project, platform)
         }
-        dependsOnComposeTask("${component.path}:jbVerifyDependencyVersions")
+        dependsOnDependencyVerification(project)
     }
 
-    private fun resolvePublicationName(
-        project: Project,
-        platform: ComposePlatforms,
-        repository: String,
-    ): String {
-        val candidates = listOf(platform.name) + platform.alternativeNames
-        for (name in candidates) {
-            if (project.tasks.findByName("publish${name}PublicationTo$repository") != null) {
-                return name
+    private fun dependsOnComposePublication(project: Project, platform: ComposePlatforms) {
+        val taskName = "publish${platform.name}PublicationTo$repository"
+        if (project.tasks.findByName(taskName) != null) {
+            dependsOnComposeTask("${project.path}:$taskName")
+            return
+        }
+
+        if (platform == ComposePlatforms.Desktop) {
+            val jvmTaskName = "publishJvmPublicationTo$repository"
+            if (project.tasks.findByName(jvmTaskName) != null) {
+                dependsOnComposeTask("${project.path}:$jvmTaskName")
+                return
             }
         }
-        return platform.name
+
+        logger.warn(
+            "Skip ${project.path}:$taskName because the project does not expose this publication."
+        )
+    }
+
+    private fun dependsOnDependencyVerification(rootProject: Project, projectPath: String) {
+        val project = rootProject.findProject(projectPath) ?:
+            throw IllegalArgumentException("Cannot find project $projectPath")
+        dependsOnDependencyVerification(project)
+    }
+
+    private fun dependsOnDependencyVerification(project: Project) {
+        if (targetPlatforms.any { it in ComposePlatforms.OHOS }) return
+
+        if (project.tasks.findByName("jbVerifyDependencyVersions") != null) {
+            dependsOnComposeTask("${project.path}:jbVerifyDependencyVersions")
+        }
     }
 }

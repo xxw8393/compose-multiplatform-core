@@ -42,7 +42,11 @@ androidXMultiplatform {
     }
     desktop()
     mac()
+    linux()
     ios()
+    tvos()
+    ohosArm64()
+    ohosX64()
     js()
     wasmJs()
 
@@ -50,9 +54,9 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            implementation("org.jetbrains.compose.foundation:foundation:1.10.0")
-            implementation("org.jetbrains.compose.ui:ui:1.10.0")
-            api("org.jetbrains.androidx.window:window-core:1.5.0")
+            implementation(project(":compose:foundation:foundation"))
+            implementation(project(":compose:ui:ui"))
+            api(project(":window:window-core"))
         }
 
         androidMain.dependencies {
@@ -99,6 +103,16 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(nonAndroidTest)
         }
+
+        def ohosMain = maybeCreate("ohosMain")
+        ohosMain.dependsOn(nativeMain)
+        ohosArm64Main.dependsOn(ohosMain)
+        ohosX64Main.dependsOn(ohosMain)
+
+        def ohosTest = maybeCreate("ohosTest")
+        ohosTest.dependsOn(nativeTest)
+        ohosArm64Test.dependsOn(ohosTest)
+        ohosX64Test.dependsOn(ohosTest)
 
         webMain {
             dependsOn(nonAndroidMain)
