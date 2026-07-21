@@ -311,7 +311,7 @@ export struct SkiaRenderCompose {
               const cmpLocalX = vp2px(event.x);
               const cmpLocalY = vp2px(event.y);
 
-              const cmpId = this.requireController()?.findNodeIdAt(cmpLocalX, cmpLocalY);
+              const cmpId: number | undefined = this.requireController()?.findNodeIdAt(cmpLocalX, cmpLocalY);
               if (cmpId !== -1 && cmpId !== undefined) {
                 // Unlock CMP accessibility when moving back to Compose nodes
                 this.host.msgService.messenger?.send('compose.ui:Accessibility.nativeFocusShift', 'false');

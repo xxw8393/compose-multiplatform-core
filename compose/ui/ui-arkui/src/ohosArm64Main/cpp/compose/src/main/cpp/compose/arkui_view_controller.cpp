@@ -335,6 +335,14 @@ void ArkUIViewController_setParentScrollBridge(ArkUIViewController *controller, 
     androidx_compose_ui_arkui_ArkUIViewController_setParentScrollBridge(controller, scroller);
 }
 
+void ArkUIViewController_setNestedScrollInterop(ArkUIViewController *controller, napi_value interop) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_setNestedScrollInterop: controller is null");
+        return;
+    }
+    androidx_compose_ui_arkui_ArkUIViewController_setNestedScrollInterop2(controller, interop);
+}
+
 float ArkUIViewController_consumeOuterScroll(ArkUIViewController *controller, float offsetVp, int sourceInt) {
     if (controller == nullptr) {
         return 0.0f;

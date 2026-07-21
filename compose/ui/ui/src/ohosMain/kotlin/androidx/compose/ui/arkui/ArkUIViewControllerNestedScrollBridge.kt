@@ -90,6 +90,22 @@ fun _ArkUIViewController_setParentScrollBridge(controllerRef: COpaquePointer, sc
 }
 
 /**
+ * Stores the ArkTS nested-scroll policy object for the Compose-side connection.
+ * Replacing or clearing the policy releases the previous N-API reference immediately.
+ */
+@InternalComposeApi
+fun _ArkUIViewController_setNestedScrollInterop(controllerRef: COpaquePointer, interop: napi_value) {
+    val controller = controllerRef.getController() ?: return
+    controller.nestedScrollInteropRef?.let { androidx.compose.ui.napi.JsEnv.deleteReference(it) }
+    controller.nestedScrollInteropRef = if (androidx.compose.ui.napi.JsEnv.isUndefined(interop)) {
+        null
+    } else {
+        androidx.compose.ui.napi.JsEnv.createReference(interop)
+    }
+    println("NestedScrollInterop: updated enabled=${controller.nestedScrollInteropRef != null}")
+}
+
+/**
  * Sync NAPI entry called from ETS outer List `.onScrollFrameBegin`. The outer ArkUI scrollable
  * passes its planned frame offset (vp) + ScrollState (1=drag, 2=fling); the strategy looks up
  * the inner child-scroll bridge from [controllerRef] and returns the consumed amount (vp) so
