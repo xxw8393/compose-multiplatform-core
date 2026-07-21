@@ -101,6 +101,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.jetbrains.skia.Canvas
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ref
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.KLogConfig
@@ -382,6 +383,7 @@ abstract class BasicArkUIViewController(
     internal var backRootView: ArkUIRootView? = null
     internal var foreRootView: ArkUIRootView? = null
     internal var touchableRootView: ArkUIRootView? = null
+    internal var nestedScrollInteropRef: napi_ref? = null
 
     internal val requiredEnv: napi_env
         get() = env ?: throw IllegalStateException("napi env is not initialized.")
@@ -1019,6 +1021,8 @@ abstract class BasicArkUIViewController(
     override fun isActive(): Boolean = active
 
     private fun disposeAnything() {
+        nestedScrollInteropRef?.let { JsEnv.deleteReference(it) }
+        nestedScrollInteropRef = null
         // Release any nested-scroll resources before tearing down the rest of the controller.
         // Under fusion + parent-scroll-bridge usage, this releases the retained napi_ref to
         // the ArkTS-side Scroller. No-op when the bridge was never created (skia mode or

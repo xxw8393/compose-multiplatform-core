@@ -612,6 +612,25 @@ static napi_value SetParentScrollBridge(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+static napi_value SetNestedScrollInterop(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value argv[1] = {nullptr};
+    napi_value thisArg = nullptr;
+    napi_get_cb_info(env, info, &argc, argv, &thisArg, nullptr);
+    if (argc < 1 || argv[0] == nullptr) {
+        napi_throw_type_error(env, nullptr, "setNestedScrollInterop: Expected interop argument");
+        return nullptr;
+    }
+
+    void *controller = nullptr;
+    napi_unwrap(env, thisArg, &controller);
+    ArkUIViewController_setNestedScrollInterop(
+        reinterpret_cast<ArkUIViewController *>(controller),
+        argv[0]
+    );
+    return nullptr;
+}
+
 // Sync entry called from ETS outer List `.onScrollFrameBegin`. Inner Compose consumes via
 // ArkUIChildScrollBridge.dispatchPreScroll; return value is the consumed vp so ETS can compute
 // offsetRemain. Returns 0 when controller / state unregistered (no-op fallback under skia).
@@ -809,6 +828,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     // Nested-scroll NAPI bindings must be registered unconditionally: the Kotlin-side
     // implementations live in the common source set and gracefully no-op under skia.
     bindFunction(env, result, "setParentScrollBridge", SetParentScrollBridge);
+    bindFunction(env, result, "setNestedScrollInterop", SetNestedScrollInterop);
     bindFunction(env, result, "consumeOuterScroll", ConsumeOuterScroll);
     if (GetCachedRenderBackendId(nullptr) == 1) {
         bindFunction(env, result, "draw", Draw);

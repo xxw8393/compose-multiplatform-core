@@ -32,6 +32,7 @@ package androidx.compose.export.ui.arkui
 
 import androidx.compose.export.annotation.InternalExportApi
 import androidx.compose.ui.arkui._ArkUIViewController_consumeOuterScroll
+import androidx.compose.ui.arkui._ArkUIViewController_setNestedScrollInterop
 import androidx.compose.ui.arkui._ArkUIViewController_setParentScrollBridge
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.CName
@@ -44,6 +45,14 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setParentScrollBridge")
 fun _Export_ArkUIViewController_setParentScrollBridge(controllerRef: COpaquePointer, scroller: napi_value) =
     _ArkUIViewController_setParentScrollBridge(controllerRef, scroller)
+
+@OptIn(ExperimentalNativeApi::class, ExperimentalForeignApi::class)
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_setNestedScrollInterop2")
+fun _Export_ArkUIViewController_setNestedScrollInterop(
+    controllerRef: COpaquePointer,
+    interop: napi_value,
+) = _ArkUIViewController_setNestedScrollInterop(controllerRef, interop)
 
 @OptIn(ExperimentalNativeApi::class, ExperimentalForeignApi::class)
 @InternalExportApi

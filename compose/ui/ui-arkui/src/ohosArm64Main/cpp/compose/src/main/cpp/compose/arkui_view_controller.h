@@ -68,6 +68,7 @@ int ArkUIViewController_findNodeIdAt(ArkUIViewController *controller, float x, f
 const char *ArkUIViewController_sendMessage(ArkUIViewController *controller, const std::string &type,
                                             const std::string &message);
 void ArkUIViewController_setParentScrollBridge(ArkUIViewController *controller, napi_value scroller);
+void ArkUIViewController_setNestedScrollInterop(ArkUIViewController *controller, napi_value interop);
 float ArkUIViewController_consumeOuterScroll(ArkUIViewController *controller, float offsetVp, int sourceInt);
 void ArkUIViewController_onFinalize(ArkUIViewController *controller);
 void ArkUIViewController_initRenderNodeContext(napi_env env, napi_value nodeConstructor, napi_value statusModifyConstructor, double ratio, bool fixed);

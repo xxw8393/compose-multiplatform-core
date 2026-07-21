@@ -29,6 +29,8 @@ export declare interface ArkUIViewController {
 
   setParentScrollBridge(scroller: any): void
 
+  setNestedScrollInterop(interop: object | undefined): void
+
   /**
    * Sync hook called from outer ArkUI scrollable's `.onScrollFrameBegin`.
    * Inner Compose negotiates how much of this frame's offset it consumes.

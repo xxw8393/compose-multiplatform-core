@@ -31,6 +31,7 @@ import { FusionRendererCompose } from '../fusionRenderer/Compose';
 import { SkiaRenderCompose as SkiaRendererCompose } from '../skiarender/Compose';
 import { RenderFrameManager } from './ComposeNode';
 import { NodeContent } from '@kit.ArkUI';
+import { NestedScrollInterop } from './NestedScrollInterop';
 import {
   OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX,
   OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID,
@@ -59,6 +60,7 @@ export struct Compose {
   // SkiaRenderer-specific: XComponent native library name
   public libraryName: string | undefined = undefined
   public onBackPressed: (() => boolean) | undefined
+  public nestedScroll: NestedScrollInterop | undefined = undefined
   // FusionRenderer-specific: optional overrides (auto-created by framework if not provided)
   @Prop private bgColor: string | undefined = undefined
 
@@ -74,6 +76,7 @@ export struct Compose {
         componentId: this.componentId,
         controller: this.controller,
         onBackPressed: this.onBackPressed,
+        nestedScroll: this.nestedScroll,
         bgColor: this.bgColor,
       })
     } else {

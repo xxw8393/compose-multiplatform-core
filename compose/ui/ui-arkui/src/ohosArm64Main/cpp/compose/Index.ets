@@ -17,6 +17,8 @@
 
 // ─── Backend-neutral exports ──────────────────────────────────────────────────
 export { Compose } from './src/main/ets/compose/Compose'
+export { NestedScrollInterop, NestedScrollResult } from './src/main/ets/compose/NestedScrollInterop'
+export { ScrollerNestedScrollInterop, ScrollerNestedScrollOptions } from './src/main/ets/compose/ScrollerNestedScrollInterop'
 export { MediaQueryProxy } from './src/main/ets/compose/mediaquery/MediaQueryProxy'
 
 export { RenderFrameManager, ComposeChildRenderNode, NodeStatusModify } from './src/main/ets/compose/ComposeNode'

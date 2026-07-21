@@ -67,6 +67,7 @@ extern void androidx_compose_ui_arkui_ArkUIViewController_setLocaleAndStringProv
 extern void androidx_compose_ui_arkui_ArkUIViewController_setRootView(void* controllerRef, void* backRootView, void* foreRootView, void* touchableRootView);
 extern void androidx_compose_ui_arkui_ArkUIViewController_setUIContext(void* controllerRef, void* uiContext);
 extern void androidx_compose_ui_arkui_ArkUIViewController_setParentScrollBridge(void* controllerRef, void* scroller);
+extern void androidx_compose_ui_arkui_ArkUIViewController_setNestedScrollInterop2(void* controllerRef, void* interop);
 extern KFloat androidx_compose_ui_arkui_ArkUIViewController_consumeOuterScroll(void* controllerRef, KFloat offsetVp,
                                                                                int sourceInt);
 extern void androidx_compose_ui_arkui_ArkUIViewController_setXComponentRender(void* controllerRef, void* render);
