@@ -18,6 +18,8 @@ package androidx.compose.ui.window
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.staticCompositionLocalOf
 
 /**
  * Properties used to customize the behavior of a [Dialog].
@@ -66,3 +68,17 @@ expect fun Dialog(
     properties: DialogProperties = DialogProperties(),
     content: @Composable () -> Unit,
 )
+
+interface DialogOverride {
+    // Keep defaults on the public Dialog API. Defaults on composable interface methods produce
+    // incompatible IR overrides when the framework and application use different compilers.
+    @Composable
+    fun Dialog(
+        onDismissRequest: () -> Unit,
+        properties: DialogProperties,
+        content: @Composable () -> Unit,
+    )
+}
+
+val LocalDialogOverride: ProvidableCompositionLocal<DialogOverride?> =
+    staticCompositionLocalOf { null }

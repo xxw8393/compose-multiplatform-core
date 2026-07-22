@@ -18,6 +18,7 @@ package androidx.compose.ui.window
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -161,3 +162,9 @@ expect fun Popup(
     properties: PopupProperties = PopupProperties(),
     content: @Composable () -> Unit,
 )
+
+@Suppress("KotlinNoActualForExpect")
+expect interface PopupOverride
+
+@Suppress("KotlinNoActualForExpect")
+expect val LocalPopupOverride: ProvidableCompositionLocal<PopupOverride?>
