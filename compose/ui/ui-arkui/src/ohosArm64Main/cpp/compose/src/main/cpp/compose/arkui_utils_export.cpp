@@ -425,6 +425,16 @@ napi_value androidx_compose_ui_arkui_utils_wrapped(napi_env env, void *nativeCon
                                                                                     nativeController);
 }
 
+int androidx_compose_ui_arkui_utils_unwrapController(
+    napi_env env,
+    napi_value value,
+    void **nativeController) {
+    return androidx::compose::ui::arkui::utils::ArkUIViewControllerWrapper::Unwrap(
+        env,
+        value,
+        nativeController);
+}
+
 Boolean androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(void *render) {
     auto xComponentRender = reinterpret_cast<androidx::compose::ui::arkui::utils::XComponentRender *>(render);
     return xComponentRender->EglPrepareDraw();

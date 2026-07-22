@@ -21,6 +21,16 @@
 #include "napi/native_api.h"
 
 namespace androidx::compose::ui::arkui::utils::ArkUIViewControllerWrapper {
+enum ControllerResolveStatus {
+    CONTROLLER_RESOLVE_SUCCESS = 0,
+    CONTROLLER_RESOLVE_INVALID_ARGUMENT = 1,
+    CONTROLLER_RESOLVE_NOT_CONTROLLER = 2,
+    CONTROLLER_RESOLVE_WRONG_ENV = 3,
+    CONTROLLER_RESOLVE_WRONG_THREAD = 4,
+    CONTROLLER_RESOLVE_NAPI_FAILURE = 5,
+};
+
 napi_value Wrapped(napi_env env, void *nativeController);
+int Unwrap(napi_env env, napi_value value, void **nativeController);
 } // namespace androidx::compose::ui::arkui::utils::ArkUIViewControllerWrapper
 #endif

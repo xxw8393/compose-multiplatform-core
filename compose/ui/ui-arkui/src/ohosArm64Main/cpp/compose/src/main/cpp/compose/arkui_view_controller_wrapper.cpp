@@ -28,6 +28,9 @@
 #include <arkui/native_node_napi.h>
 #include <dlfcn.h>
 #include <hilog/log.h>
+#include <mutex>
+#include <thread>
+#include <unordered_map>
 
 namespace androidx::compose::ui::arkui::utils::ArkUIViewControllerWrapper {
 // NOTE: hilog/log.h defines LOG_DOMAIN as a macro, so avoid using that identifier here.
@@ -40,6 +43,51 @@ constexpr int RENDERER_BACKEND_ID_FUSION_RENDERER = 1;
 constexpr int RENDERER_BACKEND_LINK_NONE = 0;
 constexpr int RENDERER_BACKEND_LINK_WEAK = 1;
 constexpr int RENDERER_BACKEND_LINK_DLSYM = 2;
+
+static constexpr napi_type_tag ARK_UI_VIEW_CONTROLLER_TYPE_TAG = {
+    0x61726b7569766965ULL,
+    0x77636f6e74726f6cULL,
+};
+
+struct ControllerOwnership {
+    napi_env env;
+    std::thread::id threadId;
+};
+
+static std::mutex controllerOwnershipsMutex;
+static std::unordered_map<void *, ControllerOwnership> controllerOwnerships;
+
+static void RegisterControllerOwnership(void *controller, napi_env env) {
+    std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
+    controllerOwnerships.insert_or_assign(
+        controller,
+        ControllerOwnership{env, std::this_thread::get_id()});
+}
+
+static void RemoveControllerOwnership(void *controller) {
+    std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
+    controllerOwnerships.erase(controller);
+}
+
+// Validate the call context before using a N-API value from a potentially foreign env or thread.
+static int ValidateControllerCallContext(napi_env env) {
+    const auto currentThread = std::this_thread::get_id();
+    bool knownEnv = false;
+    bool knownThread = false;
+    std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
+    for (const auto &[controller, ownership] : controllerOwnerships) {
+        (void)controller;
+        knownEnv = knownEnv || ownership.env == env;
+        knownThread = knownThread || ownership.threadId == currentThread;
+    }
+    if (!knownThread) {
+        return CONTROLLER_RESOLVE_WRONG_THREAD;
+    }
+    if (!knownEnv) {
+        return CONTROLLER_RESOLVE_WRONG_ENV;
+    }
+    return CONTROLLER_RESOLVE_SUCCESS;
+}
 
 static int GetCachedRenderBackendId(int *fnModeOut) {
     // Cache once per process. Backend is a build-time constant, safe to cache.
@@ -94,6 +142,7 @@ static napi_value GetId(napi_env env, napi_callback_info info) {
 
 static void FinalizeArkViewController(napi_env env, void *data, void *hint) {
     auto controller = reinterpret_cast<ArkUIViewController *>(data);
+    RemoveControllerOwnership(controller);
     auto id = ArkUIViewController_getId(controller);
     auto render = reinterpret_cast<XComponentRender *>(ArkUIViewController_getXComponentRender(controller));
     if (render != nullptr && render->controller == controller) {
@@ -787,8 +836,23 @@ static void bindFunction(napi_env env, napi_value object, const char *functionNa
 
 napi_value Wrapped(napi_env env, void *nativeController) {
     napi_value result = nullptr;
-    napi_create_object(env, &result);
-    napi_wrap(env, result, nativeController, FinalizeArkViewController, nullptr, nullptr);
+    if (napi_create_object(env, &result) != napi_ok || result == nullptr) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+            "ArkUIViewController wrapper creation failed");
+        return nullptr;
+    }
+    if (napi_wrap(env, result, nativeController, FinalizeArkViewController, nullptr, nullptr) != napi_ok) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+            "ArkUIViewController napi_wrap failed");
+        return nullptr;
+    }
+    auto typeTagStatus = napi_type_tag_object(env, result, &ARK_UI_VIEW_CONTROLLER_TYPE_TAG);
+    if (typeTagStatus != napi_ok) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+            "ArkUIViewController type tag failed status=%{public}d", typeTagStatus);
+        return nullptr;
+    }
+    RegisterControllerOwnership(nativeController, env);
 
     bindFunction(env, result, "init", Init);
     bindFunction(env, result, "initContext", InitContext);
@@ -838,5 +902,61 @@ napi_value Wrapped(napi_env env, void *nativeController) {
         bindFunction(env, result, "initFusionRendererNode", InitFusionRendererNode);
     }
     return result;
+}
+
+int Unwrap(napi_env env, napi_value value, void **nativeController) {
+    if (env == nullptr || value == nullptr || nativeController == nullptr) {
+        return CONTROLLER_RESOLVE_INVALID_ARGUMENT;
+    }
+    *nativeController = nullptr;
+
+    auto contextStatus = ValidateControllerCallContext(env);
+    if (contextStatus != CONTROLLER_RESOLVE_SUCCESS) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+            "ArkUIViewController unwrap rejected contextStatus=%{public}d", contextStatus);
+        return contextStatus;
+    }
+
+    bool isController = false;
+    auto typeTagStatus = napi_check_object_type_tag(
+        env,
+        value,
+        &ARK_UI_VIEW_CONTROLLER_TYPE_TAG,
+        &isController);
+    if (typeTagStatus != napi_ok) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+            "ArkUIViewController type tag check failed status=%{public}d", typeTagStatus);
+        return CONTROLLER_RESOLVE_NAPI_FAILURE;
+    }
+    if (!isController) {
+        return CONTROLLER_RESOLVE_NOT_CONTROLLER;
+    }
+
+    auto unwrapStatus = napi_unwrap(env, value, nativeController);
+    if (unwrapStatus != napi_ok || *nativeController == nullptr) {
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+            "ArkUIViewController unwrap failed status=%{public}d", unwrapStatus);
+        *nativeController = nullptr;
+        return CONTROLLER_RESOLVE_NAPI_FAILURE;
+    }
+
+    const auto currentThread = std::this_thread::get_id();
+    {
+        std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
+        auto ownership = controllerOwnerships.find(*nativeController);
+        if (ownership == controllerOwnerships.end()) {
+            *nativeController = nullptr;
+            return CONTROLLER_RESOLVE_NOT_CONTROLLER;
+        }
+        if (ownership->second.threadId != currentThread) {
+            *nativeController = nullptr;
+            return CONTROLLER_RESOLVE_WRONG_THREAD;
+        }
+        if (ownership->second.env != env) {
+            *nativeController = nullptr;
+            return CONTROLLER_RESOLVE_WRONG_ENV;
+        }
+    }
+    return CONTROLLER_RESOLVE_SUCCESS;
 }
 } // namespace androidx::compose::ui::arkui::utils::ArkUIViewControllerWrapper

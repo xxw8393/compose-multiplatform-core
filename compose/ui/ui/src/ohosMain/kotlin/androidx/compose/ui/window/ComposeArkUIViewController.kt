@@ -23,6 +23,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.arkui.ArkUIViewController
 import androidx.compose.ui.arkui.createControllerNapiValue
+import androidx.compose.ui.arkui.extra.Key
+import androidx.compose.ui.arkui.getController
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unwrapController
+import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.CPointerVarOf
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
@@ -55,3 +64,71 @@ fun ComposeArkUIViewController(
     controller.env = env
     return controller.createControllerNapiValue(env)
 }
+
+/** Result of writing a host-owned value into an [ArkUIViewController]'s extra storage. */
+enum class ArkUIViewControllerExtraWriteStatus {
+    SUCCESS,
+    INVALID_ARGUMENT,
+    NOT_CONTROLLER,
+    DISPOSED,
+    WRONG_ENV,
+    WRONG_THREAD,
+    NAPI_FAILURE,
+}
+
+/**
+ * Writes a host capability into the controller represented by [controllerRef].
+ *
+ * The wrapper layout and Kotlin/Native stable reference remain internal to Compose. A `null`
+ * [value] removes the entry, matching the semantics of the controller's extra storage.
+ */
+fun <T> setComposeArkUIViewControllerExtra(
+    env: napi_env,
+    controllerRef: napi_value?,
+    key: Key<T>,
+    value: T?,
+): ArkUIViewControllerExtraWriteStatus {
+    if (controllerRef == null) {
+        return ArkUIViewControllerExtraWriteStatus.INVALID_ARGUMENT
+    }
+
+    return memScoped {
+        val controllerPointer: CPointerVarOf<COpaquePointer> = alloc()
+        controllerPointer.value = null
+        val resolveStatus = androidx_compose_ui_arkui_utils_unwrapController(
+            env,
+            controllerRef,
+            controllerPointer.ptr,
+        )
+        val failure = when (resolveStatus) {
+            CONTROLLER_RESOLVE_SUCCESS -> null
+            CONTROLLER_RESOLVE_INVALID_ARGUMENT ->
+                ArkUIViewControllerExtraWriteStatus.INVALID_ARGUMENT
+            CONTROLLER_RESOLVE_NOT_CONTROLLER ->
+                ArkUIViewControllerExtraWriteStatus.NOT_CONTROLLER
+            CONTROLLER_RESOLVE_WRONG_ENV ->
+                ArkUIViewControllerExtraWriteStatus.WRONG_ENV
+            CONTROLLER_RESOLVE_WRONG_THREAD ->
+                ArkUIViewControllerExtraWriteStatus.WRONG_THREAD
+            else -> ArkUIViewControllerExtraWriteStatus.NAPI_FAILURE
+        }
+        if (failure != null) {
+            println("zcstag Controller extras write rejected status=$failure nativeStatus=$resolveStatus")
+            return@memScoped failure
+        }
+
+        val controller = controllerPointer.value?.getController()
+        if (controller == null) {
+            println("zcstag Controller extras write rejected status=DISPOSED")
+            return@memScoped ArkUIViewControllerExtraWriteStatus.DISPOSED
+        }
+        controller.extras[key] = value
+        ArkUIViewControllerExtraWriteStatus.SUCCESS
+    }
+}
+
+private const val CONTROLLER_RESOLVE_SUCCESS = 0
+private const val CONTROLLER_RESOLVE_INVALID_ARGUMENT = 1
+private const val CONTROLLER_RESOLVE_NOT_CONTROLLER = 2
+private const val CONTROLLER_RESOLVE_WRONG_ENV = 3
+private const val CONTROLLER_RESOLVE_WRONG_THREAD = 4
