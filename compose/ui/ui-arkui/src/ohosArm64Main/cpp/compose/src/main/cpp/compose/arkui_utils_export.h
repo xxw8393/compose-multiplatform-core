@@ -28,6 +28,10 @@ void *ARKUI_UTILS_EXPORT(decodeToSurfaceBuffer)(const uint8_t *data, size_t size
 void androidx_compose_ui_arkui_utils_releaseSurfaceBuffer(void *surfaceBuffer);
 void androidx_compose_ui_arkui_utils_init(napi_env env, napi_value exports);
 napi_value androidx_compose_ui_arkui_utils_wrapped(napi_env env, void *nativeController);
+int androidx_compose_ui_arkui_utils_unwrapController(
+    napi_env env,
+    napi_value value,
+    void **nativeController);
 
 Boolean androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(void *render);
 Boolean androidx_compose_ui_arkui_utils_xcomponent_finishDraw(void *render);
