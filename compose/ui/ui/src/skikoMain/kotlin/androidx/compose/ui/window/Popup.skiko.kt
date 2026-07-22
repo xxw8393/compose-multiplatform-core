@@ -22,11 +22,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.currentCompositeKeyHashCode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -416,6 +418,19 @@ fun Popup(
     onKeyEvent: ((KeyEvent) -> Boolean)? = null,
     content: @Composable () -> Unit
 ) {
+    val override = LocalPopupOverride.current
+    if (override != null) {
+        override.Popup(
+            popupPositionProvider = popupPositionProvider,
+            onDismissRequest = onDismissRequest,
+            properties = properties,
+            onPreviewKeyEvent = onPreviewKeyEvent,
+            onKeyEvent = onKeyEvent,
+            content = content
+        )
+        return
+    }
+
     val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
     val currentOnKeyEvent by rememberUpdatedState(onKeyEvent)
 
@@ -591,3 +606,19 @@ private fun clipPosition(position: IntOffset, contentSize: IntSize, containerSiz
             position.y.coerceIn(0, containerSize.height - contentSize.height)
         } else 0
     )
+
+actual interface PopupOverride {
+    // Keep defaults on the public Popup API to preserve the override ABI across compiler versions.
+    @Composable
+    fun Popup(
+        popupPositionProvider: PopupPositionProvider,
+        onDismissRequest: (() -> Unit)?,
+        properties: PopupProperties,
+        onPreviewKeyEvent: ((KeyEvent) -> Boolean)?,
+        onKeyEvent: ((KeyEvent) -> Boolean)?,
+        content: @Composable () -> Unit
+    )
+}
+
+actual val LocalPopupOverride: ProvidableCompositionLocal<PopupOverride?> =
+    staticCompositionLocalOf { null }
