@@ -199,7 +199,21 @@ export struct FusionRendererCompose {
           this.requireController().dispatchTouchEvent(e, true);
         }
       })
-      .gesture(PanGesture({ direction: this.nestedScroll ? PanDirection.All : PanDirection.None }))
+      .gesture(
+        PanGesture({ direction: this.nestedScroll ? PanDirection.All : PanDirection.None })
+          .onActionStart((_event: GestureEvent) => {
+            this.nestedScroll?.onHostPanStart?.();
+          })
+          .onActionUpdate((event: GestureEvent) => {
+            this.nestedScroll?.onHostPanUpdate?.(event.offsetX, event.offsetY);
+          })
+          .onActionEnd((event: GestureEvent) => {
+            this.nestedScroll?.onHostPanEnd?.(event.velocityX, event.velocityY);
+          })
+          .onActionCancel(() => {
+            this.nestedScroll?.onHostPanCancel?.();
+          })
+      )
 
       TextToolbarOverlay({ params: this.textToolbarParams })
         .width('100%')
