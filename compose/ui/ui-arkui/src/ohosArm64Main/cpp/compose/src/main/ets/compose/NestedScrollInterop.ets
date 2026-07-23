@@ -25,4 +25,8 @@ export interface NestedScrollInterop {
   onPostScroll(consumedX: number, consumedY: number, availableX: number, availableY: number): NestedScrollResult
   onPreFling(vx: number, vy: number): NestedScrollResult
   onPostFling(consumedVx: number, consumedVy: number, availableVx: number, availableVy: number): NestedScrollResult
+  onHostPanStart?(): void
+  onHostPanUpdate?(offsetX: number, offsetY: number): NestedScrollResult
+  onHostPanEnd?(velocityX: number, velocityY: number): void
+  onHostPanCancel?(): void
 }
