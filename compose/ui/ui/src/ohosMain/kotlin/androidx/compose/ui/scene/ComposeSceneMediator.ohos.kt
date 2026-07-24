@@ -184,6 +184,7 @@ internal class ComposeSceneMediator(
             dragAndDropManager = tempDragAndDropManager, // Use temporary manager instead of Empty
             windowInsets = platformWindowInsets,
             accessibilityManager = accessibilityManager,
+            architectureComponentsOwner = controller.architectureComponentsOwner,
         )
     }
 
@@ -214,6 +215,7 @@ internal class ComposeSceneMediator(
             dragAndDropManager = dragAndDropManager,
             windowInsets = platformWindowInsets,
             accessibilityManager = accessibilityManager,
+            architectureComponentsOwner = controller.architectureComponentsOwner,
         )
     }
 

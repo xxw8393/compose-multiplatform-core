@@ -51,6 +51,7 @@ internal class PlatformContextImpl(
     override val dragAndDropManager: PlatformDragAndDropManager,
     override val windowInsets: PlatformWindowInsets,
     val accessibilityManager: AccessibilityManager,
+    override val architectureComponentsOwner: PlatformArchitectureComponentsOwner,
     override val prefetchScheduler: PlatformPrefetchScheduler = OhosPlatformPrefetchScheduler,
 ) : PlatformContext by PlatformContext.Empty() {
 

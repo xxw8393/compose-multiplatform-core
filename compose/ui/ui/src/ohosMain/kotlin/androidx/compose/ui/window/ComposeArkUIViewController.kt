@@ -113,13 +113,13 @@ fun <T> setComposeArkUIViewControllerExtra(
             else -> ArkUIViewControllerExtraWriteStatus.NAPI_FAILURE
         }
         if (failure != null) {
-            println("zcstag Controller extras write rejected status=$failure nativeStatus=$resolveStatus")
+            println("ComposeOHOS Controller extras write rejected status=$failure nativeStatus=$resolveStatus")
             return@memScoped failure
         }
 
         val controller = controllerPointer.value?.getController()
         if (controller == null) {
-            println("zcstag Controller extras write rejected status=DISPOSED")
+            println("ComposeOHOS Controller extras write rejected status=DISPOSED")
             return@memScoped ArkUIViewControllerExtraWriteStatus.DISPOSED
         }
         controller.extras[key] = value
