@@ -837,18 +837,18 @@ static void bindFunction(napi_env env, napi_value object, const char *functionNa
 napi_value Wrapped(napi_env env, void *nativeController) {
     napi_value result = nullptr;
     if (napi_create_object(env, &result) != napi_ok || result == nullptr) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "ComposeOHOS",
             "ArkUIViewController wrapper creation failed");
         return nullptr;
     }
     if (napi_wrap(env, result, nativeController, FinalizeArkViewController, nullptr, nullptr) != napi_ok) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "ComposeOHOS",
             "ArkUIViewController napi_wrap failed");
         return nullptr;
     }
     auto typeTagStatus = napi_type_tag_object(env, result, &ARK_UI_VIEW_CONTROLLER_TYPE_TAG);
     if (typeTagStatus != napi_ok) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "ComposeOHOS",
             "ArkUIViewController type tag failed status=%{public}d", typeTagStatus);
         return nullptr;
     }
@@ -912,7 +912,7 @@ int Unwrap(napi_env env, napi_value value, void **nativeController) {
 
     auto contextStatus = ValidateControllerCallContext(env);
     if (contextStatus != CONTROLLER_RESOLVE_SUCCESS) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "ComposeOHOS",
             "ArkUIViewController unwrap rejected contextStatus=%{public}d", contextStatus);
         return contextStatus;
     }
@@ -924,7 +924,7 @@ int Unwrap(napi_env env, napi_value value, void **nativeController) {
         &ARK_UI_VIEW_CONTROLLER_TYPE_TAG,
         &isController);
     if (typeTagStatus != napi_ok) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "ComposeOHOS",
             "ArkUIViewController type tag check failed status=%{public}d", typeTagStatus);
         return CONTROLLER_RESOLVE_NAPI_FAILURE;
     }
@@ -934,7 +934,7 @@ int Unwrap(napi_env env, napi_value value, void **nativeController) {
 
     auto unwrapStatus = napi_unwrap(env, value, nativeController);
     if (unwrapStatus != napi_ok || *nativeController == nullptr) {
-        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "zcstag",
+        OH_LOG_Print(LOG_APP, LOG_ERROR, OHOS_LOG_DOMAIN, "ComposeOHOS",
             "ArkUIViewController unwrap failed status=%{public}d", unwrapStatus);
         *nativeController = nullptr;
         return CONTROLLER_RESOLVE_NAPI_FAILURE;

@@ -84,14 +84,14 @@ export class SwiperNestedScrollInterop implements NestedScrollInterop {
     if (this.axis === AXIS_PENDING) {
       this.axis = this.resolveAxis(offsetX, offsetY)
       if (this.axis === AXIS_PENDING) return ZERO
-      console.log(`zcstag SwiperNestedScrollInterop axis=${this.axis === AXIS_HORIZONTAL ? 'horizontal' : 'vertical'}`)
+      console.log(`ComposeOHOS SwiperNestedScrollInterop axis=${this.axis === AXIS_HORIZONTAL ? 'horizontal' : 'vertical'}`)
     }
 
     if (this.axis !== AXIS_HORIZONTAL || deltaX === 0 || !this.canDrag(deltaX)) return ZERO
 
     if (!this.fakeDragging) {
       this.fakeDragging = this.options.parentSwiperController.startFakeDrag()
-      console.log(`zcstag SwiperNestedScrollInterop startFakeDrag success=${this.fakeDragging}`)
+      console.log(`ComposeOHOS SwiperNestedScrollInterop startFakeDrag success=${this.fakeDragging}`)
       if (!this.fakeDragging) return ZERO
     }
 
@@ -128,7 +128,7 @@ export class SwiperNestedScrollInterop implements NestedScrollInterop {
   private finishFakeDrag(reason: string): void {
     if (!this.fakeDragging) return
     const stopped = this.options.parentSwiperController.stopFakeDrag()
-    console.log(`zcstag SwiperNestedScrollInterop stopFakeDrag reason=${reason} success=${stopped}`)
+    console.log(`ComposeOHOS SwiperNestedScrollInterop stopFakeDrag reason=${reason} success=${stopped}`)
     this.fakeDragging = false
   }
 }

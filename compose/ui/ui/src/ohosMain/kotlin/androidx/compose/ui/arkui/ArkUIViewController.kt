@@ -16,7 +16,10 @@
  */
 
 @file:Suppress("FunctionName")
-@file:OptIn(kotlin.experimental.ExperimentalNativeApi::class)
+@file:OptIn(
+    kotlin.experimental.ExperimentalNativeApi::class,
+    androidx.compose.ui.InternalComposeUiApi::class,
+)
 
 package androidx.compose.ui.arkui
 
@@ -65,8 +68,10 @@ import androidx.compose.ui.text.platform.OhosNapiTextPlatformProvider
 import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 import androidx.compose.ui.platform.Context
 import androidx.compose.ui.platform.ContextImpl
+import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
 import androidx.compose.ui.platform.IVsyncProxy
 import androidx.compose.ui.platform.OhosNativeDvsync
+import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
 import androidx.compose.ui.platform.UIContext
 import androidx.compose.ui.platform.FusionRendererNapiBridge
 import androidx.compose.ui.platform.JsRenderNodeBridge
@@ -79,10 +84,14 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import org.jetbrains.skiko.currentNanoTime
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.LifecycleRegistry
+import androidx.navigationevent.DirectNavigationEventInput
+import androidx.navigationevent.NavigationEventHandler
+import androidx.navigationevent.NavigationEventInfo
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
@@ -150,6 +159,7 @@ internal sealed interface InternalArkUIViewController : ArkUIViewController, Mes
     val fontWeightScale: Float
     val boldTextEnabled: Boolean
     val colorMode: Int
+    val architectureComponentsOwner: PlatformArchitectureComponentsOwner
     fun onWindowStageEvent(block: () -> Unit): () -> Unit
     fun isEglReady(): Boolean
     fun aboutToAppear() {}
@@ -327,6 +337,31 @@ abstract class BasicArkUIViewController(
     private val coroutineScope = CoroutineScope(coroutineContext)
     private val lifecycleRegistry by lazy(LazyThreadSafetyMode.NONE) { LifecycleRegistry(this) }
     private val stableViewModelStore = ViewModelStore()
+    override val architectureComponentsOwner =
+        DefaultArchitectureComponentsOwner(viewModelStore = stableViewModelStore)
+    private val navigationEventInput = DirectNavigationEventInput()
+    private val architectureLifecycleObserver = LifecycleEventObserver { _, _ ->
+        architectureComponentsOwner.setLifecycleState(lifecycle.currentState)
+    }
+    private val fallbackBackHandler =
+        object : NavigationEventHandler<NavigationEventInfo>(
+            initialInfo = NavigationEventInfo.None,
+            isBackEnabled = true,
+            isForwardEnabled = false,
+        ) {
+            override fun onBackCompleted() {
+                val consumed = onBackPressedDispatcher.onBackPressed()
+                if (runningOnBackPress) {
+                    onBackPressHandled = consumed
+                }
+                kLog.d(
+                    "ComposeOHOS NavigationEvent fallback controller=$id consumed=$consumed"
+                )
+            }
+        }
+    private var navigationEventInputAttached = false
+    private var runningOnBackPress = false
+    private var onBackPressHandled = true
 
     // Whether the page is active. Recomposition is triggered only when active.
     @Volatile
@@ -586,6 +621,8 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun aboutToAppear() {
+        lifecycle.addObserver(architectureLifecycleObserver)
+        architectureComponentsOwner.navigationEventDispatcher.addHandler(fallbackBackHandler)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
         onWindowStageEventDisposable = windowStageManager.onWindowStageEvent {
             lastWindowStageEvent = it
@@ -606,6 +643,8 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun aboutToDisappear() {
+        detachNavigationEventInput()
+        fallbackBackHandler.remove()
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
         // Clear the global activeManager reference when this controller is destroyed,
@@ -613,11 +652,13 @@ abstract class BasicArkUIViewController(
         // where a newer controller may have already replaced it).
         WindowStageManager.clearActiveManager(windowStageManager)
         lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        lifecycle.removeObserver(architectureLifecycleObserver)
     }
 
     @CallSuper
     @MainThread
     override fun onPageShow() {
+        attachNavigationEventInput()
         setId(this.id, this);
         backgroundHeartbeatJob?.cancel()
         cleanupJob?.cancel()
@@ -649,6 +690,7 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun onPageHide() {
+        detachNavigationEventInput()
         isPageVisible = false
         isSurfaceShown = false
         lastWindowStageEvent = null
@@ -765,8 +807,41 @@ abstract class BasicArkUIViewController(
         }
     }
 
-    override fun onBackPress(): Boolean =
-        onBackPressedDispatcher.onBackPressed()
+    override fun onBackPress(): Boolean {
+        if (!isPageVisible) {
+            kLog.d("ComposeOHOS NavigationEvent ignored controller=$id reason=page_hidden")
+            return false
+        }
+        if (!navigationEventInputAttached) {
+            return onBackPressedDispatcher.onBackPressed()
+        }
+
+        runningOnBackPress = true
+        onBackPressHandled = true
+        try {
+            navigationEventInput.backCompleted()
+        } finally {
+            runningOnBackPress = false
+        }
+        kLog.d(
+            "ComposeOHOS NavigationEvent completed controller=$id consumed=$onBackPressHandled"
+        )
+        return onBackPressHandled
+    }
+
+    private fun attachNavigationEventInput() {
+        if (navigationEventInputAttached) return
+        architectureComponentsOwner.navigationEventDispatcher.addInput(navigationEventInput)
+        navigationEventInputAttached = true
+        kLog.d("ComposeOHOS NavigationEvent input attached controller=$id")
+    }
+
+    private fun detachNavigationEventInput() {
+        if (!navigationEventInputAttached) return
+        architectureComponentsOwner.navigationEventDispatcher.removeInput(navigationEventInput)
+        navigationEventInputAttached = false
+        kLog.d("ComposeOHOS NavigationEvent input detached controller=$id")
+    }
 
     /**
      * Hit-tests semantics at [x],[y] in **Compose root / boundsInRoot** space (physical px),
