@@ -7,10 +7,30 @@ package androidx.compose.ui.platform
 
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.FusionInteropViewStrategy
+import androidx.compose.ui.text.InternalTextApi
+import androidx.compose.ui.text.platform.LoadedFontTypefaceLoader
+import androidx.compose.ui.text.platform.LoadedFontTypefaceLoaders
 import kotlinx.cinterop.ExperimentalForeignApi
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.Typeface as SkTypeface
+import org.jetbrains.skia.makeFromData
 
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(InternalTextApi::class)
+private object FusionLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
+    override fun loadTypeface(data: ByteArray, ttcIndex: Int): SkTypeface {
+        println(
+            "zcstag FusionLoadedFontTypefaceLoader.loadTypeface " +
+                "size=${data.size} ttcIndex=$ttcIndex"
+        )
+        return SkTypeface.makeFromData(Data.makeFromBytes(data), ttcIndex)
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class, InternalTextApi::class)
 internal fun registerFusionRendererStrategies() {
+    LoadedFontTypefaceLoaders.fusionLoader = FusionLoadedFontTypefaceLoader
+    println("zcstag FusionLoadedFontTypefaceLoader registered")
+
     registerFusionRendererFactories(
         StrategyFactories(
             surfaceHandler = { container ->
