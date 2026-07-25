@@ -17,6 +17,7 @@
 package androidx.compose.ui.text.platform
 
 import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.InternalTextApi
 import org.jetbrains.skia.FontStyle as SkFontStyle
 import org.jetbrains.skia.Typeface as SkTypeface
 import androidx.compose.ui.text.font.Font
@@ -26,15 +27,40 @@ import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
 import org.jetbrains.skia.FontWidth
 
-@OptIn(ExperimentalTextApi::class)
+/**
+ * Platform hook for creating a [LoadedFont] typeface.
+ *
+ * Native platforms use [DefaultLoadedFontTypefaceLoader] unless a rendering backend installs a
+ * loader whose native typeface contract differs from Skia's default [FontMgr] implementation.
+ */
+@InternalTextApi
+public fun interface LoadedFontTypefaceLoader {
+    public fun loadTypeface(data: ByteArray, ttcIndex: Int): SkTypeface
+}
+
+@InternalTextApi
+public object LoadedFontTypefaceLoaders {
+    public var fusionLoader: LoadedFontTypefaceLoader? = null
+
+    public val active: LoadedFontTypefaceLoader
+        get() = fusionLoader ?: DefaultLoadedFontTypefaceLoader
+}
+
+@InternalTextApi
+public object DefaultLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
+    override fun loadTypeface(data: ByteArray, ttcIndex: Int): SkTypeface =
+        FontMgr.default.makeFromData(Data.makeFromBytes(data), ttcIndex)
+            ?: error("loadTypeface makeFromData failed")
+}
+
+@OptIn(ExperimentalTextApi::class, InternalTextApi::class)
 internal actual fun loadTypeface(font: Font): SkTypeface {
     if (font !is PlatformFont) {
         throw IllegalArgumentException("Unsupported font type: $font")
     }
     @Suppress("REDUNDANT_ELSE_IN_WHEN")
     return when (font) {
-        is LoadedFont -> FontMgr.default.makeFromData(Data.makeFromBytes(font.getData()))
-            ?: error("loadTypeface makeFromData failed")
+        is LoadedFont -> LoadedFontTypefaceLoaders.active.loadTypeface(font.getData(), 0)
         is SystemFont -> FontMgr.default.legacyMakeTypeface(font.identity, font.skFontStyle)
             ?: error("loadTypeface legacyMakeTypeface failed")
         // TODO: compilation fails without `else` see https://youtrack.jetbrains.com/issue/KT-43875
