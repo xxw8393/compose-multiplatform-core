@@ -24,7 +24,7 @@ export { MediaQueryProxy } from './src/main/ets/compose/mediaquery/MediaQueryPro
 
 export { RenderFrameManager, ComposeChildRenderNode, NodeStatusModify } from './src/main/ets/compose/ComposeNode'
 
-export { ArkUIViewController } from 'libcompose_arkui_utils.so'
+export { ArkUIViewController, LifecycleLimitHandle } from 'libcompose_arkui_utils.so'
 
 // ─── Fusion-renderer–only exports ─────────────────────────────────────────────
 // Consumers under skia self-rendering must not import these — they have no meaningful

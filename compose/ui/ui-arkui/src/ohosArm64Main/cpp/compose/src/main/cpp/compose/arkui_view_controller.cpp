@@ -171,6 +171,19 @@ void ArkUIViewController_onPageHide(ArkUIViewController *controller) {
     }
     androidx_compose_ui_arkui_ArkUIViewController_onPageHide(controller);
 }
+int64_t ArkUIViewController_acquireLifecycleLimit(ArkUIViewController *controller, int maxStateOrdinal) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_acquireLifecycleLimit: controller is null");
+        return 0;
+    }
+    return androidx_compose_ui_arkui_ArkUIViewController_acquireLifecycleLimit(controller, maxStateOrdinal);
+}
+void ArkUIViewController_releaseLifecycleLimit(ArkUIViewController *controller, int64_t token) {
+    if (controller == nullptr || token == 0) {
+        return;
+    }
+    androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit(controller, token);
+}
 bool ArkUIViewController_onBackPress(ArkUIViewController *controller) {
     if (controller == nullptr) {
         LOGE("ArkUIViewController_onBackPress: controller is null");

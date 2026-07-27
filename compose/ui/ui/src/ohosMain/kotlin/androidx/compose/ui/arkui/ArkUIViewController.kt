@@ -124,6 +124,16 @@ private const val FRAME_PIPE_DISPATCH_MAX_NS = 1_000_000_000L
  * @author gavinbaoliu
  * @since 2024/5/9
  */
+/**
+ * A temporary upper bound applied to an [ArkUIViewController]'s lifecycle.
+ *
+ * [dispose] is idempotent. Disposing the last active limit restores the controller to the state
+ * currently requested by its ArkUI host.
+ */
+public interface LifecycleLimitHandle {
+    public fun dispose()
+}
+
 sealed interface ArkUIViewController :ViewModelStoreOwner,LifecycleOwner, OnBackPressedDispatcherOwner, ExtraStorageOwner {
 
     /**
@@ -145,6 +155,15 @@ sealed interface ArkUIViewController :ViewModelStoreOwner,LifecycleOwner, OnBack
      * Return the layout direction.
      */
     val layoutDirection: LayoutDirection
+
+    /**
+     * Restricts this controller's lifecycle without overriding the state requested by its host.
+     *
+     * Multiple limits can coexist. The most restrictive active limit wins until its handle is
+     * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
+     */
+    @MainThread
+    fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
 }
 
 // ParentScrollBridgeBinderKey + nested-scroll @CName entries live in ArkUIViewControllerNestedScrollBridge.kt.
@@ -185,6 +204,8 @@ internal sealed interface InternalArkUIViewController : ArkUIViewController, Mes
     fun invalidate() {}
     fun requestSyncRefresh(): Int
     fun cancelSyncRefresh(refreshId: Int)
+    fun acquireLifecycleLimitToken(maxState: Lifecycle.State): Long
+    fun releaseLifecycleLimitToken(token: Long)
     fun findNodeIdAt(x: Float, y: Float): Int = -1
     fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {}
     fun onFinalize() {}
@@ -336,6 +357,10 @@ abstract class BasicArkUIViewController(
 
     private val coroutineScope = CoroutineScope(coroutineContext)
     private val lifecycleRegistry by lazy(LazyThreadSafetyMode.NONE) { LifecycleRegistry(this) }
+    private var hostLifecycleState = Lifecycle.State.INITIALIZED
+    private val lifecycleLimits = mutableMapOf<Long, Lifecycle.State>()
+    private var nextLifecycleLimitToken = 0L
+    private var lifecycleDestroyed = false
     private val stableViewModelStore = ViewModelStore()
     override val architectureComponentsOwner =
         DefaultArchitectureComponentsOwner(viewModelStore = stableViewModelStore)
@@ -618,12 +643,41 @@ abstract class BasicArkUIViewController(
         OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
     }
 
+    @MainThread
+    override fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle {
+        val token = acquireLifecycleLimitToken(maxState)
+        check(token != InvalidLifecycleLimitToken) {
+            "Cannot acquire a lifecycle limit after ArkUIViewController is destroyed"
+        }
+        return LifecycleLimitHandleImpl { releaseLifecycleLimitToken(token) }
+    }
+
+    @MainThread
+    override fun acquireLifecycleLimitToken(maxState: Lifecycle.State): Long {
+        require(maxState == Lifecycle.State.CREATED || maxState == Lifecycle.State.STARTED) {
+            "Temporary lifecycle limit must be CREATED or STARTED, but was $maxState"
+        }
+        if (lifecycleDestroyed) return InvalidLifecycleLimitToken
+
+        val token = ++nextLifecycleLimitToken
+        lifecycleLimits[token] = maxState
+        updateEffectiveLifecycleState()
+        return token
+    }
+
+    @MainThread
+    override fun releaseLifecycleLimitToken(token: Long) {
+        lifecycleLimits.remove(token) ?: return
+        updateEffectiveLifecycleState()
+    }
+
     @CallSuper
     @MainThread
     override fun aboutToAppear() {
         lifecycle.addObserver(architectureLifecycleObserver)
         architectureComponentsOwner.navigationEventDispatcher.addHandler(fallbackBackHandler)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_CREATE)
+        hostLifecycleState = Lifecycle.State.CREATED
+        updateEffectiveLifecycleState()
         onWindowStageEventDisposable = windowStageManager.onWindowStageEvent {
             lastWindowStageEvent = it
             notifyLifecycleEvent()
@@ -651,14 +705,16 @@ abstract class BasicArkUIViewController(
         // but only if it still points to our own instance (guard against multi-page scenarios
         // where a newer controller may have already replaced it).
         WindowStageManager.clearActiveManager(windowStageManager)
-        lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_DESTROY)
+        lifecycleDestroyed = true
+        hostLifecycleState = Lifecycle.State.DESTROYED
+        lifecycleLimits.clear()
+        updateEffectiveLifecycleState()
         lifecycle.removeObserver(architectureLifecycleObserver)
     }
 
     @CallSuper
     @MainThread
     override fun onPageShow() {
-        attachNavigationEventInput()
         setId(this.id, this);
         backgroundHeartbeatJob?.cancel()
         cleanupJob?.cancel()
@@ -808,8 +864,11 @@ abstract class BasicArkUIViewController(
     }
 
     override fun onBackPress(): Boolean {
-        if (!isPageVisible) {
-            kLog.d("ComposeOHOS NavigationEvent ignored controller=$id reason=page_hidden")
+        if (!isPageVisible || lifecycle.currentState != Lifecycle.State.RESUMED) {
+            kLog.d(
+                "ComposeOHOS NavigationEvent ignored controller=$id " +
+                    "reason=not_resumed state=${lifecycle.currentState}"
+            )
             return false
         }
         if (!navigationEventInputAttached) {
@@ -1138,49 +1197,50 @@ abstract class BasicArkUIViewController(
 
     private fun notifyLifecycleEvent() {
         val windowStageEvent = lastWindowStageEvent
-        if (!isPageShown) {
-            // Strict guard: if the page is hidden, force state to CREATED (ON_STOP) and intercept all transitions
-            if (lifecycle.currentState != Lifecycle.State.CREATED) {
-                kLog.i("ArkUIViewController($id) notifyLifecycleEvent (PageHidden) -> ON_STOP")
-                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-            }
-            return
+        hostLifecycleState = when {
+            !isPageShown -> Lifecycle.State.CREATED
+            windowStageEvent == null -> Lifecycle.State.RESUMED
+            windowStageEvent == WindowStageEvent.SHOWN ||
+                windowStageEvent == WindowStageEvent.RESUMED ||
+                windowStageEvent == WindowStageEvent.ACTIVE -> Lifecycle.State.RESUMED
+            windowStageEvent == WindowStageEvent.INACTIVE ||
+                windowStageEvent == WindowStageEvent.PAUSED -> Lifecycle.State.STARTED
+            else -> Lifecycle.State.CREATED
         }
+        updateEffectiveLifecycleState()
+    }
 
-        // isPageShown is true. Determine state based on windowStageEvent.
-        if (windowStageEvent == null) {
-            // Default to ON_RESUME when no window event is received yet.
-            if (lifecycle.currentState != Lifecycle.State.RESUMED) {
-                kLog.i("ArkUIViewController($id) notifyLifecycleEvent (default) -> ON_RESUME")
-                lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-            }
-            return
+    private fun updateEffectiveLifecycleState() {
+        val limitState = lifecycleLimits.values.minOrNull() ?: Lifecycle.State.RESUMED
+        val effectiveState = if (lifecycleDestroyed) {
+            Lifecycle.State.DESTROYED
+        } else {
+            minOf(hostLifecycleState, limitState)
         }
+        if (lifecycle.currentState != effectiveState) {
+            lifecycleRegistry.currentState = effectiveState
+        }
+        updateNavigationEventInput(effectiveState)
+    }
 
-        when (windowStageEvent) {
-            WindowStageEvent.SHOWN, WindowStageEvent.RESUMED, WindowStageEvent.ACTIVE -> {
-                if (lifecycle.currentState != Lifecycle.State.RESUMED) {
-                    kLog.i("ArkUIViewController($id) notifyLifecycleEvent ($windowStageEvent) -> ON_RESUME")
-                    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_RESUME)
-                }
-            }
-            WindowStageEvent.INACTIVE, WindowStageEvent.PAUSED -> {
-                // Inactive or Paused window stage corresponds to ON_PAUSE (visible/started, but lost focus)
-                if (lifecycle.currentState == Lifecycle.State.RESUMED) {
-                    kLog.i("ArkUIViewController($id) notifyLifecycleEvent ($windowStageEvent) -> ON_PAUSE")
-                    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_PAUSE)
-                } else if (lifecycle.currentState == Lifecycle.State.CREATED) {
-                    kLog.i("ArkUIViewController($id) notifyLifecycleEvent ($windowStageEvent) -> ON_START")
-                    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_START)
-                }
-            }
-            WindowStageEvent.HIDDEN -> {
-                if (lifecycle.currentState != Lifecycle.State.CREATED) {
-                    kLog.i("ArkUIViewController($id) notifyLifecycleEvent ($windowStageEvent) -> ON_STOP")
-                    lifecycleRegistry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
-                }
-            }
+    private fun updateNavigationEventInput(effectiveState: Lifecycle.State) {
+        if (isPageVisible && effectiveState == Lifecycle.State.RESUMED) {
+            attachNavigationEventInput()
+        } else {
+            detachNavigationEventInput()
         }
+    }
+}
+
+private const val InvalidLifecycleLimitToken = 0L
+
+private class LifecycleLimitHandleImpl(
+    private var disposeAction: (() -> Unit)?,
+) : LifecycleLimitHandle {
+    override fun dispose() {
+        val action = disposeAction ?: return
+        disposeAction = null
+        action()
     }
 }
 
@@ -1301,6 +1361,30 @@ fun _ArkUIViewController_onPageShow(controllerRef: COpaquePointer) {
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onPageHide")
 fun _ArkUIViewController_onPageHide(controllerRef: COpaquePointer) {
     controllerRef.getController()?.onPageHide()
+}
+
+@InternalComposeApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_acquireLifecycleLimit")
+fun _ArkUIViewController_acquireLifecycleLimit(
+    controllerRef: COpaquePointer,
+    maxStateOrdinal: Int,
+): Long {
+    val maxState = when (maxStateOrdinal) {
+        2 -> Lifecycle.State.CREATED
+        3 -> Lifecycle.State.STARTED
+        else -> return InvalidLifecycleLimitToken
+    }
+    return controllerRef.getController()?.acquireLifecycleLimitToken(maxState)
+        ?: InvalidLifecycleLimitToken
+}
+
+@InternalComposeApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit")
+fun _ArkUIViewController_releaseLifecycleLimit(
+    controllerRef: COpaquePointer,
+    token: Long,
+) {
+    controllerRef.getController()?.releaseLifecycleLimitToken(token)
 }
 
 @InternalComposeApi

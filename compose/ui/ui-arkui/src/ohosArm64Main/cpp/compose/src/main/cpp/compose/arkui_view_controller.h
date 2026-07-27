@@ -43,6 +43,8 @@ void ArkUIViewController_aboutToDisappear(ArkUIViewController *controller);
 void ArkUIViewController_onConfigurationUpdate(ArkUIViewController *controller);
 void ArkUIViewController_onPageShow(ArkUIViewController *controller);
 void ArkUIViewController_onPageHide(ArkUIViewController *controller);
+int64_t ArkUIViewController_acquireLifecycleLimit(ArkUIViewController *controller, int maxStateOrdinal);
+void ArkUIViewController_releaseLifecycleLimit(ArkUIViewController *controller, int64_t token);
 bool ArkUIViewController_onBackPress(ArkUIViewController *controller);
 void ArkUIViewController_onSurfaceCreated(ArkUIViewController *controller, OH_NativeXComponent *component,
                                           uint64_t width, uint64_t height);

@@ -57,6 +57,12 @@ struct ControllerOwnership {
 static std::mutex controllerOwnershipsMutex;
 static std::unordered_map<void *, ControllerOwnership> controllerOwnerships;
 
+struct LifecycleLimitHandleData {
+    ArkUIViewController *controller;
+    int64_t token;
+    bool disposed;
+};
+
 static void RegisterControllerOwnership(void *controller, napi_env env) {
     std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
     controllerOwnerships.insert_or_assign(
@@ -67,6 +73,27 @@ static void RegisterControllerOwnership(void *controller, napi_env env) {
 static void RemoveControllerOwnership(void *controller) {
     std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
     controllerOwnerships.erase(controller);
+}
+
+static bool IsControllerAlive(void *controller) {
+    std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
+    return controllerOwnerships.find(controller) != controllerOwnerships.end();
+}
+
+static void DisposeLifecycleLimitHandle(LifecycleLimitHandleData *handle) {
+    if (handle == nullptr || handle->disposed) {
+        return;
+    }
+    handle->disposed = true;
+    if (IsControllerAlive(handle->controller)) {
+        ArkUIViewController_releaseLifecycleLimit(handle->controller, handle->token);
+    }
+}
+
+static void FinalizeLifecycleLimitHandle(napi_env env, void *data, void *hint) {
+    auto *handle = reinterpret_cast<LifecycleLimitHandleData *>(data);
+    DisposeLifecycleLimitHandle(handle);
+    delete handle;
 }
 
 // Validate the call context before using a N-API value from a potentially foreign env or thread.
@@ -304,6 +331,58 @@ static napi_value OnPageHide(napi_env env, napi_callback_info info) {
     }
     ArkUIViewController_onPageHide(reinterpret_cast<ArkUIViewController *>(controller));
     return nullptr;
+}
+
+static napi_value DisposeLifecycleLimit(napi_env env, napi_callback_info info) {
+    size_t argc = 0;
+    napi_value thisArg = nullptr;
+    napi_get_cb_info(env, info, &argc, nullptr, &thisArg, nullptr);
+
+    void *data = nullptr;
+    if (napi_unwrap(env, thisArg, &data) == napi_ok) {
+        DisposeLifecycleLimitHandle(reinterpret_cast<LifecycleLimitHandleData *>(data));
+    }
+    napi_value undefined = nullptr;
+    napi_get_undefined(env, &undefined);
+    return undefined;
+}
+
+static napi_value AcquireLifecycleLimit(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_value thisArg = nullptr;
+    napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr);
+
+    void *controller = nullptr;
+    int32_t maxStateOrdinal = 0;
+    if (argc != 1 ||
+        napi_unwrap(env, thisArg, &controller) != napi_ok ||
+        controller == nullptr ||
+        napi_get_value_int32(env, args[0], &maxStateOrdinal) != napi_ok) {
+        napi_throw_type_error(env, nullptr, "acquireLifecycleLimit expects lifecycle state CREATED (2) or STARTED (3)");
+        return nullptr;
+    }
+
+    auto *typedController = reinterpret_cast<ArkUIViewController *>(controller);
+    int64_t token = ArkUIViewController_acquireLifecycleLimit(typedController, maxStateOrdinal);
+    if (token == 0) {
+        napi_throw_error(env, nullptr, "Unable to acquire lifecycle limit");
+        return nullptr;
+    }
+
+    napi_value handleObject = nullptr;
+    napi_create_object(env, &handleObject);
+    auto *handle = new LifecycleLimitHandleData{typedController, token, false};
+    if (napi_wrap(env, handleObject, handle, FinalizeLifecycleLimitHandle, nullptr, nullptr) != napi_ok) {
+        ArkUIViewController_releaseLifecycleLimit(typedController, token);
+        delete handle;
+        napi_throw_error(env, nullptr, "Unable to create lifecycle limit handle");
+        return nullptr;
+    }
+    napi_value disposeFunction = nullptr;
+    napi_create_function(env, "dispose", NAPI_AUTO_LENGTH, DisposeLifecycleLimit, nullptr, &disposeFunction);
+    napi_set_named_property(env, handleObject, "dispose", disposeFunction);
+    return handleObject;
 }
 
 static napi_value OnSurfaceShow(napi_env env, napi_callback_info info) {
@@ -864,6 +943,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     bindFunction(env, result, "onConfigurationUpdate", OnConfigurationUpdate);
     bindFunction(env, result, "onPageShow", OnPageShow);
     bindFunction(env, result, "onPageHide", OnPageHide);
+    bindFunction(env, result, "acquireLifecycleLimit", AcquireLifecycleLimit);
     bindFunction(env, result, "onSurfaceShow", OnSurfaceShow);
     bindFunction(env, result, "onSurfaceHide", OnSurfaceHide);
     bindFunction(env, result, "onBackPress", OnBackPress);
