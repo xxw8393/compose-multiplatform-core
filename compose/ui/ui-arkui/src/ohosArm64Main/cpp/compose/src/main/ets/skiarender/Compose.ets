@@ -193,7 +193,9 @@ export struct SkiaRenderCompose {
     const abilityCtx = getContext() as common.UIAbilityContext;
 
     this.host.onAppear(
-      this.componentId, ctrl, this.getUIContext(), abilityCtx, this.onBackPressed,
+      this.componentId, ctrl, this.getUIContext(), abilityCtx,
+      this.queryRouterPageInfo()?.pageId,
+      this.onBackPressed,
       (params) => { this.textToolbarParams.update(params); },
       () => { this.textToolbarParams.reset(); }
     );

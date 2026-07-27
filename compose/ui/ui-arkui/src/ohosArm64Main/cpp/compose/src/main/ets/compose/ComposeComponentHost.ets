@@ -44,19 +44,21 @@ export class ComposeComponentHost {
   private refreshId: number | undefined = undefined;
   private controller: InternalArkUIViewController | null = null;
   private uiCtx: UIContext | null = null;
+  private ownerPageId: string | undefined = undefined;
   /** Best-effort: updated from [windowStage] events (same source as [WindowStageManager]). */
   private appInForegroundByWindowStage: boolean = true;
   private windowStageForegroundRelease: (() => void) | null = null;
 
   private readonly pageStateListener: (info: observer.RouterPageInfo) => void = (info) => {
-    if (this.controller) {
-      if (info.state === observer.RouterPageState.ON_PAGE_SHOW) {
-        ComposeLogger.i('ComposeComponentHost', `Auto-detect: ON_PAGE_SHOW for component`);
-        this.controller.onPageShow();
-      } else if (info.state === observer.RouterPageState.ON_PAGE_HIDE) {
-        ComposeLogger.i('ComposeComponentHost', `Auto-detect: ON_PAGE_HIDE for component`);
-        this.controller.onPageHide();
-      }
+    const ownerPageId = this.ownerPageId;
+    const matched = ownerPageId !== undefined && ownerPageId.length > 0 && ownerPageId === info.pageId;
+    if (!matched || !this.controller) {
+      return;
+    }
+    if (info.state === observer.RouterPageState.ON_PAGE_SHOW) {
+      this.controller.onPageShow();
+    } else if (info.state === observer.RouterPageState.ON_PAGE_HIDE) {
+      this.controller.onPageHide();
     }
   }
 
@@ -69,12 +71,14 @@ export class ComposeComponentHost {
     ctrl: InternalArkUIViewController,
     uiCtx: UIContext,
     abilityCtx: common.UIAbilityContext,
+    ownerPageId: string | undefined,
     onBackPressed: (() => boolean) | undefined,
     onTextToolbarUpdate: (params: TextToolbarParams) => void,
     onTextToolbarReset: () => void
   ): void {
     this.controller = ctrl;
     this.uiCtx = uiCtx;
+    this.ownerPageId = ownerPageId;
     const localeAndStringProvider = initLocaleAndStringProviders(getContext() as common.UIAbilityContext)
     ctrl.init(componentId, this.backRootView, this.foreRootView, this.touchableRootView);
     ctrl.registerLocaleAndStringProvider(localeAndStringProvider);
@@ -174,6 +178,7 @@ export class ComposeComponentHost {
     } catch (e) {
       // ignore
     }
+    this.ownerPageId = undefined;
     this.keyboardManager?.aboutToDisappear();
     this.lifecycle.aboutToDisappear();
   }
