@@ -290,6 +290,31 @@ class FontLoader : Font.ResourceLoader {
 
 class FontLoadResult(val typeface: SkTypeface?, val aliases: List<String>)
 
+private const val FontAliasHashPrime = 0x100000001b3uL
+private const val FontAliasHashOffset = 0xcbf29ce484222325uL
+private const val FontAliasHashSecondOffset = 0x84222325cbf29ce4uL
+
+/**
+ * Keeps the native registration alias bounded while the full key remains available to Compose
+ * caches. Two independent 64-bit FNV-1a lanes make collisions negligible for an in-process font
+ * collection without introducing a hashing dependency into ui-text.
+ */
+internal fun loadedFontRegistrationAlias(cacheKey: String): String {
+    val bytes = cacheKey.encodeToByteArray()
+
+    fun hash(offset: ULong): ULong {
+        var result = offset
+        for (byte in bytes) {
+            result = (result xor (byte.toInt() and 0xff).toULong()) * FontAliasHashPrime
+        }
+        return result
+    }
+
+    val first = hash(FontAliasHashOffset).toString(16).padStart(16, '0')
+    val second = hash(FontAliasHashSecondOffset).toString(16).padStart(16, '0')
+    return "__compose_font_$first$second"
+}
+
 @OptIn(ExperimentalTextApi::class, InternalTextApi::class)
 internal class FontCache {
     internal val fonts = FontCollection()
@@ -305,11 +330,14 @@ internal class FontCache {
     }
 
     internal fun load(font: PlatformFont): FontLoadResult {
-        val typeface = typefacesCache.getOrPut(font.cacheKey) {
+        val logicalKey = font.cacheKey
+        val typeface = typefacesCache.getOrPut(logicalKey) {
             loadTypeface(font)
         }
-        ensureRegistered(typeface, font.cacheKey)
-        return FontLoadResult(typeface, listOf(font.cacheKey))
+        val registrationAlias =
+            if (font is LoadedFont) loadedFontRegistrationAlias(logicalKey) else logicalKey
+        ensureRegistered(typeface, registrationAlias, logicalKey)
+        return FontLoadResult(typeface, listOf(registrationAlias))
     }
 
     internal fun loadPlatformTypes(
@@ -322,8 +350,16 @@ internal class FontCache {
         return FontLoadResult(fonts.findTypefaces(aliases.toTypedArray(), style).first(), aliases)
     }
 
-    private fun ensureRegistered(typeface: SkTypeface, key: String) {
+    private fun ensureRegistered(
+        typeface: SkTypeface,
+        key: String,
+        logicalKey: String = key,
+    ) {
         if (!registered.contains(key)) {
+            println(
+                "zcstag FontCache.registerTypeface alias=$key " +
+                    "logicalKeyBytes=${logicalKey.encodeToByteArray().size}"
+            )
             fontProvider.registerTypeface(typeface, key)
             registered.add(key)
             fonts.paragraphCache.reset()
