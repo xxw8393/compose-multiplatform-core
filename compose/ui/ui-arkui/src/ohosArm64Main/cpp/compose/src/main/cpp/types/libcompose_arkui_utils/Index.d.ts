@@ -21,6 +21,9 @@ export declare interface ArkUIViewController {
 
   onPageHide(): void
 
+  /** Restricts the controller to CREATED (2) or STARTED (3) until disposed. */
+  acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle
+
   onSurfaceShow(): void
 
   onSurfaceHide(): void
@@ -41,6 +44,10 @@ export declare interface ArkUIViewController {
    *          `offsetRemain = offsetVp - consumed`
    */
   consumeOuterScroll(offsetVp: number, sourceInt: number): number
+}
+
+export declare interface LifecycleLimitHandle {
+  dispose(): void
 }
 
 export declare interface InternalArkUIViewController extends ArkUIViewController {

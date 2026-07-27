@@ -49,6 +49,8 @@ extern void* AndroidxComposeUiArkuiArkUiViewControllerGetJsNode(void* controller
 extern void androidx_compose_ui_arkui_ArkUIViewController_onKeyEvent(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onPageHide(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onPageShow(void* controllerRef);
+extern KLong androidx_compose_ui_arkui_ArkUIViewController_acquireLifecycleLimit(void* controllerRef, int maxStateOrdinal);
+extern void androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit(void* controllerRef, KLong token);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onConfigurationUpdate(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onSurfaceChanged(void* controllerRef, int width, int height);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onSurfaceCreated(void* controllerRef, void* xcomponentPtr, int width, int height);

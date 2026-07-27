@@ -23,6 +23,7 @@ package androidx.compose.export.ui.arkui
 import androidx.compose.export.annotation.InternalExportApi
 import androidx.compose.ui.arkui._ArkUIViewController_aboutToAppear
 import androidx.compose.ui.arkui._ArkUIViewController_aboutToDisappear
+import androidx.compose.ui.arkui._ArkUIViewController_acquireLifecycleLimit
 import androidx.compose.ui.arkui._ArkUIViewController_cancelSyncRefresh
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchHoverEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchMouseEvent
@@ -50,6 +51,7 @@ import androidx.compose.ui.arkui._ArkUIViewController_findNodeIdAt
 import androidx.compose.ui.arkui._ArkUIViewController_onSurfaceHide
 import androidx.compose.ui.arkui._ArkUIViewController_onSurfaceShow
 import androidx.compose.ui.arkui._ArkUIViewController_requestSyncRefresh
+import androidx.compose.ui.arkui._ArkUIViewController_releaseLifecycleLimit
 import androidx.compose.ui.arkui._ArkUIViewController_sendMessage
 import androidx.compose.ui.arkui._ArkUIViewController_setContext
 import androidx.compose.ui.arkui._ArkUIViewController_setEnv
@@ -171,6 +173,20 @@ fun _Export_ArkUIViewController_onPageShow(controllerRef: COpaquePointer) =
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onPageHide")
 fun _Export_ArkUIViewController_onPageHide(controllerRef: COpaquePointer) =
     _ArkUIViewController_onPageHide(controllerRef)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_acquireLifecycleLimit")
+fun _Export_ArkUIViewController_acquireLifecycleLimit(
+    controllerRef: COpaquePointer,
+    maxStateOrdinal: Int,
+): Long = _ArkUIViewController_acquireLifecycleLimit(controllerRef, maxStateOrdinal)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit")
+fun _Export_ArkUIViewController_releaseLifecycleLimit(
+    controllerRef: COpaquePointer,
+    token: Long,
+) = _ArkUIViewController_releaseLifecycleLimit(controllerRef, token)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onConfigurationUpdate")
