@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.SkiaFontLoader
 import androidx.compose.ui.text.platform.Font
 import androidx.compose.ui.text.platform.Typeface
 import androidx.compose.ui.text.platform.aliases
+import androidx.compose.ui.text.platform.loadedFontRegistrationAlias
 import com.google.common.truth.Truth
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.FontMgr
@@ -74,5 +75,19 @@ class DesktopFontTest {
 
         Truth.assertThat(fontLoader.loadPlatformTypes(loadedFontFamily).aliases)
             .isEqualTo(listOf("Sample Font"))
+    }
+
+    @Test
+    fun loadedFontRegistrationAliasIsStableAndBounded() {
+        val longIdentity = "composeResources/字体目录/".repeat(40) + "iconfont.ttf"
+        val firstAlias = loadedFontRegistrationAlias(longIdentity)
+        val secondAlias = loadedFontRegistrationAlias(longIdentity)
+        val differentAlias = loadedFontRegistrationAlias("$longIdentity#bold")
+
+        Truth.assertThat(firstAlias).isEqualTo(secondAlias)
+        Truth.assertThat(firstAlias).isNotEqualTo(differentAlias)
+        Truth.assertThat(firstAlias).startsWith("__compose_font_")
+        Truth.assertThat(firstAlias.encodeToByteArray().size).isAtMost(64)
+        Truth.assertThat(firstAlias).doesNotContain("composeResources")
     }
 }
