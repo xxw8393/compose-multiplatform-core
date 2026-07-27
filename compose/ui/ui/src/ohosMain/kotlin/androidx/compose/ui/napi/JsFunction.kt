@@ -17,17 +17,41 @@
 
 package androidx.compose.ui.napi
 
+import kotlinx.atomicfu.atomic
 import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.staticCFunction
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_callback_info
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
+
+private class JsFunctionTarget<Receiver : Any, R>(
+    val receiver: Receiver?,
+    val block: Receiver?.(JsCallContext) -> R,
+)
 
 private class JsFunctionCall<Receiver : Any, R>(
-    val receiver: Receiver? = null,
-    val block: Receiver?.(JsCallContext) -> R
+    receiver: Receiver? = null,
+    block: Receiver?.(JsCallContext) -> R,
+    private val name: String?,
 ) {
-    operator fun invoke(context: JsCallContext): R = receiver.block(context)
+    private val target = atomic<JsFunctionTarget<Receiver, R>?>(JsFunctionTarget(receiver, block))
+    private val lateCallLogged = atomic(false)
+
+    operator fun invoke(context: JsCallContext): napi_value? {
+        val current = target.value
+        if (current == null) {
+            if (lateCallLogged.compareAndSet(expect = false, update = true)) {
+                println("ComposeOHOS JsFunction ignored callback after dispose name=${name ?: "<anonymous>"}")
+            }
+            return JsEnv.getUndefined()
+        }
+        return current.block.invoke(current.receiver, context).nApiValue()
+    }
+
+    fun dispose() {
+        target.value = null
+    }
 }
 
 class JsFunction<Receiver : Any, R>(
@@ -35,22 +59,29 @@ class JsFunction<Receiver : Any, R>(
     name: String? = null,
     block: Receiver?.(JsCallContext) -> R
 ) {
-    private val callRef = StableRef.create(JsFunctionCall(receiver, block))
+    private val disposed = atomic(false)
+    private val call = JsFunctionCall(receiver, block, name)
+    private val callRef = StableRef.create(call)
 
     private val jsValueRef = JsEnv.createFunction(
         name, staticCFunction { _: napi_env?, callbackInfo: napi_callback_info? ->
             val context = JsCallContext(callbackInfo)
             val call = context.data?.asStableRef<JsFunctionCall<*, *>>()
                 ?.get() as JsFunctionCall<Receiver, R>
-            call(context).nApiValue()
+            call(context)
         }, callRef.asCPointer()
-    ).let(JsEnv::createReference)
+    ).also {
+        if (!JsEnv.addStableRefFinalizer(it, callRef)) {
+            println("ComposeOHOS JsFunction failed to attach finalizer name=${name ?: "<anonymous>"}")
+        }
+    }.let(JsEnv::createReference)
 
-    val jsValue get() = JsEnv.getReferenceValue(jsValueRef)
+    val jsValue get() = if (disposed.value) null else JsEnv.getReferenceValue(jsValueRef)
 
     fun dispose() {
+        if (!disposed.compareAndSet(expect = false, update = true)) return
+        call.dispose()
         JsEnv.deleteReference(jsValueRef)
-        callRef.dispose()
     }
 }
 

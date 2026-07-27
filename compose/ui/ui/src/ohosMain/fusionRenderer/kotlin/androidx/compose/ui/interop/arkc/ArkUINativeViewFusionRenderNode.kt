@@ -253,7 +253,11 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
             jsOnRequestDisallow.dispose()
             nativeViewRef.call("dispose")
             JsEnv.deleteReference(nativeViewRef)
-            embeddedInteropComponent.dispose()
+            try {
+                embeddedInteropComponent.dispose()
+            } finally {
+                externalRenderNode.close()
+            }
         }
     }
 }

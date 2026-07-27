@@ -38,6 +38,7 @@ import kotlinx.cinterop.toKStringFromUtf8
 import kotlinx.cinterop.value
 import platform.ArkTS.ArkTS_Napi_NativeModule.NAPI_AUTO_LENGTH
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_acquire_threadsafe_function
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_add_finalizer
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_call_function
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_call_threadsafe_function
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_callback
@@ -257,6 +258,25 @@ object JsEnv {
             checkStatus(napi_create_function(env(), name, NAPI_AUTO_LENGTH, cb, data, func.ptr), "createFunction($name)")
             return func.value
         }
+    }
+
+    /** Keeps callback data alive until the JavaScript function itself becomes unreachable. */
+    fun addStableRefFinalizer(value: napi_value?, valueRef: StableRef<*>): Boolean {
+        value ?: return false
+        return checkStatus(
+            napi_add_finalizer(
+                env(),
+                value,
+                valueRef.asCPointer(),
+                staticCFunction { _: napi_env?, data: COpaquePointer?, _: COpaquePointer? ->
+                    data?.asStableRef<Any>()?.dispose()
+                    Unit
+                },
+                null,
+                null,
+            ),
+            "addStableRefFinalizer",
+        )
     }
 
     fun newInstance(constructor: napi_value?, vararg args: napi_value?): napi_value? {
