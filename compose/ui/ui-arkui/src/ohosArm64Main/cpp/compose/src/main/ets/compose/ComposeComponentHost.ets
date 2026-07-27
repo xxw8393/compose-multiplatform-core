@@ -19,6 +19,28 @@ import { ComposeMessengerServices } from './ComposeMessengerServices';
 import ComposeLogger from './logger/ComposeLogger';
 import 'libskikobridge.so';   // init skikobridge napi (merged into compose cpp)
 
+/** Matches ApplicationContext EnvironmentCallback; declared locally for ArkTS strict typing. */
+interface ComposeEnvironmentCallback {
+  onConfigurationUpdated(config: Configuration): void;
+  onMemoryLevel(level: number): void;
+}
+
+class ComposeEnvironmentCallbackImpl implements ComposeEnvironmentCallback {
+  private readonly host: ComposeComponentHost;
+
+  constructor(host: ComposeComponentHost) {
+    this.host = host;
+  }
+
+  onConfigurationUpdated(_config: Configuration): void {
+    // Full density/font path lives in DensityManager; required for EnvironmentCallback shape.
+  }
+
+  onMemoryLevel(level: number): void {
+    this.host.dispatchEnvironmentMemoryLevel(level);
+  }
+}
+
 /**
  * Component host for OHRenderCompose and SkiaRenderCompose.
  *
@@ -44,7 +66,10 @@ export class ComposeComponentHost {
   private refreshId: number | undefined = undefined;
   private controller: InternalArkUIViewController | null = null;
   private uiCtx: UIContext | null = null;
+  private abilityContext: common.UIAbilityContext | null = null;
   private ownerPageId: string | undefined = undefined;
+  private environmentCallback: ComposeEnvironmentCallback | null = null;
+  private environmentCallbackId: number = -1;
   /** Best-effort: updated from [windowStage] events (same source as [WindowStageManager]). */
   private appInForegroundByWindowStage: boolean = true;
   private windowStageForegroundRelease: (() => void) | null = null;
@@ -60,6 +85,17 @@ export class ComposeComponentHost {
     } else if (info.state === observer.RouterPageState.ON_PAGE_HIDE) {
       this.controller.onPageHide();
     }
+  }
+
+  /** Invoked by [ComposeEnvironmentCallbackImpl] when ApplicationContext reports onMemoryLevel. */
+  dispatchEnvironmentMemoryLevel(level: number): void {
+    const fg = this.appInForegroundByWindowStage ? '1' : '0';
+    const payload = `${level},${fg}`;
+    ComposeLogger.i(
+      'ComposeComponentHost',
+      `LowMemory event received level=${level} foreground=${fg}, payload=${payload}`
+    );
+    this.msgService.messenger.send('compose.ui:LowMemory.notify', payload);
   }
 
   /**
@@ -78,6 +114,7 @@ export class ComposeComponentHost {
   ): void {
     this.controller = ctrl;
     this.uiCtx = uiCtx;
+    this.abilityContext = abilityCtx;
     this.ownerPageId = ownerPageId;
     const localeAndStringProvider = initLocaleAndStringProviders(getContext() as common.UIAbilityContext)
     ctrl.init(componentId, this.backRootView, this.foreRootView, this.touchableRootView);
@@ -94,21 +131,8 @@ export class ComposeComponentHost {
     // AbilityConstant.MemoryLevel (typically 0=moderate, 1=low, 2=critical — verify in SDK).
     try {
       const appCtx = abilityCtx.getApplicationContext();
-      const hostRef = this;
-      appCtx.on('environment', {
-        onConfigurationUpdated(_config: Configuration): void {
-          // Full density/font path lives in DensityManager; required for EnvironmentCallback shape.
-        },
-        onMemoryLevel(level: number): void {
-          const fg = hostRef.appInForegroundByWindowStage ? '1' : '0';
-          const payload = `${level},${fg}`;
-          ComposeLogger.i(
-            'ComposeComponentHost',
-            `LowMemory event received level=${level} foreground=${fg}, payload=${payload}`
-          );
-          hostRef.msgService.messenger.send('compose.ui:LowMemory.notify', payload);
-        },
-      });
+      this.environmentCallback = new ComposeEnvironmentCallbackImpl(this);
+      this.environmentCallbackId = appCtx.on('environment', this.environmentCallback);
       ComposeLogger.i('ComposeComponentHost', 'ApplicationContext environment registered (onMemoryLevel → LowMemory.notify)');
     } catch (e) {
       ComposeLogger.w('ComposeComponentHost', `ApplicationContext environment register failed: ${e}`);
@@ -171,6 +195,18 @@ export class ComposeComponentHost {
   onDisappear(): void {
     this.windowStageForegroundRelease?.();
     this.windowStageForegroundRelease = null;
+
+    try {
+      const appCtx = this.abilityContext?.getApplicationContext();
+      if (appCtx != null && this.environmentCallbackId >= 0) {
+        appCtx.off('environment', this.environmentCallbackId);
+      }
+    } catch (_e) {
+      // ignore
+    }
+    this.environmentCallback = null;
+    this.environmentCallbackId = -1;
+    this.abilityContext = null;
 
     // Unregister automatic lifecycle detection
     try {
