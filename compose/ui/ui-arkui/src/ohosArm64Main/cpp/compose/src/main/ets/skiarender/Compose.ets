@@ -11,7 +11,7 @@ import { common } from '@kit.AbilityKit';
 import { ComposeSizeProxy } from '../compose/ComposeSizeProxy';
 import { AccessibilityStateManager } from '../compose/accessibility/AccessibilityStateManager';
 import { MediaQueryProxy } from '../compose/mediaquery/MediaQueryProxy';
-import { ComposeComponentHost } from '../compose/ComposeComponentHost';
+import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeComponentHost';
 import { RenderFrameManager } from '../compose/ComposeNode';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { FoldDisplayHandler } from '../compose/window/FoldDisplayHandler';
@@ -141,6 +141,7 @@ export struct SkiaRenderCompose {
   @Require public controller: ArkUIViewController | undefined = undefined;
   @Require public libraryName: string | undefined = undefined;
   public onBackPressed: (() => boolean) | undefined;
+  public lifecycleMode: ComposeLifecycleMode = ComposeLifecycleMode.RouterPageAuto;
   @Prop private bgColor: string | undefined = undefined;
   // SkiaRender-specific: XComponent dimensions driven by EGL surface size via ComposeSizeProxy
   @State private xComponentWidth: number = 0;
@@ -195,6 +196,7 @@ export struct SkiaRenderCompose {
     this.host.onAppear(
       this.componentId, ctrl, this.getUIContext(), abilityCtx,
       this.queryRouterPageInfo()?.pageId,
+      this.lifecycleMode,
       this.onBackPressed,
       (params) => { this.textToolbarParams.update(params); },
       () => { this.textToolbarParams.reset(); }

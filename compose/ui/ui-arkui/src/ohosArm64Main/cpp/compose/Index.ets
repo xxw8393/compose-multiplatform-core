@@ -17,6 +17,7 @@
 
 // ─── Backend-neutral exports ──────────────────────────────────────────────────
 export { Compose } from './src/main/ets/compose/Compose'
+export { ComposeLifecycleMode } from './src/main/ets/compose/ComposeComponentHost'
 export { NestedScrollInterop, NestedScrollResult } from './src/main/ets/compose/NestedScrollInterop'
 export { ScrollerNestedScrollInterop, ScrollerNestedScrollOptions } from './src/main/ets/compose/ScrollerNestedScrollInterop'
 export { SwiperNestedScrollInterop, SwiperNestedScrollOptions } from './src/main/ets/compose/SwiperNestedScrollInterop'

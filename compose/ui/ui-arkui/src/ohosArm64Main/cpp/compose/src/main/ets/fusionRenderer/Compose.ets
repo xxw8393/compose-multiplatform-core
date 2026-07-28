@@ -11,7 +11,7 @@ import { FusionRenderFrameManager } from './ComposeNode';
 import { NodeContent } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { displaySync } from '@kit.ArkGraphics2D';
-import { ComposeComponentHost } from '../compose/ComposeComponentHost';
+import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeComponentHost';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { MediaQueryProxy } from '../compose/mediaquery/MediaQueryProxy';
@@ -60,6 +60,7 @@ export struct FusionRendererCompose {
   @Require public controller: ArkUIViewController | undefined = undefined;
   public onBackPressed: (() => boolean) | undefined;
   public nestedScroll: NestedScrollInterop | undefined = undefined;
+  public lifecycleMode: ComposeLifecycleMode = ComposeLifecycleMode.RouterPageAuto;
   @Prop private bgColor: string | undefined = undefined;
   // FusionRenderer resources — auto-created by framework if not provided (unified API path)
   public frameMgr: RenderFrameManager | undefined = undefined;
@@ -87,6 +88,7 @@ export struct FusionRendererCompose {
     this.host.onAppear(
       this.componentId, ctrl, this.getUIContext(), abilityCtx,
       this.queryRouterPageInfo()?.pageId,
+      this.lifecycleMode,
       this.onBackPressed,
       (params) => { this.textToolbarParams.update(params); },
       () => { this.textToolbarParams.reset(); }
