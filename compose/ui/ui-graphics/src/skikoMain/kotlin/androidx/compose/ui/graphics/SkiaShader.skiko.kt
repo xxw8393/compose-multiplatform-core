@@ -139,15 +139,93 @@ internal actual fun ActualCompositeShader(dst: Shader, src: Shader, blendMode: B
 private fun List<Color>.toSkiaGradient(
     colorStops: List<Float>?,
     tileMode: TileMode = TileMode.Clamp
-): Gradient = Gradient(
-    colors = Gradient.Colors(
-        colors = toColor4fArray(),
-        positions = colorStops?.toFloatArray(),
-        tileMode = tileMode.toSkiaTileMode()
-    ),
-    interpolation = Gradient.Interpolation(
-        inPremul = Gradient.Interpolation.InPremul.YES
+): Gradient {
+    val normalized = normalizeTransparentGradientStops(this, colorStops)
+    return Gradient(
+        colors = Gradient.Colors(
+            colors = normalized.colors.toColor4fArray(),
+            positions = normalized.colorStops?.toFloatArray(),
+            tileMode = tileMode.toSkiaTileMode()
+        ),
+        interpolation = Gradient.Interpolation(
+            inPremul = Gradient.Interpolation.InPremul.YES
+        )
     )
+}
+
+/**
+ * Makes transparent stops independent of backend support for premultiplied interpolation.
+ *
+ * OHOS Drawing currently receives only ARGB colors from the Skia compatibility layer and drops
+ * [Gradient.Interpolation.InPremul]. A fully transparent black stop would therefore darken the
+ * visible part of a gradient. Giving a transparent stop the RGB channels of its adjacent visible
+ * colors preserves the intended fade on backends that ignore the interpolation mode and is
+ * equivalent to premultiplied interpolation on backends that honor it.
+ */
+internal fun normalizeTransparentGradientStops(
+    colors: List<Color>,
+    colorStops: List<Float>?
+): NormalizedGradientStops {
+    if (colors.none { it.alpha == 0f }) {
+        return NormalizedGradientStops(colors, colorStops)
+    }
+
+    val normalizedColors = ArrayList<Color>(colors.size)
+    val normalizedStops = ArrayList<Float>(colors.size)
+    colors.forEachIndexed { index, color ->
+        val stop = colorStops?.get(index) ?: index.toFloat() / colors.lastIndex
+        if (color.alpha != 0f) {
+            normalizedColors += color
+            normalizedStops += stop
+            return@forEachIndexed
+        }
+
+        val previous = (index - 1 downTo 0)
+            .firstOrNull { colors[it].alpha != 0f }
+            ?.let(colors::get)
+        val next = (index + 1..colors.lastIndex)
+            .firstOrNull { colors[it].alpha != 0f }
+            ?.let(colors::get)
+        val transparentBefore = previous?.copy(alpha = 0f)
+        val transparentAfter = next?.copy(alpha = 0f)
+
+        when {
+            transparentBefore != null && transparentAfter != null -> {
+                normalizedColors += transparentBefore
+                normalizedStops += stop
+                if (transparentAfter != transparentBefore) {
+                    normalizedColors += transparentAfter
+                    normalizedStops += stop
+                }
+            }
+            transparentBefore != null -> {
+                normalizedColors += transparentBefore
+                normalizedStops += stop
+            }
+            transparentAfter != null -> {
+                normalizedColors += transparentAfter
+                normalizedStops += stop
+            }
+            else -> {
+                normalizedColors += color
+                normalizedStops += stop
+            }
+        }
+    }
+
+    return NormalizedGradientStops(
+        colors = normalizedColors,
+        colorStops = if (colorStops != null || normalizedColors.size != colors.size) {
+            normalizedStops
+        } else {
+            null
+        }
+    )
+}
+
+internal data class NormalizedGradientStops(
+    val colors: List<Color>,
+    val colorStops: List<Float>?
 )
 
 private fun List<Color>.toColor4fArray(): Array<Color4f> =
