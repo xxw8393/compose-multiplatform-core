@@ -36,6 +36,7 @@ import {
   OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX,
   OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID,
 } from './OhosComposeControllerIdContracts';
+import { ComposeLifecycleMode } from './ComposeComponentHost';
 
 /** 必须从 0 起；首条 id 契约见同目录 `OhosComposeControllerIdContracts.ets` 与 Kotlin `OhosComposeControllerIdContracts`。 */
 let GeneratedIndex = 0;
@@ -61,6 +62,7 @@ export struct Compose {
   public libraryName: string | undefined = undefined
   public onBackPressed: (() => boolean) | undefined
   public nestedScroll: NestedScrollInterop | undefined = undefined
+  public lifecycleMode: ComposeLifecycleMode = ComposeLifecycleMode.RouterPageAuto
   // FusionRenderer-specific: optional overrides (auto-created by framework if not provided)
   @Prop private bgColor: string | undefined = undefined
 
@@ -77,6 +79,7 @@ export struct Compose {
         controller: this.controller,
         onBackPressed: this.onBackPressed,
         nestedScroll: this.nestedScroll,
+        lifecycleMode: this.lifecycleMode,
         bgColor: this.bgColor,
       })
     } else {
@@ -85,6 +88,7 @@ export struct Compose {
         controller: this.controller,
         libraryName: this.libraryName,
         onBackPressed: this.onBackPressed,
+        lifecycleMode: this.lifecycleMode,
         bgColor: this.bgColor,
       })
     }

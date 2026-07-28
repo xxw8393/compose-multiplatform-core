@@ -19,6 +19,18 @@ import { ComposeMessengerServices } from './ComposeMessengerServices';
 import ComposeLogger from './logger/ComposeLogger';
 import 'libskikobridge.so';   // init skikobridge napi (merged into compose cpp)
 
+/**
+ * Selects who owns [ArkUIViewController] page visibility transitions.
+ *
+ * [RouterPageAuto] is suitable when one ArkUI Router page owns one Compose host.
+ * [HostManaged] is required for nested navigation containers that host multiple
+ * Compose controllers inside the same Router page.
+ */
+export enum ComposeLifecycleMode {
+  RouterPageAuto = 0,
+  HostManaged = 1,
+}
+
 /** Matches ApplicationContext EnvironmentCallback; declared locally for ArkTS strict typing. */
 interface ComposeEnvironmentCallback {
   onConfigurationUpdated(config: Configuration): void;
@@ -68,6 +80,8 @@ export class ComposeComponentHost {
   private uiCtx: UIContext | null = null;
   private abilityContext: common.UIAbilityContext | null = null;
   private ownerPageId: string | undefined = undefined;
+  private lifecycleMode: ComposeLifecycleMode = ComposeLifecycleMode.RouterPageAuto;
+  private routerPageObserverRegistered: boolean = false;
   private environmentCallback: ComposeEnvironmentCallback | null = null;
   private environmentCallbackId: number = -1;
   /** Best-effort: updated from [windowStage] events (same source as [WindowStageManager]). */
@@ -108,6 +122,7 @@ export class ComposeComponentHost {
     uiCtx: UIContext,
     abilityCtx: common.UIAbilityContext,
     ownerPageId: string | undefined,
+    lifecycleMode: ComposeLifecycleMode,
     onBackPressed: (() => boolean) | undefined,
     onTextToolbarUpdate: (params: TextToolbarParams) => void,
     onTextToolbarReset: () => void
@@ -115,7 +130,8 @@ export class ComposeComponentHost {
     this.controller = ctrl;
     this.uiCtx = uiCtx;
     this.abilityContext = abilityCtx;
-    this.ownerPageId = ownerPageId;
+    this.lifecycleMode = lifecycleMode;
+    this.ownerPageId = lifecycleMode === ComposeLifecycleMode.RouterPageAuto ? ownerPageId : undefined;
     const localeAndStringProvider = initLocaleAndStringProviders(getContext() as common.UIAbilityContext)
     ctrl.init(componentId, this.backRootView, this.foreRootView, this.touchableRootView);
     ctrl.registerLocaleAndStringProvider(localeAndStringProvider);
@@ -138,12 +154,19 @@ export class ComposeComponentHost {
       ComposeLogger.w('ComposeComponentHost', `ApplicationContext environment register failed: ${e}`);
     }
 
-    // API 12+ Automatic lifecycle detection
-    try {
-      uiCtx.getUIObserver().on('routerPageUpdate', this.pageStateListener);
-      ComposeLogger.i('ComposeComponentHost', `UIObserver routerPageUpdate registered`);
-    } catch (e) {
-      ComposeLogger.w('ComposeComponentHost', `UIObserver not supported or failed: ${e}`);
+    if (lifecycleMode === ComposeLifecycleMode.RouterPageAuto) {
+      try {
+        uiCtx.getUIObserver().on('routerPageUpdate', this.pageStateListener);
+        this.routerPageObserverRegistered = true;
+        ComposeLogger.i(
+          'ComposeComponentHost',
+          `Lifecycle routing mode=RouterPageAuto pageId=${ownerPageId ?? ''}`
+        );
+      } catch (e) {
+        ComposeLogger.w('ComposeComponentHost', `UIObserver not supported or failed: ${e}`);
+      }
+    } else {
+      ComposeLogger.i('ComposeComponentHost', 'Lifecycle routing mode=HostManaged');
     }
   }
 
@@ -208,13 +231,16 @@ export class ComposeComponentHost {
     this.environmentCallbackId = -1;
     this.abilityContext = null;
 
-    // Unregister automatic lifecycle detection
-    try {
-      this.uiCtx?.getUIObserver().off('routerPageUpdate', this.pageStateListener);
-    } catch (e) {
-      // ignore
+    if (this.routerPageObserverRegistered) {
+      try {
+        this.uiCtx?.getUIObserver().off('routerPageUpdate', this.pageStateListener);
+      } catch (e) {
+        // ignore
+      }
     }
+    this.routerPageObserverRegistered = false;
     this.ownerPageId = undefined;
+    this.lifecycleMode = ComposeLifecycleMode.RouterPageAuto;
     this.keyboardManager?.aboutToDisappear();
     this.lifecycle.aboutToDisappear();
   }
