@@ -50,6 +50,7 @@ import androidx.compose.ui.platform.LocalKeyboardAvoidFocusOffset
 import androidx.compose.ui.platform.LocalKeyboardOverlapHeight
 import androidx.compose.ui.platform.OhosFrameRateSink
 import androidx.compose.ui.platform.OhosNativeDvsync
+import androidx.compose.ui.platform.OhosPlatformPrefetchScheduler
 import androidx.compose.ui.platform.OhosScrollJankSession
 import androidx.compose.ui.platform.OhosLtpoSyncReportingScope
 import androidx.compose.ui.platform.MediatorRenderDelegate
@@ -164,6 +165,7 @@ internal class ComposeSceneMediator(
     // We need to use a real HarmonyOSDragAndDropManager (not Empty) so that isRequestDragAndDropTransferRequired returns true
     // Use a lazy reference to scene that will be initialized later to break the circular dependency
     private var sceneRef: ComposeScene? = null
+    private val prefetchSchedulerOwner = OhosPlatformPrefetchScheduler.createOwner()
 
     private val tempDragAndDropManager: PlatformDragAndDropManager by lazy {
         HarmonyOSDragAndDropManager(
@@ -185,6 +187,7 @@ internal class ComposeSceneMediator(
             windowInsets = platformWindowInsets,
             accessibilityManager = accessibilityManager,
             architectureComponentsOwner = controller.architectureComponentsOwner,
+            prefetchScheduler = prefetchSchedulerOwner,
         )
     }
 
@@ -216,6 +219,7 @@ internal class ComposeSceneMediator(
             windowInsets = platformWindowInsets,
             accessibilityManager = accessibilityManager,
             architectureComponentsOwner = controller.architectureComponentsOwner,
+            prefetchScheduler = prefetchSchedulerOwner,
         )
     }
 
@@ -370,6 +374,7 @@ internal class ComposeSceneMediator(
         dispose = true
         arkTsA11yPageNotifyJob?.cancel()
         arkTsA11yPageNotifyJob = null
+        prefetchSchedulerOwner.dispose()
         scene.close()
         frameRecomposer.close()
         //region Ohos Render Delegate
