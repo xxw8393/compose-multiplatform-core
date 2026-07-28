@@ -52,7 +52,7 @@ internal class PlatformContextImpl(
     override val windowInsets: PlatformWindowInsets,
     val accessibilityManager: AccessibilityManager,
     override val architectureComponentsOwner: PlatformArchitectureComponentsOwner,
-    override val prefetchScheduler: PlatformPrefetchScheduler = OhosPlatformPrefetchScheduler,
+    override val prefetchScheduler: PlatformPrefetchScheduler,
 ) : PlatformContext by PlatformContext.Empty() {
 
     override val viewConfiguration = object : ViewConfiguration by super.viewConfiguration {

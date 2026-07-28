@@ -29,7 +29,6 @@ import org.jetbrains.skiko.currentNanoTime
 /** OHOS implementation of the Beta platform prefetch contract. */
 @OptIn(InternalComposeUiApi::class)
 internal object OhosPlatformPrefetchScheduler :
-    PlatformPrefetchScheduler,
     FrameCallback {
 
     private const val LowPriority = 0
@@ -49,23 +48,69 @@ internal object OhosPlatformPrefetchScheduler :
     @Volatile
     private var frameIntervalNanos = 1_000_000_000L / 60
 
-    override fun scheduleHighPriorityPrefetch(request: PlatformPrefetchRequest) {
-        enqueue(HighPriority, request)
+    fun createOwner() = OhosPlatformPrefetchSchedulerOwner(this)
+
+    internal fun scheduleHighPriorityPrefetch(
+        owner: OhosPlatformPrefetchSchedulerOwner,
+        request: PlatformPrefetchRequest,
+    ) {
+        enqueue(owner, HighPriority, request)
     }
 
-    override fun scheduleLowPriorityPrefetch(request: PlatformPrefetchRequest) {
-        enqueue(LowPriority, request)
+    internal fun scheduleLowPriorityPrefetch(
+        owner: OhosPlatformPrefetchSchedulerOwner,
+        request: PlatformPrefetchRequest,
+    ) {
+        enqueue(owner, LowPriority, request)
     }
 
-    private fun enqueue(priority: Int, request: PlatformPrefetchRequest) {
+    private fun enqueue(
+        owner: OhosPlatformPrefetchSchedulerOwner,
+        priority: Int,
+        request: PlatformPrefetchRequest,
+    ) {
         synchronized(lock) {
-            val task = PrefetchTask(priority, request)
+            if (owner.isDisposed) return
+            val task = PrefetchTask(owner, priority, request)
             if (priority == HighPriority) queue.add(0, task) else queue.add(task)
             if (!executionScheduled) {
                 executionScheduled = true
                 ChoreographerManager.postFrameCallback(this)
             }
         }
+    }
+
+    internal fun disposeOwner(owner: OhosPlatformPrefetchSchedulerOwner) {
+        val result = synchronized(lock) {
+            if (owner.isDisposed) return
+            owner.isDisposed = true
+            val queueSizeBefore = queue.size
+            queue.removeAll { it.owner === owner }
+            val removeFrameCallback = queue.isEmpty() && executionScheduled
+            if (removeFrameCallback) executionScheduled = false
+            OwnerDisposalResult(
+                removedTaskCount = queueSizeBefore - queue.size,
+                remainingTaskCount = queue.size,
+                removeFrameCallback = removeFrameCallback,
+            )
+        }
+        if (result.removeFrameCallback) {
+            ChoreographerManager.removeFrameCallback(this)
+        }
+        OhosTrace.traceValue(
+            "ui",
+            "lazy_prefetch",
+            "owner_disposed_task_count",
+            result.removedTaskCount.toLong(),
+            "count",
+        )
+        OhosTrace.traceValue(
+            "ui",
+            "lazy_prefetch",
+            "queue_size",
+            result.remainingTaskCount.toLong(),
+            "count",
+        )
     }
 
     override fun doFrame(frameTimeNanos: Long) {
@@ -87,7 +132,7 @@ internal object OhosPlatformPrefetchScheduler :
             var needsAnotherFrame = false
             while (true) {
                 val task = synchronized(lock) { queue.firstOrNull() } ?: break
-                needsAnotherFrame = runRequest(task.request)
+                needsAnotherFrame = runRequest(task)
                 if (needsAnotherFrame) break
                 synchronized(lock) {
                     if (queue.firstOrNull() === task) queue.removeAt(0) else queue.remove(task)
@@ -108,18 +153,26 @@ internal object OhosPlatformPrefetchScheduler :
         }
     }
 
-    private fun runRequest(request: PlatformPrefetchRequest): Boolean {
+    private fun runRequest(task: PrefetchTask): Boolean {
+        if (task.owner.isDisposed) return false
         if (requestScope.availableTimeNanos() <= 0L) return true
         val hasMoreWork = trace("compose:lazy:prefetch:ohos") {
-            with(request) { requestScope.execute() }
+            with(task.request) { requestScope.execute() }
         }
         requestScope.isFrameIdle = false
-        return hasMoreWork
+        return hasMoreWork && !task.owner.isDisposed
     }
 
     private data class PrefetchTask(
+        val owner: OhosPlatformPrefetchSchedulerOwner,
         val priority: Int,
         val request: PlatformPrefetchRequest,
+    )
+
+    private data class OwnerDisposalResult(
+        val removedTaskCount: Int,
+        val remainingTaskCount: Int,
+        val removeFrameCallback: Boolean,
     )
 
     private class PrefetchRequestScopeImpl : PlatformPrefetchRequestScope {
@@ -129,5 +182,25 @@ internal object OhosPlatformPrefetchScheduler :
         override fun availableTimeNanos(): Long =
             if (isFrameIdle) Long.MAX_VALUE
             else max(0L, nextFrameTimeNanos - currentNanoTime())
+    }
+}
+
+@OptIn(InternalComposeUiApi::class)
+internal class OhosPlatformPrefetchSchedulerOwner internal constructor(
+    private val scheduler: OhosPlatformPrefetchScheduler,
+) : PlatformPrefetchScheduler {
+    @Volatile
+    internal var isDisposed = false
+
+    override fun scheduleHighPriorityPrefetch(request: PlatformPrefetchRequest) {
+        scheduler.scheduleHighPriorityPrefetch(this, request)
+    }
+
+    override fun scheduleLowPriorityPrefetch(request: PlatformPrefetchRequest) {
+        scheduler.scheduleLowPriorityPrefetch(this, request)
+    }
+
+    fun dispose() {
+        scheduler.disposeOwner(this)
     }
 }
