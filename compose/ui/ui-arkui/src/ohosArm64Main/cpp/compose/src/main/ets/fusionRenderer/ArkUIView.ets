@@ -212,12 +212,36 @@ export class FusionNativeArkUIView extends ArkUINode {
 function mapTouchEventToFrameNodePos(
   e: TouchEvent, rootNodeId: number, extNodeId: number, mapFn: MapFrameNodePosFn
 ): void {
-  for (let i = 0; i < e.changedTouches.length; i++) {
-    const x = vp2px(e.changedTouches[i].x)
-    const y = vp2px(e.changedTouches[i].y)
+  // BuilderNode.postTouchEvent forwards the complete TouchEvent across the ArkTS/native
+  // boundary. Keep touches and changedTouches in the same coordinate space so native
+  // consumers such as Lynx receive a consistent action pointer and indexed pointer set
+  // for hit testing.
+  //
+  // A TouchObject can be shared by both arrays, so track object identity to avoid
+  // projecting the same point twice.
+  const mappedTouches: TouchObject[] = []
+  mapTouchObjectsToFrameNodePos(e.touches, rootNodeId, extNodeId, mapFn, mappedTouches)
+  mapTouchObjectsToFrameNodePos(e.changedTouches, rootNodeId, extNodeId, mapFn, mappedTouches)
+}
+
+function mapTouchObjectsToFrameNodePos(
+  touches: TouchObject[],
+  rootNodeId: number,
+  extNodeId: number,
+  mapFn: MapFrameNodePosFn,
+  mappedTouches: TouchObject[]
+): void {
+  for (let i = 0; i < touches.length; i++) {
+    const touch = touches[i]
+    if (mappedTouches.includes(touch)) {
+      continue
+    }
+    mappedTouches.push(touch)
+    const x = vp2px(touch.x)
+    const y = vp2px(touch.y)
     const pos = mapFn(rootNodeId, extNodeId, x, y)
-    e.changedTouches[i].x = pos[0]
-    e.changedTouches[i].y = pos[1]
+    touch.x = pos[0]
+    touch.y = pos[1]
   }
 }
 
