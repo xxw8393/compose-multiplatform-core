@@ -17,6 +17,7 @@
 package androidx.compose.animation.core
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.State
@@ -30,6 +31,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
@@ -425,6 +427,7 @@ public fun <T, V : AnimationVector> animateValueAsState(
             }
         )
     val channel = remember { Channel<T>(Channel.CONFLATED) }
+    DisposableEffect(animatable) { onDispose { clearLtpoAnimationVelocity(animatable) } }
     SideEffect { channel.trySend(targetValue) }
     LaunchedEffect(channel) {
         for (target in channel) {
@@ -436,7 +439,15 @@ public fun <T, V : AnimationVector> animateValueAsState(
             val newTarget = channel.tryReceive().getOrNull() ?: target
             launch {
                 if (newTarget != animatable.targetValue) {
-                    animatable.animateTo(newTarget, animSpec)
+                    try {
+                        animatable.animateTo(newTarget, animSpec)
+                        clearLtpoAnimationVelocity(animatable)
+                    } catch (cancellationException: CancellationException) {
+                        if (!animatable.isRunning) {
+                            clearLtpoAnimationVelocity(animatable)
+                        }
+                        throw cancellationException
+                    }
                     listener?.invoke(animatable.value)
                 }
             }

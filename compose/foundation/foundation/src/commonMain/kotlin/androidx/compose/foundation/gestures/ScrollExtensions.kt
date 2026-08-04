@@ -21,6 +21,7 @@ import androidx.compose.animation.core.VectorConverter
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.MutatePriority
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.geometry.Offset
 
 /**
@@ -37,9 +38,12 @@ suspend fun ScrollableState.animateScrollBy(
     animationSpec: AnimationSpec<Float> = spring(),
 ): Float {
     var previousValue = 0f
+    val stateDensityScale = (this as? ScrollState)?.densityScale
+    val resolvedDensityScale = stateDensityScale?.takeIf { it.isFinite() && it > 1f }
     scroll {
-        animate(0f, value, animationSpec = animationSpec) { currentValue, _ ->
+        animate(0f, value, animationSpec = animationSpec) { currentValue, currentVelocity ->
             previousValue += scrollBy(currentValue - previousValue)
+            reportLtpoTranslateVelocity(currentVelocity, resolvedDensityScale)
         }
     }
     return previousValue
@@ -62,8 +66,14 @@ suspend fun Scrollable2DState.animateScrollBy(
     scroll {
         animate(Offset.VectorConverter, Offset.Zero, value, animationSpec = animationSpec) {
             currentValue,
-            _ ->
+            currentVelocity ->
             previousValue += scrollBy(currentValue - previousValue)
+            reportLtpoTranslateVelocity(
+                maxOf(
+                    kotlin.math.abs(currentVelocity.x),
+                    kotlin.math.abs(currentVelocity.y),
+                )
+            )
         }
     }
     return previousValue

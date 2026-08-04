@@ -61,6 +61,7 @@ import androidx.compose.ui.unit.round
 import androidx.compose.ui.unit.roundToIntSize
 import androidx.compose.ui.unit.toSize
 import androidx.compose.ui.util.fastRoundToInt
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
@@ -532,10 +533,20 @@ internal class BoundsTransformDeferredAnimation {
                 }
                 coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                     // Dispatch right away to make sure approach callbacks are accurate on `isIdle`
-                    anim.animateTo(
-                        target,
-                        boundsTransform.createAnimationSpec(currentBounds!!, target),
-                    )
+                    try {
+                        anim.animateTo(
+                            target,
+                            boundsTransform.createAnimationSpec(currentBounds!!, target),
+                        )
+                        if (!anim.isRunning) {
+                            clearLtpoTrackedAnimation(anim)
+                        }
+                    } catch (cancellationException: CancellationException) {
+                        if (!anim.isRunning) {
+                            clearLtpoTrackedAnimation(anim)
+                        }
+                        throw cancellationException
+                    }
                 }
             }
         }

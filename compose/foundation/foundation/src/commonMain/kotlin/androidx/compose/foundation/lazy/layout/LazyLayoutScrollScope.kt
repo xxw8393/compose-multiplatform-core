@@ -21,6 +21,7 @@ import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animateTo
 import androidx.compose.animation.core.copy
 import androidx.compose.foundation.gestures.ScrollScope
+import androidx.compose.foundation.gestures.reportLtpoTranslateVelocity
 import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -175,6 +176,7 @@ internal suspend fun LazyLayoutScrollScope.animateScrollToItem(
             anim = anim.copy(value = 0f)
             var prevValue = 0f
             anim.animateTo(target, sequentialAnimation = (anim.velocity != 0f)) {
+                reportLtpoTranslateVelocity(this.velocity, density.density)
                 // If we haven't found the item yet, check if it's visible.
                 debugLog { "firstVisibleItemIndex=$firstVisibleItemIndex" }
                 if (!isItemVisible(index)) {
@@ -262,6 +264,7 @@ internal suspend fun LazyLayoutScrollScope.animateScrollToItem(
         var prevValue = 0f
         debugLog { "Seeking by $target at velocity ${itemFound.previousAnimation.velocity}" }
         anim.animateTo(target, sequentialAnimation = (anim.velocity != 0f)) {
+            reportLtpoTranslateVelocity(this.velocity, density.density)
             // Springs can overshoot their target, clamp to the desired range
             val coercedValue =
                 when {

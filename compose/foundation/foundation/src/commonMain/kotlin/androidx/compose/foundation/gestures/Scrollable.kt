@@ -916,6 +916,7 @@ internal class DefaultFlingBehavior(
     private var flingDecay: DecayAnimationSpec<Float>,
     private val motionDurationScale: MotionDurationScale = DefaultScrollMotionDurationScale,
 ) : ScrollableDefaultFlingBehavior {
+    private var densityScale: Float = 0f
 
     // For Testing
     var lastAnimationCycleCount = 0
@@ -935,6 +936,7 @@ internal class DefaultFlingBehavior(
                         val consumed = scrollBy(delta)
                         lastValue = value
                         velocityLeft = this.velocity
+                        reportLtpoTranslateVelocity(this.velocity, densityScale)
                         // avoid rounding errors and stop if anything is unconsumed
                         if (abs(delta - consumed) > 0.5f) this.cancelAnimation()
                         lastAnimationCycleCount++
@@ -951,6 +953,7 @@ internal class DefaultFlingBehavior(
 
     override fun updateDensity(density: Density) {
         flingDecay = splineBasedDecay(density)
+        densityScale = density.density
     }
 }
 

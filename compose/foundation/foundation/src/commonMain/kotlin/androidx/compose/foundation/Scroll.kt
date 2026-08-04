@@ -143,6 +143,8 @@ class ScrollState(initial: Int) : ScrollableState {
      */
     private var accumulator: Float = 0f
 
+    internal var densityScale: Float = 0f
+
     private val scrollableState = ScrollableState {
         val absolute = (value + it + accumulator)
         val newValue = absolute.coerceIn(0f, maxValue.toFloat())
@@ -444,6 +446,7 @@ internal class ScrollNode(
         measurable: Measurable,
         constraints: Constraints,
     ): MeasureResult {
+        state.densityScale = density
         checkScrollableContainerConstraints(
             constraints,
             if (isVertical) Orientation.Vertical else Orientation.Horizontal,

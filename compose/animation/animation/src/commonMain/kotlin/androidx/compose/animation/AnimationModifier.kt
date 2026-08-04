@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.constrain
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
@@ -182,6 +183,7 @@ private class SizeAnimationModifierNode(
     override fun onReset() {
         super.onReset()
         // Reset is an indication that the node may be re-used, in such case, animData becomes stale
+        animData?.let { clearLtpoTrackedAnimation(it.anim) }
         animData = null
     }
 
@@ -190,6 +192,11 @@ private class SizeAnimationModifierNode(
         // When re-attached, we may be attached to a tree without lookahead scope.
         lookaheadSize = InvalidSize
         lookaheadConstraintsAvailable = false
+    }
+
+    override fun onDetach() {
+        animData?.let { clearLtpoTrackedAnimation(it.anim) }
+        super.onDetach()
     }
 
     override fun MeasureScope.measure(
@@ -239,9 +246,19 @@ private class SizeAnimationModifierNode(
                 if (targetSize != anim.targetValue || wasInterrupted) {
                     startSize = anim.value
                     coroutineScope.launch {
-                        val result = anim.animateTo(targetSize, animationSpec)
-                        if (result.endReason == AnimationEndReason.Finished) {
-                            listener?.invoke(startSize, result.endState.value)
+                        try {
+                            val result = anim.animateTo(targetSize, animationSpec)
+                            if (result.endReason == AnimationEndReason.Finished) {
+                                listener?.invoke(startSize, result.endState.value)
+                            }
+                            if (!anim.isRunning) {
+                                clearLtpoTrackedAnimation(anim)
+                            }
+                        } catch (cancellationException: CancellationException) {
+                            if (!anim.isRunning) {
+                                clearLtpoTrackedAnimation(anim)
+                            }
+                            throw cancellationException
                         }
                     }
                 }
