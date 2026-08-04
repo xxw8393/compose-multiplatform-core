@@ -26,6 +26,10 @@ open annotation class androidx.compose.ui.node/InternalCoreApi : kotlin/Annotati
     constructor <init>() // androidx.compose.ui.node/InternalCoreApi.<init>|<init>(){}[0]
 }
 
+open annotation class androidx.compose.ui/ExperimentalTencentComposeUiApi : kotlin/Annotation { // androidx.compose.ui/ExperimentalTencentComposeUiApi|null[0]
+    constructor <init>() // androidx.compose.ui/ExperimentalTencentComposeUiApi.<init>|<init>(){}[0]
+}
+
 open annotation class androidx.compose.ui/UiComposable : kotlin/Annotation { // androidx.compose.ui/UiComposable|null[0]
     constructor <init>() // androidx.compose.ui/UiComposable.<init>|<init>(){}[0]
 }
@@ -108,6 +112,18 @@ final enum class androidx.compose.ui.state/ToggleableState : kotlin/Enum<android
 
     final fun valueOf(kotlin/String): androidx.compose.ui.state/ToggleableState // androidx.compose.ui.state/ToggleableState.valueOf|valueOf#static(kotlin.String){}[0]
     final fun values(): kotlin/Array<androidx.compose.ui.state/ToggleableState> // androidx.compose.ui.state/ToggleableState.values|values#static(){}[0]
+}
+
+final enum class androidx.compose.ui/LtpoAnimationRateType : kotlin/Enum<androidx.compose.ui/LtpoAnimationRateType> { // androidx.compose.ui/LtpoAnimationRateType|null[0]
+    enum entry Fallback // androidx.compose.ui/LtpoAnimationRateType.Fallback|null[0]
+    enum entry Normalized // androidx.compose.ui/LtpoAnimationRateType.Normalized|null[0]
+    enum entry Physical // androidx.compose.ui/LtpoAnimationRateType.Physical|null[0]
+
+    final val entries // androidx.compose.ui/LtpoAnimationRateType.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<androidx.compose.ui/LtpoAnimationRateType> // androidx.compose.ui/LtpoAnimationRateType.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): androidx.compose.ui/LtpoAnimationRateType // androidx.compose.ui/LtpoAnimationRateType.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<androidx.compose.ui/LtpoAnimationRateType> // androidx.compose.ui/LtpoAnimationRateType.values|values#static(){}[0]
 }
 
 abstract fun interface androidx.compose.ui.input.pointer/PointerInputEventHandler { // androidx.compose.ui.input.pointer/PointerInputEventHandler|null[0]
@@ -4474,3 +4490,10 @@ final inline fun androidx.compose.ui.layout/ScaleFactor(kotlin/Float, kotlin/Flo
 final inline fun androidx.compose.ui.platform/debugInspectorInfo(crossinline kotlin/Function1<androidx.compose.ui.platform/InspectorInfo, kotlin/Unit>): kotlin/Function1<androidx.compose.ui.platform/InspectorInfo, kotlin/Unit> // androidx.compose.ui.platform/debugInspectorInfo|debugInspectorInfo(kotlin.Function1<androidx.compose.ui.platform.InspectorInfo,kotlin.Unit>){}[0]
 final suspend fun (androidx.compose.ui.node/DelegatableNode).androidx.compose.ui.relocation/bringIntoView(kotlin/Function0<androidx.compose.ui.geometry/Rect?>? = ...) // androidx.compose.ui.relocation/bringIntoView|bringIntoView@androidx.compose.ui.node.DelegatableNode(kotlin.Function0<androidx.compose.ui.geometry.Rect?>?){}[0]
 final suspend fun (androidx.compose.ui.platform/PlatformTextInputModifierNode).androidx.compose.ui.platform/establishTextInputSession(kotlin.coroutines/SuspendFunction1<androidx.compose.ui.platform/PlatformTextInputSessionScope, kotlin/Nothing>): kotlin/Nothing // androidx.compose.ui.platform/establishTextInputSession|establishTextInputSession@androidx.compose.ui.platform.PlatformTextInputModifierNode(kotlin.coroutines.SuspendFunction1<androidx.compose.ui.platform.PlatformTextInputSessionScope,kotlin.Nothing>){}[0]
+final fun androidx.compose.ui/clearAllLtpoAnimationFrameRates() // androidx.compose.ui/clearAllLtpoAnimationFrameRates|clearAllLtpoAnimationFrameRates(){}[0]
+final fun androidx.compose.ui/clearLtpoAnimationFrameRate(kotlin/Any) // androidx.compose.ui/clearLtpoAnimationFrameRate|clearLtpoAnimationFrameRate(kotlin.Any){}[0]
+final fun androidx.compose.ui/reportLtpoAnimationFrameRate(kotlin/Any, kotlin/Int, androidx.compose.ui/LtpoAnimationRateType, kotlin/Boolean = ...) // androidx.compose.ui/reportLtpoAnimationFrameRate|reportLtpoAnimationFrameRate(kotlin.Any;kotlin.Int;androidx.compose.ui.LtpoAnimationRateType;kotlin.Boolean){}[0]
+final fun androidx.compose.ui/reportLtpoAnimationNormalizedVelocity(kotlin/Any, kotlin/Float, kotlin/Boolean = ...) // androidx.compose.ui/reportLtpoAnimationNormalizedVelocity|reportLtpoAnimationNormalizedVelocity(kotlin.Any;kotlin.Float;kotlin.Boolean){}[0]
+final fun androidx.compose.ui/reportLtpoAnimationPhysicalVelocity(kotlin/Any, kotlin/Float, kotlin/Float? = ..., kotlin/Boolean = ...) // androidx.compose.ui/reportLtpoAnimationPhysicalVelocity|reportLtpoAnimationPhysicalVelocity(kotlin.Any;kotlin.Float;kotlin.Float?;kotlin.Boolean){}[0]
+final fun androidx.compose.ui/reportTranslateProgressVelocity(kotlin/Float, kotlin/Float, kotlin/Float? = ...) // androidx.compose.ui/reportTranslateProgressVelocity|reportTranslateProgressVelocity(kotlin.Float;kotlin.Float;kotlin.Float?){}[0]
+final fun androidx.compose.ui/reportTranslateVelocity(kotlin/Float, kotlin/Float? = ...) // androidx.compose.ui/reportTranslateVelocity|reportTranslateVelocity(kotlin.Float;kotlin.Float?){}[0]

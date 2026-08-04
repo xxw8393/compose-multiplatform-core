@@ -154,6 +154,9 @@ public final class androidx/compose/ui/ComposedModifierKt {
 	public static final fun materializeModifier (Landroidx/compose/runtime/Composer;Landroidx/compose/ui/Modifier;)Landroidx/compose/ui/Modifier;
 }
 
+public abstract interface annotation class androidx/compose/ui/ExperimentalTencentComposeUiApi : java/lang/annotation/Annotation {
+}
+
 public final class androidx/compose/ui/FrameRateCategory {
 	public static final field Companion Landroidx/compose/ui/FrameRateCategory$Companion;
 	public static final synthetic fun box-impl (F)Landroidx/compose/ui/FrameRateCategory;
@@ -205,6 +208,33 @@ public final class androidx/compose/ui/ImageComposeScene_skikoMainKt {
 
 public final class androidx/compose/ui/KeepScreenOnKt {
 	public static final fun keepScreenOn (Landroidx/compose/ui/Modifier;)Landroidx/compose/ui/Modifier;
+}
+
+public final class androidx/compose/ui/LtpoAnimationRateType : java/lang/Enum {
+	public static final field Fallback Landroidx/compose/ui/LtpoAnimationRateType;
+	public static final field Normalized Landroidx/compose/ui/LtpoAnimationRateType;
+	public static final field Physical Landroidx/compose/ui/LtpoAnimationRateType;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Landroidx/compose/ui/LtpoAnimationRateType;
+	public static fun values ()[Landroidx/compose/ui/LtpoAnimationRateType;
+}
+
+public final class androidx/compose/ui/LtpoAnimationVoteKt {
+	public static final fun clearAllLtpoAnimationFrameRates ()V
+	public static final fun clearLtpoAnimationFrameRate (Ljava/lang/Object;)V
+	public static final fun reportLtpoAnimationFrameRate (Ljava/lang/Object;ILandroidx/compose/ui/LtpoAnimationRateType;Z)V
+	public static synthetic fun reportLtpoAnimationFrameRate$default (Ljava/lang/Object;ILandroidx/compose/ui/LtpoAnimationRateType;ZILjava/lang/Object;)V
+	public static final fun reportLtpoAnimationNormalizedVelocity (Ljava/lang/Object;FZ)V
+	public static synthetic fun reportLtpoAnimationNormalizedVelocity$default (Ljava/lang/Object;FZILjava/lang/Object;)V
+	public static final fun reportLtpoAnimationPhysicalVelocity (Ljava/lang/Object;FLjava/lang/Float;Z)V
+	public static synthetic fun reportLtpoAnimationPhysicalVelocity$default (Ljava/lang/Object;FLjava/lang/Float;ZILjava/lang/Object;)V
+}
+
+public final class androidx/compose/ui/LtpoTranslateVelocityKt {
+	public static final fun reportTranslateProgressVelocity (FFLjava/lang/Float;)V
+	public static synthetic fun reportTranslateProgressVelocity$default (FFLjava/lang/Float;ILjava/lang/Object;)V
+	public static final fun reportTranslateVelocity (FLjava/lang/Float;)V
+	public static synthetic fun reportTranslateVelocity$default (FLjava/lang/Float;ILjava/lang/Object;)V
 }
 
 public final class androidx/compose/ui/MediaQueryKt {
@@ -4846,4 +4876,3 @@ public final class androidx/compose/ui/window/Window_desktopKt {
 	public static final fun singleWindowApplicationWithAppScope (Landroidx/compose/ui/window/WindowState;ZLjava/lang/String;Landroidx/compose/ui/graphics/painter/Painter;ZZZZZZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function3;)V
 	public static synthetic fun singleWindowApplicationWithAppScope$default (Landroidx/compose/ui/window/WindowState;ZLjava/lang/String;Landroidx/compose/ui/graphics/painter/Painter;ZZZZZZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLkotlin/jvm/functions/Function3;ILjava/lang/Object;)V
 }
-
