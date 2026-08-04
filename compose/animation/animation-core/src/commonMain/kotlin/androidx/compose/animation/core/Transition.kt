@@ -1310,6 +1310,7 @@ protected constructor(
         _animations.add(animation)
 
     internal fun removeAnimation(animation: TransitionAnimationState<*, *>) {
+        animation.clearLtpoVote()
         _animations.remove(animation)
     }
 
@@ -1526,6 +1527,15 @@ protected constructor(
             velocityVector = animation.getVelocityVectorFromNanos(playTime)
             if (animation.isFinishedFromNanos(playTime)) {
                 isFinished = true
+                clearLtpoAnimationVelocity(this)
+            } else {
+                reportLtpoAnimationVelocity(
+                    token = this,
+                    typeConverter = typeConverter,
+                    initialValue = animation.initialValue,
+                    targetValue = animation.targetValue,
+                    velocityVector = velocityVector,
+                )
             }
         }
 
@@ -1694,6 +1704,10 @@ protected constructor(
 
         override fun toString(): String {
             return "current value: $value, target: $targetValue, spec: $animationSpec"
+        }
+
+        internal fun clearLtpoVote() {
+            clearLtpoAnimationVelocity(this)
         }
 
         // This gets called *during* composition

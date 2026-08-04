@@ -34,6 +34,7 @@ import androidx.compose.foundation.gestures.DefaultScrollMotionDurationScale
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
+import androidx.compose.foundation.gestures.reportLtpoTranslateVelocity
 import androidx.compose.foundation.internal.checkPrecondition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -77,6 +78,7 @@ internal class SnapFlingBehavior(
     private val snapLayoutInfoProvider: SnapLayoutInfoProvider,
     private val decayAnimationSpec: DecayAnimationSpec<Float>,
     private val snapAnimationSpec: AnimationSpec<Float>,
+    private val densityScale: Float = 0f,
 ) : TargetedFlingBehavior {
 
     internal var motionScaleDuration = DefaultScrollMotionDurationScale
@@ -152,6 +154,7 @@ internal class SnapFlingBehavior(
                     remainingScrollOffset,
                     animationState.copy(value = 0f), // re-use the velocity and timestamp from state
                     snapAnimationSpec,
+                    densityScale,
                 ) { delta ->
                     remainingScrollOffset -= delta
                     onRemainingScrollOffsetUpdate(remainingScrollOffset)
@@ -184,10 +187,10 @@ internal class SnapFlingBehavior(
         val animation =
             if (isDecayApproachPossible(offset = initialTargetOffset, velocity = initialVelocity)) {
                 debugLog { "High Velocity Approach" }
-                DecayApproachAnimation(decayAnimationSpec)
+                DecayApproachAnimation(decayAnimationSpec, densityScale)
             } else {
                 debugLog { "Low Velocity Approach" }
-                TargetApproachAnimation(snapAnimationSpec)
+                TargetApproachAnimation(snapAnimationSpec, densityScale)
             }
 
         return approach(initialTargetOffset, initialVelocity, animation, onAnimationStep)
@@ -232,10 +235,11 @@ fun rememberSnapFlingBehavior(
     val density = LocalDensity.current
     val highVelocityApproachSpec: DecayAnimationSpec<Float> = rememberSplineBasedDecay()
     return remember(snapLayoutInfoProvider, highVelocityApproachSpec, density) {
-        snapFlingBehavior(
+        SnapFlingBehavior(
             snapLayoutInfoProvider = snapLayoutInfoProvider,
             decayAnimationSpec = highVelocityApproachSpec,
             snapAnimationSpec = spring(stiffness = Spring.StiffnessMediumLow),
+            densityScale = density.density,
         )
     }
 }
@@ -289,6 +293,7 @@ private suspend fun ScrollScope.animateDecay(
     targetOffset: Float,
     animationState: AnimationState<Float, AnimationVector1D>,
     decayAnimationSpec: DecayAnimationSpec<Float>,
+    densityScale: Float,
     onAnimationStep: (delta: Float) -> Unit,
 ): AnimationResult<Float, AnimationVector1D> {
     var previousValue = 0f
@@ -309,6 +314,7 @@ private suspend fun ScrollScope.animateDecay(
         decayAnimationSpec,
         sequentialAnimation = animationState.velocity != 0f,
     ) {
+        reportLtpoTranslateVelocity(this.velocity, densityScale)
         if (abs(value) >= abs(targetOffset)) {
             val finalValue = value.coerceToTarget(targetOffset)
             val finalDelta = finalValue - previousValue
@@ -342,6 +348,7 @@ private suspend fun ScrollScope.animateWithTarget(
     cancelOffset: Float,
     animationState: AnimationState<Float, AnimationVector1D>,
     animationSpec: AnimationSpec<Float>,
+    densityScale: Float,
     onAnimationStep: (delta: Float) -> Unit,
 ): AnimationResult<Float, AnimationVector1D> {
     var consumedUpToNow = 0f
@@ -351,6 +358,7 @@ private suspend fun ScrollScope.animateWithTarget(
         animationSpec = animationSpec,
         sequentialAnimation = (animationState.velocity != 0f),
     ) {
+        reportLtpoTranslateVelocity(this.velocity, densityScale)
         val realValue = value.coerceToTarget(cancelOffset)
         val delta = realValue - consumedUpToNow
         var consumed = 0.0f
@@ -392,7 +400,10 @@ private interface ApproachAnimation<T, V : AnimationVector> {
     ): AnimationResult<T, V>
 }
 
-private class TargetApproachAnimation(private val animationSpec: AnimationSpec<Float>) :
+private class TargetApproachAnimation(
+    private val animationSpec: AnimationSpec<Float>,
+    private val densityScale: Float,
+) :
     ApproachAnimation<Float, AnimationVector1D> {
     override suspend fun approachAnimation(
         scope: ScrollScope,
@@ -408,13 +419,17 @@ private class TargetApproachAnimation(private val animationSpec: AnimationSpec<F
                 cancelOffset = offset,
                 animationState = animationState,
                 animationSpec = animationSpec,
+                densityScale = densityScale,
                 onAnimationStep = onAnimationStep,
             )
         }
     }
 }
 
-private class DecayApproachAnimation(private val decayAnimationSpec: DecayAnimationSpec<Float>) :
+private class DecayApproachAnimation(
+    private val decayAnimationSpec: DecayAnimationSpec<Float>,
+    private val densityScale: Float,
+) :
     ApproachAnimation<Float, AnimationVector1D> {
     override suspend fun approachAnimation(
         scope: ScrollScope,
@@ -424,7 +439,7 @@ private class DecayApproachAnimation(private val decayAnimationSpec: DecayAnimat
     ): AnimationResult<Float, AnimationVector1D> {
         val animationState = AnimationState(initialValue = 0f, initialVelocity = velocity)
         return with(scope) {
-            animateDecay(offset, animationState, decayAnimationSpec, onAnimationStep)
+            animateDecay(offset, animationState, decayAnimationSpec, densityScale, onAnimationStep)
         }
     }
 }

@@ -30,6 +30,7 @@ import androidx.compose.foundation.ScrollIndicatorState
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.foundation.gestures.reportLtpoTranslateVelocity
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.stopScroll
 import androidx.compose.foundation.interaction.InteractionSource
@@ -680,6 +681,7 @@ internal constructor(
                     targetPage,
                     targetPageOffsetToSnappedPosition,
                     animationSpec,
+                    density = density,
                     updateTargetPage = { updateTargetPage(it) },
                 )
         }
@@ -1036,6 +1038,7 @@ private suspend fun LazyLayoutScrollScope.animateScrollToPage(
     targetPage: Int,
     targetPageOffsetToSnappedPosition: Float,
     animationSpec: AnimationSpec<Float>,
+    density: Density,
     updateTargetPage: ScrollScope.(Int) -> Unit,
 ) {
     updateTargetPage(targetPage)
@@ -1066,10 +1069,11 @@ private suspend fun LazyLayoutScrollScope.animateScrollToPage(
 
     debugLog { "animateScrollToPage $displacement pixels" }
     var previousValue = 0f
-    animate(0f, displacement, animationSpec = animationSpec) { currentValue, _ ->
+    animate(0f, displacement, animationSpec = animationSpec) { currentValue, currentVelocity ->
         val delta = currentValue - previousValue
         val consumed = scrollBy(delta)
         debugLog { "Dispatched Delta=$delta Consumed=$consumed" }
         previousValue += consumed
+        reportLtpoTranslateVelocity(currentVelocity, density.density)
     }
 }

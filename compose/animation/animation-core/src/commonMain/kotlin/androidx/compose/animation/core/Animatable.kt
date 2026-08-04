@@ -307,6 +307,13 @@ constructor(
                 var clampingNeeded = false
                 endState.animate(animation, startTime) {
                     updateState(internalState)
+                    reportLtpoAnimationVelocity(
+                        token = this@Animatable,
+                        typeConverter = typeConverter,
+                        initialValue = animation.getValueFromNanos(0),
+                        targetValue = animation.targetValue,
+                        velocityVector = internalState.velocityVector,
+                    )
                     val clamped = clampToBounds(value)
                     if (clamped != value) {
                         internalState.value = clamped
@@ -357,6 +364,7 @@ constructor(
             velocityVector.reset()
             lastFrameTimeNanos = AnimationConstants.UnspecifiedTime
         }
+        clearLtpoAnimationVelocity(this)
         isRunning = false
     }
 
