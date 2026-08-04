@@ -190,6 +190,9 @@ package androidx.compose.ui {
     method @InaccessibleFromKotlin public static androidx.compose.ui.Modifier materializeModifier(androidx.compose.runtime.Composer, androidx.compose.ui.Modifier modifier);
   }
 
+  @SuppressCompatibility @kotlin.RequiresOptIn(message="This API is experimental and is likely to change in the future, added by Tencent.") @kotlin.annotation.Retention(kotlin.annotation.AnnotationRetention.BINARY) public @interface ExperimentalTencentComposeUiApi {
+  }
+
   @kotlin.jvm.JvmInline public final value class FrameRateCategory {
     method @BytecodeOnly public static androidx.compose.ui.FrameRateCategory! box-impl(float);
     method @BytecodeOnly public float unbox-impl();
@@ -213,6 +216,25 @@ package androidx.compose.ui {
 
   public final class KeepScreenOnKt {
     method public static androidx.compose.ui.Modifier keepScreenOn(androidx.compose.ui.Modifier);
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public enum LtpoAnimationRateType {
+    enum_constant public static final androidx.compose.ui.LtpoAnimationRateType Fallback;
+    enum_constant public static final androidx.compose.ui.LtpoAnimationRateType Normalized;
+    enum_constant public static final androidx.compose.ui.LtpoAnimationRateType Physical;
+  }
+
+  public final class LtpoAnimationVoteKt {
+    method @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static void clearAllLtpoAnimationFrameRates();
+    method @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static void clearLtpoAnimationFrameRate(Object token);
+    method @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static void reportLtpoAnimationFrameRate(Object token, int frameRate, androidx.compose.ui.LtpoAnimationRateType rateType, optional boolean isInfinite);
+    method @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static void reportLtpoAnimationNormalizedVelocity(Object token, float progressPerSecond, optional boolean isInfinite);
+    method @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static void reportLtpoAnimationPhysicalVelocity(Object token, float pxPerSecond, optional Float? densityScale, optional boolean isInfinite);
+  }
+
+  public final class LtpoTranslateVelocityKt {
+    method @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static void reportTranslateProgressVelocity(float progressPerSecond, float referenceDistancePx, optional Float? densityScale);
+    method @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static void reportTranslateVelocity(float pxPerSecond, optional Float? densityScale);
   }
 
   @SuppressCompatibility public final class MediaQueryKt {
@@ -5225,4 +5247,3 @@ package androidx.compose.ui.window {
   }
 
 }
-
