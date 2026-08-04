@@ -277,6 +277,9 @@ abstract class BasicArkUIViewController(
         /** Number of registered controllers; used to reset global state only when last instance disappears. */
         internal fun getControllerCount(): Int = controllerMap.size
 
+        /** Active controllers used to retain VSync for multi-surface pages. */
+        internal fun getActiveControllerCount(): Int = controllerMap.values.count { it.isActive() }
+
         /**
          * Returns (true, earliestBackgroundEnterTimeNs) when all controllers are in background;
          * null otherwise. Used for S006 anomaly: all instances in background for long time but still holding VSync.
@@ -991,12 +994,16 @@ abstract class BasicArkUIViewController(
     @MainThread
     override fun onFrame(timestamp: Long, targetTimestamp: Long) {
         if (active) {
+            val pendingCallbacks = ChoreographerManager.hasPendingCallbacks()
+            val pendingBackgroundPulseWork = hasBackgroundPulseWork()
             kLog.d(
                 "VsyncOnDemand[id=$id] reason=on_frame action=release " +
-                    "invalid=$invalid pendingCallbacks=${ChoreographerManager.hasPendingCallbacks()} " +
-                    "hasBackgroundPulseWork=${hasBackgroundPulseWork()}"
+                    "invalid=$invalid pendingCallbacks=$pendingCallbacks " +
+                    "hasBackgroundPulseWork=$pendingBackgroundPulseWork"
             )
-            frameController?.releaseFrameCallback()
+            if (!invalid && !pendingCallbacks && !pendingBackgroundPulseWork) {
+                frameController?.releaseFrameCallback()
+            }
         }
         // Even if in background (active = false), if ChoreographerManager has callbacks (e.g. background tasks),
         // onComposeVsync must be executed here to drive the next frame.
