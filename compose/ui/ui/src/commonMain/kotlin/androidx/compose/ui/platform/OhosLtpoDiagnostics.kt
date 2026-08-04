@@ -15,6 +15,7 @@
 package androidx.compose.ui.platform
 
 internal object OhosLtpoDiagnostics {
-    const val LOG_ENABLED: Boolean = true
+    /** Debug-only; default false so release DCEs all LTPO diagnostic strings/logs. */
+    const val LOG_ENABLED: Boolean = false
     const val TRACE_ENABLED: Boolean = false
 }

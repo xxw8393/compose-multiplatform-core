@@ -17,6 +17,7 @@
 
 package androidx.compose.ui.arkui.frame
 
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.OhosComposeControllerIdContracts
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_registerFrameCallback
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback
@@ -52,6 +53,12 @@ internal class FrameController(
         return controllerId.startsWith(OhosComposeControllerIdContracts.AUTO_GENERATED_CONTROLLER_ID_PREFIX) && controllerId != OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID
     }
 
+    /** Retain VSync while multiple embedded Compose surfaces on the page are active. */
+    private fun shouldRetainVsyncForMultiSurface(): Boolean {
+        if (!isMultiInstance()) return false
+        return BasicArkUIViewController.getActiveControllerCount() > 1
+    }
+
     private var delayJob: Job? = null
     private val delayScope = CoroutineScope(Dispatchers.Main)
 
@@ -79,6 +86,7 @@ internal class FrameController(
         }
         // LTPO / foreground: always refresh XComponent registration before nativeVsyncSuspended gate.
         if (reason == "page_show" || reason == "surface_show") {
+            nativeVsyncSuspended.value = 0
             androidx.compose.ui.graphics.kLog.i("$TAG[id=$controllerId] reason=force_register source=$reason")
             frameCallbackRegistered.value = forceRegisterFrameCallback()
             return
@@ -99,11 +107,18 @@ internal class FrameController(
 
     /**
      * Schedules a delayed unregister (50ms) when frame callback is no longer needed.
-     * In multi-instance scenarios always uses delay for stability; single-instance may schedule delay as well.
+     * Multi-surface pages keep VSync registered until only one active peer remains.
      */
     fun releaseFrameCallback() {
         if (disposed.value) {
             androidx.compose.ui.graphics.kLog.w("$TAG[id=$controllerId] Already disposed!!!")
+            return
+        }
+        if (shouldRetainVsyncForMultiSurface()) {
+            androidx.compose.ui.graphics.kLog.d(
+                "$TAG[id=$controllerId] reason=release_retained_for_multi_surface " +
+                    "(activeInstanceCount=${BasicArkUIViewController.getActiveControllerCount()})"
+            )
             return
         }
         val multiInstance = isMultiInstance()
@@ -174,12 +189,20 @@ internal class FrameController(
 
     private fun registerFrameCallback(): Boolean {
         val render = renderProvider.invoke() ?: return false
+        androidx.compose.ui.graphics.kLog.d(
+            "$TAG[id=$controllerId] REGISTER_VSYNC " +
+                "(activeInstanceCount=${BasicArkUIViewController.getActiveControllerCount()})"
+        )
         androidx_compose_ui_arkui_utils_xcomponent_registerFrameCallback(render)
         return true
     }
 
     private fun unregisterFrameCallback() {
         val render = renderProvider.invoke() ?: return
+        androidx.compose.ui.graphics.kLog.d(
+            "$TAG[id=$controllerId] UNREGISTER_VSYNC " +
+                "(activeInstanceCount=${BasicArkUIViewController.getActiveControllerCount()})"
+        )
         androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback(render)
     }
 }
