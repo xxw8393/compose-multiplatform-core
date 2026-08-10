@@ -100,20 +100,18 @@ static void FinalizeLifecycleLimitHandle(napi_env env, void *data, void *hint) {
 static int ValidateControllerCallContext(napi_env env) {
     const auto currentThread = std::this_thread::get_id();
     bool knownEnv = false;
-    bool knownThread = false;
     std::lock_guard<std::mutex> lock(controllerOwnershipsMutex);
     for (const auto &[controller, ownership] : controllerOwnerships) {
         (void)controller;
-        knownEnv = knownEnv || ownership.env == env;
-        knownThread = knownThread || ownership.threadId == currentThread;
+        if (ownership.env != env) {
+            continue;
+        }
+        knownEnv = true;
+        if (ownership.threadId == currentThread) {
+            return CONTROLLER_RESOLVE_SUCCESS;
+        }
     }
-    if (!knownThread) {
-        return CONTROLLER_RESOLVE_WRONG_THREAD;
-    }
-    if (!knownEnv) {
-        return CONTROLLER_RESOLVE_WRONG_ENV;
-    }
-    return CONTROLLER_RESOLVE_SUCCESS;
+    return knownEnv ? CONTROLLER_RESOLVE_WRONG_THREAD : CONTROLLER_RESOLVE_WRONG_ENV;
 }
 
 static int GetCachedRenderBackendId(int *fnModeOut) {
