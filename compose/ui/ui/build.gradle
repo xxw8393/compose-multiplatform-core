@@ -296,6 +296,11 @@ androidXMultiplatform {
             dependsOn(nonJvmTest)
         }
 
+        def ohosTest = maybeCreate("ohosTest")
+        ohosTest.dependsOn(nativeTest)
+        ohosArm64Test.dependsOn(ohosTest)
+        ohosX64Test.dependsOn(ohosTest)
+
         iosMain {
             dependencies {
                 implementation(project(":compose:ui:ui-uikit"))

@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.arkui.ArkUIViewController
 import androidx.compose.ui.arkui.createControllerNapiValue
+import androidx.compose.ui.arkui.extra.ExtraStorage
 import androidx.compose.ui.arkui.extra.Key
 import androidx.compose.ui.arkui.getController
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unwrapController
@@ -74,6 +75,7 @@ enum class ArkUIViewControllerExtraWriteStatus {
     WRONG_ENV,
     WRONG_THREAD,
     NAPI_FAILURE,
+    WRITE_FAILURE,
 }
 
 /**
@@ -92,38 +94,78 @@ fun <T> setComposeArkUIViewControllerExtra(
         return ArkUIViewControllerExtraWriteStatus.INVALID_ARGUMENT
     }
 
-    return memScoped {
-        val controllerPointer: CPointerVarOf<COpaquePointer> = alloc()
-        controllerPointer.value = null
-        val resolveStatus = androidx_compose_ui_arkui_utils_unwrapController(
-            env,
-            controllerRef,
-            controllerPointer.ptr,
-        )
-        val failure = when (resolveStatus) {
-            CONTROLLER_RESOLVE_SUCCESS -> null
-            CONTROLLER_RESOLVE_INVALID_ARGUMENT ->
-                ArkUIViewControllerExtraWriteStatus.INVALID_ARGUMENT
-            CONTROLLER_RESOLVE_NOT_CONTROLLER ->
-                ArkUIViewControllerExtraWriteStatus.NOT_CONTROLLER
-            CONTROLLER_RESOLVE_WRONG_ENV ->
-                ArkUIViewControllerExtraWriteStatus.WRONG_ENV
-            CONTROLLER_RESOLVE_WRONG_THREAD ->
-                ArkUIViewControllerExtraWriteStatus.WRONG_THREAD
-            else -> ArkUIViewControllerExtraWriteStatus.NAPI_FAILURE
-        }
-        if (failure != null) {
-            println("ComposeOHOS Controller extras write rejected status=$failure nativeStatus=$resolveStatus")
-            return@memScoped failure
-        }
+    return try {
+        memScoped {
+            val controllerPointer: CPointerVarOf<COpaquePointer> = alloc()
+            controllerPointer.value = null
+            val resolveStatus = androidx_compose_ui_arkui_utils_unwrapController(
+                env,
+                controllerRef,
+                controllerPointer.ptr,
+            )
+            val failure = when (resolveStatus) {
+                CONTROLLER_RESOLVE_SUCCESS -> null
+                CONTROLLER_RESOLVE_INVALID_ARGUMENT ->
+                    ArkUIViewControllerExtraWriteStatus.INVALID_ARGUMENT
+                CONTROLLER_RESOLVE_NOT_CONTROLLER ->
+                    ArkUIViewControllerExtraWriteStatus.NOT_CONTROLLER
+                CONTROLLER_RESOLVE_WRONG_ENV ->
+                    ArkUIViewControllerExtraWriteStatus.WRONG_ENV
+                CONTROLLER_RESOLVE_WRONG_THREAD ->
+                    ArkUIViewControllerExtraWriteStatus.WRONG_THREAD
+                CONTROLLER_RESOLVE_NAPI_FAILURE ->
+                    ArkUIViewControllerExtraWriteStatus.NAPI_FAILURE
+                else -> ArkUIViewControllerExtraWriteStatus.NAPI_FAILURE
+            }
+            if (failure != null) {
+                logControllerExtraWriteRejected(failure, nativeStatus = resolveStatus)
+                return@memScoped failure
+            }
 
-        val controller = controllerPointer.value?.getController()
-        if (controller == null) {
-            println("ComposeOHOS Controller extras write rejected status=DISPOSED")
-            return@memScoped ArkUIViewControllerExtraWriteStatus.DISPOSED
+            val controller = controllerPointer.value?.getController()
+            writeComposeArkUIViewControllerExtra(controller?.extras, key, value)
         }
-        controller.extras[key] = value
+    } catch (throwable: Throwable) {
+        logControllerExtraWriteRejected(
+            ArkUIViewControllerExtraWriteStatus.NAPI_FAILURE,
+            cause = throwable,
+        )
+        ArkUIViewControllerExtraWriteStatus.NAPI_FAILURE
+    }
+}
+
+internal fun <T> writeComposeArkUIViewControllerExtra(
+    extras: ExtraStorage?,
+    key: Key<T>,
+    value: T?,
+): ArkUIViewControllerExtraWriteStatus {
+    if (extras == null) {
+        logControllerExtraWriteRejected(ArkUIViewControllerExtraWriteStatus.DISPOSED)
+        return ArkUIViewControllerExtraWriteStatus.DISPOSED
+    }
+    return try {
+        extras[key] = value
         ArkUIViewControllerExtraWriteStatus.SUCCESS
+    } catch (throwable: Throwable) {
+        logControllerExtraWriteRejected(
+            ArkUIViewControllerExtraWriteStatus.WRITE_FAILURE,
+            cause = throwable,
+        )
+        ArkUIViewControllerExtraWriteStatus.WRITE_FAILURE
+    }
+}
+
+private fun logControllerExtraWriteRejected(
+    status: ArkUIViewControllerExtraWriteStatus,
+    nativeStatus: Int? = null,
+    cause: Throwable? = null,
+) {
+    try {
+        val nativeStatusDetail = nativeStatus?.let { " nativeStatus=$it" }.orEmpty()
+        println("ComposeOHOS Controller extras write rejected status=$status$nativeStatusDetail")
+        cause?.printStackTrace()
+    } catch (_: Throwable) {
+        // Diagnostics must not turn a handled bridge failure into a native boundary exception.
     }
 }
 
@@ -132,3 +174,4 @@ private const val CONTROLLER_RESOLVE_INVALID_ARGUMENT = 1
 private const val CONTROLLER_RESOLVE_NOT_CONTROLLER = 2
 private const val CONTROLLER_RESOLVE_WRONG_ENV = 3
 private const val CONTROLLER_RESOLVE_WRONG_THREAD = 4
+private const val CONTROLLER_RESOLVE_NAPI_FAILURE = 5

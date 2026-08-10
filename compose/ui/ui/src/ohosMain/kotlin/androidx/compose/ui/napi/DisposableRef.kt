@@ -17,6 +17,8 @@
 
 package androidx.compose.ui.napi
 
+import kotlinx.atomicfu.atomic
+
 /**
  * 用于持有某个对象的引用，并在不需要时候可以主动调用 [dispose] 函数释放对其的引用
  *
@@ -27,18 +29,27 @@ package androidx.compose.ui.napi
  */
 internal class DisposableRef<out T : Any>(value: T) {
 
-    private var value: T? = value
-    private var message: String? = null
+    private val value = atomic<T?>(value)
+    private val lateAccessLogged = atomic(false)
 
-    fun get(): T? = value.also {
+    fun get(): T? = value.value.also {
         if (it == null) {
-            androidx.compose.ui.graphics.kLog.w("$message is disposed!")
+            if (lateAccessLogged.compareAndSet(expect = false, update = true)) {
+                try {
+                    androidx.compose.ui.graphics.kLog.w("DisposableRef is disposed!")
+                } catch (_: Throwable) {
+                    // A diagnostic failure must not escape a Kotlin/Native callback boundary.
+                }
+            }
         }
     }
 
     fun dispose() {
-        message = value?.toString()
-        value = null
-        androidx.compose.ui.graphics.kLog.d("$message is disposed.")
+        if (value.getAndSet(null) == null) return
+        try {
+            androidx.compose.ui.graphics.kLog.d("DisposableRef is disposed.")
+        } catch (_: Throwable) {
+            // The reference is already cleared; logging must not make disposal fail.
+        }
     }
 }
