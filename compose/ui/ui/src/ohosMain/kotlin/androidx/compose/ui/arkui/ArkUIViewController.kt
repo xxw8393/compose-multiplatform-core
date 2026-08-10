@@ -1437,9 +1437,34 @@ fun _ArkUIViewController_onSurfaceCreated(
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceChanged")
-fun _ArkUIViewController_onSurfaceChanged(controllerRef: COpaquePointer, width: Int, height: Int) {
-    controllerRef.getController()?.onSurfaceChanged(width, height)
+fun _ArkUIViewController_onSurfaceChanged(
+    controllerRef: COpaquePointer,
+    width: Int,
+    height: Int,
+): Int {
+    if (width <= 0 || height <= 0) return SurfaceChangeInvalidSize
+    val controller = controllerRef.getController() ?: return SurfaceChangeDisposed
+    if (
+        controller is ComposeArkUIViewContainer &&
+        (controller.surfaceCallbacksClosed || controller.nativeSurfaceHasBeenDestroyed)
+    ) return SurfaceChangeDisposed
+    return try {
+        controller.onSurfaceChanged(width, height)
+        SurfaceChangeSuccess
+    } catch (throwable: Throwable) {
+        println(
+            "ComposeOHOS ArkUIViewController surfaceChanged failed " +
+                "id=${controller.id} size=${width}x$height message=${throwable.message}"
+        )
+        throwable.printStackTrace()
+        SurfaceChangeFailed
+    }
 }
+
+private const val SurfaceChangeSuccess = 0
+private const val SurfaceChangeInvalidSize = 1
+private const val SurfaceChangeDisposed = 2
+private const val SurfaceChangeFailed = 3
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceShow")
@@ -1456,9 +1481,18 @@ fun _ArkUIViewController_onSurfaceHide(controllerRef: COpaquePointer) {
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceDestroyed")
 fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.onSurfaceDestroyed()
-    // Release DisposableRef's reference to BasicArkUIViewController.
-    controllerRef.asStableRef<DisposableRef<BasicArkUIViewController>>().get().dispose()
+    val disposableRef = controllerRef
+        .asStableRef<DisposableRef<BasicArkUIViewController>>()
+        .get()
+    try {
+        disposableRef.get()?.onSurfaceDestroyed()
+    } catch (throwable: Throwable) {
+        println("ComposeOHOS ArkUIViewController surfaceDestroyed failed message=${throwable.message}")
+        throwable.printStackTrace()
+    } finally {
+        // Release DisposableRef's reference even when native surface cleanup fails.
+        disposableRef.dispose()
+    }
 }
 
 @InternalComposeApi

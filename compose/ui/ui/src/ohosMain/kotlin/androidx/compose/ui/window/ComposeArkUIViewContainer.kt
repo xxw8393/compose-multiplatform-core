@@ -300,6 +300,7 @@ internal class ComposeArkUIViewContainer(
     }
 
     internal var nativeSurfaceHasBeenDestroyed = false
+    internal var surfaceCallbacksClosed = false
 
     internal val frameMetricsAutoTraceEnabled: Boolean
         get() = configuration.enableFrameMetricsAutoTrace
@@ -534,6 +535,7 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onSurfaceShow() {
+        if (surfaceCallbacksClosed) return
         // Reset stale fusion-renderer flags so that invalidate() below can
         // successfully post a new frame callback (same rationale as onPageShow).
         fusionRendererInvalid = false
@@ -549,6 +551,7 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onSurfaceChanged(width: Int, height: Int) {
+        if (surfaceCallbacksClosed || nativeSurfaceHasBeenDestroyed) return
         OhosTrace.traceSync("ui", "surface", "changed") {
             OhosTrace.traceValue("ui", "surface", "width", width.toLong(), "px")
             OhosTrace.traceValue("ui", "surface", "height", height.toLong(), "px")
@@ -579,6 +582,11 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun aboutToDisappear() {
+        // Close the resize gate before the host starts tearing down the controller. ArkUI may
+        // still deliver an already queued area-change callback between aboutToDisappear and
+        // onSurfaceDestroyed.
+        surfaceCallbacksClosed = true
+        nativeSurfaceHasBeenDestroyed = true
         LtpoControllerRegistry.unregister(id)
         ltpoReportingContext.animationAggregator.clearAllFrameRates()
         disposeLtpoFrameRateController()

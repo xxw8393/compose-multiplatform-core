@@ -52,7 +52,7 @@ extern void androidx_compose_ui_arkui_ArkUIViewController_onPageShow(void* contr
 extern KLong androidx_compose_ui_arkui_ArkUIViewController_acquireLifecycleLimit(void* controllerRef, int maxStateOrdinal);
 extern void androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit(void* controllerRef, KLong token);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onConfigurationUpdate(void* controllerRef);
-extern void androidx_compose_ui_arkui_ArkUIViewController_onSurfaceChanged(void* controllerRef, int width, int height);
+extern int androidx_compose_ui_arkui_ArkUIViewController_onSurfaceChanged(void* controllerRef, int width, int height);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onSurfaceCreated(void* controllerRef, void* xcomponentPtr, int width, int height);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onSurfaceDestroyed(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onSurfaceHide(void* controllerRef);
