@@ -251,12 +251,16 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
             jsMapFrameNodePos.dispose()
             nativeViewRef["onRequestDisallowInterceptTouchEvent"] = null
             jsOnRequestDisallow.dispose()
-            nativeViewRef.call("dispose")
-            JsEnv.deleteReference(nativeViewRef)
-            try {
-                embeddedInteropComponent.dispose()
-            } finally {
-                externalRenderNode.close()
+            externalRenderNode.closeAndThen {
+                try {
+                    nativeViewRef.call("dispose")
+                } finally {
+                    try {
+                        JsEnv.deleteReference(nativeViewRef)
+                    } finally {
+                        embeddedInteropComponent.dispose()
+                    }
+                }
             }
         }
     }

@@ -275,10 +275,8 @@ internal fun InternalArkUIViewRenderNode(
         }
 
         onDispose {
-            try {
+            externalRenderNode.closeAndThen {
                 embeddedInteropComponent.dispose()
-            } finally {
-                externalRenderNode.close()
             }
         }
     }
