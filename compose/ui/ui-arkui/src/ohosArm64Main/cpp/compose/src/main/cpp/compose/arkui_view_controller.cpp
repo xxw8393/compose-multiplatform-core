@@ -210,7 +210,11 @@ void ArkUIViewController_onSurfaceChanged(ArkUIViewController *controller, uint6
     }
     int intWidth = static_cast<int>(width);
     int intHeight = static_cast<int>(height);
-    androidx_compose_ui_arkui_ArkUIViewController_onSurfaceChanged(controller, intWidth, intHeight);
+    int status = androidx_compose_ui_arkui_ArkUIViewController_onSurfaceChanged(controller, intWidth, intHeight);
+    if (status != 0) {
+        LOGW("ArkUIViewController_onSurfaceChanged ignored or failed status=%{public}d size=%{public}dx%{public}d",
+             status, intWidth, intHeight);
+    }
 }
 
 void ArkUIViewController_onSurfaceShow(ArkUIViewController *controller) {

@@ -28,16 +28,24 @@ internal class FusionRendererSurfaceLifecycleHandler(
     private val container: ComposeArkUIViewContainer,
     private val context: FusionRendererContext
 ) : SurfaceLifecycleHandler {
+    private var surfaceTeardownComplete = false
 
     override fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
+        if (container.surfaceCallbacksClosed) return
+        surfaceTeardownComplete = false
+        container.nativeSurfaceHasBeenDestroyed = false
         container.createMediatorIfNeeded(null)
         container.superOnSurfaceCreated(component, width, height)
         container.syncSystemThemeState()
     }
 
     override fun onSurfaceChanged(width: Int, height: Int) {
-        if (!container.isActive()) return
+        if (container.surfaceCallbacksClosed || container.nativeSurfaceHasBeenDestroyed) return
         if (width <= 0 || height <= 0) return
+        // onSurfaceShow followed by a valid resize starts a new surface cycle even when ArkUI
+        // does not emit onSurfaceCreated for the unified-rendering path.
+        surfaceTeardownComplete = false
+        if (!container.isActive()) return
         container.createMediatorIfNeeded(null)
         val mediator = container.mediator ?: return
         val isFirstSurface = container.fusionRendererSurfaceWidth == 0 && container.fusionRendererSurfaceHeight == 0
@@ -58,11 +66,29 @@ internal class FusionRendererSurfaceLifecycleHandler(
     }
 
     override fun onSurfaceDestroyed() {
-        container.superOnSurfaceDestroyed()
-        context.onSurfaceDestroyed()
-        container.disposeMediator()
+        if (surfaceTeardownComplete) return
+        surfaceTeardownComplete = true
+        container.nativeSurfaceHasBeenDestroyed = true
+        var failure: Throwable? = null
+
+        fun recordFailure(throwable: Throwable) {
+            val previousFailure = failure
+            if (previousFailure == null) {
+                failure = throwable
+            } else {
+                previousFailure.addSuppressed(throwable)
+            }
+        }
+
+        runCatching { container.superOnSurfaceDestroyed() }
+            .onFailure(::recordFailure)
+        runCatching { context.onSurfaceDestroyed() }
+            .onFailure(::recordFailure)
+        runCatching { container.disposeMediator() }
+            .onFailure(::recordFailure)
         container.fusionRendererSurfaceWidth = 0
         container.fusionRendererSurfaceHeight = 0
+        failure?.let { throw it }
     }
 }
 
@@ -79,7 +105,12 @@ internal class FusionRendererFrameDispatcher(
     override fun requiresPostDrawFlush(): Boolean = false
 
     override fun invalidate() {
-        if (!container.isActive() || container.fusionRendererInvalid) return
+        if (
+            !container.isActive() ||
+            container.surfaceCallbacksClosed ||
+            container.nativeSurfaceHasBeenDestroyed ||
+            container.fusionRendererInvalid
+        ) return
         container.fusionRendererInvalid = true
         context.beginPostFrameCallbackTrace()
         context.frameMgr?.postFrameCallback()
@@ -120,7 +151,11 @@ internal class FusionRendererFrameDispatcher(
                 "id",
             )
             if (timestamp > 0L) previousTimestamp = timestamp
-            if (!container.isActive()) return
+            if (
+                !container.isActive() ||
+                container.surfaceCallbacksClosed ||
+                container.nativeSurfaceHasBeenDestroyed
+            ) return
             container.fusionRendererPendingOnIdle = true
             if (!container.fusionRendererInvalid) return
             container.fusionRendererInvalid = false
@@ -145,7 +180,11 @@ internal class FusionRendererDrawPipeline(
     private val container: ComposeArkUIViewContainer
 ) : DrawPipeline {
     override fun onDraw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long) {
-        if (!container.isActive()) return
+        if (
+            !container.isActive() ||
+            container.surfaceCallbacksClosed ||
+            container.nativeSurfaceHasBeenDestroyed
+        ) return
         container.mediator?.onDraw(canvas, id, container.fusionRendererVsyncTimeStamp, targetTimestamp)
     }
 }

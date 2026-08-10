@@ -798,11 +798,21 @@ static napi_value OnSurfaceChanged(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value args[2] = {nullptr, nullptr};
     napi_value thisArg = nullptr;
-    napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr);
-    int width;
-    napi_get_value_int32(env, args[0], &width);
-    int height;
-    napi_get_value_int32(env, args[1], &height);
+    if (napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr) != napi_ok ||
+        argc < 2 || args[0] == nullptr || args[1] == nullptr) {
+        OH_LOG_Print(LOG_APP, LOG_WARN, OHOS_LOG_DOMAIN, "ComposeOHOS",
+            "onSurfaceChanged ignored: expected width and height");
+        return nullptr;
+    }
+    int width = 0;
+    int height = 0;
+    if (napi_get_value_int32(env, args[0], &width) != napi_ok ||
+        napi_get_value_int32(env, args[1], &height) != napi_ok ||
+        width <= 0 || height <= 0) {
+        OH_LOG_Print(LOG_APP, LOG_WARN, OHOS_LOG_DOMAIN, "ComposeOHOS",
+            "onSurfaceChanged ignored: invalid size %{public}dx%{public}d", width, height);
+        return nullptr;
+    }
     void *controller = nullptr;
     if (napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
         return nullptr;
