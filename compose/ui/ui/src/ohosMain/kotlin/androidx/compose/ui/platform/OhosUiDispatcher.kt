@@ -86,7 +86,7 @@ class OhosUiDispatcher private constructor(
     // Guards all properties in this class
     private val lock = platformLockObject()
 
-    private val toRunTrampolined = ArrayDeque<Runnable>()
+    private val toRunTrampolined = ArrayDeque<CoroutineDispatcherTask>()
     private var toRunOnFrame = mutableListOf<FrameCallback>()
     private var spareToRunOnFrame = mutableListOf<FrameCallback>()
     private var scheduledTrampolineDispatch = false
@@ -103,6 +103,7 @@ class OhosUiDispatcher private constructor(
     private val dispatchCallback = object : FrameCallback, Runnable {
         override fun run() {
             ohosUiDispatcherDispatchLoopDepth++
+            var failure: Throwable? = null
             try {
                 performTrampolineDispatch()
                 synchronized(lock) {
@@ -111,26 +112,39 @@ class OhosUiDispatcher private constructor(
                         scheduledFrameDispatch = false
                     }
                 }
+            } catch (throwable: Throwable) {
+                failure = throwable
+                throw throwable
             } finally {
+                failure?.let {
+                    recoverDispatchAfterFailure(ranFromFrameCallback = false, it)
+                }
                 ohosUiDispatcherDispatchLoopDepth--
             }
         }
 
         override fun doFrame(frameTimeNanos: Long) {
             ohosUiDispatcherDispatchLoopDepth++
+            var failure: Throwable? = null
             try {
                 synchronized(lock) {
                     handler.removeCallbacks(this)
                 }
                 performTrampolineDispatch()
                 performFrameDispatch(frameTimeNanos)
+            } catch (throwable: Throwable) {
+                failure = throwable
+                throw throwable
             } finally {
+                failure?.let {
+                    recoverDispatchAfterFailure(ranFromFrameCallback = true, it)
+                }
                 ohosUiDispatcherDispatchLoopDepth--
             }
         }
     }
 
-    private fun nextTask(): Runnable? = synchronized(lock) {
+    private fun nextTask(): CoroutineDispatcherTask? = synchronized(lock) {
         return toRunTrampolined.removeFirstOrNull()
     }
 
@@ -151,6 +165,44 @@ class OhosUiDispatcher private constructor(
         )
     }
 
+    private fun recoverDispatchAfterFailure(
+        ranFromFrameCallback: Boolean,
+        throwable: Throwable,
+    ) {
+        try {
+            synchronized(lock) {
+                // Remove the callback that lost the Handler/Choreographer race. The callback that
+                // ran is either already consumed or still executing and must not cancel itself.
+                if (ranFromFrameCallback) {
+                    handler.removeCallbacks(dispatchCallback)
+                } else {
+                    choreographer.removeFrameCallback(dispatchCallback)
+                }
+                scheduledTrampolineDispatch = false
+                scheduledFrameDispatch = false
+                if (toRunTrampolined.isNotEmpty() || toRunOnFrame.isNotEmpty()) {
+                    scheduleTrampolineDispatchLocked()
+                }
+            }
+        } catch (recoveryFailure: Throwable) {
+            try {
+                throwable.addSuppressed(recoveryFailure)
+            } catch (_: Throwable) {
+                // State recovery diagnostics must not replace the original task failure.
+            }
+        }
+    }
+
+    // Must be called with [lock] held.
+    private fun scheduleTrampolineDispatchLocked() {
+        scheduledTrampolineDispatch = true
+        handler.post(dispatchCallback)
+        if (!scheduledFrameDispatch) {
+            scheduledFrameDispatch = true
+            choreographer.postFrameCallback(dispatchCallback)
+        }
+    }
+
     private fun performFrameDispatch(frameTimeNanos: Long) {
         val toRun = synchronized(lock) {
             if (!scheduledFrameDispatch) return
@@ -168,15 +220,16 @@ class OhosUiDispatcher private constructor(
     }
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
+        val task =
+            CoroutineDispatcherTask(
+                source = "OhosUiDispatcher:trampoline",
+                coroutineContext = context,
+                block = block,
+            )
         synchronized(lock) {
-            toRunTrampolined.addLast(block)
+            toRunTrampolined.addLast(task)
             if (!scheduledTrampolineDispatch) {
-                scheduledTrampolineDispatch = true
-                handler.post(dispatchCallback)
-                if (!scheduledFrameDispatch) {
-                    scheduledFrameDispatch = true
-                    choreographer.postFrameCallback(dispatchCallback)
-                }
+                scheduleTrampolineDispatchLocked()
             }
         }
     }
@@ -215,9 +268,14 @@ class Handler {
     }
 
     fun post(action: Runnable) {
-        jobs[action] = CoroutineScope(Dispatchers.Main).launch {
+        val job = CoroutineScope(Dispatchers.Main).launch {
             action.run()
-            jobs.remove(action)
+        }
+        jobs[action] = job
+        job.invokeOnCompletion {
+            if (jobs[action] === job) {
+                jobs.remove(action)
+            }
         }
     }
 }

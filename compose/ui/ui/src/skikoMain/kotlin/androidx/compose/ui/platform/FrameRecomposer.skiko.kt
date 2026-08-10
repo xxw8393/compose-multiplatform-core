@@ -32,6 +32,7 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.atomicfu.atomic
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -68,8 +69,14 @@ class FrameRecomposer(
 ) : AutoCloseable {
     private val instanceId = nextInstanceId.incrementAndGet()
     private val isClosed = atomic(false)
+    private val attributedCoroutineContext =
+        coroutineContext.minusKey(CoroutineExceptionHandler) +
+            CoroutineTaskAttributionExceptionHandler(
+                source = "FrameRecomposer:id=$instanceId",
+                delegate = coroutineContext[CoroutineExceptionHandler],
+            )
     private val job = Job()
-    private val coroutineScope = CoroutineScope(coroutineContext + job)
+    private val coroutineScope = CoroutineScope(attributedCoroutineContext + job)
 
     /**
      * Trampoline queue (Android's `toRunTrampolined`):
@@ -93,7 +100,8 @@ class FrameRecomposer(
      */
     private val frameClock = BroadcastFrameClock(::onNewAwaiters)
 
-    private val recomposer = Recomposer(coroutineContext + job + trampolineDispatcher)
+    private val recomposer =
+        Recomposer(attributedCoroutineContext + job + trampolineDispatcher)
     private val registeredCompositionCount = atomic(0)
 
     private val compositionObserverHandle =

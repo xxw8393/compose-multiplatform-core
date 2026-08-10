@@ -18,14 +18,16 @@ package androidx.compose.ui.platform
 
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
-import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.test.runTest
 
 class FlushCoroutineDispatcherTest {
 
@@ -161,5 +163,107 @@ class FlushCoroutineDispatcherTest {
         assertFalse(dispatcher.hasDelayedTasks())
         channel.trySend(Unit)
         assertTrue(dispatcher.hasImmediateTasks())
+    }
+
+    @Test
+    fun exception_preserves_original_throwable_and_task_attribution() = runTest {
+        val dispatcher = FlushCoroutineDispatcher(this, traceLabel = "test")
+        val failure = IllegalStateException("business failure")
+        val context = CoroutineName("business-task")
+        dispatcher.dispatch(context, Runnable { throw failure })
+
+        val thrown = assertFailsWith<IllegalStateException> { dispatcher.flush() }
+
+        assertSame(failure, thrown)
+        val attribution =
+            thrown.suppressedExceptions.filterIsInstance<DiagnosticCoroutineTaskException>().single()
+        assertTrue(attribution.taskId != null)
+        assertEquals("business-task", attribution.coroutineName)
+        assertEquals(
+            listOf("FlushCoroutineDispatcher:test:immediate"),
+            attribution.sourceBoundaries,
+        )
+        assertTrue(attribution.coroutineContextDescription.contains("business-task"))
+    }
+
+    @Test
+    fun pending_tasks_survive_exception_and_dispatcher_continues() = runTest {
+        val dispatcher = FlushCoroutineDispatcher(this)
+        val failure = IllegalStateException("business failure")
+        val completedTasks = mutableListOf<Int>()
+        dispatcher.dispatch(EmptyCoroutineContext, Runnable { throw failure })
+        dispatcher.dispatch(EmptyCoroutineContext, Runnable { completedTasks += 2 })
+
+        val thrown = assertFailsWith<IllegalStateException> { dispatcher.flush() }
+        assertSame(failure, thrown)
+        assertTrue(dispatcher.hasImmediateTasks())
+
+        dispatcher.dispatch(EmptyCoroutineContext, Runnable { completedTasks += 3 })
+        dispatcher.flush()
+
+        assertEquals(listOf(2, 3), completedTasks)
+        assertFalse(dispatcher.hasImmediateTasks())
+    }
+
+    @Test
+    fun exception_handler_preserves_nested_dispatch_sources_and_delegates_original() {
+        val failure = IllegalStateException("business failure")
+        var delegatedContext: CoroutineContext? = null
+        var delegatedException: Throwable? = null
+        val delegate = CoroutineExceptionHandler { context, exception ->
+            delegatedContext = context
+            delegatedException = exception
+        }
+        val handler =
+            CoroutineTaskAttributionExceptionHandler(
+                source = "FrameRecomposer:id=7",
+                delegate = delegate,
+            )
+        val context = CoroutineName("compose-effect") + Job() + handler
+        val flushTask =
+            CoroutineDispatcherTask(
+                source = "FlushCoroutineDispatcher:trampoline_dispatch:immediate",
+                coroutineContext = context,
+                block = Runnable { handler.handleException(context, failure) },
+            )
+        val ohosTask =
+            CoroutineDispatcherTask(
+                source = "OhosUiDispatcher:trampoline",
+                coroutineContext = EmptyCoroutineContext,
+                block = Runnable { flushTask.run() },
+            )
+
+        ohosTask.run()
+
+        assertSame(context, delegatedContext)
+        assertSame(failure, delegatedException)
+        val attribution =
+            failure.suppressedExceptions.filterIsInstance<DiagnosticCoroutineTaskException>().single()
+        assertEquals(flushTask.taskId, attribution.taskId)
+        assertEquals(
+            listOf(
+                "FrameRecomposer:id=7",
+                "OhosUiDispatcher:trampoline",
+                "FlushCoroutineDispatcher:trampoline_dispatch:immediate",
+            ),
+            attribution.sourceBoundaries,
+        )
+    }
+
+    @Test
+    fun exception_handler_without_delegate_rethrows_original() {
+        val failure = IllegalStateException("business failure")
+        val handler =
+            CoroutineTaskAttributionExceptionHandler(
+                source = "FrameRecomposer:id=8",
+                delegate = null,
+            )
+
+        val thrown =
+            assertFailsWith<IllegalStateException> {
+                handler.handleException(CoroutineName("compose-effect"), failure)
+            }
+
+        assertSame(failure, thrown)
     }
 }

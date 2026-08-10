@@ -44,11 +44,11 @@ internal class FlushCoroutineDispatcher(
     // use this dispatcher won't be properly cancelled.
     // TODO replace it by scope.coroutineContext[CoroutineDispatcher] when it will be no longer experimental
     private val scope = CoroutineScope(scope.coroutineContext.minusKey(Job))
-    private var immediateTasks = ArrayDeque<Runnable>()
-    private val delayedTasks = ArrayDeque<Runnable>()
+    private var immediateTasks = ArrayDeque<CoroutineDispatcherTask>()
+    private val delayedTasks = ArrayDeque<CoroutineDispatcherTask>()
     private val immediateTasksLock = makeSynchronizedObject()
     private val delayedTasksLock = makeSynchronizedObject()
-    private var immediateTasksSwap = ArrayDeque<Runnable>()
+    private var immediateTasksSwap = ArrayDeque<CoroutineDispatcherTask>()
     @Volatile
     private var isPerformingRun = false
     private val runLock = makeSynchronizedObject()
@@ -59,16 +59,22 @@ internal class FlushCoroutineDispatcher(
     }
 
     override fun dispatch(context: CoroutineContext, block: Runnable) {
+        val task =
+            CoroutineDispatcherTask(
+                source = "FlushCoroutineDispatcher:$traceLabel:immediate",
+                coroutineContext = context,
+                block = block,
+            )
         synchronized(immediateTasksLock) {
-            immediateTasks.add(block)
+            immediateTasks.add(task)
         }
         scope.launch {
             performRun {
                 val isTaskAlive = synchronized(immediateTasksLock) {
-                    immediateTasks.remove(block)
+                    immediateTasks.remove(task)
                 }
                 if (isTaskAlive) {
-                    block.run()
+                    task.run()
                 }
             }
         }
@@ -110,9 +116,19 @@ internal class FlushCoroutineDispatcher(
                     trace(
                         "FlushCoroutineDispatcher:$traceLabel:batch=$batchCount:tasks=$batchSize"
                     ) {
-                        immediateTasksSwap.forEach(Runnable::run)
+                        try {
+                            while (immediateTasksSwap.isNotEmpty()) {
+                                immediateTasksSwap.removeFirst().run()
+                            }
+                        } finally {
+                            synchronized(immediateTasksLock) {
+                                // These tasks predate work enqueued while the batch was running.
+                                while (immediateTasksSwap.isNotEmpty()) {
+                                    immediateTasks.addFirst(immediateTasksSwap.removeLast())
+                                }
+                            }
+                        }
                     }
-                    immediateTasksSwap.clear()
                 }
             }
         } finally {
@@ -133,25 +149,30 @@ internal class FlushCoroutineDispatcher(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun scheduleResumeAfterDelay(timeMillis: Long, continuation: CancellableContinuation<Unit>) {
-        val block = Runnable { continuation.resume(Unit, null) }
+        val task =
+            CoroutineDispatcherTask(
+                source = "FlushCoroutineDispatcher:$traceLabel:delayed",
+                coroutineContext = continuation.context,
+                block = Runnable { continuation.resume(Unit, null) },
+            )
         synchronized(delayedTasksLock) {
-            delayedTasks.add(block)
+            delayedTasks.add(task)
         }
         val job = scope.launch {
             kotlinx.coroutines.delay(timeMillis)
             performRun {
                 val isTaskAlive = synchronized(delayedTasksLock) {
-                    delayedTasks.remove(block)
+                    delayedTasks.remove(task)
                 }
                 if (isTaskAlive) {
-                    block.run()
+                    task.run()
                 }
             }
         }
         continuation.invokeOnCancellation {
             job.cancel()
             synchronized(delayedTasksLock) {
-                delayedTasks.remove(block)
+                delayedTasks.remove(task)
             }
         }
     }
