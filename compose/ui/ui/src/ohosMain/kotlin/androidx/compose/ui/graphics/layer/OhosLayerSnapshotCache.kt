@@ -37,6 +37,10 @@ internal class OhosLayerSnapshotCache : LayerSnapshotCache {
     override fun get(key: Any): LayerSnapshotCacheEntry? = keyToEntry[key]
 
     override fun put(key: Any, image: Image, widthPx: Int, heightPx: Int): LayerSnapshotCacheEntry {
+        keyToEntry.remove(key)?.let { replacedEntry ->
+            entryToKey.remove(replacedEntry)
+            OhosOffscreenSnapshotBudget.release(replacedEntry.budgetEntry)
+        }
         val budgetEntry = OhosOffscreenSnapshotBudget.register(image, widthPx, heightPx)
         val entry = OhosEntry(budgetEntry)
         keyToEntry[key] = entry
@@ -64,4 +68,15 @@ internal class OhosLayerSnapshotCache : LayerSnapshotCache {
         keyToEntry.clear()
         entryToKey.clear()
     }
+
+    fun pruneReleasedEntries(): Int {
+        val releasedEntries = entryToKey.keys.filter { it.budgetEntry.imageOrNull == null }
+        releasedEntries.forEach { entry ->
+            entryToKey.remove(entry)?.let(keyToEntry::remove)
+        }
+        return releasedEntries.size
+    }
+
+    val entryCount: Int
+        get() = keyToEntry.size
 }

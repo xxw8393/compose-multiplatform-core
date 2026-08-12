@@ -17,6 +17,7 @@ package androidx.compose.ui.platform
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
+import androidx.compose.ui.graphics.layer.OhosLayerSnapshotCache
 import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
 
 /**
@@ -28,21 +29,32 @@ import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
 internal object OhosLowMemoryDefaults {
     private val offscreenBudgetCallback = OnLowMemoryCallback { level, _ ->
         val budget = OhosOffscreenSnapshotBudget
+        val cache = LayerSnapshotCacheHolder.cache as? OhosLayerSnapshotCache
         val current = budget.maxSizeBytes
-        if (current <= 0L) {
-            kLog.d("LowMemory:", "OhosOffscreenSnapshotBudget skip current=$current level=${level.name}")
-            return@OnLowMemoryCallback
-        }
+        val beforeBytes = budget.currentSizeBytes
+        val beforeEntries = budget.entryCount
+        val beforeCacheEntries = cache?.entryCount ?: 0
         val newBudget = when (level) {
             LowMemoryLevel.Moderate -> (current / 2).coerceAtLeast(0)
             LowMemoryLevel.Low -> (current / 4).coerceAtLeast(0)
             LowMemoryLevel.Critical -> 0L
+        }
+        if (level == LowMemoryLevel.Critical) {
+            cache?.clearAll()
         }
         kLog.i(
             "LowMemory:",
             "OhosOffscreenSnapshotBudget shrink level=${level.name} from=$current to=$newBudget"
         )
         budget.maxSizeBytes = newBudget
+        val prunedCacheEntries = cache?.pruneReleasedEntries() ?: 0
+        println(
+            "zcstag LowMemory offscreen level=${level.name} " +
+                "budget=$current->$newBudget bytes=$beforeBytes->${budget.currentSizeBytes} " +
+                "budgetEntries=$beforeEntries->${budget.entryCount} " +
+                "cacheEntries=$beforeCacheEntries->${cache?.entryCount ?: 0} " +
+                "pruned=$prunedCacheEntries"
+        )
     }
 
     private val paragraphIntrinsicsCallback = OnLowMemoryCallback { level, _ ->

@@ -19,6 +19,7 @@ package androidx.compose.ui.platform
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -184,6 +185,10 @@ class FlushCoroutineDispatcherTest {
             attribution.sourceBoundaries,
         )
         assertTrue(attribution.coroutineContextDescription.contains("business-task"))
+        val diagnosticOutput = formatCoroutineTaskFailure(thrown, attribution)
+        assertContains(diagnosticOutput, "zcstag ComposeCoroutineFailure")
+        assertContains(diagnosticOutput, "business failure")
+        assertContains(diagnosticOutput, "FlushCoroutineDispatcher:test:immediate")
     }
 
     @Test

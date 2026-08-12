@@ -126,7 +126,8 @@ private fun Throwable.attachCoroutineTaskAttribution(
     ownerSource: String? = null,
 ) {
     try {
-        attachCoroutineTaskAttributionImpl(context, ownerSource)
+        val attribution = attachCoroutineTaskAttributionImpl(context, ownerSource) ?: return
+        reportCoroutineTaskFailure(attribution)
     } catch (diagnosticFailure: Throwable) {
         // Attribution must never replace the original application failure.
         if (diagnosticFailure !== this) {
@@ -142,8 +143,8 @@ private fun Throwable.attachCoroutineTaskAttribution(
 private fun Throwable.attachCoroutineTaskAttributionImpl(
     context: CoroutineContext,
     ownerSource: String?,
-) {
-    if (suppressedExceptions.any { it is DiagnosticCoroutineTaskException }) return
+): DiagnosticCoroutineTaskException? {
+    if (suppressedExceptions.any { it is DiagnosticCoroutineTaskException }) return null
 
     val activeTasks = ActiveCoroutineDispatcherTasks.snapshot()
     val contextJob = context[Job]
@@ -167,7 +168,7 @@ private fun Throwable.attachCoroutineTaskAttributionImpl(
         }
         if (isEmpty()) append("unidentified")
     }
-    addSuppressed(
+    val attribution =
         DiagnosticCoroutineTaskException(
             taskId = currentTask?.taskId,
             taskIdentity = taskIdentity,
@@ -175,5 +176,21 @@ private fun Throwable.attachCoroutineTaskAttributionImpl(
             sourceBoundaries = sources,
             coroutineContextDescription = context.toString(),
         )
-    )
+    addSuppressed(attribution)
+    return attribution
 }
+
+private fun Throwable.reportCoroutineTaskFailure(attribution: DiagnosticCoroutineTaskException) {
+    try {
+        println(formatCoroutineTaskFailure(this, attribution))
+    } catch (_: Throwable) {
+        // Diagnostics must never replace or delay delivery of the original failure.
+    }
+}
+
+internal fun formatCoroutineTaskFailure(
+    throwable: Throwable,
+    attribution: DiagnosticCoroutineTaskException,
+): String =
+    "zcstag ComposeCoroutineFailure attribution=${attribution.message} " +
+        "original=$throwable\n${throwable.stackTraceToString()}"
