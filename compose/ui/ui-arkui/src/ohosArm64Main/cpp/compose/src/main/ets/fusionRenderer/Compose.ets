@@ -72,8 +72,14 @@ export struct FusionRendererCompose {
   private host = new ComposeComponentHost();
   private mediaQueryProxy: MediaQueryProxy | null = null;
   private foldDisplayHandler: FoldDisplayHandler | null = null;
+  private hostInitialized: boolean = false;
 
   aboutToAppear(): void {
+    if (this.hostInitialized) {
+      console.log(`zcstag FusionRendererCompose duplicate aboutToAppear ignored componentId=${this.componentId}`);
+      return;
+    }
+    this.hostInitialized = true;
     // FusionRenderer: auto-create resources if not provided (unified API path)
     if (this.rootContent === null) {
       this.rootContent = new NodeContent();
@@ -125,6 +131,11 @@ export struct FusionRendererCompose {
   }
 
   aboutToDisappear(): void {
+    if (!this.hostInitialized) {
+      console.log(`zcstag FusionRendererCompose duplicate aboutToDisappear ignored componentId=${this.componentId}`);
+      return;
+    }
+    this.hostInitialized = false;
     const ctrl = this.requireController();
     ctrl.setNestedScrollInterop(undefined);
     this.frameMgr?.onDispose();               // FusionRenderer-specific: dispose frame manager first

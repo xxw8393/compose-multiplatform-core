@@ -164,6 +164,7 @@ export struct SkiaRenderCompose {
   private lastHoverX: number = -1;
   private lastHoverY: number = -1;
   private lastFullScanTime: number = 0;
+  private hostInitialized: boolean = false;
   /** 已知有效的原生节点 ID 缓存，用于加速 Fallback 扫描 */
   private knownNativeIds: Set<number> = new Set();
 
@@ -190,6 +191,11 @@ export struct SkiaRenderCompose {
   }
 
   aboutToAppear(): void {
+    if (this.hostInitialized) {
+      console.log(`zcstag SkiaRenderCompose duplicate aboutToAppear ignored componentId=${this.componentId}`);
+      return;
+    }
+    this.hostInitialized = true;
     const ctrl = this.requireController();
     const abilityCtx = getContext() as common.UIAbilityContext;
 
@@ -246,6 +252,11 @@ export struct SkiaRenderCompose {
   }
 
   aboutToDisappear(): void {
+    if (!this.hostInitialized) {
+      console.log(`zcstag SkiaRenderCompose duplicate aboutToDisappear ignored componentId=${this.componentId}`);
+      return;
+    }
+    this.hostInitialized = false;
     const ctrl = this.requireController();
     this.frameMgr?.onDispose();
     this.frameMgr = undefined;
