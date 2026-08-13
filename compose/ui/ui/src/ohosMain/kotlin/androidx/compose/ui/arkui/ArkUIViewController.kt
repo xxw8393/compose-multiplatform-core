@@ -378,7 +378,12 @@ abstract class BasicArkUIViewController(
             isForwardEnabled = false,
         ) {
             override fun onBackCompleted() {
-                val consumed = onBackPressedDispatcher.onBackPressed()
+                val consumed =
+                    if (legacyBackDispatchedForCurrentPress) {
+                        false
+                    } else {
+                        onBackPressedDispatcher.onBackPressed()
+                    }
                 if (runningOnBackPress) {
                     onBackPressHandled = consumed
                 }
@@ -389,6 +394,7 @@ abstract class BasicArkUIViewController(
         }
     private var navigationEventInputAttached = false
     private var runningOnBackPress = false
+    private var legacyBackDispatchedForCurrentPress = false
     private var onBackPressHandled = true
 
     // Whether the page is active. Recomposition is triggered only when active.
@@ -874,15 +880,31 @@ abstract class BasicArkUIViewController(
             )
             return false
         }
+        if (consumeSystemBackBeforeDispatch()) {
+            kLog.d(
+                "ComposeOHOS NavigationEvent consumed controller=$id " +
+                    "reason=software_keyboard_visible"
+            )
+            return true
+        }
+        if (onBackPressedDispatcher.onBackPressed()) {
+            kLog.d(
+                "ComposeOHOS NavigationEvent consumed controller=$id " +
+                    "reason=legacy_back_dispatcher"
+            )
+            return true
+        }
         if (!navigationEventInputAttached) {
-            return onBackPressedDispatcher.onBackPressed()
+            return false
         }
 
         runningOnBackPress = true
+        legacyBackDispatchedForCurrentPress = true
         onBackPressHandled = true
         try {
             navigationEventInput.backCompleted()
         } finally {
+            legacyBackDispatchedForCurrentPress = false
             runningOnBackPress = false
         }
         kLog.d(
@@ -890,6 +912,9 @@ abstract class BasicArkUIViewController(
         )
         return onBackPressHandled
     }
+
+    /** Gives the active surface first chance to consume a system Back before Compose navigation. */
+    protected open fun consumeSystemBackBeforeDispatch(): Boolean = false
 
     private fun attachNavigationEventInput() {
         if (navigationEventInputAttached) return

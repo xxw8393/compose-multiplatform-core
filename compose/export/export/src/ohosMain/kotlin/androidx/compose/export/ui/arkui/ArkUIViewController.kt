@@ -28,7 +28,12 @@ import androidx.compose.ui.arkui._ArkUIViewController_cancelSyncRefresh
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchHoverEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchMouseEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchTouchEvent
+import androidx.compose.ui.arkui._ArkUIViewController_draw
+import androidx.compose.ui.arkui._ArkUIViewController_findNodeIdAt
 import androidx.compose.ui.arkui._ArkUIViewController_getId
+import androidx.compose.ui.arkui._ArkUIViewController_getJsNode
+import androidx.compose.ui.arkui._ArkUIViewController_getXComponentRender
+import androidx.compose.ui.arkui._ArkUIViewController_initFusionRendererNode
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillHide
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillShow
 import androidx.compose.ui.arkui._ArkUIViewController_onBackPress
@@ -37,58 +42,33 @@ import androidx.compose.ui.arkui._ArkUIViewController_onFinalize
 import androidx.compose.ui.arkui._ArkUIViewController_onFocusEvent
 import androidx.compose.ui.arkui._ArkUIViewController_onFrame
 import androidx.compose.ui.arkui._ArkUIViewController_onIdle
-import androidx.compose.ui.arkui._ArkUIViewController_draw
-import androidx.compose.ui.arkui._ArkUIViewController_getJsNode
-import androidx.compose.ui.arkui._ArkUIViewController_initFusionRendererNode
-import androidx.compose.ui.arkui._InitJsRenderNodeContext
 import androidx.compose.ui.arkui._ArkUIViewController_onKeyEvent
 import androidx.compose.ui.arkui._ArkUIViewController_onPageHide
 import androidx.compose.ui.arkui._ArkUIViewController_onPageShow
 import androidx.compose.ui.arkui._ArkUIViewController_onSurfaceChanged
 import androidx.compose.ui.arkui._ArkUIViewController_onSurfaceCreated
 import androidx.compose.ui.arkui._ArkUIViewController_onSurfaceDestroyed
-import androidx.compose.ui.arkui._ArkUIViewController_findNodeIdAt
 import androidx.compose.ui.arkui._ArkUIViewController_onSurfaceHide
 import androidx.compose.ui.arkui._ArkUIViewController_onSurfaceShow
-import androidx.compose.ui.arkui._ArkUIViewController_requestSyncRefresh
 import androidx.compose.ui.arkui._ArkUIViewController_releaseLifecycleLimit
+import androidx.compose.ui.arkui._ArkUIViewController_requestSyncRefresh
 import androidx.compose.ui.arkui._ArkUIViewController_sendMessage
 import androidx.compose.ui.arkui._ArkUIViewController_setContext
 import androidx.compose.ui.arkui._ArkUIViewController_setEnv
 import androidx.compose.ui.arkui._ArkUIViewController_setId
-import androidx.compose.ui.arkui._ArkUIViewController_setRendererBackendId
-import androidx.compose.ui.arkui._ArkUIViewController_setMessenger
 import androidx.compose.ui.arkui._ArkUIViewController_setLocaleAndStringProvider
+import androidx.compose.ui.arkui._ArkUIViewController_setMessenger
+import androidx.compose.ui.arkui._ArkUIViewController_setRendererBackendId
 import androidx.compose.ui.arkui._ArkUIViewController_setRootView
 import androidx.compose.ui.arkui._ArkUIViewController_setUIContext
-import androidx.compose.ui.arkui._ArkUIViewController_getXComponentRender
 import androidx.compose.ui.arkui._ArkUIViewController_setXComponentRender
+import androidx.compose.ui.arkui._InitJsRenderNodeContext
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.platform.LowMemoryMonitor
 import kotlinx.cinterop.COpaquePointer
-import kotlinx.cinterop.NativePtr
-import kotlinx.cinterop.nativeNullPtr
-import kotlinx.cinterop.staticCFunction
+import org.jetbrains.skiko.getRendererTypeId
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
-import kotlinx.cinterop.*
-import platform.posix.clock_gettime
-import platform.posix.timespec
-import platform.posix.CLOCK_MONOTONIC
-import org.jetbrains.skiko.getRendererTypeId
-
-// 这是一个完全替代 getTimeNanos() 的函数
-fun getCurrentTimeNanos(): Long {
-    memScoped {
-        val timespec = alloc<timespec>()
-        // CLOCK_MONOTONIC 保证时间是单调递增的，不受系统时间修改影响，适合计算时间间隔
-        // 如果你需要挂钟时间（墙上时间），可以用 CLOCK_REALTIME
-        clock_gettime(CLOCK_MONOTONIC, timespec.ptr)
-
-        // 秒 * 10^9 + 纳秒
-        return timespec.tv_sec * 1_000_000_000L + timespec.tv_nsec
-    }
-}
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setId")
@@ -107,8 +87,10 @@ fun _Export_ArkUIViewController_setEnv(controllerRef: COpaquePointer, env: napi_
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setRendererBackendId")
-fun _Export_ArkUIViewController_setRendererBackendId(controllerRef: COpaquePointer, backendId: Int) =
-    _ArkUIViewController_setRendererBackendId(controllerRef, backendId)
+fun _Export_ArkUIViewController_setRendererBackendId(
+    controllerRef: COpaquePointer,
+    backendId: Int,
+) = _ArkUIViewController_setRendererBackendId(controllerRef, backendId)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setContext")
@@ -127,23 +109,31 @@ fun _Export_ArkUIViewController_setMessenger(controllerRef: COpaquePointer, mess
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setLocaleAndStringProvider")
-fun _Export_ArkUIViewController_setLocaleAndStringProvider(controllerRef: COpaquePointer, provider: napi_value) =
-    _ArkUIViewController_setLocaleAndStringProvider(controllerRef, provider)
+fun _Export_ArkUIViewController_setLocaleAndStringProvider(
+    controllerRef: COpaquePointer,
+    provider: napi_value,
+) = _ArkUIViewController_setLocaleAndStringProvider(controllerRef, provider)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_sendMessage")
-fun _Export_ArkUIViewController_sendMessage(controllerRef: COpaquePointer, type: String, message: String): String? =
-    _ArkUIViewController_sendMessage(controllerRef, type, message)
+fun _Export_ArkUIViewController_sendMessage(
+    controllerRef: COpaquePointer,
+    type: String,
+    message: String,
+): String? = _ArkUIViewController_sendMessage(controllerRef, type, message)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setXComponentRender")
-fun _Export_ArkUIViewController_setXComponentRender(controllerRef: COpaquePointer, render: COpaquePointer) =
-    _ArkUIViewController_setXComponentRender(controllerRef, render)
+fun _Export_ArkUIViewController_setXComponentRender(
+    controllerRef: COpaquePointer,
+    render: COpaquePointer,
+) = _ArkUIViewController_setXComponentRender(controllerRef, render)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_getXComponentRender")
-fun _Export_ArkUIViewController_getXComponentRender(controllerRef: COpaquePointer): COpaquePointer? =
-    _ArkUIViewController_getXComponentRender(controllerRef)
+fun _Export_ArkUIViewController_getXComponentRender(
+    controllerRef: COpaquePointer
+): COpaquePointer? = _ArkUIViewController_getXComponentRender(controllerRef)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setRootView")
@@ -151,7 +141,7 @@ fun _Export_ArkUIViewController_setRootView(
     controllerRef: COpaquePointer,
     backRootView: napi_value,
     foreRootView: napi_value,
-    touchableRootView: napi_value
+    touchableRootView: napi_value,
 ) = _ArkUIViewController_setRootView(controllerRef, backRootView, foreRootView, touchableRootView)
 
 @InternalExportApi
@@ -183,10 +173,8 @@ fun _Export_ArkUIViewController_acquireLifecycleLimit(
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit")
-fun _Export_ArkUIViewController_releaseLifecycleLimit(
-    controllerRef: COpaquePointer,
-    token: Long,
-) = _ArkUIViewController_releaseLifecycleLimit(controllerRef, token)
+fun _Export_ArkUIViewController_releaseLifecycleLimit(controllerRef: COpaquePointer, token: Long) =
+    _ArkUIViewController_releaseLifecycleLimit(controllerRef, token)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onConfigurationUpdate")
@@ -204,13 +192,16 @@ fun _Export_ArkUIViewController_onSurfaceCreated(
     controllerRef: COpaquePointer,
     xcomponentPtr: COpaquePointer,
     width: Int,
-    height: Int
+    height: Int,
 ) = _ArkUIViewController_onSurfaceCreated(controllerRef, xcomponentPtr, width, height)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceChanged")
-fun _Export_ArkUIViewController_onSurfaceChanged(controllerRef: COpaquePointer, width: Int, height: Int) =
-    _ArkUIViewController_onSurfaceChanged(controllerRef, width, height)
+fun _Export_ArkUIViewController_onSurfaceChanged(
+    controllerRef: COpaquePointer,
+    width: Int,
+    height: Int,
+) = _ArkUIViewController_onSurfaceChanged(controllerRef, width, height)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceShow")
@@ -229,8 +220,11 @@ fun _Export_ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onFrame")
-fun _Export_ArkUIViewController_onFrame(controllerRef: COpaquePointer, timestamp: Long, targetTimestamp: Long) =
-    _ArkUIViewController_onFrame(controllerRef, timestamp, targetTimestamp)
+fun _Export_ArkUIViewController_onFrame(
+    controllerRef: COpaquePointer,
+    timestamp: Long,
+    targetTimestamp: Long,
+) = _ArkUIViewController_onFrame(controllerRef, timestamp, targetTimestamp)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onFocusEvent")
@@ -247,8 +241,9 @@ fun _Export_ArkUIViewController_onKeyEvent(controllerRef: COpaquePointer) =
 fun _Export_ArkUIViewController_dispatchTouchEvent(
     controllerRef: COpaquePointer,
     nativeTouchEvent: napi_value,
-    ignoreInteropView: Boolean
-): Boolean = _ArkUIViewController_dispatchTouchEvent(controllerRef, nativeTouchEvent, ignoreInteropView)
+    ignoreInteropView: Boolean,
+): Boolean =
+    _ArkUIViewController_dispatchTouchEvent(controllerRef, nativeTouchEvent, ignoreInteropView)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchMouseEvent")
@@ -262,8 +257,10 @@ fun _Export_ArkUIViewController_dispatchHoverEvent(controllerRef: COpaquePointer
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_keyboardWillShow")
-fun _Export_ArkUIViewController_keyboardWillShow(controllerRef: COpaquePointer, keyboardHeight: Float) =
-    _ArkUIViewController_keyboardWillShow(controllerRef, keyboardHeight)
+fun _Export_ArkUIViewController_keyboardWillShow(
+    controllerRef: COpaquePointer,
+    keyboardHeight: Float,
+) = _ArkUIViewController_keyboardWillShow(controllerRef, keyboardHeight)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_keyboardWillHide")
@@ -277,8 +274,11 @@ fun _Export_ArkUIViewController_requestSyncRefresh(controllerRef: COpaquePointer
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_findNodeIdAt")
-fun _Export_ArkUIViewController_findNodeIdAt(controllerRef: COpaquePointer, x: Float, y: Float): Int =
-    _ArkUIViewController_findNodeIdAt(controllerRef, x, y)
+fun _Export_ArkUIViewController_findNodeIdAt(
+    controllerRef: COpaquePointer,
+    x: Float,
+    y: Float,
+): Int = _ArkUIViewController_findNodeIdAt(controllerRef, x, y)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_cancelSyncRefresh")
@@ -292,7 +292,13 @@ fun _Export_ArkUIViewController_onFinalize(controllerRef: COpaquePointer) =
 
 @InternalExportApi
 @CName("InitJsRenderNodeContext")
-fun InitJsRenderNodeContext(env: napi_env, nodeConstructor: napi_value, statusModifyConstructor: napi_value, ratio: Double, fixed: Boolean) {
+fun InitJsRenderNodeContext(
+    env: napi_env,
+    nodeConstructor: napi_value,
+    statusModifyConstructor: napi_value,
+    ratio: Double,
+    fixed: Boolean,
+) {
     _InitJsRenderNodeContext(env, nodeConstructor, statusModifyConstructor, ratio, fixed)
 }
 
@@ -313,13 +319,17 @@ fun _Export_ArkUIViewController_getJsNode(controllerRef: COpaquePointer): napi_v
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNode")
-fun _Export_ArkUIViewController_initFusionRendererNode(controllerRef: COpaquePointer, enableCApi: Boolean, rootContent: napi_value?, frameMgr: napi_value?) =
-    _ArkUIViewController_initFusionRendererNode(controllerRef, enableCApi, rootContent, frameMgr)
+fun _Export_ArkUIViewController_initFusionRendererNode(
+    controllerRef: COpaquePointer,
+    enableCApi: Boolean,
+    rootContent: napi_value?,
+    frameMgr: napi_value?,
+) = _ArkUIViewController_initFusionRendererNode(controllerRef, enableCApi, rootContent, frameMgr)
 
 /**
- * Call from native host when receiving low-memory level.
- * [rawLevel]: either HarmonyOS **AbilityConstant.MemoryLevel** (0/1/2, …) or Android-style **TRIM_MEMORY_*** (≥ 5);
- * resolved in [LowMemoryMonitor.notifyLowMemoryFromHost]. Uses `appInForeground = true` (NAPI has no flag).
+ * Call from native host when receiving low-memory level. [rawLevel]: either HarmonyOS
+ * **AbilityConstant.MemoryLevel** (0/1/2, …) or Android-style **TRIM_MEMORY_*** (≥ 5); resolved in
+ * [LowMemoryMonitor.notifyLowMemoryFromHost]. Uses `appInForeground = true` (NAPI has no flag).
  * ArkTS sends `rawLevel,1|0` on `compose.ui:LowMemory.notify` (ComposeComponentHost.ets).
  */
 @InternalExportApi
@@ -328,7 +338,7 @@ fun _Export_LowMemoryMonitor_notifyLowMemoryFromHost(rawLevel: Int) {
     kLog.i("LowMemory:", "NAPI notify low memory raw=$rawLevel foreground=true(default)")
     LowMemoryMonitor.notifyLowMemoryFromHost(rawLevel)
 }
+
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_getRendererTypeId")
-fun _Export_ArkUIViewController_getRendererTypeId(): Int =
-    getRendererTypeId()
+fun _Export_ArkUIViewController_getRendererTypeId(): Int = getRendererTypeId()

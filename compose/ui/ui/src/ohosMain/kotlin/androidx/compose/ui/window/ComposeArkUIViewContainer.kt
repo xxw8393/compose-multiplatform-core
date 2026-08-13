@@ -64,6 +64,8 @@ import androidx.compose.ui.platform.FramePipelineMetrics
 import androidx.compose.ui.platform.InterfaceOrientation
 import androidx.compose.ui.platform.InputStrategy
 import androidx.compose.ui.platform.InteropContentWrappingDelegate
+import androidx.compose.ui.platform.textinput.InputMethodManager
+import androidx.compose.ui.platform.textinput.SystemBackImeInterceptor
 import androidx.compose.ui.platform.createInteropContentWrappingDelegate
 import androidx.compose.ui.platform.LocalArkUIViewController
 import androidx.compose.ui.platform.LocalContext
@@ -152,6 +154,11 @@ internal class ComposeArkUIViewContainer(
     private val configuration: ComposeArkUIViewControllerConfiguration,
     private val content: @Composable () -> Unit,
 ) : BasicArkUIViewController(coroutineDispatcher) {
+
+    private val systemBackImeInterceptor = SystemBackImeInterceptor(
+        hasActiveSession = InputMethodManager::hasActiveSession,
+        hideSoftKeyboard = InputMethodManager::hideSoftKeyboard,
+    )
 
     internal val harmonyApiVersion: Int = androidx_compose_ui_arkui_utils_getHarmonyApiVersion()
 
@@ -661,12 +668,17 @@ internal class ComposeArkUIViewContainer(
 
     override fun keyboardWillShow(keyboardHeight: Float) {
         if (interopWrapping.shouldSkipKeyboardShow()) return
+        systemBackImeInterceptor.keyboardWillShow()
         mediator?.keyboardWillShow(keyboardHeight)
     }
 
     override fun keyboardWillHide() {
+        systemBackImeInterceptor.keyboardWillHide()
         mediator?.keyboardWillHide()
     }
+
+    override fun consumeSystemBackBeforeDispatch(): Boolean =
+        systemBackImeInterceptor.consumeBackIfKeyboardVisible()
 
     override fun onPageShow() {
         // Reset stale fusion-renderer flags so that the invalidate() call in
