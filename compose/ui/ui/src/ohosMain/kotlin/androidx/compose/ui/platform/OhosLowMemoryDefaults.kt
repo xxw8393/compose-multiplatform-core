@@ -49,7 +49,7 @@ internal object OhosLowMemoryDefaults {
         budget.maxSizeBytes = newBudget
         val prunedCacheEntries = cache?.pruneReleasedEntries() ?: 0
         println(
-            "zcstag LowMemory offscreen level=${level.name} " +
+            "ComposeLowMemory offscreen level=${level.name} " +
                 "budget=$current->$newBudget bytes=$beforeBytes->${budget.currentSizeBytes} " +
                 "budgetEntries=$beforeEntries->${budget.entryCount} " +
                 "cacheEntries=$beforeCacheEntries->${cache?.entryCount ?: 0} " +

@@ -18,10 +18,6 @@ import org.jetbrains.skia.makeFromData
 @OptIn(InternalTextApi::class)
 private object FusionLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
     override fun loadTypeface(data: ByteArray, ttcIndex: Int): SkTypeface {
-        println(
-            "zcstag FusionLoadedFontTypefaceLoader.loadTypeface " +
-                "size=${data.size} ttcIndex=$ttcIndex"
-        )
         return SkTypeface.makeFromData(Data.makeFromBytes(data), ttcIndex)
     }
 }
@@ -29,7 +25,6 @@ private object FusionLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
 @OptIn(ExperimentalForeignApi::class, InternalTextApi::class)
 internal fun registerFusionRendererStrategies() {
     LoadedFontTypefaceLoaders.fusionLoader = FusionLoadedFontTypefaceLoader
-    println("zcstag FusionLoadedFontTypefaceLoader registered")
 
     registerFusionRendererFactories(
         StrategyFactories(

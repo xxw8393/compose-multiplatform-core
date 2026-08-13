@@ -192,5 +192,5 @@ internal fun formatCoroutineTaskFailure(
     throwable: Throwable,
     attribution: DiagnosticCoroutineTaskException,
 ): String =
-    "zcstag ComposeCoroutineFailure attribution=${attribution.message} " +
+    "ComposeCoroutineFailure attribution=${attribution.message} " +
         "original=$throwable\n${throwable.stackTraceToString()}"

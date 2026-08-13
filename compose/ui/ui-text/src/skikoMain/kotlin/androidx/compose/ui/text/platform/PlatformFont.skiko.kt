@@ -336,7 +336,7 @@ internal class FontCache {
         }
         val registrationAlias =
             if (font is LoadedFont) loadedFontRegistrationAlias(logicalKey) else logicalKey
-        ensureRegistered(typeface, registrationAlias, logicalKey)
+        ensureRegistered(typeface, registrationAlias)
         return FontLoadResult(typeface, listOf(registrationAlias))
     }
 
@@ -353,13 +353,8 @@ internal class FontCache {
     private fun ensureRegistered(
         typeface: SkTypeface,
         key: String,
-        logicalKey: String = key,
     ) {
         if (!registered.contains(key)) {
-            println(
-                "zcstag FontCache.registerTypeface alias=$key " +
-                    "logicalKeyBytes=${logicalKey.encodeToByteArray().size}"
-            )
             fontProvider.registerTypeface(typeface, key)
             registered.add(key)
             fonts.paragraphCache.reset()
