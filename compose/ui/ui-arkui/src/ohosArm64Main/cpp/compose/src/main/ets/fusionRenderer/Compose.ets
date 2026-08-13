@@ -79,7 +79,6 @@ export struct FusionRendererCompose {
       console.log(`zcstag FusionRendererCompose duplicate aboutToAppear ignored componentId=${this.componentId}`);
       return;
     }
-    this.hostInitialized = true;
     // FusionRenderer: auto-create resources if not provided (unified API path)
     if (this.rootContent === null) {
       this.rootContent = new NodeContent();
@@ -128,6 +127,7 @@ export struct FusionRendererCompose {
     this.composeNodeController.setController(ctrl);
     this.frameMgr?.setCallbackController(ctrl);
     this.mediaQueryProxy = new MediaQueryProxy(this.host.msgService.messenger);
+    this.hostInitialized = true;
   }
 
   aboutToDisappear(): void {
@@ -135,7 +135,6 @@ export struct FusionRendererCompose {
       console.log(`zcstag FusionRendererCompose duplicate aboutToDisappear ignored componentId=${this.componentId}`);
       return;
     }
-    this.hostInitialized = false;
     const ctrl = this.requireController();
     ctrl.setNestedScrollInterop(undefined);
     this.frameMgr?.onDispose();               // FusionRenderer-specific: dispose frame manager first
@@ -146,6 +145,7 @@ export struct FusionRendererCompose {
     this.host.onDisappear();
     this.composeNodeController?.onDestroy();  // FusionRenderer-specific: destroy RenderNode
     ctrl.onSurfaceDestroyed();               // FusionRenderer-specific: notify surface destroyed
+    this.hostInitialized = false;
   }
 
   onConfigurationUpdate(config: Configuration): void {

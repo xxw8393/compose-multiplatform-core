@@ -195,7 +195,6 @@ export struct SkiaRenderCompose {
       console.log(`zcstag SkiaRenderCompose duplicate aboutToAppear ignored componentId=${this.componentId}`);
       return;
     }
-    this.hostInitialized = true;
     const ctrl = this.requireController();
     const abilityCtx = getContext() as common.UIAbilityContext;
 
@@ -239,6 +238,7 @@ export struct SkiaRenderCompose {
 
     this.accessibilityStateManager = new AccessibilityStateManager(this.host.msgService.messenger, this.host.lifecycle, abilityCtx.abilityInfo.bundleName);
     this.mediaQueryProxy = new MediaQueryProxy(this.host.msgService.messenger);
+    this.hostInitialized = true;
   }
 
   private registerComposeSizeChange(): void {
@@ -256,7 +256,6 @@ export struct SkiaRenderCompose {
       console.log(`zcstag SkiaRenderCompose duplicate aboutToDisappear ignored componentId=${this.componentId}`);
       return;
     }
-    this.hostInitialized = false;
     const ctrl = this.requireController();
     this.frameMgr?.onDispose();
     this.frameMgr = undefined;
@@ -268,6 +267,7 @@ export struct SkiaRenderCompose {
     this.host.unregisterScreenChange(this);
     this.accessibilityStateManager?.aboutToDisappear();
     this.host.onDisappear();
+    this.hostInitialized = false;
   }
 
   onConfigurationUpdate(config: Configuration): void {
