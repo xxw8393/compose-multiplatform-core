@@ -36,6 +36,9 @@ export class DensityManager {
   private messenger: Messenger
   private uiCtx: UIContext
   private densityUpdateCallback: ((info: uiObserver.DensityInfo) => void) | null = null
+  private applicationContext: common.ApplicationContext | null = null
+  private environmentCallbackId: number = -1
+  private disposed: boolean = false
 
   private lastConfig: ConfigurationWithWeight | null = null
 
@@ -67,7 +70,8 @@ export class DensityManager {
 
     try {
       const context = getContext(this) as common.UIAbilityContext
-      context.getApplicationContext().on('environment', {
+      this.applicationContext = context.getApplicationContext()
+      this.environmentCallbackId = this.applicationContext.on('environment', {
         onConfigurationUpdated(config: Configuration) {
           hilog.info(DOMAIN, TAG, 'FONT DensityManager receive onConfigurationUpdated from ApplicationContext');
           that.updateConfig(config)
@@ -78,6 +82,33 @@ export class DensityManager {
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'FONT DensityManager subscribe environment error');
     }
+  }
+
+  public dispose(): void {
+    if (this.disposed) {
+      return
+    }
+    this.disposed = true
+
+    if (this.densityUpdateCallback) {
+      try {
+        uiObserver.off('densityUpdate', this.uiCtx, this.densityUpdateCallback)
+      } catch (_e) {
+        hilog.error(DOMAIN, TAG, 'densityUpdate observer unregister error');
+      }
+      this.densityUpdateCallback = null
+    }
+
+    try {
+      if (this.applicationContext && this.environmentCallbackId >= 0) {
+        this.applicationContext.off('environment', this.environmentCallbackId)
+      }
+    } catch (_e) {
+      hilog.error(DOMAIN, TAG, 'FONT DensityManager unsubscribe environment error');
+    }
+    this.environmentCallbackId = -1
+    this.applicationContext = null
+    this.lastConfig = null
   }
 
   public updateConfig(config: Configuration) {

@@ -192,7 +192,6 @@ export struct SkiaRenderCompose {
 
   aboutToAppear(): void {
     if (this.hostInitialized) {
-      console.log(`zcstag SkiaRenderCompose duplicate aboutToAppear ignored componentId=${this.componentId}`);
       return;
     }
     const ctrl = this.requireController();
@@ -253,7 +252,6 @@ export struct SkiaRenderCompose {
 
   aboutToDisappear(): void {
     if (!this.hostInitialized) {
-      console.log(`zcstag SkiaRenderCompose duplicate aboutToDisappear ignored componentId=${this.componentId}`);
       return;
     }
     const ctrl = this.requireController();
@@ -267,6 +265,11 @@ export struct SkiaRenderCompose {
     this.host.unregisterScreenChange(this);
     this.accessibilityStateManager?.aboutToDisappear();
     this.host.onDisappear();
+    this.composeSizeProxy = null;
+    this.foldDisplayHandler = null;
+    this.accessibilityStateManager = null;
+    this.mediaQueryProxy = null;
+    this.knownNativeIds.clear();
     this.hostInitialized = false;
   }
 

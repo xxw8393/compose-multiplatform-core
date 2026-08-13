@@ -30,6 +30,12 @@ export class ComponentLifecycleImpl implements ComponentLifecycle, ComponentLife
   private observers: List<ComponentLifecycleObserver> = new List()
   currentState: ComponentLifecycleState = ComponentLifecycleState.INITIALIZED
 
+  prepareForAppear(): void {
+    if (this.currentState === ComponentLifecycleState.DISAPPEARED) {
+      this.currentState = ComponentLifecycleState.INITIALIZED
+    }
+  }
+
   aboutToAppear(): void {
     this.currentState = ComponentLifecycleState.APPEARED
     this.observers.forEach(element => {

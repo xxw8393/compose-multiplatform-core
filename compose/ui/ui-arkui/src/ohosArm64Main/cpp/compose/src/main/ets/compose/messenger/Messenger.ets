@@ -51,4 +51,9 @@ export class MessengerImpl implements Messenger, RemoteMessenger {
   onReceive(type: string, handler: (message: string) => string): void {
     this.handlers.set(type, handler);
   }
+
+  dispose(): void {
+    this.handlers.clear()
+    this.controller = null
+  }
 }
