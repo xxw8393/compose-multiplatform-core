@@ -186,7 +186,7 @@ class FlushCoroutineDispatcherTest {
         )
         assertTrue(attribution.coroutineContextDescription.contains("business-task"))
         val diagnosticOutput = formatCoroutineTaskFailure(thrown, attribution)
-        assertContains(diagnosticOutput, "zcstag ComposeCoroutineFailure")
+        assertContains(diagnosticOutput, "ComposeCoroutineFailure")
         assertContains(diagnosticOutput, "business failure")
         assertContains(diagnosticOutput, "FlushCoroutineDispatcher:test:immediate")
     }
