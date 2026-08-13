@@ -378,12 +378,7 @@ abstract class BasicArkUIViewController(
             isForwardEnabled = false,
         ) {
             override fun onBackCompleted() {
-                val consumed =
-                    if (legacyBackDispatchedForCurrentPress) {
-                        false
-                    } else {
-                        onBackPressedDispatcher.onBackPressed()
-                    }
+                val consumed = onBackPressedDispatcher.onBackPressed()
                 if (runningOnBackPress) {
                     onBackPressHandled = consumed
                 }
@@ -394,7 +389,6 @@ abstract class BasicArkUIViewController(
         }
     private var navigationEventInputAttached = false
     private var runningOnBackPress = false
-    private var legacyBackDispatchedForCurrentPress = false
     private var onBackPressHandled = true
 
     // Whether the page is active. Recomposition is triggered only when active.
@@ -880,37 +874,41 @@ abstract class BasicArkUIViewController(
             )
             return false
         }
-        if (consumeSystemBackBeforeDispatch()) {
-            kLog.d(
-                "ComposeOHOS NavigationEvent consumed controller=$id " +
-                    "reason=software_keyboard_visible"
-            )
-            return true
-        }
-        if (onBackPressedDispatcher.onBackPressed()) {
-            kLog.d(
-                "ComposeOHOS NavigationEvent consumed controller=$id " +
-                    "reason=legacy_back_dispatcher"
-            )
-            return true
-        }
-        if (!navigationEventInputAttached) {
-            return false
-        }
-
-        runningOnBackPress = true
-        legacyBackDispatchedForCurrentPress = true
-        onBackPressHandled = true
-        try {
-            navigationEventInput.backCompleted()
-        } finally {
-            legacyBackDispatchedForCurrentPress = false
-            runningOnBackPress = false
-        }
-        kLog.d(
-            "ComposeOHOS NavigationEvent completed controller=$id consumed=$onBackPressHandled"
+        return dispatchSystemBack(
+            consumeImeBack = {
+                consumeSystemBackBeforeDispatch().also { consumed ->
+                    if (consumed) {
+                        kLog.d(
+                            "ComposeOHOS NavigationEvent consumed controller=$id " +
+                                "reason=software_keyboard_visible"
+                        )
+                    }
+                }
+            },
+            navigationEventInputAttached = navigationEventInputAttached,
+            dispatchNavigationEvent = {
+                runningOnBackPress = true
+                onBackPressHandled = true
+                try {
+                    navigationEventInput.backCompleted()
+                } finally {
+                    runningOnBackPress = false
+                }
+                kLog.d(
+                    "ComposeOHOS NavigationEvent completed controller=$id " +
+                        "consumed=$onBackPressHandled"
+                )
+                onBackPressHandled
+            },
+            dispatchLegacyBack = {
+                onBackPressedDispatcher.onBackPressed().also { consumed ->
+                    kLog.d(
+                        "ComposeOHOS NavigationEvent legacy-only controller=$id " +
+                            "consumed=$consumed"
+                    )
+                }
+            },
         )
-        return onBackPressHandled
     }
 
     /** Gives the active surface first chance to consume a system Back before Compose navigation. */
