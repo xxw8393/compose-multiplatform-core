@@ -59,6 +59,7 @@ export class ComposeMessengerServices {
     onTextToolbarUpdate: (params: TextToolbarParams) => void,
     onTextToolbarReset: () => void
   ): void {
+    this.dispose();
     ctrl.initMessenger(this.messenger);
     this.messenger.controller = ctrl;
     // Kotlin onPageShow / 生命周期侧请求重查无障碍扩展列表（见 BasicArkUIViewController.onPageShow）
@@ -120,5 +121,23 @@ export class ComposeMessengerServices {
     this.densityManager?.updateConfig(config);
     ctrl.requestSyncRefresh();
     this.messenger.send('compose.ui:Density.onConfigurationUpdate', '');
+  }
+
+  /** Release system listeners, callback handlers, and proxy references owned by this host. */
+  dispose(): void {
+    this.clearDragBuilders();
+    this.densityManager?.dispose();
+    this.densityManager = null;
+    this.textToolbar = null;
+    this.clipboardProxy = null;
+    this.hapticFeedbackProxy = null;
+    this.backHandler = null;
+    this.windowStateManager = null;
+    this.accessibilityStateManager = null;
+    this.dragAndDropProxy = null;
+    this.appIconProxy = null;
+    this.deviceInfoProxy = null;
+    this.systemShareProxy = null;
+    this.messenger.dispose();
   }
 }

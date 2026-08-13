@@ -582,7 +582,8 @@ export class ComposeNodeController extends NodeController {
 	}
 
 	aboutToDisappear() {
-	  this.onDestroy()
+	  // NodeContainer may detach and reattach without calling makeNode again. Final cleanup is
+	  // owned by FusionRendererCompose.aboutToDisappear(), which invokes onDestroy explicitly.
 	}
 
 	onDestroy() {
@@ -595,6 +596,12 @@ export class ComposeNodeController extends NodeController {
 	    this.composeNode.dispose()
 	    this.composeNode = null
 	  }
+	  this.nodeBuilder?.dispose()
+	  this.nodeBuilder = null
+	  this.rootNode = null
+	  // NodeContent may be supplied by the host. Drop the reference without disposing external ownership.
+	  this.rootContent = null
+	  this.controller = null
 	}
 }
 

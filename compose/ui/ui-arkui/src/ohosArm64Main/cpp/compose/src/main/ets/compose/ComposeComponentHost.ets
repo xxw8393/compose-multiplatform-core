@@ -127,6 +127,7 @@ export class ComposeComponentHost {
     onTextToolbarUpdate: (params: TextToolbarParams) => void,
     onTextToolbarReset: () => void
   ): void {
+    this.lifecycle.prepareForAppear();
     this.controller = ctrl;
     this.uiCtx = uiCtx;
     this.abilityContext = abilityCtx;
@@ -229,7 +230,6 @@ export class ComposeComponentHost {
     }
     this.environmentCallback = null;
     this.environmentCallbackId = -1;
-    this.abilityContext = null;
 
     if (this.routerPageObserverRegistered) {
       try {
@@ -242,7 +242,13 @@ export class ComposeComponentHost {
     this.ownerPageId = undefined;
     this.lifecycleMode = ComposeLifecycleMode.RouterPageAuto;
     this.keyboardManager?.aboutToDisappear();
+    this.keyboardManager = null;
     this.lifecycle.aboutToDisappear();
+    this.msgService.dispose();
+    this.refreshId = undefined;
+    this.controller = null;
+    this.uiCtx = null;
+    this.abilityContext = null;
   }
 
   private registerWindowStageForegroundHint(abilityCtx: common.UIAbilityContext): void {

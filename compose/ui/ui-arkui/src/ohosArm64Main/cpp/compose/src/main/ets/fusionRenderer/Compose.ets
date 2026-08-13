@@ -76,7 +76,6 @@ export struct FusionRendererCompose {
 
   aboutToAppear(): void {
     if (this.hostInitialized) {
-      console.log(`zcstag FusionRendererCompose duplicate aboutToAppear ignored componentId=${this.componentId}`);
       return;
     }
     // FusionRenderer: auto-create resources if not provided (unified API path)
@@ -132,7 +131,6 @@ export struct FusionRendererCompose {
 
   aboutToDisappear(): void {
     if (!this.hostInitialized) {
-      console.log(`zcstag FusionRendererCompose duplicate aboutToDisappear ignored componentId=${this.componentId}`);
       return;
     }
     const ctrl = this.requireController();
@@ -145,6 +143,10 @@ export struct FusionRendererCompose {
     this.host.onDisappear();
     this.composeNodeController?.onDestroy();  // FusionRenderer-specific: destroy RenderNode
     ctrl.onSurfaceDestroyed();               // FusionRenderer-specific: notify surface destroyed
+    this.composeNodeController = null;
+    this.mediaQueryProxy = null;
+    this.foldDisplayHandler = null;
+    this.frameMgr = undefined;
     this.hostInitialized = false;
   }
 
