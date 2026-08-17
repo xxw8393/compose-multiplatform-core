@@ -12,6 +12,7 @@ import { common } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import observer from '@ohos.arkui.observer';
 import { KeyboardManager } from './keyboard/KeyboardManager';
+import { PhysicalKeyboardManager } from './keyboard/PhysicalKeyboardManager';
 import { ComponentLifecycleImpl } from './lifecycle/ComponentLifecycle';
 import { initLocaleAndStringProviders } from './locale/LocaleProvider';
 import { ControllerManager } from './ControllerManager';
@@ -74,6 +75,7 @@ export class ComposeComponentHost {
   readonly lifecycle: ComponentLifecycleImpl = new ComponentLifecycleImpl();
   readonly msgService: ComposeMessengerServices = new ComposeMessengerServices();
   keyboardManager: KeyboardManager | null = null;
+  physicalKeyboardManager: PhysicalKeyboardManager | null = null;
   private readonly screenChangeManager = new RotateScreenManager();
   private refreshId: number | undefined = undefined;
   private controller: InternalArkUIViewController | null = null;
@@ -193,6 +195,10 @@ export class ComposeComponentHost {
    * Create and start keyboard manager + lifecycle. Call after registerScreenChange().
    */
   startKeyboard(abilityCtx: common.UIAbilityContext, ctrl: InternalArkUIViewController): void {
+    this.physicalKeyboardManager?.aboutToDisappear();
+    this.keyboardManager?.aboutToDisappear();
+    this.physicalKeyboardManager = new PhysicalKeyboardManager(this.msgService.messenger);
+    this.physicalKeyboardManager.aboutToAppear();
     this.keyboardManager = new KeyboardManager(abilityCtx, ctrl);
     this.keyboardManager.aboutToAppear();
     this.lifecycle.aboutToAppear();
@@ -243,6 +249,8 @@ export class ComposeComponentHost {
     this.lifecycleMode = ComposeLifecycleMode.RouterPageAuto;
     this.keyboardManager?.aboutToDisappear();
     this.keyboardManager = null;
+    this.physicalKeyboardManager?.aboutToDisappear();
+    this.physicalKeyboardManager = null;
     this.lifecycle.aboutToDisappear();
     this.msgService.dispose();
     this.refreshId = undefined;

@@ -83,4 +83,57 @@ class SystemBackImeInterceptorTest {
         assertFalse(interceptor.consumeBackIfKeyboardVisible())
         assertEquals(1, hideCount)
     }
+
+    @Test
+    fun rapidRepeatedBack_beforeHideCallback_keepsPageBlocked() {
+        var hideCount = 0
+        val interceptor =
+            SystemBackImeInterceptor(
+                hasActiveSession = { true },
+                hideSoftKeyboard = { hideCount++ },
+            )
+
+        interceptor.keyboardWillShow()
+
+        assertTrue(interceptor.consumeBackIfKeyboardVisible())
+        assertTrue(interceptor.consumeBackIfKeyboardVisible())
+        assertEquals(2, hideCount)
+
+        interceptor.keyboardWillHide()
+        assertFalse(interceptor.consumeBackIfKeyboardVisible())
+    }
+
+    @Test
+    fun sessionEndsBeforeKeyboardCallback_doesNotSwallowPageBack() {
+        var hasActiveSession = true
+        var hideCount = 0
+        val interceptor =
+            SystemBackImeInterceptor(
+                hasActiveSession = { hasActiveSession },
+                hideSoftKeyboard = { hideCount++ },
+            )
+
+        interceptor.keyboardWillShow()
+        hasActiveSession = false
+
+        assertFalse(interceptor.consumeBackIfKeyboardVisible())
+        assertEquals(0, hideCount)
+    }
+
+    @Test
+    fun transientHideShow_restoresKeyboardFirstBackPolicy() {
+        var hideCount = 0
+        val interceptor =
+            SystemBackImeInterceptor(
+                hasActiveSession = { true },
+                hideSoftKeyboard = { hideCount++ },
+            )
+
+        interceptor.keyboardWillShow()
+        interceptor.keyboardWillHide()
+        interceptor.keyboardWillShow()
+
+        assertTrue(interceptor.consumeBackIfKeyboardVisible())
+        assertEquals(1, hideCount)
+    }
 }

@@ -58,6 +58,8 @@ export class KeyboardStatusThrottle {
   private lastStatusRecord: StatusRecord | null = null;
   private statusRecordQueue: StatusRecord[] = [];
   private pendingCallback: (() => void) | null = null;
+  private timerId: number | undefined = undefined;
+  private disposed: boolean = false;
 
   constructor(
     keyboardShowCallback: (keyboardHeight: number) => void,
@@ -69,11 +71,31 @@ export class KeyboardStatusThrottle {
   }
 
   onKeyboardShow(keyboardHeight: number) {
+    if (this.disposed) {
+      return;
+    }
     this.sendStatusRecord(new ShowRecord(keyboardHeight));
   }
 
   onKeyboardHide() {
+    if (this.disposed) {
+      return;
+    }
     this.sendStatusRecord(new HideRecord());
+  }
+
+  dispose(): void {
+    if (this.disposed) {
+      return;
+    }
+    this.disposed = true;
+    if (this.timerId !== undefined) {
+      clearTimeout(this.timerId);
+      this.timerId = undefined;
+    }
+    this.pendingCallback = null;
+    this.statusRecordQueue = [];
+    this.lastStatusRecord = null;
   }
 
   private sendStatusRecord(record: StatusRecord) {
@@ -82,20 +104,30 @@ export class KeyboardStatusThrottle {
     if (!this.pendingCallback) {
       this.pendingCallback = () => {
         this.pendingCallback = null;
+        this.timerId = undefined;
+        if (this.disposed) {
+          return;
+        }
         this.processStatusRecords();
       }
-      setTimeout(this.pendingCallback, DELAY_TIME)
+      this.timerId = setTimeout(this.pendingCallback, DELAY_TIME)
     }
   }
 
   private processStatusRecords() {
+    if (this.disposed) {
+      return;
+    }
     while (this.statusRecordQueue.length) {
       const record = this.statusRecordQueue.shift()!!;
       hilog.debug(0, this.key, "processStatusRecords, process record: " + JSON.stringify(record));
       this.lastStatusRecord = record;
     }
     hilog.debug(0, this.key, "processStatusRecords, last record: " + JSON.stringify(this.lastStatusRecord));
-    if (this.lastStatusRecord!!.state == State.Show) {
+    if (this.lastStatusRecord === null) {
+      return;
+    }
+    if (this.lastStatusRecord.state == State.Show) {
       const showRecord = this.lastStatusRecord as ShowRecord;
       this.keyboardShowCallback(showRecord.keyboardHeight);
     } else {

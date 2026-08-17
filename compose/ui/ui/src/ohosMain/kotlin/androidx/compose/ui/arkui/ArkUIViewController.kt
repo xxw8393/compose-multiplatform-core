@@ -28,8 +28,6 @@ import androidx.annotation.MainThread
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
 import androidx.compose.ui.annotation.InternalComposeApi
-import kotlin.experimental.ExperimentalNativeApi
-import kotlin.native.CName
 import androidx.compose.ui.arkui.backhandler.OnBackPressedDispatcher
 import androidx.compose.ui.arkui.backhandler.OnBackPressedDispatcherOwner
 import androidx.compose.ui.arkui.backhandler.PlatformOnBackPressedDispatcher
@@ -37,13 +35,10 @@ import androidx.compose.ui.arkui.density.DensityManager
 import androidx.compose.ui.arkui.extra.DefaultExtraStorage
 import androidx.compose.ui.arkui.extra.ExtraStorage
 import androidx.compose.ui.arkui.extra.ExtraStorageOwner
-import androidx.compose.ui.arkui.extra.Key
-import androidx.compose.ui.arkui.extra.key
 import androidx.compose.ui.arkui.frame.FrameController
 import androidx.compose.ui.arkui.messenger.MessengerImpl
 import androidx.compose.ui.arkui.messenger.MessengerOwner
 import androidx.compose.ui.arkui.messenger.RemoteMessengerImpl
-import androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_wrapped
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_finishDraw
@@ -52,7 +47,8 @@ import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponen
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_releaseEGL
 import androidx.compose.ui.arkui.window.WindowStageEvent
 import androidx.compose.ui.arkui.window.WindowStageManager
-import androidx.compose.ui.arkui.window.isForeground
+import androidx.compose.ui.graphics.KLogConfig
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.OhosComposeRuntimeTracerInstaller
 import androidx.compose.ui.interop.OhosTrace
 import androidx.compose.ui.interop.TraceChainToken
@@ -60,41 +56,42 @@ import androidx.compose.ui.napi.DisposableRef
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.platform.AppIconProvider
 import androidx.compose.ui.platform.ChoreographerManager
-import androidx.compose.ui.platform.FramePipelineMetrics
-import androidx.compose.ui.platform.FrameCallback
-import androidx.compose.ui.platform.LowMemoryMonitor
-import androidx.compose.ui.platform.MainDispatcherFactory
-import androidx.compose.ui.text.platform.OhosNapiTextPlatformProvider
-import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 import androidx.compose.ui.platform.Context
 import androidx.compose.ui.platform.ContextImpl
 import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
+import androidx.compose.ui.platform.FramePipelineMetrics
+import androidx.compose.ui.platform.FusionRendererNapiBridge
 import androidx.compose.ui.platform.IVsyncProxy
+import androidx.compose.ui.platform.JsRenderNodeBridge
+import androidx.compose.ui.platform.LowMemoryMonitor
+import androidx.compose.ui.platform.MainDispatcherFactory
 import androidx.compose.ui.platform.OhosNativeDvsync
 import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
 import androidx.compose.ui.platform.UIContext
-import androidx.compose.ui.platform.FusionRendererNapiBridge
-import androidx.compose.ui.platform.JsRenderNodeBridge
 import androidx.compose.ui.platform.UIContextImpl
 import androidx.compose.ui.platform.accessibility.OHNativeXComponent
+import androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
 import androidx.compose.ui.platform.accessibility.isFocusableForAccessibility
+import androidx.compose.ui.platform.textinput.PhysicalKeyboardState
 import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.text.platform.OhosNapiTextPlatformProvider
+import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.ComposeArkUIViewContainer
-import org.jetbrains.skiko.currentNanoTime
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.CName
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.asStableRef
@@ -106,16 +103,17 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.yield
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skiko.currentNanoTime
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ref
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
-import androidx.compose.ui.graphics.kLog
-import androidx.compose.ui.graphics.KLogConfig
 
-/** Upper bound for trusting (vsync timestamp → frame work start) delta; larger treated as different clock domain. */
+/**
+ * Upper bound for trusting (vsync timestamp → frame work start) delta; larger treated as different
+ * clock domain.
+ */
 private const val FRAME_PIPE_DISPATCH_MAX_NS = 1_000_000_000L
 
 /**
@@ -134,26 +132,19 @@ public interface LifecycleLimitHandle {
     public fun dispose()
 }
 
-sealed interface ArkUIViewController :ViewModelStoreOwner,LifecycleOwner, OnBackPressedDispatcherOwner, ExtraStorageOwner {
+sealed interface ArkUIViewController :
+    ViewModelStoreOwner, LifecycleOwner, OnBackPressedDispatcherOwner, ExtraStorageOwner {
 
-    /**
-     * Return harmony ArkUI Context
-     */
+    /** Return harmony ArkUI Context */
     val context: Context
 
-    /**
-     * Return harmony arkUI UIContext
-     */
+    /** Return harmony arkUI UIContext */
     val uiContext: UIContext
 
-    /**
-     * Return the nano time at which the drawing of the view hierarchy started.
-     */
+    /** Return the nano time at which the drawing of the view hierarchy started. */
     val drawingTime: Long
 
-    /**
-     * Return the layout direction.
-     */
+    /** Return the layout direction. */
     val layoutDirection: LayoutDirection
 
     /**
@@ -162,16 +153,18 @@ sealed interface ArkUIViewController :ViewModelStoreOwner,LifecycleOwner, OnBack
      * Multiple limits can coexist. The most restrictive active limit wins until its handle is
      * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
      */
-    @MainThread
-    fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
+    @MainThread fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
 }
 
-// ParentScrollBridgeBinderKey + nested-scroll @CName entries live in ArkUIViewControllerNestedScrollBridge.kt.
+// ParentScrollBridgeBinderKey + nested-scroll @CName entries live in
+// ArkUIViewControllerNestedScrollBridge.kt.
 
 /**
- * InternalArkUIViewController bridges interaction logic between Compose and HarmonyOS ArkUI. These APIs are internal.
+ * InternalArkUIViewController bridges interaction logic between Compose and HarmonyOS ArkUI. These
+ * APIs are internal.
  */
-internal sealed interface InternalArkUIViewController : ArkUIViewController, MessengerOwner, IVsyncProxy {
+internal sealed interface InternalArkUIViewController :
+    ArkUIViewController, MessengerOwner, IVsyncProxy {
     val id: String
     val density: Float
     val fontScale: Float
@@ -179,36 +172,67 @@ internal sealed interface InternalArkUIViewController : ArkUIViewController, Mes
     val boldTextEnabled: Boolean
     val colorMode: Int
     val architectureComponentsOwner: PlatformArchitectureComponentsOwner
+
     fun onWindowStageEvent(block: () -> Unit): () -> Unit
+
     fun isEglReady(): Boolean
+
     fun aboutToAppear() {}
+
     fun aboutToDisappear() {}
+
     fun onPageShow()
+
     fun onPageHide()
+
     fun onBackPress(): Boolean = false
+
     fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {}
+
     fun onSurfaceChanged(width: Int, height: Int) {}
+
     fun onSurfaceShow() {}
+
     fun onSurfaceHide() {}
+
     fun onSurfaceDestroyed() {}
+
     fun onFrame(timestamp: Long, targetTimestamp: Long) {}
+
     fun onIdle(timeLeft: Long) {}
+
     fun onFocusEvent() {}
+
     fun onKeyEvent() {}
+
     fun onConfigurationUpdate() {}
+
     fun dispatchTouchEvent(nativeTouchEvent: napi_value, ignoreInteropView: Boolean) = false
+
     fun dispatchMouseEvent() {}
+
     fun dispatchHoverEvent() {}
+
     fun keyboardWillShow(keyboardHeight: Float) {}
+
     fun keyboardWillHide() {}
+
     fun invalidate() {}
+
     fun requestSyncRefresh(): Int
+
     fun cancelSyncRefresh(refreshId: Int)
+
     fun acquireLifecycleLimitToken(maxState: Lifecycle.State): Long
+
     fun releaseLifecycleLimitToken(token: Long)
+
     fun findNodeIdAt(x: Float, y: Float): Int = -1
+
     fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {}
+
     fun onFinalize() {}
+
     var semanticsOwner: SemanticsOwner?
 }
 
@@ -216,11 +240,11 @@ private val syncRefreshTraceLock = platformLockObject()
 private val syncRefreshTraceChains = mutableMapOf<String, TraceChainToken>()
 private val keyboardTraceChains = mutableMapOf<String, TraceChainToken>()
 
-private fun syncRefreshTraceKey(controllerId: String, refreshId: Int): String = "$controllerId#$refreshId"
+private fun syncRefreshTraceKey(controllerId: String, refreshId: Int): String =
+    "$controllerId#$refreshId"
 
-abstract class BasicArkUIViewController(
-    coroutineContext: CoroutineContext
-) : InternalArkUIViewController {
+abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
+    InternalArkUIViewController {
 
     companion object {
         /** 100 * 100ms = stop after 10s of no work. */
@@ -238,11 +262,11 @@ abstract class BasicArkUIViewController(
         /** Throttle: log anomaly stack at most once per this interval (ns). */
         private const val BackgroundVsyncAnomalyLogCooldownNs = 60_000_000_000L // 60s
 
-        private val controllerMap: MutableMap<String, BasicArkUIViewController> = mutableMapOf();
+        private val controllerMap: MutableMap<String, BasicArkUIViewController> = mutableMapOf()
+
         // Render backend id (set once from native wrapper during controller init):
         // 0 -> skia (self-render), 1 -> fusion-renderer (unified render)
-        @Volatile
-        private var rendererBackendId: Int = 1
+        @Volatile private var rendererBackendId: Int = 1
 
         // True once setRendererBackendIdFromNative has been called at least once.
         // Prevents premature frameDispatcher lazy-init with the wrong default backend id
@@ -264,17 +288,23 @@ abstract class BasicArkUIViewController(
             OhosComposeRuntimeTracerInstaller.ensureInstalled()
             kLog.d("InternalArkUIViewController companion object initialized")
         }
+
         fun setId(id: String, controller: BasicArkUIViewController) {
-            controllerMap[id] = controller;
+            controllerMap[id] = controller
         }
+
         fun getController(id: String): BasicArkUIViewController? {
-            return controllerMap[id];
+            return controllerMap[id]
         }
+
         fun remove(id: String) {
             controllerMap.remove(id)
         }
 
-        /** Number of registered controllers; used to reset global state only when last instance disappears. */
+        /**
+         * Number of registered controllers; used to reset global state only when last instance
+         * disappears.
+         */
         internal fun getControllerCount(): Int = controllerMap.size
 
         /** Active controllers used to retain VSync for multi-surface pages. */
@@ -282,7 +312,8 @@ abstract class BasicArkUIViewController(
 
         /**
          * Returns (true, earliestBackgroundEnterTimeNs) when all controllers are in background;
-         * null otherwise. Used for S006 anomaly: all instances in background for long time but still holding VSync.
+         * null otherwise. Used for S006 anomaly: all instances in background for long time but
+         * still holding VSync.
          */
         private fun getBackgroundVsyncAnomalyInfo(): Pair<Boolean, Long>? {
             val map = controllerMap
@@ -293,8 +324,7 @@ abstract class BasicArkUIViewController(
             return Pair(true, minTime)
         }
 
-        @Volatile
-        private var lastBackgroundVsyncAnomalyLogNs = 0L
+        @Volatile private var lastBackgroundVsyncAnomalyLogNs = 0L
 
         /**
          * S006 exception branch: In Debug mode, record stack traces of who is holding VSync while
@@ -302,7 +332,8 @@ abstract class BasicArkUIViewController(
          */
         private fun logBackgroundVsyncAnomalyStack(triggerController: BasicArkUIViewController) {
             val heartbeatStack = Throwable().stackTraceToString()
-            val controllersWithWork = controllerMap.values.filter { it.hasBackgroundPulseWork() }.map { it.id }
+            val controllersWithWork =
+                controllerMap.values.filter { it.hasBackgroundPulseWork() }.map { it.id }
             kLog.w(
                 "[BackgroundVsyncAnomaly] All instances in background for >30s but VSync still held. " +
                     "Controllers with pulse work: $controllersWithWork. " +
@@ -316,11 +347,13 @@ abstract class BasicArkUIViewController(
         }
 
         /**
-         * Call from background heartbeat when hasWork is true: if all instances in background
-         * for longer than threshold and Debug mode, record VSync holder stack traces (throttled).
+         * Call from background heartbeat when hasWork is true: if all instances in background for
+         * longer than threshold and Debug mode, record VSync holder stack traces (throttled).
          * Non-Debug: returns immediately so there is zero overhead.
          */
-        internal fun tryLogBackgroundVsyncAnomalyStackIfNeeded(controller: BasicArkUIViewController) {
+        internal fun tryLogBackgroundVsyncAnomalyStackIfNeeded(
+            controller: BasicArkUIViewController
+        ) {
             if (KLogConfig.MIN_LOG_LEVEL > 2) return // Debug mode only; no work in non-Debug
             val now = org.jetbrains.skiko.currentNanoTime()
             val anomalyInfo = getBackgroundVsyncAnomalyInfo() ?: return
@@ -332,27 +365,26 @@ abstract class BasicArkUIViewController(
     }
 
     /**
-     * Whether this controller should run a background heartbeat to drive
-     * ChoreographerManager when the page is inactive.
+     * Whether this controller should run a background heartbeat to drive ChoreographerManager when
+     * the page is inactive.
      *
-     * Return `true` (default) if the rendering pipeline relies on native VSync
-     * callbacks driven by XComponent — the heartbeat keeps background animations
-     * and delayed coroutines running.
+     * Return `true` (default) if the rendering pipeline relies on native VSync callbacks driven by
+     * XComponent — the heartbeat keeps background animations and delayed coroutines running.
      *
-     * Return `false` if VSync is externally driven (e.g. ArkTS RenderNode callbacks)
-     * and driving ChoreographerManager from the heartbeat thread would be unsafe.
+     * Return `false` if VSync is externally driven (e.g. ArkTS RenderNode callbacks) and driving
+     * ChoreographerManager from the heartbeat thread would be unsafe.
      *
-     * Subclasses should override based on their rendering pipeline, NOT by
-     * querying a global render-backend ID.
+     * Subclasses should override based on their rendering pipeline, NOT by querying a global
+     * render-backend ID.
      */
     protected open fun shouldRunBackgroundHeartbeat(): Boolean = true
 
     /**
      * Called after [onDraw] completes inside the frame loop.
      *
-     * The default implementation calls [finishDraw] to flush the EGL surface.
-     * Subclasses whose rendering pipeline does not use EGL (e.g. RenderNode-based
-     * backends) should override this to a no-op.
+     * The default implementation calls [finishDraw] to flush the EGL surface. Subclasses whose
+     * rendering pipeline does not use EGL (e.g. RenderNode-based backends) should override this to
+     * a no-op.
      */
     protected open fun onFrameDrawFinished() {
         finishDraw()
@@ -372,19 +404,18 @@ abstract class BasicArkUIViewController(
         architectureComponentsOwner.setLifecycleState(lifecycle.currentState)
     }
     private val fallbackBackHandler =
-        object : NavigationEventHandler<NavigationEventInfo>(
-            initialInfo = NavigationEventInfo.None,
-            isBackEnabled = true,
-            isForwardEnabled = false,
-        ) {
+        object :
+            NavigationEventHandler<NavigationEventInfo>(
+                initialInfo = NavigationEventInfo.None,
+                isBackEnabled = true,
+                isForwardEnabled = false,
+            ) {
             override fun onBackCompleted() {
                 val consumed = onBackPressedDispatcher.onBackPressed()
                 if (runningOnBackPress) {
                     onBackPressHandled = consumed
                 }
-                kLog.d(
-                    "ComposeOHOS NavigationEvent fallback controller=$id consumed=$consumed"
-                )
+                kLog.d("ComposeOHOS NavigationEvent fallback controller=$id consumed=$consumed")
             }
         }
     private var navigationEventInputAttached = false
@@ -392,21 +423,34 @@ abstract class BasicArkUIViewController(
     private var onBackPressHandled = true
 
     // Whether the page is active. Recomposition is triggered only when active.
-    @Volatile
-    private var active = true
+    @Volatile private var active = true
     private var invalid = false
     private var syncInvalid = false
     private var syncRefreshId = 0
     private val syncRefreshList = ArrayList<Int>()
     private val densityManager by lazy { DensityManager(this) }
 
-    /** True only when onPageShow has been called and onPageHide has NOT been called. Controlled exclusively by onPageShow/onPageHide. */
+    /**
+     * True only when onPageShow has been called and onPageHide has NOT been called. Controlled
+     * exclusively by onPageShow/onPageHide.
+     */
     private var isPageVisible = false
-    /** True when the XComponent surface is active (onSurfaceShow fired and onSurfaceHide not yet fired). */
+    /**
+     * True when the XComponent surface is active (onSurfaceShow fired and onSurfaceHide not yet
+     * fired).
+     */
     private var isSurfaceShown = false
-    /** Combined: the lifecycle should be foreground-eligible only if BOTH page is visible AND surface is ready. */
-    private val isPageShown get() = isPageVisible && isSurfaceShown
-    /** When this controller entered background (ns); 0 when foreground. Used for S006 anomaly detection. */
+    /**
+     * Combined: the lifecycle should be foreground-eligible only if BOTH page is visible AND
+     * surface is ready.
+     */
+    private val isPageShown
+        get() = isPageVisible && isSurfaceShown
+
+    /**
+     * When this controller entered background (ns); 0 when foreground. Used for S006 anomaly
+     * detection.
+     */
     internal var backgroundEnterTimeNs = 0L
     override var semanticsOwner: SemanticsOwner? = null
 
@@ -419,14 +463,16 @@ abstract class BasicArkUIViewController(
         return windowStageManager.onWindowStageEvent { block() }
     }
 
-    // Set frameController to null to disable dynamic frame rate, as current implementations will cause performance cracking
+    // Set frameController to null to disable dynamic frame rate, as current implementations will
+    // cause performance cracking
     private var frameController: FrameController? = FrameController { render }
 
     private var cleanupJob: Job? = null
 
     /**
-     * 通常来自 ArkTS `Compose_${n}` 或 [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]。
-     * 自动 id 首值契约见 [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]；勿随意改名以免与
+     * 通常来自 ArkTS `Compose_${n}` 或
+     * [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]。 自动 id 首值契约见
+     * [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]；勿随意改名以免与
      * [androidx.compose.ui.arkui.frame.FrameController]、多表面无障碍首焦启发式失配。
      */
     override var id: String = ""
@@ -439,6 +485,7 @@ abstract class BasicArkUIViewController(
                 frameController = FrameController(value) { render }
             }
         }
+
     internal var env: napi_env? = null
     internal var internalContext: ContextImpl? = null
     internal var internalUiContext: UIContextImpl? = null
@@ -458,7 +505,9 @@ abstract class BasicArkUIViewController(
         get() = foreRootView ?: throw IllegalStateException("fore root view is not initialized.")
 
     internal val requiredTouchableRootView: ArkUIRootView
-        get() = touchableRootView ?: throw IllegalStateException("touchable root view is not initialized.")
+        get() =
+            touchableRootView
+                ?: throw IllegalStateException("touchable root view is not initialized.")
 
     override val context: Context
         get() = internalContext ?: throw IllegalStateException("context is not initialized.")
@@ -473,112 +522,141 @@ abstract class BasicArkUIViewController(
 
     override val layoutDirection: LayoutDirection = LayoutDirection.Ltr
 
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val lifecycle: Lifecycle
+        get() = lifecycleRegistry
 
-    override val onBackPressedDispatcher: OnBackPressedDispatcher by lazy { PlatformOnBackPressedDispatcher(this) }
+    override val onBackPressedDispatcher: OnBackPressedDispatcher by lazy {
+        PlatformOnBackPressedDispatcher(this)
+    }
 
-    override val messenger: MessengerImpl = MessengerImpl().apply {
-        onReceive("compose.ui:Density.onConfigurationUpdate") {
-            onConfigurationUpdate()
-            ""
-        }
-        onReceive("compose.ui:Accessibility.setEnabled") { message ->
-            val payload = parseAccessibilitySetEnabledMessage(message)
-            kLog.d(
-                "ComposeA11y:",
-                "Messenger Accessibility.setEnabled",
-                payload.enabled,
-                "extensionCount=",
-                payload.extensionCount,
-                "source=",
-                payload.source,
-                "screenReader=",
-                payload.screenReaderEnabled,
-                "animationReduce=",
-                payload.animationReduceEnabled,
-            )
-            if (payload.enabled) {
-                SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.setAccessibilityEnabledGlobally(
-                    enabled = true,
-                    screenReaderEnabled = payload.screenReaderEnabled,
-                    animationReduceEnabled = payload.animationReduceEnabled,
-                    touchMode = payload.touchMode,
-                    seniorModeEnabled = payload.seniorModeEnabled
+    override val messenger: MessengerImpl =
+        MessengerImpl().apply {
+            onReceive("compose.ui:Density.onConfigurationUpdate") {
+                onConfigurationUpdate()
+                ""
+            }
+            onReceive("compose.ui:Accessibility.setEnabled") { message ->
+                val payload = parseAccessibilitySetEnabledMessage(message)
+                kLog.d(
+                    "ComposeA11y:",
+                    "Messenger Accessibility.setEnabled",
+                    payload.enabled,
+                    "extensionCount=",
+                    payload.extensionCount,
+                    "source=",
+                    payload.source,
+                    "screenReader=",
+                    payload.screenReaderEnabled,
+                    "animationReduce=",
+                    payload.animationReduceEnabled,
                 )
-            } else {
-                if (payload.source == "disappearClosed") {
-                    // Prevent mis-disabling other active instances when a specific one is destroyed.
-                    semanticsOwner?.let { owner ->
-                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.findMediatorByInstanceId(this@BasicArkUIViewController.id, owner)?.setAccessibilityEnabled(
-                            enabled = false,
+                if (payload.enabled) {
+                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                        .setAccessibilityEnabledGlobally(
+                            enabled = true,
                             screenReaderEnabled = payload.screenReaderEnabled,
                             animationReduceEnabled = payload.animationReduceEnabled,
                             touchMode = payload.touchMode,
-                            seniorModeEnabled = payload.seniorModeEnabled
+                            seniorModeEnabled = payload.seniorModeEnabled,
+                        )
+                } else {
+                    if (payload.source == "disappearClosed") {
+                        // Prevent mis-disabling other active instances when a specific one is
+                        // destroyed.
+                        semanticsOwner?.let { owner ->
+                            SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                                .findMediatorByInstanceId(this@BasicArkUIViewController.id, owner)
+                                ?.setAccessibilityEnabled(
+                                    enabled = false,
+                                    screenReaderEnabled = payload.screenReaderEnabled,
+                                    animationReduceEnabled = payload.animationReduceEnabled,
+                                    touchMode = payload.touchMode,
+                                    seniorModeEnabled = payload.seniorModeEnabled,
+                                )
+                        }
+                    } else {
+                        // True global disable (e.g. settings turn off)
+                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                            .setAccessibilityEnabledGlobally(
+                                enabled = false,
+                                screenReaderEnabled = payload.screenReaderEnabled,
+                                animationReduceEnabled = payload.animationReduceEnabled,
+                                touchMode = payload.touchMode,
+                                seniorModeEnabled = payload.seniorModeEnabled,
+                            )
+                    }
+                }
+                ""
+            }
+            onReceive("onAccessibilityBoundaryExit") {
+                // Only clear focus for the mediator belonging to this specific controller instance.
+                semanticsOwner?.let {
+                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                        .onAccessibilityBoundaryExit(it)
+                }
+                ""
+            }
+
+            onReceive("compose.ui:WindowOffset.update") { message ->
+                // Format: "x,y"
+                val parts = message.split(",")
+                if (parts.size == 2) {
+                    val x = parts[0].toIntOrNull() ?: 0
+                    val y = parts[1].toIntOrNull() ?: 0
+                    // Update only the mediator for this specific controller instance.
+                    // Critical for Multi-Instance scenarios to avoid coordinate interference
+                    // between XComponents.
+                    semanticsOwner?.let {
+                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(
+                            it,
+                            androidx.compose.ui.unit.IntOffset(x, y),
                         )
                     }
-                } else {
-                    // True global disable (e.g. settings turn off)
-                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.setAccessibilityEnabledGlobally(
-                        enabled = false,
-                        screenReaderEnabled = payload.screenReaderEnabled,
-                        animationReduceEnabled = payload.animationReduceEnabled,
-                        touchMode = payload.touchMode,
-                        seniorModeEnabled = payload.seniorModeEnabled
+                }
+                ""
+            }
+
+            onReceive("compose.ui:Accessibility.nativeFocusShift") { message ->
+                val active = message == "true"
+                kLog.i("ComposeA11y:", "Messenger nativeFocusShift", active, "id=$id")
+                semanticsOwner?.let {
+                    SemanticsOwnerListenerImpl.findMediatorByInstanceId(id, it)
+                        ?.setNativeFocusActive(active)
+                }
+                ""
+            }
+            onReceive("compose.ui:LowMemory.notify") { message ->
+                val parts = message.split(',')
+                val raw = parts[0].trim().toIntOrNull() ?: 0
+                val fg = if (parts.size >= 2) parts[1].trim() == "1" else true
+                if (parts[0].trim().toIntOrNull() == null) {
+                    kLog.w(
+                        "LowMemory:",
+                        "Invalid raw level payload, fallback raw=0 message=$message",
                     )
                 }
-            }
-            ""
-        }
-        onReceive("onAccessibilityBoundaryExit") {
-            // Only clear focus for the mediator belonging to this specific controller instance.
-            semanticsOwner?.let {
-                SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.onAccessibilityBoundaryExit(it)
-            }
-            ""
-        }
-
-        onReceive("compose.ui:WindowOffset.update") { message ->
-            // Format: "x,y"
-            val parts = message.split(",")
-            if (parts.size == 2) {
-                val x = parts[0].toIntOrNull() ?: 0
-                val y = parts[1].toIntOrNull() ?: 0
-                // Update only the mediator for this specific controller instance.
-                // Critical for Multi-Instance scenarios to avoid coordinate interference between XComponents.
-                semanticsOwner?.let {
-                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(it, androidx.compose.ui.unit.IntOffset(x, y))
+                if (parts.size < 2) {
+                    kLog.w(
+                        "LowMemory:",
+                        "Foreground flag missing, fallback foreground=true message=$message",
+                    )
                 }
+                kLog.i(
+                    "LowMemory:",
+                    "Messenger compose.ui:LowMemory.notify received id=$id message=$message parsedRaw=$raw parsedForeground=$fg",
+                )
+                LowMemoryMonitor.notifyLowMemoryFromHost(raw, fg)
+                ""
             }
-            ""
+            onReceive("compose.ui:PhysicalKeyboard.changed") { message ->
+                PhysicalKeyboardState.setConnected(message == "1")
+                ""
+            }
+            onReceive("compose.ui:InputDevice.changed") {
+                PhysicalKeyboardState.onInputDeviceChanged()
+                ""
+            }
         }
-
-        onReceive("compose.ui:Accessibility.nativeFocusShift") { message ->
-            val active = message == "true"
-            kLog.i("ComposeA11y:", "Messenger nativeFocusShift", active, "id=$id")
-            semanticsOwner?.let {
-                SemanticsOwnerListenerImpl.findMediatorByInstanceId(id, it)?.setNativeFocusActive(active)
-            }
-            ""
-        }
-        onReceive("compose.ui:LowMemory.notify") { message ->
-            val parts = message.split(',')
-            val raw = parts[0].trim().toIntOrNull() ?: 0
-            val fg = if (parts.size >= 2) parts[1].trim() == "1" else true
-            if (parts[0].trim().toIntOrNull() == null) {
-                kLog.w("LowMemory:", "Invalid raw level payload, fallback raw=0 message=$message")
-            }
-            if (parts.size < 2) {
-                kLog.w("LowMemory:", "Foreground flag missing, fallback foreground=true message=$message")
-            }
-            kLog.i(
-                "LowMemory:",
-                "Messenger compose.ui:LowMemory.notify received id=$id message=$message parsedRaw=$raw parsedForeground=$fg"
-            )
-            LowMemoryMonitor.notifyLowMemoryFromHost(raw, fg)
-            ""
-        }
-    }
 
     override val extras: ExtraStorage by lazy { DefaultExtraStorage() }
 
@@ -589,14 +667,16 @@ abstract class BasicArkUIViewController(
         get() = densityManager.getFontScale()
 
     override val fontWeightScale: Float
-        get() = densityManager.getFontWeightScale().also {
-            androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale = it
-        }
+        get() =
+            densityManager.getFontWeightScale().also {
+                androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale = it
+            }
 
     override val boldTextEnabled: Boolean
-        get() = densityManager.getBoldTextEnabled().also {
-            androidx.compose.ui.text.font.OHOSResolveInterceptor.boldTextEnabled = it
-        }
+        get() =
+            densityManager.getBoldTextEnabled().also {
+                androidx.compose.ui.text.font.OHOSResolveInterceptor.boldTextEnabled = it
+            }
 
     override val colorMode: Int
         get() = densityManager.getColorMode()
@@ -629,8 +709,8 @@ abstract class BasicArkUIViewController(
     }
 
     /**
-     * Skia: page/surface visibility → [FrameController] native registration.
-     * Invoked only from [androidx.compose.ui.platform.SkiaRendererFrameDispatcher] via lifecycle notify.
+     * Skia: page/surface visibility → [FrameController] native registration. Invoked only from
+     * [androidx.compose.ui.platform.SkiaRendererFrameDispatcher] via lifecycle notify.
      */
     internal fun applyNativeFramePumpPageActive(active: Boolean) {
         if (!active) {
@@ -681,15 +761,17 @@ abstract class BasicArkUIViewController(
         architectureComponentsOwner.navigationEventDispatcher.addHandler(fallbackBackHandler)
         hostLifecycleState = Lifecycle.State.CREATED
         updateEffectiveLifecycleState()
-        onWindowStageEventDisposable = windowStageManager.onWindowStageEvent {
-            lastWindowStageEvent = it
-            notifyLifecycleEvent()
-        }
+        onWindowStageEventDisposable =
+            windowStageManager.onWindowStageEvent {
+                lastWindowStageEvent = it
+                notifyLifecycleEvent()
+            }
         ChoreographerManager.setOnNewCallbackListener {
             if (!active) {
                 if (!shouldRunBackgroundHeartbeat()) return@setOnNewCallbackListener
                 val pulseWork = hasBackgroundPulseWork()
-                // Avoid noisy repeated starts; only try when not running and there is actual pulse work.
+                // Avoid noisy repeated starts; only try when not running and there is actual pulse
+                // work.
                 if (backgroundHeartbeatJob?.isActive != true && pulseWork) {
                     startBackgroundHeartbeatIfNeed()
                 }
@@ -718,7 +800,7 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun onPageShow() {
-        setId(this.id, this);
+        setId(this.id, this)
         backgroundHeartbeatJob?.cancel()
         cleanupJob?.cancel()
         hideCleanupDone = false
@@ -733,10 +815,11 @@ abstract class BasicArkUIViewController(
         isSurfaceShown = true
         // Resubscribe to window stage events when coming back to foreground
         if (onWindowStageEventDisposable == null) {
-            onWindowStageEventDisposable = windowStageManager.onWindowStageEvent {
-                lastWindowStageEvent = it
-                notifyLifecycleEvent()
-            }
+            onWindowStageEventDisposable =
+                windowStageManager.onWindowStageEvent {
+                    lastWindowStageEvent = it
+                    notifyLifecycleEvent()
+                }
         }
         notifyLifecycleEvent()
         frameController?.requireFrameCallback("page_show")
@@ -753,7 +836,8 @@ abstract class BasicArkUIViewController(
         isPageVisible = false
         isSurfaceShown = false
         lastWindowStageEvent = null
-        // Unsubscribe during background to avoid stale window stage callbacks bouncing the lifecycle.
+        // Unsubscribe during background to avoid stale window stage callbacks bouncing the
+        // lifecycle.
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
         notifyLifecycleEvent()
@@ -769,7 +853,8 @@ abstract class BasicArkUIViewController(
         startBackgroundHeartbeatIfNeed()
     }
 
-    private val heartbeatScope = CoroutineScope(kotlinx.coroutines.Dispatchers.Default + SupervisorJob())
+    private val heartbeatScope =
+        CoroutineScope(kotlinx.coroutines.Dispatchers.Default + SupervisorJob())
 
     /** Unconditional pulses for the first N background frames to avoid race misses. */
     private var kickstartRemain = 0
@@ -783,7 +868,8 @@ abstract class BasicArkUIViewController(
         if (backgroundHeartbeatJob?.isActive == true) return
         if (!shouldRunBackgroundHeartbeat()) return
 
-        val dispatcher = MainDispatcherFactory.getDispatcher() as? androidx.compose.ui.platform.OhosUiDispatcher
+        val dispatcher =
+            MainDispatcherFactory.getDispatcher() as? androidx.compose.ui.platform.OhosUiDispatcher
         fun hasWork() = hasBackgroundPulseWork()
 
         kLog.d(
@@ -796,74 +882,87 @@ abstract class BasicArkUIViewController(
         kickstartRemain = if (initialPulseWork) BackgroundKickstartFrames else 0
         idleTicks = 0
         backgroundPulseDemandStreak = 0
-        backgroundHeartbeatJob = heartbeatScope.launch {
-            // Delay about 100ms after background transition to let tasks register.
-            delay(100L)
-            if (active) return@launch
-            while (!active) {
-                val inKickstart = kickstartRemain > 0
-                val pulseWork = hasWork()
-                backgroundPulseDemandStreak = if (pulseWork) backgroundPulseDemandStreak + 1 else 0
-                val requiredStreak = if (inKickstart) {
-                    BackgroundDemandStreakThreshold
-                } else {
-                    BackgroundDemandStreakThresholdAfterKickstart
-                }
-                val hasWork = inKickstart || backgroundPulseDemandStreak >= requiredStreak
-                if (hasWork) {
-                    if (inKickstart) kickstartRemain--
-                    if (hasWork) idleTicks = 0
-                    BasicArkUIViewController.tryLogBackgroundVsyncAnomalyStackIfNeeded(this@BasicArkUIViewController)
-                    delay(16L)
-                    if (!active) {
-                        // ChoreographerManager.onVsync must run on main thread (see ChoreographerManager.kt).
-                        // Post to main to avoid driving fusion renderer/Compose/StableRef from background thread (SIGSEGV).
-                        val ts = currentNanoTime()
-                        CoroutineScope(MainDispatcherFactory.getDispatcher() + SupervisorJob()).launch {
-                            onComposeVsync(ts)
-                        }
-                        yield()
-                    }
-                } else {
-                    var waited = 0
-                    var wokeDueToWork = false
-                    while (waited < 100 && !active) {
-                        delay(10L)
-                        waited += 10
-                        val idlePulseWork = hasWork()
-                        backgroundPulseDemandStreak = if (idlePulseWork) backgroundPulseDemandStreak + 1 else 0
-                        val idleRequiredStreak = if (kickstartRemain > 0) {
+        backgroundHeartbeatJob =
+            heartbeatScope.launch {
+                // Delay about 100ms after background transition to let tasks register.
+                delay(100L)
+                if (active) return@launch
+                while (!active) {
+                    val inKickstart = kickstartRemain > 0
+                    val pulseWork = hasWork()
+                    backgroundPulseDemandStreak =
+                        if (pulseWork) backgroundPulseDemandStreak + 1 else 0
+                    val requiredStreak =
+                        if (inKickstart) {
                             BackgroundDemandStreakThreshold
                         } else {
                             BackgroundDemandStreakThresholdAfterKickstart
                         }
-                        if (backgroundPulseDemandStreak >= idleRequiredStreak) {
-                            idleTicks = 0
-                            wokeDueToWork = true
-                            break
+                    val hasWork = inKickstart || backgroundPulseDemandStreak >= requiredStreak
+                    if (hasWork) {
+                        if (inKickstart) kickstartRemain--
+                        if (hasWork) idleTicks = 0
+                        BasicArkUIViewController.tryLogBackgroundVsyncAnomalyStackIfNeeded(
+                            this@BasicArkUIViewController
+                        )
+                        delay(16L)
+                        if (!active) {
+                            // ChoreographerManager.onVsync must run on main thread (see
+                            // ChoreographerManager.kt).
+                            // Post to main to avoid driving fusion renderer/Compose/StableRef from
+                            // background thread (SIGSEGV).
+                            val ts = currentNanoTime()
+                            CoroutineScope(MainDispatcherFactory.getDispatcher() + SupervisorJob())
+                                .launch { onComposeVsync(ts) }
+                            yield()
                         }
-                    }
-                    if (!wokeDueToWork) {
-                        val now = currentNanoTime()
-                        val dispatcherHasPending = dispatcher?.hasPendingTasks() == true
-                        // Avoid self-excited callback noise: only pulse idle effects when dispatcher actually has work,
-                        // and do not pulse too frequently.
-                        if (!active &&
-                            dispatcherHasPending &&
-                            now - lastBackgroundIdlePulseTs >= BackgroundIdlePulseIntervalNanos
-                        ) {
-                            onBackgroundIdlePulse()
-                            lastBackgroundIdlePulseTs = now
+                    } else {
+                        var waited = 0
+                        var wokeDueToWork = false
+                        while (waited < 100 && !active) {
+                            delay(10L)
+                            waited += 10
+                            val idlePulseWork = hasWork()
+                            backgroundPulseDemandStreak =
+                                if (idlePulseWork) backgroundPulseDemandStreak + 1 else 0
+                            val idleRequiredStreak =
+                                if (kickstartRemain > 0) {
+                                    BackgroundDemandStreakThreshold
+                                } else {
+                                    BackgroundDemandStreakThresholdAfterKickstart
+                                }
+                            if (backgroundPulseDemandStreak >= idleRequiredStreak) {
+                                idleTicks = 0
+                                wokeDueToWork = true
+                                break
+                            }
                         }
-                        idleTicks++
-                        if (idleTicks >= IdleTicksToStop) {
-                            kLog.d("VsyncOnDemand[id=$id] reason=background_heartbeat_stopped idleTicks=$idleTicks")
-                            break
+                        if (!wokeDueToWork) {
+                            val now = currentNanoTime()
+                            val dispatcherHasPending = dispatcher?.hasPendingTasks() == true
+                            // Avoid self-excited callback noise: only pulse idle effects when
+                            // dispatcher actually has work,
+                            // and do not pulse too frequently.
+                            if (
+                                !active &&
+                                    dispatcherHasPending &&
+                                    now - lastBackgroundIdlePulseTs >=
+                                        BackgroundIdlePulseIntervalNanos
+                            ) {
+                                onBackgroundIdlePulse()
+                                lastBackgroundIdlePulseTs = now
+                            }
+                            idleTicks++
+                            if (idleTicks >= IdleTicksToStop) {
+                                kLog.d(
+                                    "VsyncOnDemand[id=$id] reason=background_heartbeat_stopped idleTicks=$idleTicks"
+                                )
+                                break
+                            }
                         }
                     }
                 }
             }
-        }
     }
 
     override fun onBackPress(): Boolean {
@@ -929,31 +1028,36 @@ abstract class BasicArkUIViewController(
     }
 
     /**
-     * Hit-tests semantics at [x],[y] in **Compose root / boundsInRoot** space (physical px),
-     * i.e. same coordinates as [androidx.compose.ui.semantics.SemanticsNode.boundsInRoot].
-     * Callers must not pass window-space points; subtract the surface origin if needed (see Ohos hover path).
+     * Hit-tests semantics at [x],[y] in **Compose root / boundsInRoot** space (physical px), i.e.
+     * same coordinates as [androidx.compose.ui.semantics.SemanticsNode.boundsInRoot]. Callers must
+     * not pass window-space points; subtract the surface origin if needed (see Ohos hover path).
      *
-     * If the only resolved target is the composition [rootSemanticsNode] (typical for padding / empty
-     * chrome under a merge root), returns **-1** so exploration does not anchor on the whole-tree root
-     * or bounce to the native shell as a false positive “rootview”.
+     * If the only resolved target is the composition [rootSemanticsNode] (typical for padding /
+     * empty chrome under a merge root), returns **-1** so exploration does not anchor on the
+     * whole-tree root or bounce to the native shell as a false positive “rootview”.
      */
     override fun findNodeIdAt(x: Float, y: Float): Int {
         kLog.i("ComposeA11y findNodeIdAt starting at x=$x, y=$y")
-        val owner = semanticsOwner ?: run {
-            kLog.w("ComposeA11y findNodeIdAt: semanticsOwner is null")
-            return -1
-        }
-        val root = try {
-            owner.rootSemanticsNode
-        } catch (e: Throwable) {
-            kLog.e("ComposeA11y findNodeIdAt: failed to get rootSemanticsNode: ${e.message}")
-            return -1
-        }
+        val owner =
+            semanticsOwner
+                ?: run {
+                    kLog.w("ComposeA11y findNodeIdAt: semanticsOwner is null")
+                    return -1
+                }
+        val root =
+            try {
+                owner.rootSemanticsNode
+            } catch (e: Throwable) {
+                kLog.e("ComposeA11y findNodeIdAt: failed to get rootSemanticsNode: ${e.message}")
+                return -1
+            }
         val rootId = root.id
         val resolved = findHitSemanticsNode(root, x, y, 0)?.id ?: -1
         val hit =
             if (resolved == rootId) {
-                kLog.i("ComposeA11y findNodeIdAt: root-only hit suppressed id=$rootId (empty padding / chrome)")
+                kLog.i(
+                    "ComposeA11y findNodeIdAt: root-only hit suppressed id=$rootId (empty padding / chrome)"
+                )
                 -1
             } else {
                 resolved
@@ -966,7 +1070,7 @@ abstract class BasicArkUIViewController(
         node: androidx.compose.ui.semantics.SemanticsNode,
         x: Float,
         y: Float,
-        depth: Int
+        depth: Int,
     ): androidx.compose.ui.semantics.SemanticsNode? {
         // 1. Depth guard
         if (depth > 50) {
@@ -982,30 +1086,52 @@ abstract class BasicArkUIViewController(
         }
 
         // 3. Bounds check
-        val bounds = try { node.boundsInRoot } catch (e: Throwable) { null } ?: return null
+        val bounds =
+            try {
+                node.boundsInRoot
+            } catch (e: Throwable) {
+                null
+            } ?: return null
         if (!bounds.contains(androidx.compose.ui.geometry.Offset(x, y))) {
             return null
         }
 
-        val nodeName = try {
-            node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Role) { null }?.toString() ?: "Node"
-        } catch (e: Throwable) { "Node" }
+        val nodeName =
+            try {
+                node.config
+                    .getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Role) {
+                        null
+                    }
+                    ?.toString() ?: "Node"
+            } catch (e: Throwable) {
+                "Node"
+            }
 
-        kLog.i("ComposeA11y findHitSemanticsNode testing child ${node.id} ($nodeName) bounds=$bounds")
+        kLog.i(
+            "ComposeA11y findHitSemanticsNode testing child ${node.id} ($nodeName) bounds=$bounds"
+        )
 
         // 4. Safe iteration over children.
         // Copying children to a local list prevents ConcurrentModificationException/SIGSEGV
         // if the tree is being mutated on the main thread.
-        val children = try { node.children.toList() } catch (e: Throwable) { emptyList() }
+        val children =
+            try {
+                node.children.toList()
+            } catch (e: Throwable) {
+                emptyList()
+            }
         for (i in children.indices.reversed()) {
             val hit = findHitSemanticsNode(children[i], x, y, depth + 1)
             if (hit != null) return hit
         }
 
         // 5. Fallback to this node if it handles semantics for children or is interactive
-        val isValid = try {
-            node.config.isMergingSemanticsOfDescendants || node.isFocusableForAccessibility
-        } catch (e: Throwable) { false }
+        val isValid =
+            try {
+                node.config.isMergingSemanticsOfDescendants || node.isFocusableForAccessibility
+            } catch (e: Throwable) {
+                false
+            }
 
         return if (isValid) node else null
     }
@@ -1028,7 +1154,8 @@ abstract class BasicArkUIViewController(
                 frameController?.releaseFrameCallback()
             }
         }
-        // Even if in background (active = false), if ChoreographerManager has callbacks (e.g. background tasks),
+        // Even if in background (active = false), if ChoreographerManager has callbacks (e.g.
+        // background tasks),
         // onComposeVsync must be executed here to drive the next frame.
         onComposeVsync(timestamp)
 
@@ -1036,9 +1163,7 @@ abstract class BasicArkUIViewController(
             if (syncInvalid) {
                 onFrameInner(timestamp, targetTimestamp)
             } else {
-                coroutineScope.launch {
-                    onFrameInner(timestamp, targetTimestamp)
-                }
+                coroutineScope.launch { onFrameInner(timestamp, targetTimestamp) }
             }
         } else {
             // If we are in background and a frame arrives, it might have registered new callbacks.
@@ -1057,19 +1182,15 @@ abstract class BasicArkUIViewController(
     }
 
     /**
-     * Background-only frame pulse hook.
-     * Subclasses can feed additional frame clocks (e.g. ComposeScene BroadcastFrameClock).
+     * Background-only frame pulse hook. Subclasses can feed additional frame clocks (e.g.
+     * ComposeScene BroadcastFrameClock).
      */
     protected open fun onBackgroundVsyncPulse(timestamp: Long) = Unit
 
-    /**
-     * Additional background pulse demand from subclass-specific frame clocks.
-     */
+    /** Additional background pulse demand from subclass-specific frame clocks. */
     protected open fun hasBackgroundPulseWork(): Boolean = false
 
-    /**
-     * Background idle hook (default no-op). Called about every 100ms when no frame demand.
-     */
+    /** Background idle hook (default no-op). Called about every 100ms when no frame demand. */
     protected open fun onBackgroundIdlePulse() = Unit
 
     private fun onFrameInner(timestamp: Long, targetTimestamp: Long) {
@@ -1077,13 +1198,14 @@ abstract class BasicArkUIViewController(
         if (!invalid) {
             return
         }
-        val dispatchNs = when {
-            timestamp <= 0L -> -1L
-            else -> {
-                val d = frameStartNs - timestamp
-                if (d in 0L until FRAME_PIPE_DISPATCH_MAX_NS) d else -1L
+        val dispatchNs =
+            when {
+                timestamp <= 0L -> -1L
+                else -> {
+                    val d = frameStartNs - timestamp
+                    if (d in 0L until FRAME_PIPE_DISPATCH_MAX_NS) d else -1L
+                }
             }
-        }
         val beforePrepareNs = currentNanoTime()
         if (!prepareDraw()) {
             return
@@ -1095,9 +1217,7 @@ abstract class BasicArkUIViewController(
             onDraw(null, timestamp, targetTimestamp)
         }
         val afterOnDrawNs = currentNanoTime()
-        OhosTrace.traceSync("ui", "frame", "egl_finish_draw") {
-            onFrameDrawFinished()
-        }
+        OhosTrace.traceSync("ui", "frame", "egl_finish_draw") { onFrameDrawFinished() }
         val afterFinishNs = currentNanoTime()
         FramePipelineMetrics.recordEglFrame(
             controllerId = id,
@@ -1124,9 +1244,11 @@ abstract class BasicArkUIViewController(
         kLog.d("ArkUIViewController($id) onSurfaceShow active=$active, render=$render")
 
         // Update surface visibility flag.
-        // Do NOT override isPageVisible here — that is controlled exclusively by onPageShow/onPageHide.
+        // Do NOT override isPageVisible here — that is controlled exclusively by
+        // onPageShow/onPageHide.
         // In Tab/Swiper scenarios where onPageShow may not fire, isPageVisible is already true;
-        // in a background scenario onPageHide already set isPageVisible=false so lifecycle stays stopped.
+        // in a background scenario onPageHide already set isPageVisible=false so lifecycle stays
+        // stopped.
         isSurfaceShown = true
         notifyLifecycleEvent()
 
@@ -1149,23 +1271,29 @@ abstract class BasicArkUIViewController(
     }
 
     private var hideCleanupDone = false
+
     protected fun onHideCleanupOnce() {
-        kLog.i("ArkUIViewController($id) onHideCleanupOnce entered, hideCleanupDone=$hideCleanupDone")
+        kLog.i(
+            "ArkUIViewController($id) onHideCleanupOnce entered, hideCleanupDone=$hideCleanupDone"
+        )
         if (hideCleanupDone) {
             return
         }
         kLog.d("ArkUIViewController($id) onHideCleanupOnce, starting 2s delay cleanup job")
         cleanupJob?.cancel()
-        cleanupJob = coroutineScope.launch {
-            delay(2000L)
-            if (!active) {
-                kLog.d("ArkUIViewController($id) cleanup job triggered after 2s delay")
-                hideCleanupDone = true
-                onHideCleanup()
-            } else {
-                kLog.d("ArkUIViewController($id) cleanup job cancelled because page is active again (active=$active)")
+        cleanupJob =
+            coroutineScope.launch {
+                delay(2000L)
+                if (!active) {
+                    kLog.d("ArkUIViewController($id) cleanup job triggered after 2s delay")
+                    hideCleanupDone = true
+                    onHideCleanup()
+                } else {
+                    kLog.d(
+                        "ArkUIViewController($id) cleanup job cancelled because page is active again (active=$active)"
+                    )
+                }
             }
-        }
     }
 
     open fun onHideCleanup() {
@@ -1218,35 +1346,37 @@ abstract class BasicArkUIViewController(
         remove(this.id)
     }
 
-
     private fun prepareDraw(): Boolean =
-        if (render == null) false else androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(render)
+        if (render == null) false
+        else androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(render)
 
     private fun finishDraw(): Boolean =
         if (render == null) false else androidx_compose_ui_arkui_utils_xcomponent_finishDraw(render)
 
     private fun notifyLifecycleEvent() {
         val windowStageEvent = lastWindowStageEvent
-        hostLifecycleState = when {
-            !isPageShown -> Lifecycle.State.CREATED
-            windowStageEvent == null -> Lifecycle.State.RESUMED
-            windowStageEvent == WindowStageEvent.SHOWN ||
-                windowStageEvent == WindowStageEvent.RESUMED ||
-                windowStageEvent == WindowStageEvent.ACTIVE -> Lifecycle.State.RESUMED
-            windowStageEvent == WindowStageEvent.INACTIVE ||
-                windowStageEvent == WindowStageEvent.PAUSED -> Lifecycle.State.STARTED
-            else -> Lifecycle.State.CREATED
-        }
+        hostLifecycleState =
+            when {
+                !isPageShown -> Lifecycle.State.CREATED
+                windowStageEvent == null -> Lifecycle.State.RESUMED
+                windowStageEvent == WindowStageEvent.SHOWN ||
+                    windowStageEvent == WindowStageEvent.RESUMED ||
+                    windowStageEvent == WindowStageEvent.ACTIVE -> Lifecycle.State.RESUMED
+                windowStageEvent == WindowStageEvent.INACTIVE ||
+                    windowStageEvent == WindowStageEvent.PAUSED -> Lifecycle.State.STARTED
+                else -> Lifecycle.State.CREATED
+            }
         updateEffectiveLifecycleState()
     }
 
     private fun updateEffectiveLifecycleState() {
         val limitState = lifecycleLimits.values.minOrNull() ?: Lifecycle.State.RESUMED
-        val effectiveState = if (lifecycleDestroyed) {
-            Lifecycle.State.DESTROYED
-        } else {
-            minOf(hostLifecycleState, limitState)
-        }
+        val effectiveState =
+            if (lifecycleDestroyed) {
+                Lifecycle.State.DESTROYED
+            } else {
+                minOf(hostLifecycleState, limitState)
+            }
         if (lifecycle.currentState != effectiveState) {
             lifecycleRegistry.currentState = effectiveState
         }
@@ -1264,9 +1394,8 @@ abstract class BasicArkUIViewController(
 
 private const val InvalidLifecycleLimitToken = 0L
 
-private class LifecycleLimitHandleImpl(
-    private var disposeAction: (() -> Unit)?,
-) : LifecycleLimitHandle {
+private class LifecycleLimitHandleImpl(private var disposeAction: (() -> Unit)?) :
+    LifecycleLimitHandle {
     override fun dispose() {
         val action = disposeAction ?: return
         disposeAction = null
@@ -1336,18 +1465,27 @@ fun _ArkUIViewController_setMessenger(controllerRef: COpaquePointer, messenger: 
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setLocaleAndStringProvider")
-fun _ArkUIViewController_setLocaleAndStringProvider(controllerRef: COpaquePointer, provider: napi_value) {
+fun _ArkUIViewController_setLocaleAndStringProvider(
+    controllerRef: COpaquePointer,
+    provider: napi_value,
+) {
     JsEnv.registerLocaleAndStringProvider(provider)
 }
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_sendMessage")
-fun _ArkUIViewController_sendMessage(controllerRef: COpaquePointer, type: String, message: String): String? =
-    controllerRef.getController()?.messenger?.handle(type, message)
+fun _ArkUIViewController_sendMessage(
+    controllerRef: COpaquePointer,
+    type: String,
+    message: String,
+): String? = controllerRef.getController()?.messenger?.handle(type, message)
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_setXComponentRender")
-fun _ArkUIViewController_setXComponentRender(controllerRef: COpaquePointer, render: COpaquePointer) {
+fun _ArkUIViewController_setXComponentRender(
+    controllerRef: COpaquePointer,
+    render: COpaquePointer,
+) {
     controllerRef.getController()?.render = render
 }
 
@@ -1362,7 +1500,7 @@ fun _ArkUIViewController_setRootView(
     controllerRef: COpaquePointer,
     backRootView: napi_value,
     foreRootView: napi_value,
-    touchableRootView: napi_value
+    touchableRootView: napi_value,
 ) {
     controllerRef.getController()?.backRootView = ArkUIRootView(backRootView)
     controllerRef.getController()?.foreRootView = ArkUIRootView(foreRootView)
@@ -1399,21 +1537,19 @@ fun _ArkUIViewController_acquireLifecycleLimit(
     controllerRef: COpaquePointer,
     maxStateOrdinal: Int,
 ): Long {
-    val maxState = when (maxStateOrdinal) {
-        2 -> Lifecycle.State.CREATED
-        3 -> Lifecycle.State.STARTED
-        else -> return InvalidLifecycleLimitToken
-    }
+    val maxState =
+        when (maxStateOrdinal) {
+            2 -> Lifecycle.State.CREATED
+            3 -> Lifecycle.State.STARTED
+            else -> return InvalidLifecycleLimitToken
+        }
     return controllerRef.getController()?.acquireLifecycleLimitToken(maxState)
         ?: InvalidLifecycleLimitToken
 }
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit")
-fun _ArkUIViewController_releaseLifecycleLimit(
-    controllerRef: COpaquePointer,
-    token: Long,
-) {
+fun _ArkUIViewController_releaseLifecycleLimit(controllerRef: COpaquePointer, token: Long) {
     controllerRef.getController()?.releaseLifecycleLimitToken(token)
 }
 
@@ -1434,9 +1570,10 @@ fun _ArkUIViewController_onSurfaceCreated(
     controllerRef: COpaquePointer,
     xcomponentPtr: COpaquePointer?,
     width: Int,
-    height: Int
+    height: Int,
 ) {
-    // Unified render path (RenderNode) invokes onSurfaceCreated from ArkTS without a real XComponent pointer (nullptr).
+    // Unified render path (RenderNode) invokes onSurfaceCreated from ArkTS without a real
+    // XComponent pointer (nullptr).
     // Self-render path (XComponent/GL) provides a valid native XComponent pointer.
     // Ace may invoke this from PostSyncTask (non-main thread). StableRef/Compose must run on main.
     // Post to main and return immediately to avoid SIGSEGV from cross-thread access.
@@ -1469,8 +1606,9 @@ fun _ArkUIViewController_onSurfaceChanged(
     val controller = controllerRef.getController() ?: return SurfaceChangeDisposed
     if (
         controller is ComposeArkUIViewContainer &&
-        (controller.surfaceCallbacksClosed || controller.nativeSurfaceHasBeenDestroyed)
-    ) return SurfaceChangeDisposed
+            (controller.surfaceCallbacksClosed || controller.nativeSurfaceHasBeenDestroyed)
+    )
+        return SurfaceChangeDisposed
     return try {
         controller.onSurfaceChanged(width, height)
         SurfaceChangeSuccess
@@ -1504,13 +1642,13 @@ fun _ArkUIViewController_onSurfaceHide(controllerRef: COpaquePointer) {
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceDestroyed")
 fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {
-    val disposableRef = controllerRef
-        .asStableRef<DisposableRef<BasicArkUIViewController>>()
-        .get()
+    val disposableRef = controllerRef.asStableRef<DisposableRef<BasicArkUIViewController>>().get()
     try {
         disposableRef.get()?.onSurfaceDestroyed()
     } catch (throwable: Throwable) {
-        println("ComposeOHOS ArkUIViewController surfaceDestroyed failed message=${throwable.message}")
+        println(
+            "ComposeOHOS ArkUIViewController surfaceDestroyed failed message=${throwable.message}"
+        )
         throwable.printStackTrace()
     } finally {
         // Release DisposableRef's reference even when native surface cleanup fails.
@@ -1520,7 +1658,11 @@ fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onFrame")
-fun _ArkUIViewController_onFrame(controllerRef: COpaquePointer, timestamp: Long, targetTimestamp: Long) {
+fun _ArkUIViewController_onFrame(
+    controllerRef: COpaquePointer,
+    timestamp: Long,
+    targetTimestamp: Long,
+) {
     OhosTrace.increaseVsyncId()
     OhosTrace.traceSync("ui", "vsync", "frame_dispatch") {
         controllerRef.getController()?.onFrame(timestamp, targetTimestamp)
@@ -1564,7 +1706,7 @@ fun _ArkUIViewController_onKeyEvent(controllerRef: COpaquePointer) {
 fun _ArkUIViewController_dispatchTouchEvent(
     controllerRef: COpaquePointer,
     nativeTouchEvent: napi_value,
-    ignoreInteropView: Boolean
+    ignoreInteropView: Boolean,
 ): Boolean =
     controllerRef.getController()?.dispatchTouchEvent(nativeTouchEvent, ignoreInteropView) ?: false
 
@@ -1586,16 +1728,13 @@ fun _ArkUIViewController_keyboardWillShow(controllerRef: COpaquePointer, keyboar
     val controller = controllerRef.getController()
     val controllerId = controller?.id
     if (controllerId != null) {
-        val oldToken = synchronized(syncRefreshTraceLock) {
-            keyboardTraceChains.remove(controllerId)
-        }
+        val oldToken =
+            synchronized(syncRefreshTraceLock) { keyboardTraceChains.remove(controllerId) }
         if (oldToken != null) {
             OhosTrace.endChain(oldToken)
         }
         val token = OhosTrace.beginChain("ui", "text_input", "ime_visibility_lifecycle")
-        synchronized(syncRefreshTraceLock) {
-            keyboardTraceChains[controllerId] = token
-        }
+        synchronized(syncRefreshTraceLock) { keyboardTraceChains[controllerId] = token }
     }
     OhosTrace.traceValue("ui", "text_input", "ime_height", keyboardHeight.toLong(), "px")
     controller?.keyboardWillShow(keyboardHeight)
@@ -1607,9 +1746,7 @@ fun _ArkUIViewController_keyboardWillHide(controllerRef: COpaquePointer) {
     val controller = controllerRef.getController()
     val controllerId = controller?.id
     if (controllerId != null) {
-        val token = synchronized(syncRefreshTraceLock) {
-            keyboardTraceChains.remove(controllerId)
-        }
+        val token = synchronized(syncRefreshTraceLock) { keyboardTraceChains.remove(controllerId) }
         if (token != null) {
             OhosTrace.endChain(token)
         }
@@ -1643,9 +1780,8 @@ fun _ArkUIViewController_cancelSyncRefresh(controllerRef: COpaquePointer, refres
         val controllerId = controller?.id
         if (refreshId >= 0 && controllerId != null) {
             val traceKey = syncRefreshTraceKey(controllerId, refreshId)
-            val token = synchronized(syncRefreshTraceLock) {
-                syncRefreshTraceChains.remove(traceKey)
-            }
+            val token =
+                synchronized(syncRefreshTraceLock) { syncRefreshTraceChains.remove(traceKey) }
             if (token != null) {
                 OhosTrace.endChain(token)
             }
@@ -1688,12 +1824,18 @@ fun _ArkUIViewController_onFinalize(controllerRef: COpaquePointer) {
 }
 
 /**
- * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer-specific resources.
- * Defers renderNode + frameMgr creation to the framework side so the developer doesn't need to pass them.
+ * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer-specific
+ * resources. Defers renderNode + frameMgr creation to the framework side so the developer doesn't
+ * need to pass them.
  */
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNode")
-fun _ArkUIViewController_initFusionRendererNode(controllerRef: COpaquePointer, enableCApi: Boolean, rootContent: napi_value?, frameMgr: napi_value?) {
+fun _ArkUIViewController_initFusionRendererNode(
+    controllerRef: COpaquePointer,
+    enableCApi: Boolean,
+    rootContent: napi_value?,
+    frameMgr: napi_value?,
+) {
     val controller = controllerRef.getController() ?: return
     (controller as? ComposeArkUIViewContainer)?.initLtpoFrameRateController(frameMgr)
     if (rootContent == null) {
@@ -1703,22 +1845,28 @@ fun _ArkUIViewController_initFusionRendererNode(controllerRef: COpaquePointer, e
 }
 
 /**
- * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer context (global, idempotent).
- * Registers JS class constructors, vp2px ratio, and CAPIFixed flag for RenderNode creation.
+ * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer context
+ * (global, idempotent). Registers JS class constructors, vp2px ratio, and CAPIFixed flag for
+ * RenderNode creation.
  */
 @InternalComposeApi
 @CName("InitJsRenderNodeContext")
-fun _InitJsRenderNodeContext(env: napi_env, nodeConstructor: napi_value, statusModifyConstructor: napi_value, ratio: Double, fixed: Boolean) {
+fun _InitJsRenderNodeContext(
+    env: napi_env,
+    nodeConstructor: napi_value,
+    statusModifyConstructor: napi_value,
+    ratio: Double,
+    fixed: Boolean,
+) {
     JsRenderNodeBridge.tryInit(env, nodeConstructor, statusModifyConstructor, ratio, fixed)
 }
 
 /** Kotlin → ArkTS：请求按 AccessibilityKit 重查扩展列表并回推 `compose.ui:Accessibility.setEnabled`。 */
 internal const val COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC = "compose.ui:Accessibility.requestSync"
-internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED = "compose.ui:Accessibility.notifyPageChanged"
+internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED =
+    "compose.ui:Accessibility.notifyPageChanged"
 
-/**
- * ArkTS 载荷：旧版 `true`/`false`，或新版 `enabled;extensionCount;source`（source 如 appear、foreground）。
- */
+/** ArkTS 载荷：旧版 `true`/`false`，或新版 `enabled;extensionCount;source`（source 如 appear、foreground）。 */
 internal data class AccessibilityEnabledPayload(
     val enabled: Boolean,
     val extensionCount: Int,
@@ -1726,7 +1874,7 @@ internal data class AccessibilityEnabledPayload(
     val screenReaderEnabled: Boolean = false,
     val animationReduceEnabled: Boolean = false,
     val touchMode: Int = 0,
-    val seniorModeEnabled: Boolean = false
+    val seniorModeEnabled: Boolean = false,
 )
 
 private fun parseAccessibilitySetEnabledMessage(message: String): AccessibilityEnabledPayload {
@@ -1742,7 +1890,13 @@ private fun parseAccessibilitySetEnabledMessage(message: String): AccessibilityE
     val touchMode = parts.getOrNull(5)?.toIntOrNull() ?: 0
     val seniorMode = parts.getOrNull(6) == "true"
     return AccessibilityEnabledPayload(
-        enabled, extensionCount, source, screenReader, animationReduce, touchMode, seniorMode
+        enabled,
+        extensionCount,
+        source,
+        screenReader,
+        animationReduce,
+        touchMode,
+        seniorMode,
     )
 }
 

@@ -20,14 +20,14 @@ import androidx.lifecycle.LifecycleOwner
 /**
  * Represents a crease rectangle in pixels.
  *
- * Note: Regular class instead of data class to avoid Kotlin/Native IR linkage issues
- * with auto-generated component functions in cross-module scenarios.
+ * Note: Regular class instead of data class to avoid Kotlin/Native IR linkage issues with
+ * auto-generated component functions in cross-module scenarios.
  */
 public class CreaseRect(
     public val left: Float = 0f,
     public val top: Float = 0f,
     public val width: Float = 0f,
-    public val height: Float = 0f
+    public val height: Float = 0f,
 ) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -53,9 +53,7 @@ public class CreaseRect(
     }
 }
 
-/**
- * Get fold status of foldable device (for ui-adaptive module to call).
- */
+/** Get fold status of foldable device (for ui-adaptive module to call). */
 @InternalComposeApi
 fun getFoldStatusInternal(viewController: ArkUIViewController): Int {
     return try {
@@ -64,7 +62,9 @@ fun getFoldStatusInternal(viewController: ArkUIViewController): Int {
             val result = internalController.messenger.send("compose.ui:Display.getFoldStatus")
             result?.toIntOrNull() ?: 0
         } else {
-            kLog.e("Display: getFoldStatus failed - viewController is not InternalArkUIViewController")
+            kLog.e(
+                "Display: getFoldStatus failed - viewController is not InternalArkUIViewController"
+            )
             0
         }
     } catch (e: Exception) {
@@ -80,14 +80,12 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
     private val _foldRegion = mutableStateOf<List<CreaseRect>>(emptyList())
 
     val foldRegion: List<CreaseRect>
-        @Composable
-        get() = _foldRegion.value
+        @Composable get() = _foldRegion.value
 
     private val _foldStatus = mutableStateOf(0)
 
     val foldStatus: Int
-        @Composable
-        get() = _foldStatus.value
+        @Composable get() = _foldStatus.value
 
     init {
         _foldRegion.value = readFoldRegion()
@@ -107,13 +105,17 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
     private fun registerFoldStatusChangeListener() {
         val internalController = viewController as? InternalArkUIViewController
         if (internalController == null) {
-            kLog.e("FoldCreaseManager: viewController is not InternalArkUIViewController, cannot register listener")
+            kLog.e(
+                "FoldCreaseManager: viewController is not InternalArkUIViewController, cannot register listener"
+            )
             return
         }
 
         internalController.messenger.onReceive("compose.ui:Display.onFoldStatusChange") { message ->
             val newStatus = message.toIntOrNull() ?: 0
             _foldStatus.value = newStatus
+            androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
+                .onDisplayGeometryChanged("foldStatus:$newStatus")
             ""
         }
     }
@@ -127,7 +129,10 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
         return try {
             val internalController = viewController as? InternalArkUIViewController
             if (internalController != null) {
-                val result = internalController.messenger.send("compose.ui:Display.getCurrentFoldCreaseRegion")
+                val result =
+                    internalController.messenger.send(
+                        "compose.ui:Display.getCurrentFoldCreaseRegion"
+                    )
                 if (result.isNullOrEmpty() || result == "null") {
                     emptyList()
                 } else {
@@ -157,10 +162,14 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
                     val width = rectParts[2].toFloatOrNull() ?: 0f
                     val height = rectParts[3].toFloatOrNull() ?: 0f
                     creaseRects.add(CreaseRect(left, top, width, height))
-                    kLog.d("FoldCreaseManager: parseCreaseRegionData - rect[$i]: left=$left, top=$top, width=$width, height=$height")
+                    kLog.d(
+                        "FoldCreaseManager: parseCreaseRegionData - rect[$i]: left=$left, top=$top, width=$width, height=$height"
+                    )
                 }
             }
-            kLog.d("FoldCreaseManager: parseCreaseRegionData - parsed ${creaseRects.size} crease rects")
+            kLog.d(
+                "FoldCreaseManager: parseCreaseRegionData - parsed ${creaseRects.size} crease rects"
+            )
             creaseRects
         } catch (e: Exception) {
             kLog.e("FoldCreaseManager: parseCreaseRegionData - exception: ${e.message}")
@@ -173,9 +182,7 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
 
         @InternalComposeApi
         fun getInstance(viewController: ArkUIViewController): FoldCreaseManager {
-            return instances.getOrPut(viewController) {
-                FoldCreaseManager(viewController)
-            }
+            return instances.getOrPut(viewController) { FoldCreaseManager(viewController) }
         }
     }
 }
