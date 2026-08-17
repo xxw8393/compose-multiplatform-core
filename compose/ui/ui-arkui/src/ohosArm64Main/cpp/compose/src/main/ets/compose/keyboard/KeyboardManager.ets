@@ -16,22 +16,36 @@
  */
 
 import { common } from '@kit.AbilityKit'
+import { window } from '@kit.ArkUI'
 import { InternalArkUIViewController } from 'libcompose_arkui_utils.so'
 import { KeyboardStatusThrottle } from '../KeyboardStatusThrottle'
+import ComposeLogger from '../logger/ComposeLogger'
+
+const TAG = 'KeyboardManager'
 
 export class KeyboardManager {
   private context: common.UIAbilityContext
   private controller: InternalArkUIViewController
-  // 鸿蒙通知有bug，键盘打开时，会从SHOW->HIDE->SHOW，为避免频繁通知，使用节流处理
+  private disposed: boolean = false
+  private registrationGeneration: number = 0
+  private registeredWindow: window.Window | null = null
+  // keyboardHeightChange is geometry only. Semantic close comes from inputMethod.sendKeyboardStatus.
   private keyboardStatusThrottle = new KeyboardStatusThrottle((keyboardHeight) => {
-    this.controller.onKeyboardShow(keyboardHeight)
+    if (!this.disposed) {
+      this.controller.onKeyboardShow(keyboardHeight)
+    }
   }, () => {
-    this.controller.onKeyboardHide()
+    if (!this.disposed) {
+      this.controller.onKeyboardHide()
+    }
   });
   private keyboardHeightChangeCallback: Callback<number> = (height) => {
+    if (this.disposed) {
+      return
+    }
     if (height > 0) {
       this.keyboardStatusThrottle.onKeyboardShow(height)
-    } else {
+    } else if (height === 0) {
       this.keyboardStatusThrottle.onKeyboardHide()
     }
   }
@@ -42,14 +56,43 @@ export class KeyboardManager {
   }
 
   aboutToAppear() {
-    this.context.windowStage.getMainWindow().then((window) => {
-      window.on("keyboardHeightChange", this.keyboardHeightChangeCallback)
+    const generation = ++this.registrationGeneration
+    this.context.windowStage.getMainWindow().then((mainWindow: window.Window) => {
+      if (this.disposed || generation !== this.registrationGeneration) {
+        return
+      }
+      try {
+        mainWindow.on("keyboardHeightChange", this.keyboardHeightChangeCallback)
+        this.registeredWindow = mainWindow
+      } catch (e) {
+        ComposeLogger.w(TAG, `Failed to register keyboardHeightChange: ${e}`)
+      }
+    }).catch((e: Error) => {
+      if (!this.disposed) {
+        ComposeLogger.w(TAG, `Failed to get main window: ${e}`)
+      }
     })
   }
 
   aboutToDisappear() {
-    this.context.windowStage.getMainWindow().then((window) => {
-      window.off("keyboardHeightChange", this.keyboardHeightChangeCallback)
-    })
+    this.dispose()
+  }
+
+  dispose(): void {
+    if (this.disposed) {
+      return
+    }
+    this.disposed = true
+    ++this.registrationGeneration
+    this.keyboardStatusThrottle.dispose()
+    const mainWindow = this.registeredWindow
+    this.registeredWindow = null
+    if (mainWindow !== null) {
+      try {
+        mainWindow.off("keyboardHeightChange", this.keyboardHeightChangeCallback)
+      } catch (e) {
+        ComposeLogger.w(TAG, `Failed to unregister keyboardHeightChange: ${e}`)
+      }
+    }
   }
 }

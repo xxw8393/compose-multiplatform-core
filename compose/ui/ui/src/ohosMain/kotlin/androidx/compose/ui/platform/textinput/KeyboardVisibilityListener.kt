@@ -16,6 +16,7 @@
  */
 
 @file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 package androidx.compose.ui.platform.textinput
 
 import androidx.compose.runtime.MutableState
@@ -24,18 +25,34 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.InteropContentWrappingDelegate
 import androidx.compose.ui.scene.ComposeSceneFocusManager
 import androidx.compose.ui.scene.ComposeSceneMediator
+import androidx.compose.ui.scene.hasFocusedNonTextInput
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 internal interface KeyboardVisibilityListener {
     fun keyboardWillShow(keyboardHeight: Float)
-    fun keyboardWillHide()
+
+    /** A real IME dismissal reported by inputMethod.sendKeyboardStatus(HIDE). */
+    fun keyboardWillHideFromImeStatus()
+
+    /** Soft panel hidden while a physical keyboard keeps the input session active. */
+    fun keyboardSoftKeyboardPanelDidHide()
+
+    /** Soft panel shown while a physical keyboard keeps the input session active. */
+    fun keyboardSoftKeyboardPanelDidShow()
+
+    /** The IME attach/listener session has ended. */
+    fun keyboardImeSessionDidEnd()
+
+    /** Reset only keyboard geometry; never infer focus loss from height=0. */
+    fun keyboardInsetWillAnimateToZero()
+
+    fun dispose()
 }
 
 internal class KeyboardVisibilityListenerImpl(
@@ -48,75 +65,114 @@ internal class KeyboardVisibilityListenerImpl(
     // Scope used to drive the keyboard inset animation. Must carry a Compose frame
     // clock; see ComposeSceneMediator's coroutineContext.
     private val coroutineScope: CoroutineScope,
+    private val focusedRectProvider: () -> Rect? = {
+        focusManagerProvider().getFocusRect(afterLayout = true)
+    },
+    private val hasFocusedNonTextInputProvider: () -> Boolean = {
+        focusManagerProvider()
+            .hasFocusedNonTextInput(sceneMediatorProvider().currentSemanticsOwner())
+    },
 ) : KeyboardVisibilityListener {
+
+    // Keep every asynchronous keyboard task under a listener-owned job. The caller's scope can
+    // outlive the Compose scene, so using it directly would allow delayed work to touch a disposed
+    // RootNodeOwner.
+    private val lifecycleJob = Job(coroutineScope.coroutineContext[Job])
+    private val lifecycleScope = CoroutineScope(coroutineScope.coroutineContext + lifecycleJob)
+    private var isDisposed = false
 
     // The in-flight keyboard inset animation; cancelled before a new one starts.
     private var keyboardOverlapAnimJob: Job? = null
 
-    // Pending "keyboard hidden -> invalidate external session + clear focus" job. When switching
-    // between a secure and a normal keyboard, HarmonyOS emits HIDE then SHOW with a device-dependent
-    // gap (measured ~100ms on Mate 60 Pro, ~200ms on Nova) that exceeds the 50ms
-    // KeyboardStatusThrottle coalescing window, so the HIDE leaks through as a standalone event.
-    // We defer the focus-clearing: if a keyboardWillShow arrives within the window (the keyboard was
-    // not really closed, only its type switched), the job is cancelled so focus is kept. A genuine
-    // external close (back key / IME dismiss) is not followed by a SHOW, so the job runs and clears
-    // focus, which lets the next tap on the field re-summon the keyboard (re-summon relies on the
-    // tap becoming a fresh focus-gain -> a full startInput restart; a show-only re-tap does not
-    // re-open the IME on OHOS). Only this single action is deferred; keyboard show / inset stay
-    // immediate.
-    private var pendingHideJob: Job? = null
-
     override fun keyboardWillShow(keyboardHeight: Float) {
+        if (isDisposed) return
         log(TAG, "keyboardWillShow - keyboardHeight: $keyboardHeight")
-
-        // The keyboard (re)appeared: cancel any pending hide handling, since the previous HIDE was
-        // only a transient keyboard-type switch and must not clear focus.
-        pendingHideJob?.cancel()
-        pendingHideJob = null
 
         // Animate the inset towards the target instead of snapping to the final value in one step,
         // following the keyboard's slide-up so the avoidance height tracks the keyboard and no gap
         // exposing the background appears while it is still moving.
         animateKeyboardOverlapHeightTo(keyboardHeight)
-        val mediator = sceneMediatorProvider()
-        val focusedRect = focusManagerProvider().getFocusRect(afterLayout = true)
+        val focusedRect = focusedRectProvider()
 
         if (focusedRect != null) {
-            keyboardAvoidFocusOffsetState.value = with(density()) {
-                calcFocusedLiftingY(mediator, focusedRect, keyboardHeight).toDp()
+            val mediator = sceneMediatorProvider()
+            keyboardAvoidFocusOffsetState.value =
+                with(density()) {
+                    calcFocusedLiftingY(mediator, focusedRect, keyboardHeight).toDp()
+                }
+            val viewHeight = mediator.getViewHeight()
+            val offScreen =
+                focusedRect.bottom <= 0f || focusedRect.top >= viewHeight || focusedRect.top < 0f
+            if (offScreen) {
+                OhosImeGeometryReconciler.onDisplayGeometryChanged("keyboardWillShow.offScreen")
             }
         }
     }
 
-    override fun keyboardWillHide() {
-        log(TAG, "keyboardWillHide")
+    override fun keyboardWillHideFromImeStatus() {
+        if (isDisposed) return
+        log(TAG, "keyboardWillHideFromImeStatus")
+        clearFocusOnImeHide()
+    }
 
-        // Drive the inset back (H -> 0). On fusion this animates in sync with the keyboard
-        // sliding down, avoiding the same transient background exposure in reverse; on
-        // self-render it snaps to 0 as before.
+    override fun keyboardSoftKeyboardPanelDidHide() {
+        if (isDisposed) return
+        resetKeyboardInset()
+    }
+
+    override fun keyboardSoftKeyboardPanelDidShow() = Unit
+
+    override fun keyboardImeSessionDidEnd() {
+        if (isDisposed) return
+        log(TAG, "keyboardImeSessionDidEnd")
+        clearFocusOnImeHide()
+    }
+
+    override fun keyboardInsetWillAnimateToZero() {
+        if (isDisposed) return
+        resetKeyboardInset()
+    }
+
+    private fun clearFocusOnImeHide() {
+        val focusManager = focusManagerProvider()
+        resetKeyboardInset()
+
+        // A stale IME HIDE can arrive after focus moved from a TextField to a Button. Preserve
+        // that new non-text focus while still invalidating the no-longer-valid external session.
+        if (hasFocusedNonTextInputProvider()) {
+            InputMethodManager.invalidateExternalSession()
+            return
+        }
+        interopWrapping.onKeyboardHide(focusManager)
+    }
+
+    private fun resetKeyboardInset() {
+        // Drive the inset back (H -> 0). This is geometry-only and intentionally does not clear
+        // focus: secure/normal keyboard switches also emit transient height=0.
         animateKeyboardOverlapHeightTo(0f)
         keyboardAvoidFocusOffsetState.value = 0.dp
+    }
 
-        // Defer the focus-clearing / session invalidation; a later keyboardWillShow cancels it
-        // (see the pendingHideJob doc above).
-        pendingHideJob?.cancel()
-        pendingHideJob = coroutineScope.launch {
-            delay(KEYBOARD_HIDE_FOCUS_CLEAR_DELAY_MS)
-            interopWrapping.onKeyboardHide(focusManagerProvider())
-            pendingHideJob = null
-        }
+    override fun dispose() {
+        if (isDisposed) return
+        isDisposed = true
+
+        keyboardOverlapAnimJob?.cancel()
+        keyboardOverlapAnimJob = null
+        lifecycleJob.cancel()
     }
 
     /**
      * Drives [keyboardOverlapHeightState] from its current value to [targetHeightPx] (in px).
      *
-     * On fusion / unified rendering (see [InteropContentWrappingDelegate.shouldAnimateKeyboardInset])
-     * it animates over [KEYBOARD_ANIM_DURATION_MS], advancing along with the keyboard's
-     * slide-up/slide-down so each frame's avoidance height stays close to the keyboard's
-     * current height and no gap exposing the background appears.
+     * On fusion / unified rendering (see
+     * [InteropContentWrappingDelegate.shouldAnimateKeyboardInset]) it animates over
+     * [KEYBOARD_ANIM_DURATION_MS], advancing along with the keyboard's slide-up/slide-down so each
+     * frame's avoidance height stays close to the keyboard's current height and no gap exposing the
+     * background appears.
      *
-     * On self-render (skia) it falls back to the original behavior: snap to the final value
-     * in a single step, leaving that render mode unaffected.
+     * On self-render (skia) it falls back to the original behavior: snap to the final value in a
+     * single step, leaving that render mode unaffected.
      */
     private fun animateKeyboardOverlapHeightTo(targetHeightPx: Float) {
         keyboardOverlapAnimJob?.cancel()
@@ -127,32 +183,34 @@ internal class KeyboardVisibilityListenerImpl(
         }
         val startPx = with(density()) { keyboardOverlapHeightState.value.toPx() }
         val durationNs = KEYBOARD_ANIM_DURATION_MS * 1_000_000L
-        keyboardOverlapAnimJob = coroutineScope.launch {
-            var startNs = -1L
-            var running = true
-            while (running && isActive) {
-                withFrameNanos { now ->
-                    if (startNs < 0L) startNs = now
-                    val fraction = ((now - startNs).toFloat() / durationNs).coerceIn(0f, 1f)
-                    // smoothstep easing (ease-in-out); replace with the system keyboard
-                    // animation curve here if it becomes available.
-                    val eased = fraction * fraction * (3f - 2f * fraction)
-                    val px = startPx + (targetHeightPx - startPx) * eased
-                    keyboardOverlapHeightState.value = with(density()) { px.toDp() }
-                    if (fraction >= 1f) running = false
+        keyboardOverlapAnimJob =
+            lifecycleScope.launch {
+                var startNs = -1L
+                var running = true
+                while (running && isActive) {
+                    withFrameNanos { now ->
+                        if (startNs < 0L) startNs = now
+                        val fraction = ((now - startNs).toFloat() / durationNs).coerceIn(0f, 1f)
+                        // smoothstep easing (ease-in-out); replace with the system keyboard
+                        // animation curve here if it becomes available.
+                        val eased = fraction * fraction * (3f - 2f * fraction)
+                        val px = startPx + (targetHeightPx - startPx) * eased
+                        keyboardOverlapHeightState.value = with(density()) { px.toDp() }
+                        if (fraction >= 1f) running = false
+                    }
                 }
             }
-        }
     }
 
     private fun calcFocusedLiftingY(
         composeSceneMediator: ComposeSceneMediator,
         focusedRect: Rect,
-        keyboardHeight: Float
+        keyboardHeight: Float,
     ): Int {
         val viewHeight = composeSceneMediator.getViewHeight()
         val bottomBarHeight = 0
-        val hiddenPartOfFocusedElement: Float = keyboardHeight - bottomBarHeight - viewHeight + focusedRect.bottom
+        val hiddenPartOfFocusedElement: Float =
+            keyboardHeight - bottomBarHeight - viewHeight + focusedRect.bottom
         return if (hiddenPartOfFocusedElement > 0) {
             // If focused element is partially hidden by the keyboard, we need to lift it upper
             val focusedTopY = focusedRect.top
@@ -161,7 +219,8 @@ internal class KeyboardVisibilityListenerImpl(
                 // We need to lift focused element to be fully visible
                 hiddenPartOfFocusedElement.toInt()
             } else {
-                // In this case focused element height is bigger than remain part of the screen after showing the keyboard.
+                // In this case focused element height is bigger than remain part of the screen
+                // after showing the keyboard.
                 // Top edge of focused element should be visible. Same logic on Android.
                 maxOf(focusedTopY, 0f).toInt()
             }
@@ -177,12 +236,5 @@ internal class KeyboardVisibilityListenerImpl(
         // Keyboard inset animation duration (ms), close to the system soft-keyboard
         // slide-up/slide-down duration.
         private const val KEYBOARD_ANIM_DURATION_MS = 250
-
-        // Delay window for "keyboard hidden -> clear focus". Must exceed the system HIDE->SHOW gap
-        // emitted when switching keyboard type (measured ~100ms on Mate 60 Pro, ~200ms on Nova);
-        // 300ms leaves headroom. Only the focus-clear is delayed, never the keyboard show / inset;
-        // if the window is too short and the SHOW arrives after it, behavior degrades to the prior
-        // "switch loses focus" — never worse than before.
-        private const val KEYBOARD_HIDE_FOCUS_CLEAR_DELAY_MS = 300L
     }
 }

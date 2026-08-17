@@ -19,8 +19,9 @@
     androidx.compose.runtime.ExperimentalComposeApi::class,
     androidx.compose.runtime.InternalComposeApi::class,
     androidx.compose.ui.ExperimentalComposeUiApi::class,
-    androidx.compose.ui.InternalComposeUiApi::class
+    androidx.compose.ui.InternalComposeUiApi::class,
 )
+
 package androidx.compose.ui.scene
 
 import androidx.compose.runtime.Composable
@@ -29,68 +30,71 @@ import androidx.compose.runtime.ExperimentalComposeApi
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
-import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.arkui.TouchEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
 import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerType
-import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.ArkUIInteropContext
-import androidx.compose.ui.interop.actionCounts
 import androidx.compose.ui.interop.OhosTrace
-import androidx.compose.ui.platform.FrameRecomposer
-import androidx.compose.ui.platform.OhosLtpoDiagnostics
+import androidx.compose.ui.interop.actionCounts
 import androidx.compose.ui.napi.JsEnv
+import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.HarmonyOSDragAndDropManager
 import androidx.compose.ui.platform.LocalKeyboardAvoidFocusOffset
 import androidx.compose.ui.platform.LocalKeyboardOverlapHeight
+import androidx.compose.ui.platform.MediatorRenderDelegate
 import androidx.compose.ui.platform.OhosFrameRateSink
+import androidx.compose.ui.platform.OhosLtpoDiagnostics
+import androidx.compose.ui.platform.OhosLtpoSyncReportingScope
 import androidx.compose.ui.platform.OhosNativeDvsync
 import androidx.compose.ui.platform.OhosPlatformPrefetchScheduler
 import androidx.compose.ui.platform.OhosScrollJankSession
-import androidx.compose.ui.platform.OhosLtpoSyncReportingScope
-import androidx.compose.ui.platform.MediatorRenderDelegate
 import androidx.compose.ui.platform.PlatformClipboardProxy
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformContextImpl
 import androidx.compose.ui.platform.PlatformDragAndDropManager
-import androidx.compose.ui.platform.PlatformSizeChangeDispatcher
 import androidx.compose.ui.platform.PlatformTextToolbar
+import androidx.compose.ui.platform.PlatformWindowContext
 import androidx.compose.ui.platform.PlatformWindowInsets
 import androidx.compose.ui.platform.ScrollGesturePerformanceHook
 import androidx.compose.ui.platform.ScrollJankPageNameRegistry
-import androidx.compose.ui.platform.PlatformWindowContext
-import androidx.compose.ui.platform.HarmonyOSDragAndDropManager
+import androidx.compose.ui.platform.accessibility.AccessibilityProviderHost
 import androidx.compose.ui.platform.accessibility.OHOSAccessibilityManager
 import androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
+import androidx.compose.ui.platform.textinput.InputMethodManager
 import androidx.compose.ui.platform.textinput.KeyboardVisibilityListenerImpl
+import androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
+import androidx.compose.ui.platform.textinput.OhosImeVisibilityCoordinator
+import androidx.compose.ui.platform.textinput.PhysicalKeyboardState
 import androidx.compose.ui.platform.textinput.TextInputService
-import androidx.compose.ui.platform.AccessibilityManager
-import androidx.compose.ui.platform.accessibility.AccessibilityProviderHost
-import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
+import androidx.compose.ui.relocation.bringIntoView
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.window.ComposeArkUIViewContainer
 import androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration
 import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skiko.currentNanoTime
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_valuetype
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.window.ComposeArkUIViewContainer
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-
 
 @OptIn(InternalComposeUiApi::class, InternalComposeApi::class)
 internal class ComposeSceneMediator(
@@ -103,66 +107,89 @@ internal class ComposeSceneMediator(
     private val platformWindowInsets: PlatformWindowInsets,
     private val frameRateSink: OhosFrameRateSink? = null,
     accessibilityProviderHost: AccessibilityProviderHost,
-    composeSceneFactory: (
-        invalidate: () -> Unit,
-        platformContext: PlatformContext,
-        coroutineContext: CoroutineContext
-    ) -> ComposeScene,
-    //region Ohos Render Delegate
-    private val renderDelegateFactory: (
-        () -> ComposeScene,
-        FrameRecomposer,
-        SingleComposeSceneRenderingScope,
-    ) -> MediatorRenderDelegate
-    //endRegion
+    composeSceneFactory:
+        (
+            invalidate: () -> Unit,
+            platformContext: PlatformContext,
+            coroutineContext: CoroutineContext,
+        ) -> ComposeScene,
+    // region Ohos Render Delegate
+    private val renderDelegateFactory:
+        (
+            () -> ComposeScene, FrameRecomposer, SingleComposeSceneRenderingScope,
+        ) -> MediatorRenderDelegate,
+    // endRegion
 ) {
     private val keyboardOverlapHeightState: MutableState<Dp> = mutableStateOf(0.dp)
     private val keyboardAvoidFocusOffsetState: MutableState<Dp> = mutableStateOf(0.dp)
     private val accessibilityManager: AccessibilityManager = OHOSAccessibilityManager()
 
-    //region Ohos Render Delegate
-    private val semanticsOwnerListener = SemanticsOwnerListenerImpl(
-        accessibilityProviderHost,
-        controller,
-        accessibilityManager
-    ) { targetId ->
-        kLog.d("ComposeA11y:", "ComposeSceneMediator: onNavigationStable, executing pre-lock for id=$targetId")
+    // region Ohos Render Delegate
+    private val semanticsOwnerListener =
+        SemanticsOwnerListenerImpl(accessibilityProviderHost, controller, accessibilityManager) {
+            targetId ->
+            kLog.d(
+                "ComposeA11y:",
+                "ComposeSceneMediator: onNavigationStable, executing pre-lock for id=$targetId",
+            )
 
-        // 1. Reference Flutter logic: Explicitly flush accessibility content when navigation settles
-        // CRITICAL: Call pre-lock FIRST to update internal accessibilityFocusedId before ArkUI queries us.
-        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.notifyNavigationFinishedGlobally(targetId)
+            // 1. Reference Flutter logic: Explicitly flush accessibility content when navigation
+            // settles
+            // CRITICAL: Call pre-lock FIRST to update internal accessibilityFocusedId before ArkUI
+            // queries us.
+            SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                .notifyNavigationFinishedGlobally(targetId)
 
-        // 2. Force accessibility re-sync and layout invalidation to ensure native tree is fresh.
-        controller.messenger.send(androidx.compose.ui.arkui.COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC, "")
-        controller.invalidate()
+            // 2. Force accessibility re-sync and layout invalidation to ensure native tree is
+            // fresh.
+            controller.messenger.send(
+                androidx.compose.ui.arkui.COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC,
+                "",
+            )
+            controller.invalidate()
 
-        // 3. ArkTS notifyPageChanged -> requestFocusForAccessibility: must run AFTER layout + mediator
-        // FINAL LANDING. Using 800ms ensures Kotlin-side coordinate sync is ABSOLUTELY finished.
-        arkTsA11yPageNotifyJob?.cancel()
-        arkTsA11yPageNotifyJob = CoroutineScope(coroutineContext).launch {
-            delay(800)
-            if (dispose) return@launch
-            controller.invalidate() // Force one last layout-to-semantics sync
-            if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldSkipArkTsNotifyPageChangedForStableTarget(targetId)) {
-                kLog.d(
-                    "ComposeA11y:",
-                    "ComposeSceneMediator: skip ArkTS notifyPageChanged (accessibility focus already stable on targetId=$targetId)",
-                )
-                return@launch
-            }
-            // Must match ArkTS CMP_ENCODED_ACCESSIBILITY_ID_THRESHOLD (AccessibilityStateManager.parsePageNotifyPayload).
-            val rf = targetId + 1_000_000_000
-            val payload = "${targetId};rf=$rf"
-            controller.messenger.send(androidx.compose.ui.arkui.COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED, payload)
+            // 3. ArkTS notifyPageChanged -> requestFocusForAccessibility: must run AFTER layout +
+            // mediator
+            // FINAL LANDING. Using 800ms ensures Kotlin-side coordinate sync is ABSOLUTELY
+            // finished.
+            arkTsA11yPageNotifyJob?.cancel()
+            arkTsA11yPageNotifyJob =
+                CoroutineScope(coroutineContext).launch {
+                    delay(800)
+                    if (isDisposed) return@launch
+                    controller.invalidate() // Force one last layout-to-semantics sync
+                    if (
+                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                            .shouldSkipArkTsNotifyPageChangedForStableTarget(targetId)
+                    ) {
+                        kLog.d(
+                            "ComposeA11y:",
+                            "ComposeSceneMediator: skip ArkTS notifyPageChanged (accessibility focus already stable on targetId=$targetId)",
+                        )
+                        return@launch
+                    }
+                    // Must match ArkTS CMP_ENCODED_ACCESSIBILITY_ID_THRESHOLD
+                    // (AccessibilityStateManager.parsePageNotifyPayload).
+                    val rf = targetId + 1_000_000_000
+                    val payload = "${targetId};rf=$rf"
+                    controller.messenger.send(
+                        androidx.compose.ui.arkui.COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED,
+                        payload,
+                    )
+                }
         }
-    }
 
-    private var dispose = false
-    /** Deferred to align with [AccessibilityMediator] FINAL LANDING (+layout); early requestFocus draws stale rects. */
+    private var isDisposed = false
+    /**
+     * Deferred to align with [AccessibilityMediator] FINAL LANDING (+layout); early requestFocus
+     * draws stale rects.
+     */
     private var arkTsA11yPageNotifyJob: Job? = null
+    private var bringFocusedIntoViewJob: Job? = null
 
     // Create a temporary PlatformContext with a temporary dragAndDropManager for scene creation
-    // We need to use a real HarmonyOSDragAndDropManager (not Empty) so that isRequestDragAndDropTransferRequired returns true
+    // We need to use a real HarmonyOSDragAndDropManager (not Empty) so that
+    // isRequestDragAndDropTransferRequired returns true
     // Use a lazy reference to scene that will be initialized later to break the circular dependency
     private var sceneRef: ComposeScene? = null
     private val prefetchSchedulerOwner = OhosPlatformPrefetchScheduler.createOwner()
@@ -171,8 +198,11 @@ internal class ComposeSceneMediator(
         HarmonyOSDragAndDropManager(
             viewController = controller,
             getComposeRootDragAndDropNode = {
-                sceneRef?.rootDragAndDropNode ?: throw IllegalStateException("Scene not yet created when accessing rootDragAndDropNode")
-            }
+                sceneRef?.rootDragAndDropNode
+                    ?: throw IllegalStateException(
+                        "Scene not yet created when accessing rootDragAndDropNode"
+                    )
+            },
         )
     }
 
@@ -194,11 +224,12 @@ internal class ComposeSceneMediator(
     private val sceneRenderingScope = SingleComposeSceneRenderingScope(controller::invalidate)
 
     internal val scene: ComposeScene by lazy {
-        val createdScene = composeSceneFactory(
-            sceneRenderingScope::onSceneInvalidation,
-            tempPlatformContext,
-            coroutineContext
-        )
+        val createdScene =
+            composeSceneFactory(
+                sceneRenderingScope::onSceneInvalidation,
+                tempPlatformContext,
+                coroutineContext,
+            )
         sceneRef = createdScene
         createdScene
     }
@@ -224,8 +255,10 @@ internal class ComposeSceneMediator(
     }
 
     init {
-        // SR002-AR002 (OHOS): Budget is injected and effective only on OHOS. Default 0 produces no behavioral change.
-        // Multi-instance scenario: "Last write wins" global budget semantics are used for unified configuration.
+        // SR002-AR002 (OHOS): Budget is injected and effective only on OHOS. Default 0 produces no
+        // behavioral change.
+        // Multi-instance scenario: "Last write wins" global budget semantics are used for unified
+        // configuration.
         OhosOffscreenSnapshotBudget.maxSizeBytes = configuration.offscreenSnapshotBudgetBytes
         ScrollGesturePerformanceHook.onGestureBlockEntered = { priorityOrd, blockKindOrd ->
             OhosScrollJankSession.onScrollGestureBlockEntered(priorityOrd, blockKindOrd)
@@ -246,25 +279,65 @@ internal class ComposeSceneMediator(
             OhosScrollJankSession.onScrollGestureBlockExited(priorityOrd, blockKindOrd)
         }
         ScrollJankPageNameRegistry.controllerId = controller.id
+        OhosImeVisibilityCoordinator.bindEnsureListenerInstalled(
+            owner = this,
+            action = ::ensureKeyboardVisibilityListener,
+        )
+        PhysicalKeyboardState.bindTextInputFocusedCheck(this) {
+            if (isDisposed) false
+            else scene.focusManager.hasFocusedTextInput(currentSemanticsOwner())
+        }
+        OhosImeGeometryReconciler.bindBringFocusedIntoView(this) {
+            if (isDisposed) return@bindBringFocusedIntoView
+            bringFocusedIntoViewJob?.cancel()
+            bringFocusedIntoViewJob =
+                CoroutineScope(coroutineContext).launch {
+                    withFrameNanos {}
+                    withFrameNanos {}
+                    if (!isActive || isDisposed) return@launch
+                    val focusOwner = scene.focusManager.accessFocusOwner()
+                    val node = focusOwner.activeFocusTargetNode
+                    if (node == null || !node.isAttached) return@launch
+                    val rect = focusOwner.getFocusRect()
+                    val viewHeight = getViewHeight().toFloat()
+                    val keyboardHeight =
+                        with(scene.density) { keyboardOverlapHeightState.value.toPx() }
+                    val visibleBottom = (viewHeight - keyboardHeight).coerceAtLeast(0f)
+                    val needsBringIntoView =
+                        rect == null ||
+                            rect.bottom <= 0f ||
+                            rect.top >= viewHeight ||
+                            rect.top < 0f ||
+                            rect.bottom > visibleBottom
+                    if (needsBringIntoView) node.bringIntoView()
+                }
+        }
     }
 
     private val renderDelegate: MediatorRenderDelegate by lazy {
         renderDelegateFactory({ scene }, frameRecomposer, sceneRenderingScope)
     }
-    //endRegion
+    // endRegion
 
-    private val keyboardVisibilityListener by lazy {
+    private val keyboardVisibilityListenerDelegate = lazy {
         KeyboardVisibilityListenerImpl(
-            density = { scene.density },
-            keyboardOverlapHeightState = keyboardOverlapHeightState,
-            keyboardAvoidFocusOffsetState = keyboardAvoidFocusOffsetState,
-            sceneMediatorProvider = { this },
-            focusManagerProvider = { scene.focusManager },
-            interopWrapping = (controller as ComposeArkUIViewContainer).interopWrapping,
-            // Reuse the mediator's coroutineContext (which carries the Compose frame
-            // clock) to drive the keyboard inset animation.
-            coroutineScope = CoroutineScope(coroutineContext),
-        )
+                density = { scene.density },
+                keyboardOverlapHeightState = keyboardOverlapHeightState,
+                keyboardAvoidFocusOffsetState = keyboardAvoidFocusOffsetState,
+                sceneMediatorProvider = { this },
+                focusManagerProvider = { scene.focusManager },
+                interopWrapping = (controller as ComposeArkUIViewContainer).interopWrapping,
+                // Reuse the mediator's coroutineContext (which carries the Compose frame
+                // clock) to drive the keyboard inset animation.
+                coroutineScope = CoroutineScope(coroutineContext),
+            )
+            .also(OhosImeVisibilityCoordinator::install)
+    }
+    private val keyboardVisibilityListener by keyboardVisibilityListenerDelegate
+
+    /** Eager-init before sendKeyboardStatus; the status can arrive before a height callback. */
+    private fun ensureKeyboardVisibilityListener() {
+        if (!isDisposed) keyboardVisibilityListener
     }
 
     private val activeChangedPointers = mutableMapOf<PointerId, ComposeScenePointer>()
@@ -277,36 +350,42 @@ internal class ComposeSceneMediator(
         val fontScale = controller.fontScale
         val fontWeightScale = controller.fontWeightScale
         val boldTextEnabled = controller.boldTextEnabled
-        androidx.compose.ui.graphics.kLog.d("FONT ComposeSceneMediator:setSize density=$density, fontScale=$fontScale, fontWeightScale=$fontWeightScale, boldTextEnabled=$boldTextEnabled")
+        androidx.compose.ui.graphics.kLog.d(
+            "FONT ComposeSceneMediator:setSize density=$density, fontScale=$fontScale, fontWeightScale=$fontWeightScale, boldTextEnabled=$boldTextEnabled"
+        )
         androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale = fontWeightScale
         androidx.compose.ui.text.font.OHOSResolveInterceptor.boldTextEnabled = boldTextEnabled
         scene.density = Density(density, fontScale)
         val bounds = scene.size
         if (bounds?.width != width || bounds.height != height) {
-            //region Ohos Code
+            // region Ohos Code
             scene.size = IntRect(0, 0, width, height).size
-            //endregion
-            //region Ohos Render Delegate
+            // endregion
+            // region Ohos Render Delegate
             renderDelegate.setRenderSize(width, height)
-            //endRegion
+            // endRegion
         }
     }
 
     fun onSurfaceShow() {
-        //region Ohos Render Delegate
+        // region Ohos Render Delegate
         renderDelegate.resetSurface()
-        //endRegion
+        // endRegion
     }
 
     fun onConfigurationUpdate() {
         // Update font weight configuration to interceptor
-        androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale = controller.fontWeightScale
-        androidx.compose.ui.text.font.OHOSResolveInterceptor.boldTextEnabled = controller.boldTextEnabled
+        androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale =
+            controller.fontWeightScale
+        androidx.compose.ui.text.font.OHOSResolveInterceptor.boldTextEnabled =
+            controller.boldTextEnabled
 
         // Update scene density
         scene.density = Density(controller.density, controller.fontScale)
 
-        androidx.compose.ui.graphics.kLog.d("FONT ComposeSceneMediator onConfigurationUpdate: density=${scene.density.density}, fontScale=${scene.density.fontScale}, fontWeightScale=${controller.fontWeightScale}, boldTextEnabled=${controller.boldTextEnabled}")
+        androidx.compose.ui.graphics.kLog.d(
+            "FONT ComposeSceneMediator onConfigurationUpdate: density=${scene.density.density}, fontScale=${scene.density.fontScale}, fontWeightScale=${controller.fontWeightScale}, boldTextEnabled=${controller.boldTextEnabled}"
+        )
 
         // Force re-render
         controller.invalidate()
@@ -318,10 +397,11 @@ internal class ComposeSceneMediator(
 
     fun onDraw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long) {
         withLtpoSyncReporting {
-            //region Ohos Render Delegate
+            // region Ohos Render Delegate
             renderDelegate.draw(canvas, id, timestamp, targetTimestamp)
-            //endRegion
-            // processInteropActions needs to be placed behind render.draw() to avoid drawing out of sync problems
+            // endRegion
+            // processInteropActions needs to be placed behind render.draw() to avoid drawing out of
+            // sync problems
             processInteropActions()
         }
     }
@@ -338,29 +418,40 @@ internal class ComposeSceneMediator(
     }
 
     fun hasBackgroundFrameDemand(): Boolean {
-        if (dispose) return false
+        if (isDisposed) return false
         return frameRecomposer.hasPendingWork() || scene.hasInvalidations()
     }
 
     fun onBackgroundIdlePulse() {
-        withLtpoSyncReporting {
-            frameRecomposer.performTrampolineDispatch()
-        }
+        withLtpoSyncReporting { frameRecomposer.performTrampolineDispatch() }
     }
 
     fun keyboardWillShow(keyboardHeight: Float) {
+        if (isDisposed) return
         keyboardVisibilityListener.keyboardWillShow(keyboardHeight)
     }
 
     fun keyboardWillHide() {
-        keyboardVisibilityListener.keyboardWillHide()
+        if (isDisposed) return
+        // keyboardHeightChange height=0 is geometry, not proof that the IME was dismissed. While
+        // the semantic inputMethod listener is active, sendKeyboardStatus drives the reset.
+        if (InputMethodManager.currentListenedToken() != 0L) return
+        keyboardVisibilityListener.keyboardInsetWillAnimateToZero()
+    }
+
+    fun keyboardInsetWillAnimateToZero() {
+        if (isDisposed) return
+        keyboardVisibilityListener.keyboardInsetWillAnimateToZero()
     }
 
     fun onPageShow() {
         // When page returns to foreground, trigger page-show focus refresh.
         // Multi-instance: only the heuristic page owner runs it so embedded surfaces
         // do not contend for default accessibility focus.
-        if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldRunPageShowGlobalFocusClear(controller.id)) {
+        if (
+            SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                .shouldRunPageShowGlobalFocusClear(controller.id)
+        ) {
             SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.refreshPageShowFocusGlobally()
         }
     }
@@ -370,26 +461,41 @@ internal class ComposeSceneMediator(
     }
 
     fun dispose() {
+        if (isDisposed) return
+
         // Resources will be released after scene is closed, no need to set scene = null
-        dispose = true
+        isDisposed = true
+        OhosImeVisibilityCoordinator.clearEnsureListenerInstalled(this)
+        PhysicalKeyboardState.unbindTextInputFocusedCheck(this)
+        OhosImeGeometryReconciler.unbindBringFocusedIntoView(this)
+        bringFocusedIntoViewJob?.cancel()
+        bringFocusedIntoViewJob = null
+        // Cancel delayed keyboard work before scene.close() disposes RootNodeOwner. Avoid
+        // initializing the lazy listener during teardown when this scene never received an IME
+        // callback.
+        if (keyboardVisibilityListenerDelegate.isInitialized()) {
+            OhosImeVisibilityCoordinator.uninstall(keyboardVisibilityListener)
+            keyboardVisibilityListener.dispose()
+        }
         arkTsA11yPageNotifyJob?.cancel()
         arkTsA11yPageNotifyJob = null
         prefetchSchedulerOwner.dispose()
         scene.close()
         frameRecomposer.close()
-        //region Ohos Render Delegate
+        // region Ohos Render Delegate
         renderDelegate.dispose()
         semanticsOwnerListener?.dispose()
-        //endRegion
-        // After scene is disposed all ArkUI interop actions can't be deferred to be synchronized with rendering
+        // endRegion
+        // After scene is disposed all ArkUI interop actions can't be deferred to be synchronized
+        // with rendering
         // Thus they need to be executed now.
         processInteropActions()
     }
 
     fun closeRender() {
-        //region Ohos Render Delegate
+        // region Ohos Render Delegate
         renderDelegate.close()
-        //endRegion
+        // endRegion
     }
 
     private fun processInteropActions() {
@@ -430,20 +536,18 @@ internal class ComposeSceneMediator(
 
     @OptIn(InternalComposeApi::class, ExperimentalComposeApi::class)
     fun sendPointerEvent(env: napi_env, event: napi_value): Boolean {
-        return withLtpoSyncReporting {
-            sendPointerEventInner(env, event)
-        }
+        return withLtpoSyncReporting { sendPointerEventInner(env, event) }
     }
 
     @OptIn(InternalComposeApi::class, ExperimentalComposeApi::class)
     private fun sendPointerEventInner(env: napi_env, event: napi_value): Boolean {
-        //region Ohos Pointer Cancel Handling
+        // region Ohos Pointer Cancel Handling
         // 3 = Cancel: Invalidate the current touch stream, consistent with Android's ACTION_CANCEL
         if (event.rawTouchType == 3) {
             if (OhosLtpoDiagnostics.LOG_ENABLED) {
                 kLog.i(
                     "CMP_LTPO sendPointerEvent cancel",
-                    "activePointers=${activeChangedPointers.size}"
+                    "activePointers=${activeChangedPointers.size}",
                 )
             }
             if (OhosLtpoDiagnostics.TRACE_ENABLED) {
@@ -457,11 +561,12 @@ internal class ComposeSceneMediator(
             scene.cancelPointerInput()
             return true
         }
-        //endRegion
+        // endRegion
         val eventType = event.pointerEventType
         suppressGCIfNeed(eventType)
         when (eventType) {
-            PointerEventType.Press, PointerEventType.Move -> {
+            PointerEventType.Press,
+            PointerEventType.Move -> {
                 if (OhosLtpoDiagnostics.LOG_ENABLED) {
                     kLog.i("CMP_LTPO sendPointerEvent type=$eventType", "touchActive=true")
                 }
@@ -490,7 +595,9 @@ internal class ComposeSceneMediator(
 
         val changedPointers = event.getChangedPointers(scene.density.density)
         if (changedPointers.isEmpty()) {
-            androidx.compose.ui.graphics.kLog.d("ComposeSceneMediator: sendPointerEvent changedPointers is empty")
+            androidx.compose.ui.graphics.kLog.d(
+                "ComposeSceneMediator: sendPointerEvent changedPointers is empty"
+            )
             return false
         }
 
@@ -500,31 +607,35 @@ internal class ComposeSceneMediator(
         activeChangedPointers.putAll(changedPointers.associateBy { it.id })
         val pointers = activeChangedPointers.values.toList()
 
-        androidx.compose.ui.graphics.kLog.d("ComposeSceneMediator: sendPointerEvent type=$eventType, pointersCount=${pointers.size}")
-
-        val result = OhosTrace.withChain("ui", "input_pointer", "dispatch_lifecycle") {
-            OhosTrace.traceSync("ui", "input_pointer", "send_pointer_event") {
-                OhosTrace.traceValue("ui", "input_pointer", "active_pointers", pointers.size.toLong(), "count")
-                scene.sendPointerEvent(
-                    eventType = eventType,
-                    pointers = pointers,
-                    timeMillis = event.timestamp,
-                    nativeEvent = TouchEvent(event)
-                )
-            }
-        }
-        val consumed = result.anyChangeConsumed
-        OhosTrace.traceValue(
-            "ui", "input_pointer", "consumed",
-            if (consumed) 1L else 0L,
-            "bool"
+        androidx.compose.ui.graphics.kLog.d(
+            "ComposeSceneMediator: sendPointerEvent type=$eventType, pointersCount=${pointers.size}"
         )
+
+        val result =
+            OhosTrace.withChain("ui", "input_pointer", "dispatch_lifecycle") {
+                OhosTrace.traceSync("ui", "input_pointer", "send_pointer_event") {
+                    OhosTrace.traceValue(
+                        "ui",
+                        "input_pointer",
+                        "active_pointers",
+                        pointers.size.toLong(),
+                        "count",
+                    )
+                    scene.sendPointerEvent(
+                        eventType = eventType,
+                        pointers = pointers,
+                        timeMillis = event.timestamp,
+                        nativeEvent = TouchEvent(event),
+                    )
+                }
+            }
+        val consumed = result.anyChangeConsumed
+        OhosTrace.traceValue("ui", "input_pointer", "consumed", if (consumed) 1L else 0L, "bool")
         return consumed
     }
 
     private inline fun <R> withLtpoSyncReporting(block: () -> R): R {
-        val container = controller as? ComposeArkUIViewContainer
-            ?: return block()
+        val container = controller as? ComposeArkUIViewContainer ?: return block()
         return OhosLtpoSyncReportingScope.withContext(container.ltpoReportingContext, block)
     }
 
@@ -547,18 +658,21 @@ internal class ComposeSceneMediator(
         CompositionLocalProvider(
             LocalKeyboardOverlapHeight provides keyboardOverlapHeightState.value,
             LocalKeyboardAvoidFocusOffset provides keyboardAvoidFocusOffsetState.value,
-            content = content
+            content = content,
         )
     }
 
     // @todo
-    fun getViewHeight():Int = scene.size?.height ?: 0
+    fun getViewHeight(): Int = scene.size?.height ?: 0
 
     companion object {
         private const val TYPE = "type"
         private const val TIMESTAMP = "timestamp"
 
-        /** Original touch type: 0=Down, 1=Up, 2=Move, 3=Cancel. Used when Cancel (3) triggers cancelPointerInput instead of Release. */
+        /**
+         * Original touch type: 0=Down, 1=Up, 2=Move, 3=Cancel. Used when Cancel (3) triggers
+         * cancelPointerInput instead of Release.
+         */
         private val napi_value.rawTouchType: Int
             get() {
                 val prop = JsEnv.getNamedProperty(this, TYPE)
@@ -571,18 +685,27 @@ internal class ComposeSceneMediator(
         private val napi_value.timestamp: Long
             get() {
                 val prop = JsEnv.getNamedProperty(this, TIMESTAMP)
-                val nanoTime = if (JsEnv.isNumber(prop)) JsEnv.getValueInt64(prop, currentNanoTime()) else currentNanoTime()
+                val nanoTime =
+                    if (JsEnv.isNumber(prop)) JsEnv.getValueInt64(prop, currentNanoTime())
+                    else currentNanoTime()
                 return (nanoTime / 1E6).toLong()
             }
 
-        /** Used only for logging/display; type=3 (Cancel) does not use this mapping during dispatch, it directly calls cancelPointerInput() */
-        private fun Int.asPointerEventType(): PointerEventType = when (this) {
-            0 -> PointerEventType.Press // TouchType.Down
-            1 -> PointerEventType.Release // Up
-            2 -> PointerEventType.Move // Move
-            3 -> PointerEventType.Release  // Cancel (Handled separately during dispatch, does not send Release)
-            else -> PointerEventType.Unknown
-        }
+        /**
+         * Used only for logging/display; type=3 (Cancel) does not use this mapping during dispatch,
+         * it directly calls cancelPointerInput()
+         */
+        private fun Int.asPointerEventType(): PointerEventType =
+            when (this) {
+                0 -> PointerEventType.Press // TouchType.Down
+                1 -> PointerEventType.Release // Up
+                2 -> PointerEventType.Move // Move
+                3 ->
+                    PointerEventType
+                        .Release // Cancel (Handled separately during dispatch, does not send
+                // Release)
+                else -> PointerEventType.Unknown
+            }
 
         private fun PointerEventType.isPressed(): Boolean =
             this == PointerEventType.Press || this == PointerEventType.Move
@@ -599,44 +722,62 @@ internal class ComposeSceneMediator(
         private fun napi_value.getChangedPointers(density: Float): List<ComposeScenePointer> {
             val historicalPoints = mutableListOf<HistoricalChange>()
             val historicalPointsFun = JsEnv.getNamedProperty(this, "getHistoricalPoints")
-            if (historicalPointsFun != null && JsEnv.getType(historicalPointsFun) == napi_valuetype.napi_function) {
+            if (
+                historicalPointsFun != null &&
+                    JsEnv.getType(historicalPointsFun) == napi_valuetype.napi_function
+            ) {
                 val historicalPointsArray = JsEnv.callFunction(this, historicalPointsFun)
                 if (historicalPointsArray != null && JsEnv.isArray(historicalPointsArray)) {
                     historicalPointsArray.forEachArray { historicalPoint ->
-                    if (historicalPoint != null && JsEnv.getType(historicalPoint) == napi_valuetype.napi_object) {
-                        val timestamp = historicalPoint.timestamp
-                        // TODO: Gavin 2024/12/24 avoid boxing
-                        val xProp = JsEnv.getNamedProperty(historicalPoint, "x")
-                        val yProp = JsEnv.getNamedProperty(historicalPoint, "y")
-                        val x = if (JsEnv.isNumber(xProp)) JsEnv.getValueDouble(xProp)?.toFloat() else null
-                        val y = if (JsEnv.isNumber(yProp)) JsEnv.getValueDouble(yProp)?.toFloat() else null
-                        if (x != null && y != null) {
-                            historicalPoints.add(
-                                HistoricalChange(
-                                    uptimeMillis = timestamp,
-                                    position = Offset(x * density, y * density)
+                        if (
+                            historicalPoint != null &&
+                                JsEnv.getType(historicalPoint) == napi_valuetype.napi_object
+                        ) {
+                            val timestamp = historicalPoint.timestamp
+                            // TODO: Gavin 2024/12/24 avoid boxing
+                            val xProp = JsEnv.getNamedProperty(historicalPoint, "x")
+                            val yProp = JsEnv.getNamedProperty(historicalPoint, "y")
+                            val x =
+                                if (JsEnv.isNumber(xProp)) JsEnv.getValueDouble(xProp)?.toFloat()
+                                else null
+                            val y =
+                                if (JsEnv.isNumber(yProp)) JsEnv.getValueDouble(yProp)?.toFloat()
+                                else null
+                            if (x != null && y != null) {
+                                historicalPoints.add(
+                                    HistoricalChange(
+                                        uptimeMillis = timestamp,
+                                        position = Offset(x * density, y * density),
+                                    )
                                 )
-                            )
+                            }
                         }
                     }
                 }
             }
-        }
 
             val changedPointers = mutableListOf<ComposeScenePointer>()
             val changedTouches = JsEnv.getNamedProperty(this, "changedTouches")
             if (changedTouches != null && JsEnv.isArray(changedTouches)) {
                 changedTouches.forEachArray { touchEvent ->
-                    if (touchEvent != null && JsEnv.getType(touchEvent) == napi_valuetype.napi_object) {
+                    if (
+                        touchEvent != null &&
+                            JsEnv.getType(touchEvent) == napi_valuetype.napi_object
+                    ) {
                         // TODO: Gavin 2024/12/24 avoid boxing
                         val xProp = JsEnv.getNamedProperty(touchEvent, "x")
                         val yProp = JsEnv.getNamedProperty(touchEvent, "y")
                         val typeProp = JsEnv.getNamedProperty(touchEvent, "type")
                         val idProp = JsEnv.getNamedProperty(touchEvent, "id")
 
-                        val x = if (JsEnv.isNumber(xProp)) JsEnv.getValueDouble(xProp)?.toFloat() else null
-                        val y = if (JsEnv.isNumber(yProp)) JsEnv.getValueDouble(yProp)?.toFloat() else null
-                        val type = if (JsEnv.isNumber(typeProp)) JsEnv.getValueInt32(typeProp) else null
+                        val x =
+                            if (JsEnv.isNumber(xProp)) JsEnv.getValueDouble(xProp)?.toFloat()
+                            else null
+                        val y =
+                            if (JsEnv.isNumber(yProp)) JsEnv.getValueDouble(yProp)?.toFloat()
+                            else null
+                        val type =
+                            if (JsEnv.isNumber(typeProp)) JsEnv.getValueInt32(typeProp) else null
                         val id = if (JsEnv.isNumber(idProp)) JsEnv.getValueInt64(idProp) else null
 
                         if (x != null && y != null && type != null && id != null) {
@@ -647,7 +788,7 @@ internal class ComposeSceneMediator(
                                     pressed = type.asPointerEventType().isPressed(),
                                     type = PointerType.Touch,
                                     pressure = 1f,
-                                    historical = historicalPoints
+                                    historical = historicalPoints,
                                 )
                             )
                         }
@@ -657,30 +798,27 @@ internal class ComposeSceneMediator(
             return changedPointers
         }
 
-        private inline fun napi_value.forEachArray(
-            crossinline block: (napi_value?) -> Unit
-        ) {
+        private inline fun napi_value.forEachArray(crossinline block: (napi_value?) -> Unit) {
             val count = JsEnv.getArrayLength(this)
-            repeat(count) {
-                block(JsEnv.getElement(this, it))
-            }
+            repeat(count) { block(JsEnv.getElement(this, it)) }
         }
     }
 }
 
 /**
- * Maps [PointerEventType] to a stable, lower-snake-case trace event token used as the
- * `event` segment of `ui/input_dispatch/<event>` for SR002 standardized tracing.
+ * Maps [PointerEventType] to a stable, lower-snake-case trace event token used as the `event`
+ * segment of `ui/input_dispatch/<event>` for SR002 standardized tracing.
  *
  * Keep this in sync with the LTPO touch input trace conventions: tokens must be greppable in
  * Perfetto and consumable by aggregation scripts (no spaces, no enum `toString()` casing drift).
  */
-private fun PointerEventType.toLtpoTraceEvent(): String = when (this) {
-    PointerEventType.Press -> "ltpo_press"
-    PointerEventType.Move -> "ltpo_move"
-    PointerEventType.Release -> "ltpo_release"
-    PointerEventType.Enter -> "ltpo_enter"
-    PointerEventType.Exit -> "ltpo_exit"
-    PointerEventType.Scroll -> "ltpo_scroll"
-    else -> "ltpo_unknown"
-}
+private fun PointerEventType.toLtpoTraceEvent(): String =
+    when (this) {
+        PointerEventType.Press -> "ltpo_press"
+        PointerEventType.Move -> "ltpo_move"
+        PointerEventType.Release -> "ltpo_release"
+        PointerEventType.Enter -> "ltpo_enter"
+        PointerEventType.Exit -> "ltpo_exit"
+        PointerEventType.Scroll -> "ltpo_scroll"
+        else -> "ltpo_unknown"
+    }

@@ -31,6 +31,7 @@ internal object InputMethodManager {
     private const val EVENT_INSERT_TEXT = "insertText"
     private const val EVENT_DELETE_LEFT = "deleteLeft"
     private const val EVENT_SEND_FUNCTION_KEY = "sendFunctionKey"
+    private const val EVENT_SEND_KEYBOARD_STATUS = "sendKeyboardStatus"
 
     /**
      * Session token to guard against out-of-order async callbacks when switching focus quickly. If
@@ -48,6 +49,7 @@ internal object InputMethodManager {
     private var onInsertTextCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onDeleteLeftCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onSendFunctionKeyCallback: JsFunction<InputMethodManager, Boolean?>? = null
+    private var onSendKeyboardStatusCallback: JsFunction<InputMethodManager, Unit?>? = null
 
     /**
      * @return token representing this show request; pass it to [hideSoftKeyboard] to avoid
@@ -138,6 +140,8 @@ internal object InputMethodManager {
 
     fun hasActiveSession(): Boolean = inputConnection != null
 
+    internal fun currentListenedToken(): Long = listenedToken
+
     /**
      * Called when the system hides the keyboard externally — e.g. the user pressed the back key or
      * dismissed the IME panel — outside of our own [hideSoftKeyboard] path.
@@ -164,6 +168,51 @@ internal object InputMethodManager {
         inputConnection = null
     }
 
+    /** End a leftover IME attach after Compose has already lost text-input focus. */
+    fun endIdleImeSession(reason: String) {
+        val listened = listenedToken
+        if (listened == 0L && activeToken == 0L && inputConnection == null) return
+
+        log(
+            TAG,
+            "endIdleImeSession reason=$reason listenedToken=$listened activeToken=$activeToken",
+        )
+        pendingHideToken = 0
+        hideFrameCallback = null
+        activeToken = 0
+        inputConnection = null
+        activeTextConfig = null
+
+        if (listened != 0L) {
+            unregisterListeners(listened, notifySessionEnd = true)
+        }
+
+        runCatching {
+                val controller = getController()
+                val hideFunc =
+                    JsEnv.getProperty(controller, JsEnv.createStringUtf8("hideSoftKeyboard"))
+                val detachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("detach"))
+                val hideCallback =
+                    jsFunction(this) { error: JsObject? ->
+                        if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                            log(
+                                TAG,
+                                "endIdleImeSession hideSoftKeyboard: ${JsEnv.stringify(error.jsValue)}",
+                            )
+                        }
+                    }
+                val detachCallback =
+                    jsFunction(this) { error: JsObject? ->
+                        if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                            log(TAG, "endIdleImeSession detach: ${JsEnv.stringify(error.jsValue)}")
+                        }
+                    }
+                JsEnv.callFunction(controller, hideFunc, hideCallback.jsValue)
+                JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
+            }
+            .onFailure { log(TAG, "endIdleImeSession hide/detach failed: $it") }
+    }
+
     private fun performHideIfStillActive() {
         val token = pendingHideToken
         pendingHideToken = 0
@@ -188,7 +237,7 @@ internal object InputMethodManager {
                         return@jsFunction
                     }
                     log(TAG, "Success to hide softKeyboard")
-                    unregisterListeners(token)
+                    unregisterListeners(token, notifySessionEnd = true)
                 }
             }
         JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
@@ -236,10 +285,11 @@ internal object InputMethodManager {
         // Always re-register for the active token.
         if (listenedToken != 0L && listenedToken != token) {
             // Best-effort cleanup of previous token's listeners.
-            unregisterListeners(listenedToken)
+            unregisterListeners(listenedToken, notifySessionEnd = false)
         }
         listenedToken = token
 
+        OhosImeVisibilityCoordinator.onImeSessionSubscribed(token)
         log(TAG, "registerListeners")
         val controller = getController()
 
@@ -274,13 +324,24 @@ internal object InputMethodManager {
                     inputConnection?.performEditorAction(enterKeyType)
                 }
                 .apply { bindListener(controller, EVENT_SEND_FUNCTION_KEY, jsValue) }
+
+        // Semantic IME visibility. Unlike keyboardHeightChange, HIDE here means the input method
+        // reports a real panel/session transition and may drive focus cleanup.
+        onSendKeyboardStatusCallback =
+            jsFunction<InputMethodManager, Int, Unit?>(this) { status: Int? ->
+                    if (token != listenedToken) return@jsFunction
+                    OhosImeVisibilityCoordinator.onSendKeyboardStatus(status ?: -1, token)
+                    null
+                }
+                .apply { bindListener(controller, EVENT_SEND_KEYBOARD_STATUS, jsValue) }
     }
 
-    private fun unregisterListeners(token: Long) {
+    private fun unregisterListeners(token: Long, notifySessionEnd: Boolean) {
         if (token != listenedToken) {
             return
         }
         listenedToken = 0L
+        OhosImeVisibilityCoordinator.onImeSessionUnsubscribed(token, notifySessionEnd)
         log(TAG, "unregisterListeners")
         val controller = getController()
         onInsertTextCallback?.apply {
@@ -297,6 +358,11 @@ internal object InputMethodManager {
             unbindListener(controller, EVENT_SEND_FUNCTION_KEY, jsValue)
             dispose()
             onSendFunctionKeyCallback = null
+        }
+        onSendKeyboardStatusCallback?.apply {
+            unbindListener(controller, EVENT_SEND_KEYBOARD_STATUS, jsValue)
+            dispose()
+            onSendKeyboardStatusCallback = null
         }
     }
 }
