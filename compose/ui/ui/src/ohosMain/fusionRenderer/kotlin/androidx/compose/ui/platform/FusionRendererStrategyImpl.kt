@@ -29,6 +29,7 @@ internal class FusionRendererSurfaceLifecycleHandler(
     private val context: FusionRendererContext
 ) : SurfaceLifecycleHandler {
     private var surfaceTeardownComplete = false
+    private var contentBoundMediator: ComposeSceneMediator? = null
 
     override fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
         if (container.surfaceCallbacksClosed) return
@@ -48,8 +49,11 @@ internal class FusionRendererSurfaceLifecycleHandler(
         if (!container.isActive()) return
         container.createMediatorIfNeeded(null)
         val mediator = container.mediator ?: return
-        val isFirstSurface = container.fusionRendererSurfaceWidth == 0 && container.fusionRendererSurfaceHeight == 0
-        kLog.d("FusionRendererSurfaceLifecycleHandler onSurfaceChanged ${width}x${height} isFirstSurface=$isFirstSurface")
+        val needsContentBinding = contentBoundMediator !== mediator
+        kLog.d(
+            "FusionRendererSurfaceLifecycleHandler onSurfaceChanged " +
+                "${width}x${height} needsContentBinding=$needsContentBinding"
+        )
         container.fusionRendererSurfaceWidth = width
         container.fusionRendererSurfaceHeight = height
         mediator.setSize(width, height)
@@ -59,8 +63,9 @@ internal class FusionRendererSurfaceLifecycleHandler(
         container.windowContext.setContainerSize(IntSize(width, height))
         container.updateInterfaceOrientationState()
         container.syncSystemThemeState()
-        if (isFirstSurface) {
+        if (needsContentBinding) {
             container.contentBinding.onFirstSurfaceChanged(mediator, container.wrappedContent)
+            contentBoundMediator = mediator
         }
         container.invalidate()
     }
@@ -69,6 +74,7 @@ internal class FusionRendererSurfaceLifecycleHandler(
         if (surfaceTeardownComplete) return
         surfaceTeardownComplete = true
         container.nativeSurfaceHasBeenDestroyed = true
+        contentBoundMediator = null
         var failure: Throwable? = null
 
         fun recordFailure(throwable: Throwable) {
