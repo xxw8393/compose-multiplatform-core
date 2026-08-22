@@ -24,6 +24,7 @@ internal data class StrategyFactories(
         { _, content -> content() },
     val interopWrapping: (ComposeArkUIViewContainer) -> InteropContentWrappingDelegate,
     val interopViewStrategy: () -> InteropViewStrategy,
+    val uiDvsyncStrategy: UiDvsyncStrategy = NoOpUiDvsyncStrategy,
     /**
      * Nested-scroll support is fusion-only. The default [NoOpNestedScrollSupport] lets backends
      * that don't support nested scroll (e.g. skia self-rendering) omit this field entirely;
@@ -160,6 +161,10 @@ internal fun createFrameDispatcher(container: ComposeArkUIViewContainer): FrameD
 
 internal fun createDrawPipeline(container: ComposeArkUIViewContainer): DrawPipeline =
     activeFactories().drawPipeline(container)
+
+internal fun acquireRendererUiDvsyncForFling(
+    container: ComposeArkUIViewContainer
+): (() -> Unit)? = activeFactories().uiDvsyncStrategy.acquireForFling(container)
 
 internal fun createInputStrategy(container: ComposeArkUIViewContainer): InputStrategy =
     activeFactories().inputStrategy(container)

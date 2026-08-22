@@ -21,6 +21,7 @@ import androidx.compose.foundation.cupertino.CupertinoScrollDecayAnimationSpec
 import androidx.compose.foundation.gestures.cupertino.CupertinoFlingBehavior
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 
 internal actual fun platformScrollableDefaultFlingBehavior(): ScrollableDefaultFlingBehavior =
     CupertinoFlingBehavior(CupertinoScrollDecayAnimationSpec().generateDecayAnimationSpec())
@@ -32,3 +33,5 @@ internal actual fun rememberPlatformDefaultFlingBehavior(): FlingBehavior =
     remember {
         platformScrollableDefaultFlingBehavior()
     }
+
+internal actual fun CompositionLocalConsumerModifierNode.acquireUiDvsyncForFling(): (() -> Unit)? = null

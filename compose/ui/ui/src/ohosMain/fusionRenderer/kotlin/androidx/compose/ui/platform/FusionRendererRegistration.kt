@@ -56,6 +56,7 @@ internal fun registerFusionRendererStrategies() {
             provideRendererLocals = { container, content -> ProvideFusionRendererLocals(container, content) },
             interopWrapping = { container -> FusionRendererInteropContentWrappingDelegate(container) },
             interopViewStrategy = { FusionInteropViewStrategy() },
+            uiDvsyncStrategy = FusionRendererUiDvsyncStrategy,
             nestedScrollSupport = { FusionNestedScrollSupport() },
         )
     )
@@ -72,7 +73,8 @@ internal fun registerFusionRendererStrategies() {
     FusionRendererNapiBridge.register(
         draw = ::fusionRendererDraw,
         getJsNode = ::fusionRendererGetJsNode,
-        initNode = ::fusionRendererInitNode
+        initNode = ::fusionRendererInitNode,
+        setRootFrameNode = ::fusionRendererSetRootFrameNode,
     )
     kLog.i("registerFusionRendererStrategies succeed.")
 }

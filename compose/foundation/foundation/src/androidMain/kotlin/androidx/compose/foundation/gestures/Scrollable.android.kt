@@ -20,6 +20,7 @@ import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.splineBasedDecay
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 
 internal actual fun platformScrollableDefaultFlingBehavior(): ScrollableDefaultFlingBehavior {
     return DefaultFlingBehavior(splineBasedDecay(UnityDensity))
@@ -30,3 +31,5 @@ internal actual fun rememberPlatformDefaultFlingBehavior(): FlingBehavior {
     val flingSpec = rememberSplineBasedDecay<Float>()
     return remember(flingSpec) { DefaultFlingBehavior(flingSpec) }
 }
+
+internal actual fun CompositionLocalConsumerModifierNode.acquireUiDvsyncForFling(): (() -> Unit)? = null

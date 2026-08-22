@@ -20,6 +20,7 @@
 
 #include "napi/native_api.h"
 #include "xcomponent_common.h"
+#include <arkui/native_type.h>
 
 #define ARKUI_UTILS_EXPORT(name) androidx_compose_ui_arkui_utils_##name
 
@@ -44,6 +45,7 @@ void androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback(void *re
 void androidx_compose_ui_arkui_utils_native_dvsync_set_enabled(void *render, int enable);
 
 int androidx_compose_ui_arkui_utils_getHarmonyApiVersion(void);
+int androidx_compose_ui_arkui_utils_setUiDvsyncSwitch(ArkUI_ContextHandle context, Boolean enable);
 
 /**
  * Decodes encoded image bytes (e.g. JPEG/PNG) into a DMA-backed PixelMap and returns an opaque

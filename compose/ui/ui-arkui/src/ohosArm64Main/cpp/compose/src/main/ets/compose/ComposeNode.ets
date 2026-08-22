@@ -561,9 +561,14 @@ export class ComposeNodeController extends NodeController {
       this.nodeBuilder = new BuilderNode(uiContext)
       this.nodeBuilder.build(wrapBuilder(ContentBuilder), this.rootContent)
       this.composeNode = new ComposeCRenderNode(this.controller as InternalArkUIViewController)
-      return this.nodeBuilder.getFrameNode()
+      const rootFrameNode = this.nodeBuilder.getFrameNode()
+      if (rootFrameNode !== null) {
+        this.controller?.setFusionRendererRootNode(rootFrameNode, uiContext)
+      }
+      return rootFrameNode
     }
     this.rootNode = new FrameNode(uiContext)
+    this.controller?.setFusionRendererRootNode(this.rootNode, uiContext)
     const rootRenderNode = this.rootNode.getRenderNode();
     if (rootRenderNode !== null) {
       this.composeNode = new ComposeJsRenderNode(this.controller as InternalArkUIViewController)

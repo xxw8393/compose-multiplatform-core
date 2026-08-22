@@ -18,15 +18,18 @@ internal object FusionRendererNapiBridge {
     private var drawFn: ((BasicArkUIViewController, napi_value) -> Unit)? = null
     private var getJsNodeFn: ((BasicArkUIViewController) -> napi_value?)? = null
     private var initNodeFn: ((BasicArkUIViewController, Boolean, napi_value?, napi_value?) -> Unit)? = null
+    private var setRootFrameNodeFn: ((BasicArkUIViewController, napi_value, napi_value) -> Unit)? = null
 
     fun register(
         draw: (BasicArkUIViewController, napi_value) -> Unit,
         getJsNode: (BasicArkUIViewController) -> napi_value?,
         initNode: (BasicArkUIViewController, Boolean, napi_value?, napi_value?) -> Unit,
+        setRootFrameNode: (BasicArkUIViewController, napi_value, napi_value) -> Unit,
     ) {
         drawFn = draw
         getJsNodeFn = getJsNode
         initNodeFn = initNode
+        setRootFrameNodeFn = setRootFrameNode
     }
 
     fun draw(controller: BasicArkUIViewController, canvas: napi_value) {
@@ -43,4 +46,10 @@ internal object FusionRendererNapiBridge {
         if (initNodeFn == null) ensureStrategiesInitialized()
         initNodeFn?.invoke(controller, enableCApi, rootContent, frameMgr)
     }
+
+    fun setRootFrameNode(controller: BasicArkUIViewController, rootFrameNode: napi_value, uiContext: napi_value) {
+        if (setRootFrameNodeFn == null) ensureStrategiesInitialized()
+        setRootFrameNodeFn?.invoke(controller, rootFrameNode, uiContext)
+    }
+
 }

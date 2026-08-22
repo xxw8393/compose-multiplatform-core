@@ -483,6 +483,16 @@ int androidx_compose_ui_arkui_utils_getHarmonyApiVersion(void) {
     return OH_GetSdkApiVersion();
 }
 
+int androidx_compose_ui_arkui_utils_setUiDvsyncSwitch(ArkUI_ContextHandle context, Boolean enable) {
+    using SetUiDvsyncSwitchFn = int32_t (*)(ArkUI_ContextHandle, bool);
+    static auto function = ResolveAceLibSymbol<SetUiDvsyncSwitchFn>("OH_ArkUI_NodeUtils_SetUiDvsyncSwitch");
+    if (function == nullptr) {
+        LOGW("OH_ArkUI_NodeUtils_SetUiDvsyncSwitch is unavailable");
+        return -1;
+    }
+    return function(context, enable);
+}
+
 void *ARKUI_UTILS_EXPORT(decodeToDecodeBufferHandle)(const uint8_t *data, size_t size) {
     std::lock_guard<std::mutex> lock(gDecodeBufferHandleMutex);
     if (data == nullptr || size == 0U) {

@@ -80,6 +80,12 @@ object ComposeFoundationFlags {
     @field:Suppress("MutableBareField") @JvmField var isInheritedTextStyleEnabled = false
 
     /**
+     * Whether OHOS scrollable flings are allowed to acquire the ArkUI UI DVSync resource.
+     * This is a startup-time feature gate and has no effect on other platforms.
+     */
+    @field:Suppress("MutableBareField") @JvmField var isUiDvsyncSwitchEnabled = true
+
+    /**
      * Selecting flag to enable the use of new PausableComposition in lazy layout prefetch. This
      * change allows us to distribute work we need to do during the prefetch better, for example we
      * can only perform the composition for parts of the LazyColumn's next item during one ui frame,

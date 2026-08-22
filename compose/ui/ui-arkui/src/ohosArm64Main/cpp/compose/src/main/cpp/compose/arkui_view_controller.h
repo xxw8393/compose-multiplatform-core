@@ -75,6 +75,11 @@ float ArkUIViewController_consumeOuterScroll(ArkUIViewController *controller, fl
 void ArkUIViewController_onFinalize(ArkUIViewController *controller);
 void ArkUIViewController_initRenderNodeContext(napi_env env, napi_value nodeConstructor, napi_value statusModifyConstructor, double ratio, bool fixed);
 void ArkUIViewController_initFusionRendererNode(ArkUIViewController *controller, napi_env env, bool enableCApi, napi_value rootContent, napi_value frameMgr);
+void ArkUIViewController_setFusionRendererRootNode(
+    ArkUIViewController *controller,
+    napi_env env,
+    napi_value rootFrameNode,
+    napi_value uiContext);
 void ArkUIViewController_initLtpoFrameRateController(ArkUIViewController *controller, napi_env env, napi_value frameMgr);
 } // namespace androidx::compose::ui::arkui::utils
 #endif
