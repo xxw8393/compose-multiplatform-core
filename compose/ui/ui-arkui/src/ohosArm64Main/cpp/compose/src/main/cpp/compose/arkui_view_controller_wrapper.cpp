@@ -44,6 +44,8 @@ constexpr int RENDERER_BACKEND_LINK_NONE = 0;
 constexpr int RENDERER_BACKEND_LINK_WEAK = 1;
 constexpr int RENDERER_BACKEND_LINK_DLSYM = 2;
 
+constexpr size_t SET_FUSION_RENDERER_ROOT_NODE_ARG_COUNT = 2;
+
 static constexpr napi_type_tag ARK_UI_VIEW_CONTROLLER_TYPE_TAG = {
     0x61726b7569766965ULL,
     0x77636f6e74726f6cULL,
@@ -861,6 +863,29 @@ static napi_value InitFusionRendererNode(napi_env env, napi_callback_info info) 
     return nullptr;
 }
 
+static napi_value SetFusionRendererRootNode(napi_env env, napi_callback_info info) {
+    size_t argc = SET_FUSION_RENDERER_ROOT_NODE_ARG_COUNT;
+    napi_value argv[SET_FUSION_RENDERER_ROOT_NODE_ARG_COUNT];
+    napi_value thisArg;
+    napi_status status = napi_get_cb_info(env, info, &argc, argv, &thisArg, nullptr);
+    if (status != napi_ok || argc < SET_FUSION_RENDERER_ROOT_NODE_ARG_COUNT) {
+        napi_throw_type_error(
+            env,
+            nullptr,
+            "setFusionRendererRootNode: Expected rootFrameNode and uiContext arguments");
+        return nullptr;
+    }
+
+    void *controller = nullptr;
+    napi_unwrap(env, thisArg, &controller);
+    ArkUIViewController_setFusionRendererRootNode(
+        reinterpret_cast<ArkUIViewController *>(controller),
+        env,
+        argv[0],
+        argv[1]);
+    return nullptr;
+}
+
 static napi_value InitLtpoFrameRateController(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value argv[1];
@@ -988,6 +1013,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
         bindFunction(env, result, "JsNodeDraw", JsNodeDraw);
         bindFunction(env, result, "initRenderNodeContext", InitRenderNodeContext);
         bindFunction(env, result, "initFusionRendererNode", InitFusionRendererNode);
+        bindFunction(env, result, "setFusionRendererRootNode", SetFusionRendererRootNode);
     }
     return result;
 }

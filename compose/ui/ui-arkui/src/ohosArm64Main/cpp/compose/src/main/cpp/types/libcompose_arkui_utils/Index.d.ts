@@ -121,5 +121,7 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
 
   initFusionRendererNode(enableCApi: boolean, rootContent: any, frameMgr: any): void
 
+  setFusionRendererRootNode(rootFrameNode: any, uiContext: any): void
+
   initLtpoFrameRateController(frameMgr: any): void
 }

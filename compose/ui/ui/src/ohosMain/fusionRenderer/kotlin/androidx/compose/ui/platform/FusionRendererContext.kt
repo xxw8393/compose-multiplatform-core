@@ -171,6 +171,8 @@ internal class FusionRendererContext(
     internal var renderNode: RenderNode? = null
         private set
 
+    private val uiDvsyncLease = FusionRendererUiDvsyncLease()
+
     override val renderNodeId: Int?
         get() = renderNode?.id
 
@@ -261,7 +263,20 @@ internal class FusionRendererContext(
         (renderNode as? CRenderNode)?.reSize(width, height)
     }
 
+    fun bindUiDvsyncContext(uiContext: napi_value) {
+        uiDvsyncLease.bindContext(uiContext)
+    }
+
+    fun setUiDvsyncSwitchForFling(enable: Boolean) {
+        if (enable) {
+            uiDvsyncLease.acquire()
+        } else {
+            uiDvsyncLease.release()
+        }
+    }
+
     fun onSurfaceDestroyed() {
+        uiDvsyncLease.dispose()
         frameMgr?.onDispose()
         frameMgr = null
         renderNode?.id?.let { id ->

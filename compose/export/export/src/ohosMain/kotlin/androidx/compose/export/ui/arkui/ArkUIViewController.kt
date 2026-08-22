@@ -42,6 +42,7 @@ import androidx.compose.ui.arkui._ArkUIViewController_onFinalize
 import androidx.compose.ui.arkui._ArkUIViewController_onFocusEvent
 import androidx.compose.ui.arkui._ArkUIViewController_onFrame
 import androidx.compose.ui.arkui._ArkUIViewController_onIdle
+import androidx.compose.ui.arkui._ArkUIViewController_setFusionRendererRootNode
 import androidx.compose.ui.arkui._ArkUIViewController_onKeyEvent
 import androidx.compose.ui.arkui._ArkUIViewController_onPageHide
 import androidx.compose.ui.arkui._ArkUIViewController_onPageShow
@@ -325,6 +326,14 @@ fun _Export_ArkUIViewController_initFusionRendererNode(
     rootContent: napi_value?,
     frameMgr: napi_value?,
 ) = _ArkUIViewController_initFusionRendererNode(controllerRef, enableCApi, rootContent, frameMgr)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_setFusionRendererRootNode")
+fun _Export_ArkUIViewController_setFusionRendererRootNode(
+    controllerRef: COpaquePointer,
+    rootFrameNode: napi_value,
+    uiContext: napi_value,
+) = _ArkUIViewController_setFusionRendererRootNode(controllerRef, rootFrameNode, uiContext)
 
 /**
  * Call from native host when receiving low-memory level. [rawLevel]: either HarmonyOS

@@ -19,6 +19,7 @@
 #include "libkn_api.h"
 #include "xcomponent_log.h"
 #include "xcomponent_render.h"
+#include <hilog/log.h>
 
 namespace androidx::compose::ui::arkui::utils {
 void ArkUIViewController_setId(ArkUIViewController *controller, const std::string &id) {
@@ -406,6 +407,19 @@ void ArkUIViewController_initLtpoFrameRateController(ArkUIViewController *contro
         return;
     }
     androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNode(controller, false, nullptr, frameMgr);
+}
+
+void ArkUIViewController_setFusionRendererRootNode(
+    ArkUIViewController *controller,
+    napi_env env,
+    napi_value rootFrameNode,
+    napi_value uiContext
+) {
+    if (controller == nullptr || env == nullptr || rootFrameNode == nullptr || uiContext == nullptr) {
+        LOGE("ArkUIViewController_setFusionRendererRootNode: controller, env, rootFrameNode, or uiContext is null");
+        return;
+    }
+    androidx_compose_ui_arkui_ArkUIViewController_setFusionRendererRootNode(controller, rootFrameNode, uiContext);
 }
 
 void ArkUiViewControllerOnIdle(ArkUIViewController *controller, uint64_t timeLeft)

@@ -78,6 +78,10 @@ extern void InitJsRenderNodeContext(void *env, void *nodeConstructor, void *stat
                                     KBoolean fixed);
 extern void JsNodeDraw(void* canvas, void* node);
 extern void androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNode(void* controllerRef, KBoolean enableCApi, void* rootContent, void* frameMgr);
+extern void androidx_compose_ui_arkui_ArkUIViewController_setFusionRendererRootNode(
+    void* controllerRef,
+    void* rootFrameNode,
+    void* uiContext);
 extern int androidx_compose_ui_arkui_ArkUIViewController_getRendererTypeId();
 
 #ifdef __cplusplus

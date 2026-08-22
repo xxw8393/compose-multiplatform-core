@@ -302,6 +302,7 @@ internal class ScrollableNode(
             nestedScrollDispatcher = nestedScrollDispatcher,
             onScrollChangedDispatcher = this,
             isScrollableNodeAttached = { isAttached },
+            acquireUiDvsyncForFling = { acquireUiDvsyncForFling() },
         )
 
     override val nestedScrollConnection =
@@ -591,6 +592,11 @@ internal interface ScrollConfig {
 internal expect fun CompositionLocalConsumerModifierNode.platformScrollConfig(): ScrollConfig
 
 /**
+ * Acquires the platform DVSync resource for one fling and returns its idempotent release action.
+ */
+internal expect fun CompositionLocalConsumerModifierNode.acquireUiDvsyncForFling(): (() -> Unit)?
+
+/**
  * Holds all scrolling related logic: controls nested scrolling, flinging, overscroll and delta
  * dispatching.
  */
@@ -603,6 +609,7 @@ internal class ScrollingLogic(
     private var nestedScrollDispatcher: NestedScrollDispatcher,
     private var onScrollChangedDispatcher: OnScrollChangedDispatcher,
     private val isScrollableNodeAttached: () -> Boolean,
+    private val acquireUiDvsyncForFling: () -> (() -> Unit)? = { null },
 ) : ScrollLogic {
     // specifies if this scrollable node is currently flinging
     override var isFlinging = false
@@ -762,7 +769,9 @@ internal class ScrollingLogic(
     override suspend fun doFlingAnimation(available: Velocity): Velocity {
         var result: Velocity = available
         isFlinging = true
+        var releaseUiDvsync: (() -> Unit)? = null
         try {
+            releaseUiDvsync = acquireUiDvsyncForFling()
             scroll(scrollPriority = MutatePriority.Default) {
                 val nestedScrollScope = this
                 val reverseScope =
@@ -804,6 +813,7 @@ internal class ScrollingLogic(
             }
         } finally {
             isFlinging = false
+            releaseUiDvsync?.invoke()
         }
 
         return result

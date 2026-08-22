@@ -1844,6 +1844,16 @@ fun _ArkUIViewController_initFusionRendererNode(
     FusionRendererNapiBridge.initNode(controller, enableCApi, rootContent, frameMgr)
 }
 
+@InternalComposeApi
+fun _ArkUIViewController_setFusionRendererRootNode(
+    controllerRef: COpaquePointer,
+    rootFrameNode: napi_value,
+    uiContext: napi_value,
+) {
+    val controller = controllerRef.getController() ?: return
+    FusionRendererNapiBridge.setRootFrameNode(controller, rootFrameNode, uiContext)
+}
+
 /**
  * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer context
  * (global, idempotent). Registers JS class constructors, vp2px ratio, and CAPIFixed flag for

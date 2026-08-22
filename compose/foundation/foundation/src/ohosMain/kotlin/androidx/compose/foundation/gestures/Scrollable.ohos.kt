@@ -17,10 +17,16 @@
 
 package androidx.compose.foundation.gestures
 
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.animation.splineBasedDecay
+import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
+import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.platform.LocalArkUIViewController
+import androidx.compose.ui.platform.acquireUiDvsyncForFling
 
 internal actual fun platformScrollableDefaultFlingBehavior(): ScrollableDefaultFlingBehavior =
     // Use Android DefaultFlingBehavior instead of CupertinoFlingBehavior to fix ScrollingLogic.shouldScrollImmediately.
@@ -36,3 +42,13 @@ internal actual fun rememberPlatformDefaultFlingBehavior(): FlingBehavior {
     }
 }
 //endregion
+
+@OptIn(ExperimentalFoundationApi::class)
+internal actual fun CompositionLocalConsumerModifierNode.acquireUiDvsyncForFling(): (() -> Unit)? {
+    if (!ComposeFoundationFlags.isUiDvsyncSwitchEnabled || !node.isAttached) {
+        return null
+    }
+
+    val controller = currentValueOf(LocalArkUIViewController)
+    return controller.acquireUiDvsyncForFling()
+}
