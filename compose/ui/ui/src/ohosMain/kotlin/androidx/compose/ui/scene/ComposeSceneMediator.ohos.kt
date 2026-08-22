@@ -192,7 +192,8 @@ internal class ComposeSceneMediator(
     // isRequestDragAndDropTransferRequired returns true
     // Use a lazy reference to scene that will be initialized later to break the circular dependency
     private var sceneRef: ComposeScene? = null
-    private val prefetchSchedulerOwner = OhosPlatformPrefetchScheduler.createOwner()
+    private val prefetchSchedulerOwner =
+        OhosPlatformPrefetchScheduler.createOwner(controller::invalidate)
 
     private val tempDragAndDropManager: PlatformDragAndDropManager by lazy {
         HarmonyOSDragAndDropManager(
@@ -383,6 +384,12 @@ internal class ComposeSceneMediator(
             // processInteropActions needs to be placed behind render.draw() to avoid drawing out of
             // sync problems
             processInteropActions()
+            val frameTimeNanos = when {
+                timestamp > 0L -> timestamp
+                targetTimestamp > 0L -> targetTimestamp
+                else -> currentNanoTime()
+            }
+            prefetchSchedulerOwner.onFrame(frameTimeNanos)
         }
     }
 

@@ -69,6 +69,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.util.trace
 import kotlin.jvm.JvmInline
 
 /**
@@ -602,6 +603,7 @@ internal class LayoutNodeSubcompositionsState(
                     }
                     @Suppress("ExceptionMessage") checkPrecondition(precomposedCount > 0)
                     precomposedCount--
+                    trace("compose:lazy:prefetch:consume_hit:slotId=$slotId") { }
                     precomposed
                 } else {
                     takeNodeFromReusables(slotId) ?: createNodeAt(currentIndex)

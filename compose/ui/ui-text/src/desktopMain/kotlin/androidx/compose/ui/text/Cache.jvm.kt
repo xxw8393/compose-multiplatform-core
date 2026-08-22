@@ -16,10 +16,8 @@
 
 package androidx.compose.ui.text
 
+internal actual class WeakKeysCache<K : Any, V : Any> {
+    private val cache = java.util.WeakHashMap<K, V>()
 
-internal actual class WeakKeysCache<K : Any, V: Any> {
-    private val cache =  java.util.WeakHashMap<K, V>()
-
-    actual inline fun getOrPut(key: K, loader: (K) -> V): V =
-        cache.getOrPut(key) { loader(key) }
+    actual fun getOrPut(key: K, loader: (K) -> V): V = cache.getOrPut(key) { loader(key) }
 }

@@ -72,6 +72,9 @@ object ComposeFoundationFlags {
     // TODO: b/455592302
     @field:Suppress("MutableBareField") @JvmField var isSmartSelectionEnabled = true
 
+    /** Whether lazy layout prefetch requests are created and consumed. */
+    @field:Suppress("MutableBareField") @JvmField var isLazyLayoutPrefetchEnabled = true
+
     /**
      * Whether to support inherited text styles. If enabled, text styles set by the styles API will
      * be inherited by text composables contained in a style box.
@@ -93,6 +96,12 @@ object ComposeFoundationFlags {
      */
     // TODO: b/455589928
     @field:Suppress("MutableBareField") @JvmField var isPausableCompositionInPrefetchEnabled = true
+
+    /**
+     * Whether lazy layout prefetch also prepares eligible simple text paragraphs off the UI thread
+     * and reuses them during the subsequent measure pass.
+     */
+    @field:Suppress("MutableBareField") @JvmField var isTextLayoutOffloadInPrefetchEnabled = true
 
     /**
      * With this flag on, Pager will use Cache Window as the default prefetching strategy, instead

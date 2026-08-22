@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.constrain
+import androidx.compose.ui.util.trace
 import kotlin.jvm.JvmInline
 import kotlin.math.min
 
@@ -163,6 +164,42 @@ internal class ParagraphLayoutCache(
                 constraints
             }
 
+        val localDensity = density
+        val prefetchedKey =
+            buildPrefetchKeyOrNull(
+                text = text,
+                style = style,
+                density = localDensity,
+                layoutDirection = layoutDirection,
+                fontFamilyResolver = fontFamilyResolver,
+                overflow = overflow,
+                softWrap = softWrap,
+                maxLines = maxLines,
+                minLines = minLines,
+                constraints = finalConstraints,
+            )
+        if (
+            prefetchedKey != null &&
+                tryApplyPrefetchedParagraph(prefetchedKey, finalConstraints, layoutDirection)
+        ) {
+            trace("compose:text:prefetch:fast_path") { observeFontChanges }
+            return true
+        }
+        if (localDensity != null) {
+            maybeSchedulePrefetchedParagraph(
+                text = text,
+                style = style,
+                density = localDensity,
+                layoutDirection = layoutDirection,
+                fontFamilyResolver = fontFamilyResolver,
+                overflow = overflow,
+                softWrap = softWrap,
+                maxLines = maxLines,
+                minLines = minLines,
+                constraints = finalConstraints,
+            )
+        }
+
         if (!newLayoutWillBeDifferent(finalConstraints, layoutDirection)) {
             if (finalConstraints != prevConstraints) {
                 // ensure size and overflow is still accurate
@@ -183,17 +220,20 @@ internal class ParagraphLayoutCache(
         }
 
         paragraph =
-            layoutText(finalConstraints, layoutDirection).also {
-                prevConstraints = finalConstraints
-                val localSize =
-                    finalConstraints.constrain(
-                        IntSize(it.width.ceilToIntPx(), it.height.ceilToIntPx())
-                    )
-                layoutSize = localSize
-                didOverflow =
-                    overflow != TextOverflow.Visible &&
-                        (localSize.width < it.width || localSize.height < it.height)
-            }
+            trace("compose:text:prefetch:fast_path_not") {
+                    layoutText(finalConstraints, layoutDirection)
+                }
+                .also {
+                    prevConstraints = finalConstraints
+                    val localSize =
+                        finalConstraints.constrain(
+                            IntSize(it.width.ceilToIntPx(), it.height.ceilToIntPx())
+                        )
+                    layoutSize = localSize
+                    didOverflow =
+                        overflow != TextOverflow.Visible &&
+                            (localSize.width < it.width || localSize.height < it.height)
+                }
         return true
     }
 
@@ -272,15 +312,17 @@ internal class ParagraphLayoutCache(
                     localIntrinsics.hasStaleResolvedFonts
             ) {
                 intrinsicsLayoutDirection = layoutDirection
-                ParagraphIntrinsics(
-                    text = text,
-                    style = resolveDefaults(style, layoutDirection),
-                    annotations = listOf(),
-                    density = density!!,
-                    fontFamilyResolver = fontFamilyResolver,
-                    placeholders = listOf(),
-                    softWrap = softWrap,
-                )
+                trace("compose:text:layout:create_intrinsics") {
+                    ParagraphIntrinsics(
+                        text = text,
+                        style = resolveDefaults(style, layoutDirection),
+                        annotations = listOf(),
+                        density = density!!,
+                        fontFamilyResolver = fontFamilyResolver,
+                        placeholders = listOf(),
+                        softWrap = softWrap,
+                    )
+                }
             } else {
                 localIntrinsics
             }
@@ -297,18 +339,20 @@ internal class ParagraphLayoutCache(
     internal fun layoutText(constraints: Constraints, layoutDirection: LayoutDirection): Paragraph {
         val localParagraphIntrinsics = setLayoutDirection(layoutDirection)
 
-        return Paragraph(
-            paragraphIntrinsics = localParagraphIntrinsics,
-            constraints =
-                finalConstraints(
-                    constraints,
-                    softWrap,
-                    overflow,
-                    localParagraphIntrinsics.maxIntrinsicWidth,
-                ),
-            maxLines = finalMaxLines(softWrap, overflow, maxLines),
-            overflow = overflow,
-        )
+        return trace("compose:text:layout:create_paragraph") {
+            Paragraph(
+                paragraphIntrinsics = localParagraphIntrinsics,
+                constraints =
+                    finalConstraints(
+                        constraints,
+                        softWrap,
+                        overflow,
+                        localParagraphIntrinsics.maxIntrinsicWidth,
+                    ),
+                maxLines = finalMaxLines(softWrap, overflow, maxLines),
+                overflow = overflow,
+            )
+        }
     }
 
     /**
@@ -355,6 +399,61 @@ internal class ParagraphLayoutCache(
         prevConstraints = Constraints.fixed(0, 0)
         layoutSize = IntSize(0, 0)
         didOverflow = false
+    }
+
+    internal fun tryApplyPrefetchedParagraph(
+        key: TextPrefetchKey,
+        constraints: Constraints,
+        layoutDirection: LayoutDirection,
+    ): Boolean {
+        val prefetchedLayout = TextPrefetchSupport.tryConsume(key) ?: return false
+        if (prefetchedLayout.layoutDirection != layoutDirection) {
+            trace("compose:text:prefetch:fast_path_miss:layout_direction") {}
+            return false
+        }
+        val effectiveMaxWidth =
+            if (constraints.maxWidth > 0 && constraints.maxWidth != Constraints.Infinity) {
+                constraints.maxWidth
+            } else {
+                Constraints.Infinity
+            }
+        val prefetchedParagraphWidth = prefetchedLayout.paragraph.width.ceilToIntPx()
+        if (
+            effectiveMaxWidth != Constraints.Infinity &&
+                effectiveMaxWidth < prefetchedParagraphWidth
+        ) {
+            trace(
+                "compose:text:prefetch:fast_path_miss:width reason=width " +
+                    "prefetchedWidth=$prefetchedParagraphWidth currentMaxWidth=$effectiveMaxWidth"
+            ) {}
+            paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
+            intrinsicsLayoutDirection = layoutDirection
+            return false
+        }
+        if (constraints.minWidth > prefetchedParagraphWidth) {
+            trace(
+                "compose:text:prefetch:fast_path_miss:minWidth reason=minWidth " +
+                    "prefetchedWidth=$prefetchedParagraphWidth " +
+                    "currentMinWidth=${constraints.minWidth}"
+            ) {}
+            paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
+            intrinsicsLayoutDirection = layoutDirection
+            return false
+        }
+        paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
+        intrinsicsLayoutDirection = layoutDirection
+        val localParagraph = prefetchedLayout.paragraph
+        paragraph = localParagraph
+        prevConstraints = constraints
+        val localSize =
+            constraints.constrain(
+                IntSize(localParagraph.width.ceilToIntPx(), localParagraph.height.ceilToIntPx())
+            )
+        layoutSize = localSize
+        didOverflow =
+            overflow != TextOverflow.Visible &&
+                (localSize.width < localParagraph.width || localSize.height < localParagraph.height)
+        return true
     }
 
     /**
