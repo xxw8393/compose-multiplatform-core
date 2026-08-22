@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.KeyEvent
@@ -47,6 +48,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.round
+import androidx.compose.ui.unit.toOffset
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachReversed
@@ -218,12 +221,12 @@ private class CanvasLayersComposeSceneImpl(
 
     override fun invalidatePositionInWindow() {
         check(!isClosed) { "invalidatePositionInWindow called after ComposeScene is closed" }
-        mainOwner.invalidatePositionInWindow()
+        forEachOwner { it.invalidatePositionInWindow() }
     }
 
     override fun invalidatePositionOnScreen() {
         check(!isClosed) { "invalidatePositionOnScreen called after ComposeScene is closed" }
-        mainOwner.invalidatePositionOnScreen()
+        forEachOwner { it.invalidatePositionOnScreen() }
     }
 
     override val hasPendingMeasureOrLayout: Boolean
@@ -684,8 +687,10 @@ private class CanvasLayersComposeSceneImpl(
             }
         }
 
-        override fun calculateLocalPosition(positionInWindow: IntOffset): IntOffset =
-            positionInWindow // [ComposeScene] is equal to window in this implementation.
+        override fun calculateLocalPosition(positionInWindow: IntOffset): IntOffset {
+            val localPosition = platformContext.convertWindowToLocalPosition(positionInWindow.toOffset())
+            return if (localPosition.isSpecified) localPosition.round() else positionInWindow
+        }
 
         fun onOutsidePointerEvent(event: PointerInputEvent) {
             if (!event.isMouseOrSingleTouch()) {

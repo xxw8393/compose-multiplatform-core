@@ -24,6 +24,8 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.platform.textinput.EnterKeyType
 import androidx.compose.ui.platform.textinput.InputConnection
@@ -45,7 +47,7 @@ import kotlinx.coroutines.awaitCancellation
  * @since 2024/5/14
  */
 internal class PlatformContextImpl(
-    override val windowInfo: WindowInfo,
+    private val windowContext: PlatformWindowContext,
     override val textInputService: PlatformTextInputService,
     override val textToolbar: TextToolbar,
     override val semanticsOwnerListener: PlatformContext.SemanticsOwnerListener?,
@@ -56,6 +58,33 @@ internal class PlatformContextImpl(
     override val architectureComponentsOwner: PlatformArchitectureComponentsOwner,
     override val prefetchScheduler: PlatformPrefetchScheduler,
 ) : PlatformContext by PlatformContext.Empty() {
+
+    override val windowInfo: WindowInfo
+        get() = windowContext.windowInfo
+
+    override fun convertLocalToWindowPosition(localPosition: Offset): Offset {
+        val containerPosition = windowContext.positionInWindow
+        return if (containerPosition.isSpecified) localPosition + containerPosition
+        else Offset.Unspecified
+    }
+
+    override fun convertWindowToLocalPosition(positionInWindow: Offset): Offset {
+        val containerPosition = windowContext.positionInWindow
+        return if (containerPosition.isSpecified) positionInWindow - containerPosition
+        else Offset.Unspecified
+    }
+
+    override fun convertLocalToScreenPosition(localPosition: Offset): Offset {
+        val containerPosition = windowContext.positionOnScreen
+        return if (containerPosition.isSpecified) localPosition + containerPosition
+        else Offset.Unspecified
+    }
+
+    override fun convertScreenToLocalPosition(positionOnScreen: Offset): Offset {
+        val containerPosition = windowContext.positionOnScreen
+        return if (containerPosition.isSpecified) positionOnScreen - containerPosition
+        else Offset.Unspecified
+    }
 
     override val viewConfiguration =
         object : ViewConfiguration by super.viewConfiguration {

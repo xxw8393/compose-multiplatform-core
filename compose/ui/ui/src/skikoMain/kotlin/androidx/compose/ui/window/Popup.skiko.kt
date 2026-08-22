@@ -37,7 +37,8 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.layout.EmptyLayout
 import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalPlatformWindowInsets
@@ -487,16 +488,20 @@ private fun PopupLayout(
     content: @Composable () -> Unit
 ) {
     // Use a MutableState directly to avoid recomposing when the value changes
-    val parentBoundsInWindow: MutableState<IntRect> = remember { mutableStateOf(IntRect.Zero) }
-    EmptyLayout(Modifier.onPlaced { childCoordinates ->
+    val parentBounds: MutableState<PopupAnchorBounds> = remember {
+        mutableStateOf(PopupAnchorBounds.Zero)
+    }
+    EmptyLayout(Modifier.onGloballyPositioned { childCoordinates ->
         // This will be called before the popup measure policy is actually asked to calculate
         // the popup's position, so it will never see the initial value of IntRect.Zero
         childCoordinates.parentCoordinates?.let {
             // Nodes which read layout coordinates (including, e.g., positionInWindow) in
             // layout/placement get invalidated when these coordinates change
-            val layoutPosition = it.positionInWindow().round()
             val layoutSize = it.size
-            parentBoundsInWindow.value = IntRect(layoutPosition, layoutSize)
+            parentBounds.value = PopupAnchorBounds(
+                inRoot = IntRect(it.positionInRoot().round(), layoutSize),
+                inWindow = IntRect(it.positionInWindow().round(), layoutSize),
+            )
         }
     })
 
@@ -518,7 +523,7 @@ private fun PopupLayout(
             containerSize = containerSize,
             platformInsets = platformInsets,
             layoutDirection = layoutDirection,
-            parentBoundsInWindow = parentBoundsInWindow
+            parentBounds = parentBounds
         )
         // TODO: remove exclude in favor of excludeWindowInsets https://youtrack.jetbrains.com/issue/CMP-9379
         LocalPlatformWindowInsets.current.exclude(
@@ -558,7 +563,7 @@ private fun rememberPopupMeasurePolicy(
     containerSize: IntSize,
     platformInsets: PlatformInsets,
     layoutDirection: LayoutDirection,
-    parentBoundsInWindow: MutableState<IntRect>
+    parentBounds: MutableState<PopupAnchorBounds>
 ) = remember(
     layer,
     popupPositionProvider,
@@ -566,34 +571,45 @@ private fun rememberPopupMeasurePolicy(
     containerSize,
     platformInsets,
     layoutDirection,
-    parentBoundsInWindow
+    parentBounds
 ) {
     ComposeSceneLayerMeasurePolicy(
         platformInsets = platformInsets,
         usePlatformDefaultWidth = properties.usePlatformDefaultWidth
     ) { contentSize ->
-        val parentRectInWindow = parentBoundsInWindow.value
-        val positionWithInsets =
+        val anchorBounds = parentBounds.value
+        val positionInRoot =
             positionWithInsets(platformInsets, containerSize) { sizeWithoutInsets ->
                 // Position provider works in coordinates without insets.
-                val boundsWithoutInsets = parentRectInWindow.translate(
+                val boundsWithoutInsets = anchorBounds.inRoot.translate(
                     -platformInsets.left,
                     -platformInsets.top
                 )
-                val positionInWindow = popupPositionProvider.calculatePosition(
+                val position = popupPositionProvider.calculatePosition(
                     anchorBounds = boundsWithoutInsets,
                     windowSize = sizeWithoutInsets,
                     layoutDirection = layoutDirection,
                     popupContentSize = contentSize
                 )
                 if (properties.clippingEnabled) {
-                    clipPosition(positionInWindow, contentSize, sizeWithoutInsets)
+                    clipPosition(position, contentSize, sizeWithoutInsets)
                 } else {
-                    positionInWindow
+                    position
                 }
             }
-        layer.boundsInWindow = IntRect(positionWithInsets, contentSize)
-        layer.calculateLocalPosition(positionWithInsets)
+        val rootPositionInWindow = anchorBounds.inWindow.topLeft - anchorBounds.inRoot.topLeft
+        val positionInWindow = positionInRoot + rootPositionInWindow
+        layer.boundsInWindow = IntRect(positionInWindow, contentSize)
+        layer.calculateLocalPosition(positionInWindow)
+    }
+}
+
+private data class PopupAnchorBounds(
+    val inRoot: IntRect,
+    val inWindow: IntRect,
+) {
+    companion object {
+        val Zero = PopupAnchorBounds(IntRect.Zero, IntRect.Zero)
     }
 }
 

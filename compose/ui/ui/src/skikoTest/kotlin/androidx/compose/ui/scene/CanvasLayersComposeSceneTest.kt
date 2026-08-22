@@ -18,14 +18,27 @@ package androidx.compose.ui.scene
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.FrameRecomposer
+import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.WindowInfoImpl
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
 import kotlin.coroutines.CoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -36,6 +49,142 @@ import kotlinx.coroutines.test.runTest
 import org.jetbrains.skia.Surface
 
 class CanvasLayersComposeSceneTest {
+
+    @Test
+    fun popupPositioningUsesSceneCoordinatesForEmbeddedWindow() = runTest(StandardTestDispatcher()) {
+        val frameRecomposer = FrameRecomposer(coroutineContext)
+        var windowOffset = Offset(40f, 30f)
+        val convertedWindowPositions = mutableListOf<Offset>()
+        val emptyPlatformContext = PlatformContext.Empty().also {
+            (it.windowInfo as WindowInfoImpl).containerSize = IntSize(300, 300)
+        }
+        val platformContext = object : PlatformContext by emptyPlatformContext {
+            override fun convertLocalToWindowPosition(localPosition: Offset): Offset =
+                localPosition + windowOffset
+
+            override fun convertWindowToLocalPosition(positionInWindow: Offset): Offset {
+                convertedWindowPositions.add(positionInWindow)
+                return positionInWindow - windowOffset
+            }
+        }
+        val recordedAnchorBounds = mutableListOf<IntRect>()
+        val recordedWindowSizes = mutableListOf<IntSize>()
+        val recordingPositionProvider = object : PopupPositionProvider {
+            override fun calculatePosition(
+                anchorBounds: IntRect,
+                windowSize: IntSize,
+                layoutDirection: LayoutDirection,
+                popupContentSize: IntSize,
+            ): IntOffset {
+                recordedAnchorBounds.add(anchorBounds)
+                recordedWindowSizes.add(windowSize)
+                return IntOffset(
+                    x = anchorBounds.left.coerceIn(
+                        0,
+                        (windowSize.width - popupContentSize.width).coerceAtLeast(0),
+                    ),
+                    y = anchorBounds.top,
+                )
+            }
+        }
+        CanvasLayersComposeScene(
+            frameRecomposer = frameRecomposer,
+            size = IntSize(300, 300),
+            platformContext = platformContext,
+        ).use { scene ->
+            scene.setContent {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.offset(100.dp, 20.dp).size(50.dp)) {
+                        Popup(popupPositionProvider = recordingPositionProvider) {
+                            Box(Modifier.size(250.dp, 10.dp))
+                        }
+                    }
+                }
+            }
+            scene.measureAndLayout()
+            Snapshot.sendApplyNotifications()
+            testScheduler.runCurrent()
+            scene.measureAndLayout()
+            assertEquals(IntOffset(100, 20), recordedAnchorBounds.last().topLeft)
+            assertEquals(IntSize(300, 300), recordedWindowSizes.last())
+            assertEquals(Offset(90f, 50f), convertedWindowPositions.last())
+
+            windowOffset = Offset(80f, 60f)
+            scene.invalidatePositionInWindow()
+            Snapshot.sendApplyNotifications()
+            testScheduler.runCurrent()
+            scene.measureAndLayout()
+
+            assertEquals(
+                IntOffset(100, 20),
+                recordedAnchorBounds.last().topLeft,
+                "recordedAnchorBounds=$recordedAnchorBounds",
+            )
+            assertEquals(Offset(130f, 80f), convertedWindowPositions.last())
+        }
+        frameRecomposer.close()
+    }
+
+    @Test
+    fun positionInvalidationUpdatesAttachedLayerOwner() = runTest(StandardTestDispatcher()) {
+        val frameRecomposer = FrameRecomposer(coroutineContext)
+        var windowOffset = Offset(40f, 30f)
+        val platformContext = object : PlatformContext by PlatformContext.Empty() {
+            override fun convertLocalToWindowPosition(localPosition: Offset): Offset =
+                localPosition + windowOffset
+        }
+        var layerPosition = Offset.Unspecified
+        CanvasLayersComposeScene(
+            frameRecomposer = frameRecomposer,
+            size = IntSize(100, 100),
+            platformContext = platformContext,
+        ).use { scene ->
+            scene.setContent {
+                val layer = rememberComposeSceneLayer()
+                layer.Content {
+                    Box(
+                        Modifier.fillMaxSize().onGloballyPositioned {
+                            layerPosition = it.positionInWindow()
+                        }
+                    )
+                }
+            }
+            scene.measureAndLayout()
+            assertEquals(Offset(40f, 30f), layerPosition)
+
+            windowOffset = Offset(80f, 60f)
+            scene.invalidatePositionInWindow()
+
+            assertEquals(Offset(80f, 60f), layerPosition)
+        }
+        frameRecomposer.close()
+    }
+
+    @Test
+    fun layerConvertsWindowPositionThroughPlatformContext() = runTest(StandardTestDispatcher()) {
+        val frameRecomposer = FrameRecomposer(coroutineContext)
+        val windowOffset = Offset(40f, 30f)
+        val platformContext = object : PlatformContext by PlatformContext.Empty() {
+            override fun convertWindowToLocalPosition(positionInWindow: Offset): Offset =
+                positionInWindow - windowOffset
+        }
+        var layer: ComposeSceneLayer? = null
+        CanvasLayersComposeScene(
+            frameRecomposer = frameRecomposer,
+            size = IntSize(100, 100),
+            platformContext = platformContext,
+        ).use { scene ->
+            scene.setContent {
+                layer = rememberComposeSceneLayer()
+            }
+
+            assertEquals(
+                IntOffset(60, 50),
+                layer!!.calculateLocalPosition(IntOffset(100, 80)),
+            )
+        }
+        frameRecomposer.close()
+    }
 
     @Test
     fun sceneSizeChangeTriggersInvalidation() = runTest(StandardTestDispatcher()) {

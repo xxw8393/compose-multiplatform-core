@@ -86,6 +86,7 @@ export class ComposeComponentHost {
   private routerPageObserverRegistered: boolean = false;
   private environmentCallback: ComposeEnvironmentCallback | null = null;
   private environmentCallbackId: number = -1;
+  private lastCoordinatePayload: string | null = null;
   /** Best-effort: updated from [windowStage] events (same source as [WindowStageManager]). */
   private appInForegroundByWindowStage: boolean = true;
   private windowStageForegroundRelease: (() => void) | null = null;
@@ -211,6 +212,28 @@ export class ComposeComponentHost {
     this.msgService.onConfigurationUpdate(config, ctrl);
   }
 
+  /** Reports this Compose host's window/screen offsets in physical pixels. */
+  reportCoordinateOffsets(componentId: string): void {
+    const uiCtx = this.uiCtx;
+    if (uiCtx === null) {
+      return;
+    }
+    try {
+      const info = uiCtx.getComponentUtils().getRectangleById(componentId);
+      const payload = `${info.windowOffset.x},${info.windowOffset.y},${info.screenOffset.x},${info.screenOffset.y}`;
+      if (payload === this.lastCoordinatePayload) {
+        return;
+      }
+      this.lastCoordinatePayload = payload;
+      this.msgService.messenger.send('compose.ui:CoordinateOffsets.update', payload);
+    } catch (e) {
+      ComposeLogger.w(
+        'ComposeCoordinates',
+        `Coordinate query failed componentId=${componentId}, error=${e}`
+      );
+    }
+  }
+
   /**
    * Unregister screen change listener. Use the same struct instance passed to registerScreenChange().
    */
@@ -252,6 +275,10 @@ export class ComposeComponentHost {
     this.physicalKeyboardManager?.aboutToDisappear();
     this.physicalKeyboardManager = null;
     this.lifecycle.aboutToDisappear();
+    if (this.lastCoordinatePayload !== null) {
+      this.msgService.messenger.send('compose.ui:CoordinateOffsets.clear', '');
+      this.lastCoordinatePayload = null;
+    }
     this.msgService.dispose();
     this.refreshId = undefined;
     this.controller = null;
