@@ -17,6 +17,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
 
 /**
@@ -29,6 +30,12 @@ internal class PlatformWindowContext {
     private val _windowInfo = WindowInfoImpl()
     val windowInfo: WindowInfo get() = _windowInfo
 
+    var positionInWindow: Offset = Offset.Unspecified
+        private set
+
+    var positionOnScreen: Offset = Offset.Unspecified
+        private set
+
     fun setWindowFocused(focused: Boolean) {
         _windowInfo.isWindowFocused = focused
     }
@@ -37,5 +44,29 @@ internal class PlatformWindowContext {
         if (_windowInfo.containerSize != size) {
             _windowInfo.containerSize = size
         }
+    }
+
+    fun setCoordinateOffsets(positionInWindow: Offset, positionOnScreen: Offset): Boolean {
+        if (
+            this.positionInWindow == positionInWindow &&
+                this.positionOnScreen == positionOnScreen
+        ) {
+            return false
+        }
+        this.positionInWindow = positionInWindow
+        this.positionOnScreen = positionOnScreen
+        return true
+    }
+
+    fun clearCoordinateOffsets(): Boolean {
+        if (
+            positionInWindow == Offset.Unspecified &&
+                positionOnScreen == Offset.Unspecified
+        ) {
+            return false
+        }
+        positionInWindow = Offset.Unspecified
+        positionOnScreen = Offset.Unspecified
+        return true
     }
 }

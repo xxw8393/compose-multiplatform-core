@@ -2941,12 +2941,16 @@ internal class AccessibilityMediator(
             }
         val setScreenRectInt = boundsForArkUi.roundToIntRect()
 
-        // Apply window offset to map CMP-relative coordinates to screen-relative coordinates.
-        // Essential for "sandwich" UI where CMP is just one layer among multiple NodeContainers.
-        // P0 Correction: Coordinates from Compose (boundsInWindow/boundsInRoot) already
-        // appear to be window-relative in this port. Adding windowOffset results in
-        // double-offset (focus ring too low). Removing offset addition to align.
-        val finalScreenRect = setScreenRectInt
+        // ArkUI mounts virtual accessibility nodes below the already-positioned Compose container.
+        // Compose now reports window-relative bounds, so convert them back to container-local
+        // coordinates before ArkUI applies the container transform.
+        val finalScreenRect =
+            IntRect(
+                left = setScreenRectInt.left - windowOffset.x,
+                top = setScreenRectInt.top - windowOffset.y,
+                right = setScreenRectInt.right - windowOffset.x,
+                bottom = setScreenRectInt.bottom - windowOffset.y,
+            )
 
         info.setScreenRect(finalScreenRect)
 

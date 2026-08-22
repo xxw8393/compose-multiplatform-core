@@ -298,7 +298,7 @@ export struct SkiaRenderCompose {
             // This is critical for mixed "sandwich" layouts where XComponent is not at (0,0).
             this.componentGlobalX = newArea.globalPosition.x as number;
             this.componentGlobalY = newArea.globalPosition.y as number;
-            this.host.msgService.messenger?.send('compose.ui:WindowOffset.update', `${this.componentGlobalX},${this.componentGlobalY}`);
+            this.host.reportCoordinateOffsets(this.componentId);
 
             this.host.msgService.messenger.send("compose.ui:WindowInsets.refreshAll", "");
            })

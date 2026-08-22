@@ -49,6 +49,7 @@ import androidx.compose.ui.arkui.mediaquery.MediaQueryManager
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
 import androidx.compose.ui.backhandler.PlatformBackHandlerDispatcherProviderRegistry
 import androidx.compose.ui.extention.DelicateComposeApi
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.layer.DefaultOffscreenSurfacePool
 import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
@@ -137,6 +138,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.round
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.cinterop.*
 import kotlinx.coroutines.Dispatchers
@@ -421,6 +423,22 @@ internal class ComposeArkUIViewContainer(
         mediator?.onConfigurationUpdate()
     }
 
+    override fun onCoordinateOffsetsChanged(
+        positionInWindow: Offset,
+        positionOnScreen: Offset,
+    ) {
+        if (surfaceCallbacksClosed) return
+        if (windowContext.setCoordinateOffsets(positionInWindow, positionOnScreen)) {
+            mediator?.onCoordinateOffsetsChanged()
+        }
+    }
+
+    override fun onCoordinateOffsetsCleared() {
+        if (windowContext.clearCoordinateOffsets()) {
+            mediator?.onCoordinateOffsetsChanged()
+        }
+    }
+
     /**
      * Resolves [LocalSystemTheme] from ArkTS [compose.ui:Density.getColorMode] (normalized 0=dark,
      * 1=light) and falls back to Skiko [currentSystemTheme] when OHOS reports NOT_SET (-1) or host
@@ -632,6 +650,7 @@ internal class ComposeArkUIViewContainer(
         // onSurfaceDestroyed.
         surfaceCallbacksClosed = true
         nativeSurfaceHasBeenDestroyed = true
+        windowContext.clearCoordinateOffsets()
         LtpoControllerRegistry.unregister(id)
         ltpoReportingContext.animationAggregator.clearAllFrameRates()
         disposeLtpoFrameRateController()
@@ -880,12 +899,26 @@ internal class ComposeArkUIViewContainer(
             ): ComposeSceneLayer {
                 val scene = mediator?.scene as? ComposeSceneContext
                 if (scene != null) {
-                    return scene.createLayer(
-                        density = density,
-                        layoutDirection = layoutDirection,
-                        focusable = focusable,
-                        consumePointerInputOutside = consumePointerInputOutside,
-                    )
+                    val layer =
+                        scene.createLayer(
+                            density = density,
+                            layoutDirection = layoutDirection,
+                            focusable = focusable,
+                            consumePointerInputOutside = consumePointerInputOutside,
+                        )
+                    return object : ComposeSceneLayer by layer {
+                        override fun calculateLocalPosition(
+                            positionInWindow: IntOffset
+                        ): IntOffset =
+                            platformContext
+                                .convertWindowToLocalPosition(
+                                    Offset(
+                                        positionInWindow.x.toFloat(),
+                                        positionInWindow.y.toFloat(),
+                                    )
+                                )
+                                .round()
+                    }
                 }
                 return object : ComposeSceneLayer {
                     override var density: Density = density
@@ -914,7 +947,14 @@ internal class ComposeArkUIViewContainer(
                     ) {}
 
                     override fun calculateLocalPosition(positionInWindow: IntOffset): IntOffset =
-                        positionInWindow
+                        platformContext
+                            .convertWindowToLocalPosition(
+                                Offset(
+                                    positionInWindow.x.toFloat(),
+                                    positionInWindow.y.toFloat(),
+                                )
+                            )
+                            .round()
                 }
             }
         }

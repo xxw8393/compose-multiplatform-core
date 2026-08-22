@@ -208,7 +208,7 @@ internal class ComposeSceneMediator(
 
     private val tempPlatformContext: PlatformContext by lazy {
         PlatformContextImpl(
-            windowContext.windowInfo,
+            windowContext,
             TextInputService(),
             PlatformTextToolbar(controller.messenger, PlatformClipboardProxy(controller.messenger)),
             semanticsOwnerListener,
@@ -232,26 +232,6 @@ internal class ComposeSceneMediator(
             )
         sceneRef = createdScene
         createdScene
-    }
-
-    private val dragAndDropManager: PlatformDragAndDropManager by lazy {
-        // Reuse tempDragAndDropManager since it already uses scene.rootDragAndDropNode via sceneRef
-        tempDragAndDropManager
-    }
-
-    private val platformContext: PlatformContext by lazy {
-        PlatformContextImpl(
-            windowContext.windowInfo,
-            TextInputService(),
-            PlatformTextToolbar(controller.messenger, PlatformClipboardProxy(controller.messenger)),
-            semanticsOwnerListener,
-            densityProvider = { scene.density },
-            dragAndDropManager = dragAndDropManager,
-            windowInsets = platformWindowInsets,
-            accessibilityManager = accessibilityManager,
-            architectureComponentsOwner = controller.architectureComponentsOwner,
-            prefetchScheduler = prefetchSchedulerOwner,
-        )
     }
 
     init {
@@ -458,6 +438,15 @@ internal class ComposeSceneMediator(
 
     fun onPageHide() {
         // Currently no-op; visibility state is already handled by render backends.
+    }
+
+    fun onCoordinateOffsetsChanged() {
+        if (isDisposed) return
+        sceneRef?.let {
+            it.invalidatePositionInWindow()
+            it.invalidatePositionOnScreen()
+        }
+        controller.invalidate()
     }
 
     fun dispose() {

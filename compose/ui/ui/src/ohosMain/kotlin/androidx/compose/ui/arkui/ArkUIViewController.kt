@@ -47,6 +47,7 @@ import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponen
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_releaseEGL
 import androidx.compose.ui.arkui.window.WindowStageEvent
 import androidx.compose.ui.arkui.window.WindowStageManager
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.KLogConfig
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.OhosComposeRuntimeTracerInstaller
@@ -206,6 +207,10 @@ internal sealed interface InternalArkUIViewController :
     fun onKeyEvent() {}
 
     fun onConfigurationUpdate() {}
+
+    fun onCoordinateOffsetsChanged(positionInWindow: Offset, positionOnScreen: Offset) {}
+
+    fun onCoordinateOffsetsCleared() {}
 
     fun dispatchTouchEvent(nativeTouchEvent: napi_value, ignoreInteropView: Boolean) = false
 
@@ -613,6 +618,31 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                         )
                     }
                 }
+                ""
+            }
+
+            onReceive("compose.ui:CoordinateOffsets.update") { message ->
+                // Format: "windowX,windowY,screenX,screenY" in physical pixels.
+                val parts = message.split(",")
+                val values = parts.mapNotNull { it.toFloatOrNull() }
+                if (parts.size == 4 && values.size == 4) {
+                    val positionInWindow = Offset(values[0], values[1])
+                    val positionOnScreen = Offset(values[2], values[3])
+                    onCoordinateOffsetsChanged(positionInWindow, positionOnScreen)
+                    semanticsOwner?.let {
+                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(
+                            it,
+                            IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt()),
+                        )
+                    }
+                } else {
+                    kLog.w("CoordinateOffsets invalid controller=$id payload=$message")
+                }
+                ""
+            }
+
+            onReceive("compose.ui:CoordinateOffsets.clear") {
+                onCoordinateOffsetsCleared()
                 ""
             }
 

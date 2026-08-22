@@ -159,6 +159,7 @@ export struct FusionRendererCompose {
       Stack() {
         // FusionRenderer: compose layer via NodeContainer driven by ComposeNodeController
         NodeContainer(this.composeNodeController)
+          .id(this.componentId)
           .width('100%')
           .height('100%')
           .onAreaChange((oldValue: Area, newValue: Area) => {
@@ -169,6 +170,7 @@ export struct FusionRendererCompose {
               width: vp2px(newValue.width as number),
               height: vp2px(newValue.height as number),
             });
+            this.host.reportCoordinateOffsets(this.componentId);
             // Refresh window decoration and title button insets when area changes
             this.host.msgService.messenger.send("compose.ui:WindowInsets.refreshAll", "");
            }).backgroundColor(Color.Transparent)
