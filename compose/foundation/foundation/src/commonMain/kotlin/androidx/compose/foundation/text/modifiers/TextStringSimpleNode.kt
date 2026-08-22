@@ -43,6 +43,8 @@ import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.node.invalidateLayer
 import androidx.compose.ui.node.invalidateMeasurement
 import androidx.compose.ui.node.invalidateSemantics
+import androidx.compose.ui.node.requireDensity
+import androidx.compose.ui.node.requireLayoutDirection
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.clearTextSubstitution
 import androidx.compose.ui.semantics.getTextLayoutResult
@@ -55,10 +57,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.resolveDefaults
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Constraints.Companion.fitPrioritizingWidth
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.util.fastRoundToInt
 import androidx.compose.ui.util.trace
 import kotlin.jvm.JvmName
@@ -80,9 +85,11 @@ internal class TextStringSimpleNode(
     private var maxLines: Int = Int.MAX_VALUE,
     private var minLines: Int = DefaultMinLines,
     private var overrideColor: ColorProducer? = null,
-) : Modifier.Node(), LayoutModifierNode, DrawModifierNode, SemanticsModifierNode {
+) : Modifier.Node(), LayoutModifierNode, DrawModifierNode, SemanticsModifierNode, PrefetchTextNode {
     override val shouldAutoInvalidate: Boolean
         get() = false
+
+    override val traverseKey: Any = TraversablePrefetchTextNodeKey
 
     @Suppress("PrimitiveInCollection") // Map required for use in public API.
     // Usages of this collection are so few that the gains of using
@@ -445,6 +452,82 @@ internal class TextStringSimpleNode(
         measurable: IntrinsicMeasurable,
         width: Int,
     ): Int = getLayoutCacheForMeasure().intrinsicHeight(width, layoutDirection)
+
+    override fun collectPrefetchCandidateHint(): TextPrefetchCandidateHint? {
+        if (!isAttached || text.isEmpty()) return null
+        if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) return null
+        if (maxLines != 1 && maxLines != Int.MAX_VALUE) return null
+        val priority = if (maxLines == 1) 10_000 + text.length else text.length
+        return TextPrefetchCandidateHint(priority)
+    }
+
+    override fun schedulePrefetchLayout(constraints: Constraints): TextPrefetchKey? {
+        if (!isAttached) return null
+        val density = requireDensity()
+        val layoutDirection = requireLayoutDirection()
+        val prefetchStyle = resolvedInheritedStyle ?: style
+        layoutCache.density = density
+        return scheduleTextPrefetchNow(
+            text = text,
+            style = prefetchStyle,
+            density = density,
+            layoutDirection = layoutDirection,
+            fontFamilyResolver = fontFamilyResolver,
+            overflow = overflow,
+            softWrap = softWrap,
+            maxLines = maxLines,
+            minLines = minLines,
+            constraints = constraints,
+        )
+    }
+
+    override fun capturePrefetchContext(): Pair<Density, LayoutDirection>? {
+        if (!isAttached) return null
+        return requireDensity() to requireLayoutDirection()
+    }
+
+    override fun prefetchLayout(
+        key: TextPrefetchKey,
+        constraints: Constraints,
+        density: Density,
+        layoutDirection: LayoutDirection,
+    ) {
+        if (!isAttached) return
+        val prefetchStyle = resolvedInheritedStyle ?: style
+        TextPrefetchSupport.runTextPrefetchIfAbsent(
+            key = key,
+            text = text,
+            resolvedStyle = resolveDefaults(prefetchStyle, layoutDirection),
+            density = density,
+            layoutDirection = layoutDirection,
+            fontFamilyResolver = fontFamilyResolver,
+            overflow = overflow,
+            softWrap = softWrap,
+            maxLines = maxLines,
+            minLines = minLines,
+            constraints = constraints,
+        )
+    }
+
+    override fun buildTextPrefetchKey(constraints: Constraints): TextPrefetchKey? {
+        if (!isAttached) return null
+        val density = requireDensity()
+        val layoutDirection = requireLayoutDirection()
+        val prefetchStyle = resolvedInheritedStyle ?: style
+        layoutCache.density = density
+        return TextPrefetchSupport.buildTextPrefetchKey(
+            text = text,
+            style = prefetchStyle,
+            density = density,
+            layoutDirection = layoutDirection,
+            fontFamilyResolver = fontFamilyResolver,
+            overflow = overflow,
+            softWrap = softWrap,
+            maxLines = maxLines,
+            minLines = minLines,
+            constraints = constraints,
+        )
+    }
 
     /** Optimized Text draw. */
     override fun ContentDrawScope.draw() {

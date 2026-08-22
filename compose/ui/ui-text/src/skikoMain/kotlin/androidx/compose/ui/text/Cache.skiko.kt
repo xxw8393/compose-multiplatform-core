@@ -16,35 +16,40 @@
 
 package androidx.compose.ui.text
 
+import androidx.compose.ui.text.platform.makeSynchronizedObject
+import androidx.compose.ui.text.platform.synchronized
 import org.jetbrains.skiko.currentNanoTime
 
-/**
- * Cache with weak keys.
- */
-internal expect class WeakKeysCache<K : Any, V: Any>()  {
-    inline fun getOrPut(key: K, loader: (K) -> V): V
+/** Cache with weak keys. */
+internal expect class WeakKeysCache<K : Any, V : Any>() {
+    fun getOrPut(key: K, loader: (K) -> V): V
 }
 
-/**
- * Cache with expiring entries after `expireAfter` after last access.
- */
+/** Cache with expiring entries after `expireAfter` after last access. */
 internal class ExpireAfterAccessCache<K, V>(
     val expireAfterNanos: Long,
-    val currentNanos: () -> Long = ::currentNanoTime
+    val currentNanos: () -> Long = ::currentNanoTime,
 ) {
     internal val map = HashMap<K, V>()
     internal val accessTime = LinkedHashMap<K, Long>()
+    @PublishedApi internal val lock = makeSynchronizedObject()
 
-    inline fun getOrPut(key: K, loader: (K) -> V): V {
-        accessTime.remove(key)
-        return map.getOrPut(key) {
-            loader(key)
-        }.also {
-            val now = currentNanos()
-            accessTime[key] = now
-            checkEvicted(now)
+    fun getOrPut(key: K, loader: (K) -> V): V =
+        synchronized(lock) {
+            accessTime.remove(key)
+            map.getOrPut(key) { loader(key) }
+                .also {
+                    val now = currentNanos()
+                    accessTime[key] = now
+                    checkEvicted(now)
+                }
         }
-    }
+
+    fun clearAll() =
+        synchronized(lock) {
+            map.clear()
+            accessTime.clear()
+        }
 
     private fun checkEvicted(now: Long) {
         val expireTime = now - expireAfterNanos
