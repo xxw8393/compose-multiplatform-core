@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 package androidx.compose.foundation.lazy
 
 import androidx.annotation.IntRange as AndroidXIntRange
@@ -53,6 +55,8 @@ import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.Remeasurement
 import androidx.compose.ui.layout.RemeasurementModifier
+import androidx.compose.ui.platform.LazyPrefetchTrace
+import androidx.compose.ui.platform.LazyPrefetchTraceLevel
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.util.fastRoundToInt
@@ -158,6 +162,7 @@ constructor(
     firstVisibleItemScrollOffset: Int = 0,
     internal val prefetchStrategy: LazyListPrefetchStrategy = LazyListPrefetchStrategy(),
 ) : ScrollableState {
+    private var traceVisibleItems: MutableMap<Int, Long>? = null
 
     /**
      * @param cacheWindow specifies the size of the ahead and behind window to be used as per
@@ -470,7 +475,11 @@ constructor(
         if (layoutInfoState.value === EmptyLazyListMeasureResult) {
             awaitLayoutModifier.waitForFirstLayout()
         }
-        scrollableState.scroll(scrollPriority, block)
+        try {
+            scrollableState.scroll(scrollPriority, block)
+        } finally {
+            (prefetchStrategy as? CacheWindowLogic)?.onScrollSessionFinished()
+        }
     }
 
     override fun dispatchRawDelta(delta: Float): Float = scrollableState.dispatchRawDelta(delta)
@@ -656,6 +665,36 @@ constructor(
         val lastVisibleItem = measureResult.visibleItemsInfo.lastOrNull()
         traceValue("firstVisibleItem:index", firstVisibleItem?.index?.toLong() ?: -1L)
         traceValue("lastVisibleItem:index", lastVisibleItem?.index?.toLong() ?: -1L)
+        if (!LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) return
+        val cacheWindow = prefetchStrategy as? CacheWindowLogic
+        val previous = traceVisibleItems ?: mutableMapOf()
+        val current = mutableMapOf<Int, Long>()
+        measureResult.visibleItemsInfo.forEach { item ->
+            current[item.index] = LazyPrefetchTrace.shortId(item.key)
+        }
+        previous.forEach { (index, keyId) ->
+            if (current[index] != keyId) {
+                val transitionId = LazyPrefetchTrace.nextId()
+                LazyPrefetchTrace.point("item_visibility_changed", LazyPrefetchTraceLevel.Full) {
+                    "o=${cacheWindow?.traceOwnerId() ?: 0}|v=$transitionId|i=$index|" +
+                        "k=$keyId|visibility=exit|frame=${LazyPrefetchTrace.currentFrameId()}|" +
+                        "scroll=${cacheWindow?.traceScrollSessionId() ?: 0}|" +
+                        "g=${cacheWindow?.traceWindowGenerationId() ?: 0}|r=0|p=0"
+                }
+            }
+        }
+        current.forEach { (index, keyId) ->
+            if (previous[index] != keyId) {
+                val transitionId = LazyPrefetchTrace.nextId()
+                LazyPrefetchTrace.point("item_visibility_changed", LazyPrefetchTraceLevel.Full) {
+                    "o=${cacheWindow?.traceOwnerId() ?: 0}|v=$transitionId|i=$index|" +
+                        "k=$keyId|visibility=enter|frame=${LazyPrefetchTrace.currentFrameId()}|" +
+                        "scroll=${cacheWindow?.traceScrollSessionId() ?: 0}|" +
+                        "g=${cacheWindow?.traceWindowGenerationId() ?: 0}|r=0|p=0"
+                }
+            }
+        }
+        traceVisibleItems = current
     }
 
     internal val scrollDeltaBetweenPasses: Float

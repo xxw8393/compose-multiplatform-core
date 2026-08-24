@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 package androidx.compose.foundation.text.modifiers
 
 import androidx.compose.foundation.ComposeFoundationFlags
@@ -21,6 +23,8 @@ import androidx.compose.foundation.platform.makeSynchronizedObject
 import androidx.compose.foundation.platform.synchronized
 import androidx.compose.foundation.text.ceilToIntPx
 import androidx.compose.ui.node.TraversableNode
+import androidx.compose.ui.platform.LazyPrefetchTrace
+import androidx.compose.ui.platform.LazyPrefetchTraceLevel
 import androidx.compose.ui.text.Paragraph
 import androidx.compose.ui.text.ParagraphIntrinsics
 import androidx.compose.ui.text.TextStyle
@@ -180,28 +184,43 @@ internal object TextPrefetchSupport {
             maxHeight = normalizeMaxHeight(constraints),
         )
 
-    fun tryConsume(key: TextPrefetchKey): PrefetchedParagraphLayout? {
-        val result = synchronized(lock) {
+    fun query(key: TextPrefetchKey): TextPrefetchQueryResult {
+        return synchronized(lock) {
+            when (val entry = cache[key]) {
+                is CacheEntry.Ready -> {
+                    cache.remove(key)
+                    cache[key] = entry
+                    TextPrefetchQueryResult.Ready(entry.layout, entry.resultId)
+                }
+                is CacheEntry.Rejected,
+                is CacheEntry.TracedRejected -> TextPrefetchQueryResult.Rejected(entry.resultId)
+                is CacheEntry.Pending,
+                is CacheEntry.TracedPending -> TextPrefetchQueryResult.Pending(entry.resultId)
+                null ->
+                    if (recentlyEvictedKeys.remove(key)) TextPrefetchQueryResult.Evicted
+                    else TextPrefetchQueryResult.Absent
+            }
+        }
+    }
+
+    fun tryConsume(key: TextPrefetchKey): PrefetchedParagraphLayout? =
+        synchronized(lock) {
             when (val entry = cache[key]) {
                 is CacheEntry.Ready -> {
                     cache.remove(key)
                     cache[key] = entry
                     entry.layout
                 }
-                is CacheEntry.Rejected -> {
-                    null
-                }
-                is CacheEntry.Pending -> {
-                    null
-                }
+                is CacheEntry.Pending,
+                is CacheEntry.TracedPending,
+                is CacheEntry.Rejected,
+                is CacheEntry.TracedRejected -> null
                 null -> {
                     recentlyEvictedKeys.remove(key)
                     null
                 }
             }
         }
-        return result
-    }
 
     fun areReady(keys: List<TextPrefetchKey>): Boolean =
         synchronized(lock) { keys.all { cache[it] is CacheEntry.Ready } }
@@ -219,15 +238,29 @@ internal object TextPrefetchSupport {
         minLines: Int,
         constraints: Constraints,
     ) {
+        val taskId = traceIdIfFull()
+        val resultId = traceIdIfFull()
+        val keyId = traceKeyId(key)
+        LazyPrefetchTrace.textPoint("text_task_scheduled") { textIdentityFields(taskId, keyId) }
         val shouldRun =
             synchronized(lock) {
                 when (cache[key]) {
                     is CacheEntry.Pending,
+                    is CacheEntry.TracedPending,
                     is CacheEntry.Ready,
-                    is CacheEntry.Rejected -> false
+                    is CacheEntry.Rejected,
+                    is CacheEntry.TracedRejected -> {
+                        LazyPrefetchTrace.textPoint("text_task_rejected") {
+                            "t=$taskId|k=$keyId|reason=already_cached"
+                        }
+                        false
+                    }
                     null -> {
                         recentlyEvictedKeys.remove(key)
-                        cache[key] = CacheEntry.Pending
+                        cache[key] = pendingEntry(taskId, resultId, keyId)
+                        LazyPrefetchTrace.textPoint("text_result_pending") {
+                            "t=$taskId|result=$resultId|k=$keyId"
+                        }
                         trimLocked()
                         true
                     }
@@ -253,12 +286,31 @@ internal object TextPrefetchSupport {
                 }
                 .getOrNull()
         synchronized(lock) {
+            val pending = cache[key]
             if (layout != null) {
                 recentlyEvictedKeys.remove(key)
-                cache[key] = CacheEntry.Ready(layout)
+                cache[key] =
+                    CacheEntry.Ready(
+                        layout,
+                        pending?.resultId ?: traceIdIfFull(),
+                        pending?.keyId ?: traceKeyId(key),
+                    )
+                LazyPrefetchTrace.textPoint("text_result_ready") {
+                    "t=${pending?.taskId ?: 0}|result=${pending?.resultId ?: 0}|" +
+                        "k=${pending?.keyId ?: traceKeyId(key)}"
+                }
             } else {
                 recentlyEvictedKeys.remove(key)
-                cache[key] = CacheEntry.Rejected
+                cache[key] =
+                    rejectedEntry(
+                        pending?.taskId ?: 0L,
+                        pending?.resultId ?: traceIdIfFull(),
+                        pending?.keyId ?: traceKeyId(key),
+                    )
+                LazyPrefetchTrace.textPoint("text_result_rejected") {
+                    "t=${pending?.taskId ?: 0}|result=${pending?.resultId ?: 0}|" +
+                        "k=${pending?.keyId ?: traceKeyId(key)}|reason=producer_failed"
+                }
             }
             trimLocked()
         }
@@ -266,17 +318,29 @@ internal object TextPrefetchSupport {
 
     fun scheduleIfAbsent(key: TextPrefetchKey, producer: () -> PrefetchedParagraphLayout?) {
         if (!ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled) return
+        val taskId = traceIdIfFull()
+        val resultId = traceIdIfFull()
+        val keyId = traceKeyId(key)
+        LazyPrefetchTrace.textPoint("text_task_scheduled") { textIdentityFields(taskId, keyId) }
         val shouldLaunch =
             synchronized(lock) {
                 when (cache[key]) {
                     is CacheEntry.Pending,
+                    is CacheEntry.TracedPending,
                     is CacheEntry.Ready,
-                    is CacheEntry.Rejected -> {
+                    is CacheEntry.Rejected,
+                    is CacheEntry.TracedRejected -> {
+                        LazyPrefetchTrace.textPoint("text_task_rejected") {
+                            "t=$taskId|k=$keyId|reason=already_cached"
+                        }
                         false
                     }
                     null -> {
                         recentlyEvictedKeys.remove(key)
-                        cache[key] = CacheEntry.Pending
+                        cache[key] = pendingEntry(taskId, resultId, keyId)
+                        LazyPrefetchTrace.textPoint("text_result_pending") {
+                            "t=$taskId|result=$resultId|k=$keyId"
+                        }
                         trimLocked()
                         true
                     }
@@ -284,16 +348,22 @@ internal object TextPrefetchSupport {
             }
         if (!shouldLaunch) return
 
-        trace("compose:text:prefetch:launch_worker") {
+        LazyPrefetchTrace.textSection("launch_worker", fields = { "t=$taskId|result=$resultId" }) {
             scope.launch(CoroutineName("prefetch-text-layout")) {
                 val layout = runCatching(producer).getOrNull()
                 synchronized(lock) {
                     if (layout != null) {
                         recentlyEvictedKeys.remove(key)
-                        cache[key] = CacheEntry.Ready(layout)
+                        cache[key] = CacheEntry.Ready(layout, resultId, keyId)
+                        LazyPrefetchTrace.textPoint("text_result_ready") {
+                            "t=$taskId|result=$resultId|k=$keyId"
+                        }
                     } else {
                         recentlyEvictedKeys.remove(key)
-                        cache[key] = CacheEntry.Rejected
+                        cache[key] = rejectedEntry(taskId, resultId, keyId)
+                        LazyPrefetchTrace.textPoint("text_result_rejected") {
+                            "t=$taskId|result=$resultId|k=$keyId|reason=producer_failed"
+                        }
                     }
                     trimLocked()
                 }
@@ -303,9 +373,17 @@ internal object TextPrefetchSupport {
 
     private fun trimLocked() {
         while (cache.size > PREFETCH_TEXT_CACHE_LIMIT) {
-            val eldestKey = cache.entries.firstOrNull()?.key ?: return
+            val eldest = cache.entries.firstOrNull() ?: return
+            val eldestKey = eldest.key
+            val eldestEntry = eldest.value
             cache.remove(eldestKey)
             markEvictedLocked(eldestKey)
+            val resultId = eldestEntry.resultId
+            if (resultId != 0L) {
+                LazyPrefetchTrace.textPoint("text_result_evicted") {
+                    "result=$resultId|k=${eldestEntry.keyId}|reason=lru"
+                }
+            }
         }
     }
 
@@ -333,11 +411,41 @@ internal object TextPrefetchSupport {
     }
 
     sealed interface CacheEntry {
-        data object Pending : CacheEntry
+        val taskId: Long
+        val resultId: Long
+        val keyId: Long
 
-        data object Rejected : CacheEntry
+        data object Pending : CacheEntry {
+            override val taskId = 0L
+            override val resultId = 0L
+            override val keyId = 0L
+        }
 
-        data class Ready(val layout: PrefetchedParagraphLayout) : CacheEntry
+        data class TracedPending(
+            override val taskId: Long,
+            override val resultId: Long,
+            override val keyId: Long,
+        ) : CacheEntry
+
+        data object Rejected : CacheEntry {
+            override val taskId = 0L
+            override val resultId = 0L
+            override val keyId = 0L
+        }
+
+        data class TracedRejected(
+            override val taskId: Long,
+            override val resultId: Long,
+            override val keyId: Long,
+        ) : CacheEntry
+
+        data class Ready(
+            val layout: PrefetchedParagraphLayout,
+            override val resultId: Long,
+            override val keyId: Long,
+        ) : CacheEntry {
+            override val taskId = 0L
+        }
     }
 
     fun schedulePrefetchLayoutBatch(
@@ -363,6 +471,11 @@ internal object TextPrefetchSupport {
             if (key != null) {
                 nodesToPrefetch.add(node)
                 keys.add(key)
+                val context = LazyPrefetchTrace.currentContext()
+                LazyPrefetchTrace.textPoint("text_node_collected") {
+                    "o=${context?.ownerId ?: 0}|p=${context?.precomposeId ?: 0}|" +
+                        "n=${LazyPrefetchTrace.shortId(node)}|k=${traceKeyId(key)}"
+                }
             }
         }
         if (keys.isEmpty()) {
@@ -387,6 +500,56 @@ internal object TextPrefetchSupport {
         }
         return keys
     }
+}
+
+private fun pendingEntry(
+    taskId: Long,
+    resultId: Long,
+    keyId: Long,
+): TextPrefetchSupport.CacheEntry =
+    if (resultId == 0L) {
+        TextPrefetchSupport.CacheEntry.Pending
+    } else {
+        TextPrefetchSupport.CacheEntry.TracedPending(taskId, resultId, keyId)
+    }
+
+private fun rejectedEntry(
+    taskId: Long,
+    resultId: Long,
+    keyId: Long,
+): TextPrefetchSupport.CacheEntry =
+    if (resultId == 0L) {
+        TextPrefetchSupport.CacheEntry.Rejected
+    } else {
+        TextPrefetchSupport.CacheEntry.TracedRejected(taskId, resultId, keyId)
+    }
+
+internal sealed interface TextPrefetchQueryResult {
+    data class Ready(val layout: PrefetchedParagraphLayout, val resultId: Long) :
+        TextPrefetchQueryResult
+
+    data class Pending(val resultId: Long) : TextPrefetchQueryResult
+
+    data class Rejected(val resultId: Long) : TextPrefetchQueryResult
+
+    data object Evicted : TextPrefetchQueryResult
+
+    data object Absent : TextPrefetchQueryResult
+}
+
+private fun traceIdIfFull(): Long =
+    if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) LazyPrefetchTrace.nextId() else 0L
+
+private fun traceKeyId(key: TextPrefetchKey): Long =
+    if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) {
+        LazyPrefetchTrace.shortId(key)
+    } else {
+        0L
+    }
+
+private fun textIdentityFields(taskId: Long, keyId: Long): String {
+    val context = LazyPrefetchTrace.currentContext()
+    return "t=$taskId|k=$keyId|o=${context?.ownerId ?: 0}|" + "p=${context?.precomposeId ?: 0}"
 }
 
 internal fun ParagraphLayoutCache.maybeSchedulePrefetchedParagraph(
