@@ -42,6 +42,9 @@ object OhosAssetReader {
     private var cachedNativeMgr: CPointer<NativeResourceManager>? = null
 
     private val lock = platformLockObject()
+    private val ioLock = platformLockObject()
+    private var activeNativeManagerLeases = 0
+    private var pendingNativeMgr: CPointer<NativeResourceManager>? = null
 
     /**
      * Must be called on the main/JS thread (e.g. from composition root). Uses NAPI to obtain
@@ -49,58 +52,126 @@ object OhosAssetReader {
      * cached manager is released.
      */
     fun setContext(context: Context) {
-        this.context = context
+        synchronized(lock) {
+            if (this.context === context && cachedNativeMgr != null) return
+        }
         val env = JsEnv.getEnv() ?: return
         val jsContext = JsObject(context.rawValue)
         val resourceManager = JsObject(jsContext["resourceManager"])
         val jsResMgr = resourceManager.jsValue ?: return
         val newMgr = OH_ResourceManager_InitNativeResourceManager(env, jsResMgr) ?: return
         synchronized(lock) {
-            cachedNativeMgr?.let { OH_ResourceManager_ReleaseNativeResourceManager(it) }
-            cachedNativeMgr = newMgr
+            if (this.context === context && cachedNativeMgr != null) {
+                OH_ResourceManager_ReleaseNativeResourceManager(newMgr)
+                return
+            }
+            this.context = context
+            if (activeNativeManagerLeases > 0) {
+                pendingNativeMgr?.let { OH_ResourceManager_ReleaseNativeResourceManager(it) }
+                pendingNativeMgr = newMgr
+            } else {
+                cachedNativeMgr?.let { OH_ResourceManager_ReleaseNativeResourceManager(it) }
+                cachedNativeMgr = newMgr
+            }
         }
     }
 
     private fun normalizePath(path: String): String =
         if (path.startsWith("rawfile/")) path.substring("rawfile/".length) else path
 
-    /** Reads the full file. Uses only C API; safe to call from any thread. */
-    fun read(path: String): ByteArray = synchronized(lock) {
-        val mgr = cachedNativeMgr ?: throw IllegalStateException("Context not initialized")
-        val normalizedPath = normalizePath(path)
-        val rawFile = OH_ResourceManager_OpenRawFile(mgr, normalizedPath)
-            ?: throw IllegalArgumentException("Failed to open raw file: $normalizedPath")
-        try {
-            val size = OH_ResourceManager_GetRawFileSize(rawFile)
-            if (size <= 0L) return ByteArray(0)
-            val buffer = ByteArray(size.toInt().coerceAtMost(Int.MAX_VALUE))
-            val readSize = buffer.usePinned { pinned ->
-                OH_ResourceManager_ReadRawFile(rawFile, pinned.addressOf(0), size.toULong())
+    internal fun normalizeRawFilePath(path: String): String = normalizePath(path)
+
+    /**
+     * Keeps the cached native manager alive and stable for the complete synchronous decode.
+     * Re-registering the host context defers replacement until all active leases are returned.
+     */
+    internal fun <T> withAcquiredNativeResourceManager(
+        block: (CPointer<NativeResourceManager>) -> T
+    ): T {
+        val manager =
+            synchronized(lock) {
+                val current =
+                    cachedNativeMgr ?: throw IllegalStateException("Context not initialized")
+                activeNativeManagerLeases++
+                current
             }
-            if (readSize < 0) throw IllegalStateException("Failed to read raw file: $normalizedPath")
-            if (readSize.toLong() == size) buffer else buffer.copyOf(readSize)
+        return try {
+            block(manager)
         } finally {
-            OH_ResourceManager_CloseRawFile(rawFile)
+            releaseNativeManagerLease()
         }
     }
 
-    /** Reads a range of the file. Uses only C API; safe to call from any thread. */
-    fun readPart(path: String, offset: Long, size: Long): ByteArray = synchronized(lock) {
-        val mgr = cachedNativeMgr ?: throw IllegalStateException("Context not initialized")
-        val normalizedPath = normalizePath(path)
-        val rawFile = OH_ResourceManager_OpenRawFile(mgr, normalizedPath)
-            ?: throw IllegalArgumentException("Failed to open raw file: $normalizedPath")
-        try {
-            val seekResult = OH_ResourceManager_SeekRawFile(rawFile, offset, 0) // SEEK_SET
-            if (seekResult != 0) throw IllegalStateException("Failed to seek raw file: $normalizedPath")
-            val buffer = ByteArray(size.toInt())
-            val readSize = buffer.usePinned { pinned ->
-                OH_ResourceManager_ReadRawFile(rawFile, pinned.addressOf(0), size.toULong())
+    private fun releaseNativeManagerLease() {
+        synchronized(lock) {
+            check(activeNativeManagerLeases > 0)
+            activeNativeManagerLeases--
+            if (activeNativeManagerLeases == 0) {
+                pendingNativeMgr?.let { replacement ->
+                    cachedNativeMgr?.let { OH_ResourceManager_ReleaseNativeResourceManager(it) }
+                    cachedNativeMgr = replacement
+                    pendingNativeMgr = null
+                }
             }
-            if (readSize < 0) throw IllegalStateException("Failed to read raw file: $normalizedPath")
-            if (readSize.toLong() == size) buffer else buffer.copyOf(readSize)
-        } finally {
-            OH_ResourceManager_CloseRawFile(rawFile)
         }
     }
+
+    /** Reads the full file. Uses only C API; safe to call from any thread. */
+    fun read(path: String): ByteArray =
+        withAcquiredNativeResourceManager { mgr ->
+            synchronized(ioLock) {
+                val normalizedPath = normalizePath(path)
+                val rawFile =
+                    OH_ResourceManager_OpenRawFile(mgr, normalizedPath)
+                        ?: throw IllegalArgumentException("Failed to open raw file: $normalizedPath")
+                try {
+                    val size = OH_ResourceManager_GetRawFileSize(rawFile)
+                    if (size <= 0L) return@synchronized ByteArray(0)
+                    val buffer = ByteArray(size.toInt().coerceAtMost(Int.MAX_VALUE))
+                    val readSize =
+                        buffer.usePinned { pinned ->
+                            OH_ResourceManager_ReadRawFile(
+                                rawFile,
+                                pinned.addressOf(0),
+                                size.toULong(),
+                            )
+                        }
+                    if (readSize < 0)
+                        throw IllegalStateException("Failed to read raw file: $normalizedPath")
+                    if (readSize.toLong() == size) buffer else buffer.copyOf(readSize)
+                } finally {
+                    OH_ResourceManager_CloseRawFile(rawFile)
+                }
+            }
+        }
+
+    /** Reads a range of the file. Uses only C API; safe to call from any thread. */
+    fun readPart(path: String, offset: Long, size: Long): ByteArray =
+        withAcquiredNativeResourceManager { mgr ->
+            synchronized(ioLock) {
+                val normalizedPath = normalizePath(path)
+                val rawFile =
+                    OH_ResourceManager_OpenRawFile(mgr, normalizedPath)
+                        ?: throw IllegalArgumentException("Failed to open raw file: $normalizedPath")
+                try {
+                    val seekResult = OH_ResourceManager_SeekRawFile(rawFile, offset, 0) // SEEK_SET
+                    if (seekResult != 0)
+                        throw IllegalStateException("Failed to seek raw file: $normalizedPath")
+                    val buffer = ByteArray(size.toInt())
+                    val readSize =
+                        buffer.usePinned { pinned ->
+                            OH_ResourceManager_ReadRawFile(
+                                rawFile,
+                                pinned.addressOf(0),
+                                size.toULong(),
+                            )
+                        }
+                    if (readSize < 0)
+                        throw IllegalStateException("Failed to read raw file: $normalizedPath")
+                    if (readSize.toLong() == size) buffer else buffer.copyOf(readSize)
+                } finally {
+                    OH_ResourceManager_CloseRawFile(rawFile)
+                }
+            }
+        }
 }

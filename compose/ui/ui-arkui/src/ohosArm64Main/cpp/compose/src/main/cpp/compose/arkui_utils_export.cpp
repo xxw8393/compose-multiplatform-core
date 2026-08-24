@@ -25,6 +25,7 @@
 #include "deviceinfo.h"
 #include <ace/xcomponent/native_interface_xcomponent.h>
 #include <arkui/native_type.h>
+#include <rawfile/raw_file_manager.h>
 #include <cstdint>
 #include <dlfcn.h>
 #include <mutex>
@@ -317,6 +318,75 @@ struct DecodedPixelmapResult {
 // Serialize decode-to-pixelmap to avoid native crashes (SIGSEGV) when DMA decode is enabled.
 std::mutex gDecodeBufferHandleMutex;
 
+bool PeekImageSizeFromImageSource(
+    OH_ImageSourceNative *imageSource,
+    uint32_t *outWidth,
+    uint32_t *outHeight
+) {
+    if (imageSource == nullptr || outWidth == nullptr || outHeight == nullptr) {
+        return false;
+    }
+    OH_ImageSource_Info *info = nullptr;
+    Image_ErrorCode err = OH_ImageSourceInfo_Create(&info);
+    if (err != IMAGE_SUCCESS || info == nullptr) {
+        return false;
+    }
+    err = OH_ImageSourceNative_GetImageInfo(imageSource, 0, info);
+    uint32_t width = 0U;
+    uint32_t height = 0U;
+    if (err == IMAGE_SUCCESS) {
+        err = OH_ImageSourceInfo_GetWidth(info, &width);
+    }
+    if (err == IMAGE_SUCCESS) {
+        err = OH_ImageSourceInfo_GetHeight(info, &height);
+    }
+    OH_ImageSourceInfo_Release(info);
+    if (err != IMAGE_SUCCESS || width == 0U || height == 0U) {
+        return false;
+    }
+    *outWidth = width;
+    *outHeight = height;
+    return true;
+}
+
+const char *NormalizeRawFilePath(const char *path) {
+    if (path == nullptr) {
+        return nullptr;
+    }
+    static constexpr const char kPrefix[] = "rawfile/";
+    return strncmp(path, kPrefix, sizeof(kPrefix) - 1U) == 0
+        ? path + sizeof(kPrefix) - 1U
+        : path;
+}
+
+bool CreateImageSourceFromRawFilePath(
+    NativeResourceManager *manager,
+    const char *path,
+    OH_ImageSourceNative **outSource
+) {
+    if (manager == nullptr || path == nullptr || outSource == nullptr) {
+        return false;
+    }
+    *outSource = nullptr;
+    const char *normalizedPath = NormalizeRawFilePath(path);
+    if (normalizedPath == nullptr || normalizedPath[0] == '\0') {
+        return false;
+    }
+    RawFile *rawFile = OH_ResourceManager_OpenRawFile(manager, normalizedPath);
+    if (rawFile == nullptr) {
+        return false;
+    }
+    RawFileDescriptor descriptor{};
+    const bool gotDescriptor = OH_ResourceManager_GetRawFileDescriptorData(rawFile, &descriptor);
+    OH_ResourceManager_CloseRawFile(rawFile);
+    if (!gotDescriptor) {
+        return false;
+    }
+    const Image_ErrorCode err = OH_ImageSourceNative_CreateFromRawFile(&descriptor, outSource);
+    OH_ResourceManager_ReleaseRawFileDescriptorData(&descriptor);
+    return err == IMAGE_SUCCESS && *outSource != nullptr;
+}
+
 bool DecodeToPixelmapNative(const uint8_t *data, size_t size, DecodedPixelmapResult *outResult) {
     if (outResult == nullptr) return false;
     outResult->pixelmap = nullptr;
@@ -412,6 +482,31 @@ void androidx_compose_ui_arkui_utils_releaseSurfaceBuffer(void *surfaceBuffer) {
     if (unrefResult != 0) {
         LOGE("releaseSurfaceBuffer: native buffer unreference failed ret=%{public}d", unrefResult);
     }
+}
+
+int ARKUI_UTILS_EXPORT(peekImageSizeFromRawFile)(
+    void *nativeResourceManager,
+    const char *path,
+    uint32_t *outWidth,
+    uint32_t *outHeight
+) {
+    OH_ImageSourceNative *imageSource = nullptr;
+    if (!CreateImageSourceFromRawFilePath(
+            reinterpret_cast<NativeResourceManager *>(nativeResourceManager),
+            path,
+            &imageSource)) {
+        OH_LOG_Print(
+            LOG_APP,
+            LOG_WARN,
+            1000,
+            "zcstag",
+            "resource image size peek failed path=%{public}s",
+            path == nullptr ? "null" : path);
+        return 0;
+    }
+    const bool ok = PeekImageSizeFromImageSource(imageSource, outWidth, outHeight);
+    OH_ImageSourceNative_Release(imageSource);
+    return ok ? 1 : 0;
 }
 
 void androidx_compose_ui_arkui_utils_init(napi_env env, napi_value exports) {

@@ -38,6 +38,18 @@ fun Bitmap.asComposeImageBitmap(): ImageBitmap = SkiaBackedImageBitmap(this)
  */
 fun Image.toComposeImageBitmap(): ImageBitmap = SkiaBackedImageBitmap(toBitmap())
 
+/**
+ * Wraps [Image] as [ImageBitmap] without copying its pixels into a CPU [Bitmap].
+ *
+ * The wrapped image remains owned by the returned [ImageBitmap]. Callers must not close the
+ * original [Image] while the bitmap is still in use.
+ */
+fun Image.toComposeImageBitmapNoCopy(): ImageBitmap = SkiaBackedImageBitmapFromImage(this)
+
+/** Returns the backing Skia [Image] for no-copy image bitmaps. */
+fun ImageBitmap.asSkiaImageOrNull(): Image? =
+    (this as? SkiaBackedImageBitmapFromImage)?.image
+
 // Split into expect/actual to use a faster implementation for web
 // See web implementation for details and the reason.
 internal expect fun Image.toBitmap(): Bitmap
@@ -109,6 +121,69 @@ private class SkiaBackedImageBitmap(val bitmap: Bitmap) : ImageBitmap {
         val bytes = bitmap.readPixels(imageInfo, stride * bytesPerPixel, startX, startY)!!
         bytes.putBytesInto(buffer, bufferOffset, bytes.size / bytesPerPixel)
     }
+}
+
+private class SkiaBackedImageBitmapFromImage(val image: Image) : ImageBitmap {
+    private val skiaColorInfo: ColorInfo = image.imageInfo.colorInfo
+    override val colorSpace = skiaColorInfo.colorSpace.toComposeColorSpace()
+    override val config = skiaColorInfo.colorType.toComposeConfig()
+    override val hasAlpha = skiaColorInfo.alphaType != ColorAlphaType.OPAQUE
+    override val height get() = image.height
+    override val width get() = image.width
+    override fun prepareToDraw() = Unit
+
+    override fun readPixels(
+        buffer: IntArray,
+        startX: Int,
+        startY: Int,
+        width: Int,
+        height: Int,
+        bufferOffset: Int,
+        stride: Int
+    ) {
+        val bitmap = image.toBitmap()
+        try {
+            bitmap.readPixelsInto(
+                buffer = buffer,
+                startX = startX,
+                startY = startY,
+                width = width,
+                height = height,
+                bufferOffset = bufferOffset,
+                stride = stride,
+            )
+        } finally {
+            bitmap.close()
+        }
+    }
+}
+
+private fun Bitmap.readPixelsInto(
+    buffer: IntArray,
+    startX: Int,
+    startY: Int,
+    width: Int,
+    height: Int,
+    bufferOffset: Int,
+    stride: Int,
+) {
+    val lastScanline = bufferOffset + (height - 1) * stride
+    require(startX >= 0 && startY >= 0)
+    require(width > 0 && startX + width <= this.width)
+    require(height > 0 && startY + height <= this.height)
+    require(abs(stride) >= width)
+    require(bufferOffset >= 0 && bufferOffset + width <= buffer.size)
+    require(lastScanline >= 0 && lastScanline + width <= buffer.size)
+
+    val colorInfo = ColorInfo(
+        ColorType.BGRA_8888,
+        ColorAlphaType.UNPREMUL,
+        org.jetbrains.skia.ColorSpace.sRGB
+    )
+    val imageInfo = ImageInfo(colorInfo, width, height)
+    val bytesPerPixel = 4
+    val bytes = readPixels(imageInfo, stride * bytesPerPixel, startX, startY)!!
+    bytes.putBytesInto(buffer, bufferOffset, bytes.size / bytesPerPixel)
 }
 
 internal expect fun ByteArray.putBytesInto(array: IntArray, offset: Int, length: Int)

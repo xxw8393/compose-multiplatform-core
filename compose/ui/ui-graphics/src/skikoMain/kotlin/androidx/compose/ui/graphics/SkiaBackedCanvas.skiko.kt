@@ -293,8 +293,26 @@ internal class SkiaBackedCanvas(
         dstBottom: Float,
         paint: Paint
     ) {
-        val bitmap = image.asSkiaBitmap()
+        val directImage = image.asSkiaImageOrNull()
+        if (directImage != null) {
+            internalSkiaCanvas.drawImageRect(
+                image = directImage,
+                srcLeft = srcLeft,
+                srcTop = srcTop,
+                srcRight = srcRight,
+                srcBottom = srcBottom,
+                dstLeft = dstLeft,
+                dstTop = dstTop,
+                dstRight = dstRight,
+                dstBottom = dstBottom,
+                samplingMode = paint.filterQuality.toSkia(),
+                paint = paint.asSkiaPaintWithAppliedAlphaMultiplier(),
+                strict = true,
+            )
+            return
+        }
 
+        val bitmap = image.asSkiaBitmap()
         Image.makeFromBitmap(bitmap).use { skiaImage ->
             internalSkiaCanvas.drawImageRect(
                 image = skiaImage,
