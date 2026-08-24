@@ -228,12 +228,6 @@ fun rememberOhosComposeResourcePainter(
                 targetDensityDpi = targetDensityDpi,
             )
         } ?: return null
-    remember(path, resourceDensityDpi, targetDensityDpi) {
-        println(
-            "zcstag ComposeResource painter fast path path=$path " +
-                "resourceDensityDpi=$resourceDensityDpi targetDensityDpi=$targetDensityDpi"
-        )
-    }
     return rememberOhosResourcePainterBundle(
             sourceKey = "compose_resource_${path}_${resourceDensityDpi}_${targetDensityDpi}",
             rawFilePath = path,

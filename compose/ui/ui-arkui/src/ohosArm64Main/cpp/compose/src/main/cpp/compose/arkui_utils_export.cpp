@@ -499,7 +499,7 @@ int ARKUI_UTILS_EXPORT(peekImageSizeFromRawFile)(
             LOG_APP,
             LOG_WARN,
             1000,
-            "zcstag",
+            "ComposeImageDecode",
             "resource image size peek failed path=%{public}s",
             path == nullptr ? "null" : path);
         return 0;
