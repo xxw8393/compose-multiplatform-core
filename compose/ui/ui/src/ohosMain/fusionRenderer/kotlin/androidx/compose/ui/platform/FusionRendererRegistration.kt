@@ -5,6 +5,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.graphics.activateOhosFusionImageDecode
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.FusionInteropViewStrategy
 import androidx.compose.ui.text.InternalTextApi
@@ -24,6 +25,7 @@ private object FusionLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
 
 @OptIn(ExperimentalForeignApi::class, InternalTextApi::class)
 internal fun registerFusionRendererStrategies() {
+    activateOhosFusionImageDecode()
     LoadedFontTypefaceLoaders.fusionLoader = FusionLoadedFontTypefaceLoader
 
     registerFusionRendererFactories(

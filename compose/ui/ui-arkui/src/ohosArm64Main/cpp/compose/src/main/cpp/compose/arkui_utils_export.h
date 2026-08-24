@@ -26,6 +26,11 @@
 
 EXTERN_C_START
 void *ARKUI_UTILS_EXPORT(decodeToSurfaceBuffer)(const uint8_t *data, size_t size);
+int ARKUI_UTILS_EXPORT(peekImageSizeFromRawFile)(
+    void *nativeResourceManager,
+    const char *path,
+    uint32_t *outWidth,
+    uint32_t *outHeight);
 void androidx_compose_ui_arkui_utils_releaseSurfaceBuffer(void *surfaceBuffer);
 void androidx_compose_ui_arkui_utils_init(napi_env env, napi_value exports);
 napi_value androidx_compose_ui_arkui_utils_wrapped(napi_env env, void *nativeController);
