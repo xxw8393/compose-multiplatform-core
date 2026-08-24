@@ -57,12 +57,16 @@ import androidx.compose.ui.node.ComposeUiNode.Companion.SetResolvedCompositionLo
 import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.LayoutNode.LayoutState
 import androidx.compose.ui.node.LayoutNode.UsageByParent
+import androidx.compose.ui.node.LazyPrefetchMeasureTraceInfo
 import androidx.compose.ui.node.OutOfFrameExecutor
 import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.TraversableNode.Companion.TraverseDescendantsAction
 import androidx.compose.ui.node.checkMeasuredSize
 import androidx.compose.ui.node.requireOwner
 import androidx.compose.ui.node.traverseDescendants
+import androidx.compose.ui.platform.LazyPrefetchTrace
+import androidx.compose.ui.platform.LazyPrefetchTraceContext
+import androidx.compose.ui.platform.LazyPrefetchTraceTerminalState
 import androidx.compose.ui.platform.createPausableSubcomposition
 import androidx.compose.ui.platform.createSubcomposition
 import androidx.compose.ui.unit.Constraints
@@ -593,17 +597,36 @@ internal class LayoutNodeSubcompositionsState(
             "subcompose can only be used inside the measure or layout blocks"
         }
 
+        var claimedTraceContext: LazyPrefetchTraceContext? = null
         val node =
             slotIdToNode.getOrPut(slotId) {
                 val precomposed = precomposeMap.remove(slotId)
                 if (precomposed != null) {
                     val nodeState = nodeToNodeState[precomposed]
+                    claimedTraceContext = nodeState?.lazyPrefetchTraceContext
                     if (ExtraLoggingEnabled) {
                         nodeState?.record(SLOperation.TookFromPrecomposeMap)
                     }
                     @Suppress("ExceptionMessage") checkPrecondition(precomposedCount > 0)
                     precomposedCount--
-                    trace("compose:lazy:prefetch:consume_hit:slotId=$slotId") { }
+                    val traceContext = claimedTraceContext
+                    if (nodeState != null && traceContext != null) {
+                        nodeState.lazyPrefetchWasClaimed = true
+                        traceContext.terminalState = LazyPrefetchTraceTerminalState.Claimed
+                        val claimState =
+                            when {
+                                nodeState.pausedComposition == null -> "ready"
+                                nodeState.pausedComposition?.isComplete == true ->
+                                    "complete_unapplied"
+                                else -> "partial"
+                            }
+                        LazyPrefetchTrace.point("consume_hit") {
+                            "o=${traceContext.ownerId}|p=${traceContext.precomposeId}|" +
+                                "state=$claimState|ready=${(claimState == "ready").asInt()}"
+                        }
+                    } else {
+                        trace("compose:lazy:prefetch:consume_hit:slotId=$slotId") {}
+                    }
                     precomposed
                 } else {
                     takeNodeFromReusables(slotId) ?: createNodeAt(currentIndex)
@@ -625,6 +648,17 @@ internal class LayoutNodeSubcompositionsState(
 
         subcompose(node, slotId, pausable = false, content)
 
+        claimedTraceContext?.let { traceContext ->
+            node.children.forEach { child ->
+                child.lazyPrefetchItemTraceContext = traceContext
+                child.lazyPrefetchMeasureTraceInfo?.claimed = true
+            }
+            LazyPrefetchTrace.point("consume_complete") {
+                "o=${traceContext.ownerId}|p=${traceContext.precomposeId}"
+            }
+            traceContext.terminalState = LazyPrefetchTraceTerminalState.Consumed
+        }
+
         return if (layoutState == LayoutState.Measuring || layoutState == LayoutState.LayingOut) {
             node.childMeasurables
         } else {
@@ -642,6 +676,9 @@ internal class LayoutNodeSubcompositionsState(
     ) {
         val nodeState = nodeToNodeState.getOrPut(node) { NodeState(slotId, {}) }
         val contentChanged = nodeState.content !== content
+        val traceContext =
+            nodeState.lazyPrefetchTraceContext.takeIf { nodeState.lazyPrefetchWasClaimed }
+        var didCompositionWork = false
         if (nodeState.pausedComposition != null) {
             if (contentChanged) {
                 // content did change so it is not safe to apply the current paused composition.
@@ -651,14 +688,37 @@ internal class LayoutNodeSubcompositionsState(
                 return
             } else {
                 // we can apply as we are still composing the same content.
+                val resumedPausedComposition = nodeState.pausedComposition?.isComplete == false
                 nodeState.applyPausedPrecomposition(shouldComplete = true)
+                didCompositionWork = resumedPausedComposition
             }
         }
         val hasPendingChanges = nodeState.composition?.hasInvalidations ?: true
         if (contentChanged || hasPendingChanges || nodeState.forceRecompose) {
             nodeState.content = content
-            subcompose(node, nodeState, pausable)
+            val event =
+                when {
+                    contentChanged -> "consume_recompose_content_changed"
+                    nodeState.forceRecompose -> "consume_recompose_forced"
+                    else -> "consume_recompose_invalidated"
+                }
+            if (traceContext != null) {
+                LazyPrefetchTrace.section(
+                    event,
+                    fields = { "o=${traceContext.ownerId}|p=${traceContext.precomposeId}" },
+                ) {
+                    subcompose(node, nodeState, pausable)
+                }
+                didCompositionWork = true
+            } else {
+                subcompose(node, nodeState, pausable)
+            }
             nodeState.forceRecompose = false
+        }
+        if (traceContext != null && !didCompositionWork) {
+            LazyPrefetchTrace.point("consume_reuse_no_compose") {
+                "o=${traceContext.ownerId}|p=${traceContext.precomposeId}"
+            }
         }
     }
 
@@ -754,6 +814,8 @@ internal class LayoutNodeSubcompositionsState(
                     val node = foldedChildren[i]
                     val nodeState = nodeToNodeState[node]!!
                     val slotId = nodeState.slotId
+                    markLazyPrefetchDiscardedIfPending(node, "reuse_pool")
+                    clearLazyPrefetchMeasureTrace(node)
                     if (slotId in reusableSlotIdsSet) {
                         reusableCount++
                         if (nodeState.active) {
@@ -813,6 +875,8 @@ internal class LayoutNodeSubcompositionsState(
                     val node = foldedChildren[i]
                     val nodeState = nodeToNodeState[node]
                     if (nodeState != null && nodeState.active) {
+                        markLazyPrefetchDiscardedIfPending(node, "active_reused")
+                        clearLazyPrefetchMeasureTrace(node)
                         node.resetLayoutState()
                         nodeState.reuseComposition(forceDeactivate = deactivate)
                         nodeState.slotId = ReusedSlotId
@@ -834,6 +898,10 @@ internal class LayoutNodeSubcompositionsState(
 
     private fun disposeCurrentNodes() {
         root.ignoreRemeasureRequests {
+            root.foldedChildren.forEach { node ->
+                markLazyPrefetchDiscardedIfPending(node, "dispose_all")
+                clearLazyPrefetchMeasureTrace(node)
+            }
             nodeToNodeState.forEachValue { it.composition?.dispose() }
             root.removeAll()
         }
@@ -1040,6 +1108,9 @@ internal class LayoutNodeSubcompositionsState(
                     }
                 }
             subcompose(node, slotId, pausable = pausable, content)
+            LazyPrefetchTrace.currentContext()?.let { context ->
+                nodeToNodeState[node]?.lazyPrefetchTraceContext = context
+            }
         }
     }
 
@@ -1096,6 +1167,8 @@ internal class LayoutNodeSubcompositionsState(
         makeSureStateIsConsistent()
         val node = precomposeMap.remove(slotId)
         if (node != null) {
+            markLazyPrefetchDiscardedIfPending(node, "disposed")
+            clearLazyPrefetchMeasureTrace(node)
             checkPrecondition(precomposedCount > 0) { "No pre-composed items to dispose" }
             val itemIndex = root.foldedChildren.indexOf(node)
             checkPrecondition(itemIndex >= root.foldedChildren.size - precomposedCount) {
@@ -1148,8 +1221,29 @@ internal class LayoutNodeSubcompositionsState(
                     requirePrecondition(!node.isPlaced) {
                         "Pre-measure called on node that is not placed"
                     }
+                    val child = node.children[index]
+                    LazyPrefetchTrace.currentPremeasureContext()?.let { traceContext ->
+                        child.lazyPrefetchMeasureTraceInfo?.let { previous ->
+                            LazyPrefetchTrace.point("premeasure_superseded") {
+                                "o=${previous.context.ownerId}|p=${previous.context.precomposeId}|" +
+                                    "x=${previous.placeableIndex}|m=${previous.premeasureAttemptId}"
+                            }
+                        }
+                        val ownerContext =
+                            nodeToNodeState[node]?.lazyPrefetchTraceContext
+                                ?: LazyPrefetchTrace.currentContext()
+                        if (ownerContext != null) {
+                            child.lazyPrefetchMeasureTraceInfo =
+                                LazyPrefetchMeasureTraceInfo(
+                                    context = ownerContext,
+                                    placeableIndex = traceContext.placeableIndex,
+                                    premeasureAttemptId = traceContext.premeasureAttemptId,
+                                    prefetchedConstraints = constraints,
+                                )
+                        }
+                    }
                     root.ignoreRemeasureRequests {
-                        node.requireOwner().measureAndLayout(node.children[index], constraints)
+                        node.requireOwner().measureAndLayout(child, constraints)
                     }
                     hasPremeasured.add(index)
                 }
@@ -1182,6 +1276,32 @@ internal class LayoutNodeSubcompositionsState(
                 return IntSize.Zero
             }
         }
+    }
+
+    private fun clearLazyPrefetchMeasureTrace(node: LayoutNode) {
+        node.children.forEach { child ->
+            child.lazyPrefetchMeasureTraceInfo?.let { info ->
+                if (info.claimed) {
+                    LazyPrefetchTrace.point("claimed_but_not_measured") {
+                        "o=${info.context.ownerId}|p=${info.context.precomposeId}|" +
+                            "x=${info.placeableIndex}|m=${info.premeasureAttemptId}"
+                    }
+                }
+                child.lazyPrefetchMeasureTraceInfo = null
+            }
+            child.lazyPrefetchItemTraceContext = null
+        }
+    }
+
+    private fun markLazyPrefetchDiscardedIfPending(node: LayoutNode, reason: String) {
+        val context = nodeToNodeState[node]?.lazyPrefetchTraceContext ?: return
+        if (context.terminalState != LazyPrefetchTraceTerminalState.Pending) return
+        LazyPrefetchTrace.point("discard_before_claim") {
+            "o=${context.ownerId}|r=${context.requestId}|p=${context.precomposeId}|" +
+                "s=cleanup|reason=$reason|" +
+                "prem=${node.children.any { it.lazyPrefetchMeasureTraceInfo != null }.asInt()}"
+        }
+        context.terminalState = LazyPrefetchTraceTerminalState.Discarded
     }
 
     fun precomposePaused(slotId: Any?, content: @Composable () -> Unit): PausedPrecomposition {
@@ -1291,11 +1411,37 @@ internal class LayoutNodeSubcompositionsState(
                 ignoreRemeasureRequests {
                     try {
                         if (shouldComplete) {
-                            while (!pausedComposition.isComplete) {
-                                pausedComposition.resume { false }
+                            val traceContext = lazyPrefetchTraceContext
+                            if (traceContext != null && !pausedComposition.isComplete) {
+                                LazyPrefetchTrace.section(
+                                    "consume_resume_paused",
+                                    fields = {
+                                        "o=${traceContext.ownerId}|p=${traceContext.precomposeId}"
+                                    },
+                                ) {
+                                    while (!pausedComposition.isComplete) {
+                                        pausedComposition.resume { false }
+                                    }
+                                }
+                            } else {
+                                while (!pausedComposition.isComplete) {
+                                    pausedComposition.resume { false }
+                                }
                             }
                         }
-                        pausedComposition.apply()
+                        val traceContext = lazyPrefetchTraceContext
+                        if (traceContext != null && lazyPrefetchWasClaimed) {
+                            LazyPrefetchTrace.section(
+                                "consume_apply_inline",
+                                fields = {
+                                    "o=${traceContext.ownerId}|p=${traceContext.precomposeId}"
+                                },
+                            ) {
+                                pausedComposition.apply()
+                            }
+                        } else {
+                            pausedComposition.apply()
+                        }
                     } catch (e: Throwable) {
                         val operations = operations
                         if (operations != null) {
@@ -1324,6 +1470,8 @@ internal class LayoutNodeSubcompositionsState(
         var pausedComposition: PausedComposition? = null
         var activeState = mutableStateOf(true)
         var composedWithReusableContentHost = false
+        var lazyPrefetchTraceContext: LazyPrefetchTraceContext? = null
+        var lazyPrefetchWasClaimed = false
         var active: Boolean
             get() = activeState.value
             set(value) {
@@ -1473,6 +1621,8 @@ internal class LayoutNodeSubcompositionsState(
         } ?: emptyList()
     }
 }
+
+private fun Boolean.asInt(): Int = if (this) 1 else 0
 
 private val ReusedSlotId =
     object {

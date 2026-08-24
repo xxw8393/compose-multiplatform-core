@@ -27,6 +27,8 @@ import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.node.LayoutNode.Companion.NotPlacedPlaceOrder
 import androidx.compose.ui.node.LayoutNode.LayoutState
+import androidx.compose.ui.platform.LazyPrefetchItemMeasureTraceContext
+import androidx.compose.ui.platform.LazyPrefetchTrace
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -496,7 +498,43 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
             @Suppress("Deprecation")
             layoutNode.canMultiMeasure =
                 layoutNode.canMultiMeasure || (parent != null && parent.canMultiMeasure)
+            layoutNode.lazyPrefetchMeasureTraceInfo
+                ?.takeIf { !it.claimed && LazyPrefetchTrace.currentPremeasureContext() == null }
+                ?.let { superseded ->
+                    LazyPrefetchTrace.point("premeasure_superseded") {
+                        "o=${superseded.context.ownerId}|p=${superseded.context.precomposeId}|" +
+                            "x=${superseded.placeableIndex}|m=${superseded.premeasureAttemptId}"
+                    }
+                    layoutNode.lazyPrefetchMeasureTraceInfo = null
+                }
+            val premeasureTraceInfo = layoutNode.lazyPrefetchMeasureTraceInfo?.takeIf { it.claimed }
+            val itemTraceContext = layoutNode.lazyPrefetchItemTraceContext
+            val itemMeasureAttemptId =
+                if (itemTraceContext != null) LazyPrefetchTrace.nextId() else 0L
+            val itemMeasureTraceContext =
+                itemTraceContext?.let {
+                    LazyPrefetchItemMeasureTraceContext(
+                        ownerId = it.ownerId,
+                        precomposeId = it.precomposeId,
+                        itemMeasureAttemptId = itemMeasureAttemptId,
+                        criticalFrameId = LazyPrefetchTrace.currentFrameId(),
+                    )
+                }
             if (layoutNode.measurePending || measurementConstraints != constraints) {
+                val constraintsChanged = measurementConstraints != constraints
+                val invalidated = layoutNode.measurePending
+                val missReason =
+                    when {
+                        constraintsChanged && invalidated -> "constraints_and_invalidated"
+                        constraintsChanged -> "constraints_changed"
+                        else -> "invalidated"
+                    }
+                premeasureTraceInfo?.let { info ->
+                    LazyPrefetchTrace.point("premeasure_miss_$missReason") {
+                        "o=${info.context.ownerId}|p=${info.context.precomposeId}|" +
+                            "x=${info.placeableIndex}|m=${info.premeasureAttemptId}"
+                    }
+                }
                 alignmentLines.usedByModifierMeasurement = false
                 forEachChildAlignmentLinesOwner {
                     it.alignmentLines.usedDuringParentMeasurement = false
@@ -504,7 +542,37 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
                 measuredOnce = true
                 val outerPreviousMeasuredSize = outerCoordinator.size
                 measurementConstraints = constraints
-                performMeasure(constraints)
+                if (itemTraceContext != null && itemMeasureTraceContext != null) {
+                    LazyPrefetchTrace.section(
+                        "item_first_measure",
+                        fields = {
+                            "o=${itemTraceContext.ownerId}|" +
+                                "p=${itemTraceContext.precomposeId}|" +
+                                "im=$itemMeasureAttemptId"
+                        },
+                    ) {
+                        LazyPrefetchTrace.withItemMeasureContext(itemMeasureTraceContext) {
+                            if (premeasureTraceInfo != null) {
+                                LazyPrefetchTrace.section(
+                                    "premeasure_remeasure_work",
+                                    fields = {
+                                        "o=${premeasureTraceInfo.context.ownerId}|" +
+                                            "p=${premeasureTraceInfo.context.precomposeId}|" +
+                                            "x=${premeasureTraceInfo.placeableIndex}|" +
+                                            "m=${premeasureTraceInfo.premeasureAttemptId}|" +
+                                            "reason=$missReason"
+                                    },
+                                ) {
+                                    performMeasure(constraints)
+                                }
+                            } else {
+                                performMeasure(constraints)
+                            }
+                        }
+                    }
+                } else {
+                    performMeasure(constraints)
+                }
                 val sizeChanged =
                     outerCoordinator.size != outerPreviousMeasuredSize ||
                         outerCoordinator.width != width ||
@@ -512,6 +580,14 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
                 // We are using the coerced coordinator size here to avoid double offset in layout
                 // coop.
                 measuredSize = IntSize(outerCoordinator.width, outerCoordinator.height)
+                layoutNode.lazyPrefetchMeasureTraceInfo = null
+                itemTraceContext?.let { info ->
+                    layoutNode.lazyPrefetchItemTraceContext = null
+                    LazyPrefetchTrace.point("item_first_measure_complete") {
+                        "o=${info.ownerId}|p=${info.precomposeId}|im=$itemMeasureAttemptId|" +
+                            "placeables=1|texts=${info.expectedTextNodes}"
+                    }
+                }
                 return sizeChanged
             } else {
                 // this node doesn't require being remeasured. however in order to make sure we have
@@ -519,7 +595,49 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
                 // can
                 // trigger extra remeasure request on our node. we do it now in order to report the
                 // final measured size to our parent without doing extra pass later.
-                owner.forceMeasureTheSubtree(layoutNode)
+                if (itemTraceContext != null && itemMeasureTraceContext != null) {
+                    premeasureTraceInfo?.let { info ->
+                        LazyPrefetchTrace.point("premeasure_reused") {
+                            "o=${info.context.ownerId}|p=${info.context.precomposeId}|" +
+                                "x=${info.placeableIndex}|m=${info.premeasureAttemptId}"
+                        }
+                    }
+                    LazyPrefetchTrace.section(
+                        "item_first_measure",
+                        fields = {
+                            "o=${itemTraceContext.ownerId}|" +
+                                "p=${itemTraceContext.precomposeId}|" +
+                                "im=$itemMeasureAttemptId"
+                        },
+                    ) {
+                        LazyPrefetchTrace.withItemMeasureContext(itemMeasureTraceContext) {
+                            if (premeasureTraceInfo != null) {
+                                LazyPrefetchTrace.section(
+                                    "premeasure_reused_subtree_work",
+                                    fields = {
+                                        "o=${premeasureTraceInfo.context.ownerId}|" +
+                                            "p=${premeasureTraceInfo.context.precomposeId}|" +
+                                            "x=${premeasureTraceInfo.placeableIndex}|" +
+                                            "m=${premeasureTraceInfo.premeasureAttemptId}"
+                                    },
+                                ) {
+                                    owner.forceMeasureTheSubtree(layoutNode)
+                                }
+                            } else {
+                                owner.forceMeasureTheSubtree(layoutNode)
+                            }
+                        }
+                    }
+                    layoutNode.lazyPrefetchMeasureTraceInfo = null
+                    layoutNode.lazyPrefetchItemTraceContext = null
+                    LazyPrefetchTrace.point("item_first_measure_complete") {
+                        "o=${itemTraceContext.ownerId}|p=${itemTraceContext.precomposeId}|" +
+                            "im=$itemMeasureAttemptId|placeables=1|" +
+                            "texts=${itemTraceContext.expectedTextNodes}"
+                    }
+                } else {
+                    owner.forceMeasureTheSubtree(layoutNode)
+                }
 
                 // Restore the intrinsics usage for the sub-tree
                 layoutNode.resetSubtreeIntrinsicsUsage()

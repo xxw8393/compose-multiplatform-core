@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 package androidx.compose.foundation.lazy.layout
 
 import androidx.collection.mutableIntIntMapOf
@@ -21,6 +23,8 @@ import androidx.collection.mutableIntObjectMapOf
 import androidx.collection.mutableIntSetOf
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState.PrefetchHandle
+import androidx.compose.ui.platform.LazyPrefetchTrace
+import androidx.compose.ui.platform.LazyPrefetchTraceLevel
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.traceValue
@@ -34,6 +38,29 @@ internal abstract class CacheWindowLogic(
     private val cacheWindow: LazyLayoutCacheWindow,
     private val enableInitialPrefetch: Boolean = true,
 ) {
+    private var lazyPrefetchTraceOwnerId = 0L
+    private var traceScrollSessionId = 0L
+    private var traceWindowGenerationId = 0L
+    private var traceLastWindowSignature = ""
+
+    internal fun traceOwnerId(): Long {
+        if (lazyPrefetchTraceOwnerId == 0L) {
+            lazyPrefetchTraceOwnerId = LazyPrefetchTrace.nextId()
+        }
+        return lazyPrefetchTraceOwnerId
+    }
+
+    internal fun traceScrollSessionId(): Long = traceScrollSessionId
+
+    internal fun traceWindowGenerationId(): Long = traceWindowGenerationId
+
+    internal fun onScrollSessionFinished() {
+        if (traceScrollSessionId == 0L) return
+        LazyPrefetchTrace.point("cache_window_scroll_session_end", LazyPrefetchTraceLevel.Full) {
+            "o=${traceOwnerId()}|scroll=$traceScrollSessionId"
+        }
+        traceScrollSessionId = 0L
+    }
 
     /** Handles for prefetched items in the current forward window. */
     private val prefetchWindowHandles = mutableIntObjectMapOf<List<PrefetchHandle>>()
@@ -87,12 +114,28 @@ internal abstract class CacheWindowLogic(
     private var itemsCount = 0
 
     fun CacheWindowScope.onScroll(delta: Float) {
+        if (
+            LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full) && traceScrollSessionId == 0L
+        ) {
+            traceScrollSessionId = LazyPrefetchTrace.nextId()
+            traceWindowGenerationId = LazyPrefetchTrace.nextId()
+            LazyPrefetchTrace.point(
+                "cache_window_scroll_session_start",
+                LazyPrefetchTraceLevel.Full,
+            ) {
+                "o=${traceOwnerId()}|scroll=$traceScrollSessionId|" +
+                    "direction=${delta.scrollDirection()}|baseline=$traceWindowGenerationId"
+            }
+            traceWindowSnapshot("session_baseline", delta)
+        }
         debugLog { "delta=$delta" }
+        val changedDirection = delta.sign != previousPassDelta.sign
         traceWindowInfo()
         fillCacheWindowBackward(delta)
         fillCacheWindowForward(delta)
         previousPassDelta = delta
         traceWindowInfo()
+        traceWindowSnapshot(if (changedDirection) "direction_changed" else "window_changed", delta)
         debugLog {
             "prefetchWindowStartExtraSpace=$prefetchWindowStartExtraSpace\n" +
                 "prefetchWindowEndExtraSpace=$prefetchWindowEndExtraSpace\n" +
@@ -106,6 +149,46 @@ internal abstract class CacheWindowLogic(
         traceValue("prefetchWindowEndExtraSpace", prefetchWindowEndExtraSpace.toLong())
         traceValue("prefetchWindowStartIndex", prefetchWindowStartLine.toLong())
         traceValue("prefetchWindowEndIndex", prefetchWindowEndLine.toLong())
+    }
+
+    private fun CacheWindowScope.traceWindowSnapshot(reason: String, delta: Float) {
+        if (!LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) return
+        val signature =
+            "$totalItemsCount:$firstVisibleLineIndex:$lastVisibleLineIndex:" +
+                "$prefetchWindowStartLine:$prefetchWindowEndLine:" +
+                "$prefetchWindowStartExtraSpace:$prefetchWindowEndExtraSpace:${delta.sign}"
+        if (reason != "session_baseline" && signature == traceLastWindowSignature) return
+        traceLastWindowSignature = signature
+        if (reason != "session_baseline") {
+            traceWindowGenerationId = LazyPrefetchTrace.nextId()
+        }
+        val viewport = mainAxisViewportSize
+        val aheadWindow = with(cacheWindow) { density?.calculateAheadWindow(viewport) ?: 0 }
+        val behindWindow = with(cacheWindow) { density?.calculateBehindWindow(viewport) ?: 0 }
+        val targetStart = if (delta <= 0f) behindWindow else aheadWindow
+        val targetEnd = if (delta <= 0f) aheadWindow else behindWindow
+        val nextStart =
+            if (prefetchWindowStartExtraSpace > 0 && prefetchWindowStartLine > 0) {
+                prefetchWindowStartLine - 1
+            } else {
+                -1
+            }
+        val nextEnd =
+            if (prefetchWindowEndExtraSpace > 0 && prefetchWindowEndLine < totalItemsCount - 1) {
+                prefetchWindowEndLine + 1
+            } else {
+                -1
+            }
+        LazyPrefetchTrace.point("cache_window_snapshot", LazyPrefetchTraceLevel.Full) {
+            "o=${traceOwnerId()}|scroll=$traceScrollSessionId|g=$traceWindowGenerationId|" +
+                "reason=$reason|total=$totalItemsCount|first=$firstVisibleLineIndex|" +
+                "last=$lastVisibleLineIndex|start=$prefetchWindowStartLine|" +
+                "end=$prefetchWindowEndLine|target_start=$targetStart|target_end=$targetEnd|" +
+                "remaining_start=$prefetchWindowStartExtraSpace|" +
+                "remaining_end=$prefetchWindowEndExtraSpace|next_start=$nextStart|" +
+                "next_end=$nextEnd|start_status=${frontierStatus(nextStart)}|" +
+                "end_status=${frontierStatus(nextEnd)}|direction=${delta.scrollDirection()}"
+        }
     }
 
     fun CacheWindowScope.onVisibleItemsUpdated() {
@@ -124,6 +207,7 @@ internal abstract class CacheWindowLogic(
          */
         if (previousPassItemCount != UnsetItemCount && previousPassItemCount != totalItemsCount) {
             onDatasetChanged()
+            traceWindowSnapshot("data_changed", previousPassDelta)
         }
 
         itemsCount = totalItemsCount
@@ -405,13 +489,26 @@ internal abstract class CacheWindowLogic(
     }
 
     private fun CacheWindowScope.getItemSizeOrPrefetch(index: Int, isUrgent: Boolean): Int {
+        val side = if (index > lastVisibleLineIndex) "end" else "start"
         return if (windowCacheWithItems.containsKey(index)) {
             debugLog { "Item $index is Cached!" }
+            LazyPrefetchTrace.point("cache_window_request_decision", LazyPrefetchTraceLevel.Full) {
+                "o=${traceOwnerId()}|scroll=$traceScrollSessionId|g=$traceWindowGenerationId|" +
+                    "side=$side|expected=$index|i=$index|" +
+                    "k=${LazyPrefetchTrace.shortId(windowCacheWithItems[index]?.key)}|" +
+                    "decision=skipped|reason=cached|r=0"
+            }
             windowCacheWithItems[index]!!.mainAxisSize
         } else if (prefetchWindowHandles.containsKey(index)) {
             // item is scheduled but didn't finish yet
             debugLog { "Item=$index is already scheduled. isUrgent=$isUrgent" }
             if (isUrgent) prefetchWindowHandles[index]?.fastForEach { it.markAsUrgent() }
+            LazyPrefetchTrace.point("cache_window_request_decision", LazyPrefetchTraceLevel.Full) {
+                "o=${traceOwnerId()}|scroll=$traceScrollSessionId|g=$traceWindowGenerationId|" +
+                    "side=$side|expected=$index|i=$index|k=0|" +
+                    "decision=already_active|reason=pending|" +
+                    "r=${LazyPrefetchTrace.shortId(prefetchWindowHandles[index])}"
+            }
             InvalidItemSize
         } else {
             // item is not scheduled
@@ -421,6 +518,11 @@ internal abstract class CacheWindowLogic(
                     onItemPrefetched(prefetchedIndex, size)
                 }
             if (isUrgent) prefetchWindowHandles[index]?.fastForEach { it.markAsUrgent() }
+            LazyPrefetchTrace.point("cache_window_request_decision", LazyPrefetchTraceLevel.Full) {
+                "o=${traceOwnerId()}|scroll=$traceScrollSessionId|g=$traceWindowGenerationId|" +
+                    "side=$side|expected=$index|i=$index|k=0|decision=scheduled|" +
+                    "reason=window_frontier|r=${LazyPrefetchTrace.shortId(prefetchWindowHandles[index])}"
+            }
             InvalidItemSize
         }
     }
@@ -537,6 +639,16 @@ internal abstract class CacheWindowLogic(
         }
     }
 }
+
+private fun Float.scrollDirection(): String =
+    when {
+        this < 0f -> "forward"
+        this > 0f -> "backward"
+        else -> "none"
+    }
+
+private fun frontierStatus(nextIndex: Int): String =
+    if (nextIndex < 0) "filled" else "pending_request"
 
 @OptIn(ExperimentalFoundationApi::class)
 /** Bridge between LazyLayout and its implementation. */

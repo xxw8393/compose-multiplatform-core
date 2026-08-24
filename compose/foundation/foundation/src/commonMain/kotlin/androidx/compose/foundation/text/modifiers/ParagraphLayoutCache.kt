@@ -14,11 +14,15 @@
  * limitations under the License.
  */
 
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 package androidx.compose.foundation.text.modifiers
 
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.ceilToIntPx
+import androidx.compose.ui.platform.LazyPrefetchTrace
+import androidx.compose.ui.platform.LazyPrefetchTraceLevel
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.MultiParagraph
 import androidx.compose.ui.text.MultiParagraphIntrinsics
@@ -116,6 +120,8 @@ internal class ParagraphLayoutCache(
 
     /** Output height for last call to [intrinsicHeight] at [cachedIntrinsicHeightInputWidth] */
     private var cachedIntrinsicHeight: Int = -1
+    private var paragraphPrefetchResultId: Long? = null
+    private var intrinsicsPrefetchResultId: Long? = null
 
     /**
      * A 64-bit flag that records the history of `markDirty`, `markStyleDirty`, and
@@ -156,6 +162,34 @@ internal class ParagraphLayoutCache(
      * @return true if constraints caused a text layout invalidation
      */
     fun layoutWithConstraints(constraints: Constraints, layoutDirection: LayoutDirection): Boolean {
+        val itemMeasureContext = LazyPrefetchTrace.currentItemMeasureContext()
+        if (
+            LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full) &&
+                !TextPrefetchMeasureContext.isActive() &&
+                itemMeasureContext != null
+        ) {
+            val attemptId = LazyPrefetchTrace.nextId()
+            val nodeId = LazyPrefetchTrace.shortId(this)
+            return LazyPrefetchTrace.textSection(
+                "text_visible_measure",
+                fields = {
+                    "o=${itemMeasureContext.ownerId}|p=${itemMeasureContext.precomposeId}|" +
+                        "im=${itemMeasureContext.itemMeasureAttemptId}|tm=$attemptId|n=$nodeId|" +
+                        "frame=${itemMeasureContext.criticalFrameId}"
+                },
+            ) {
+                layoutWithConstraintsImpl(constraints, layoutDirection, attemptId, nodeId)
+            }
+        }
+        return layoutWithConstraintsImpl(constraints, layoutDirection, 0L, 0L)
+    }
+
+    private fun layoutWithConstraintsImpl(
+        constraints: Constraints,
+        layoutDirection: LayoutDirection,
+        textMeasureAttemptId: Long,
+        nodeId: Long,
+    ): Boolean {
         recordHistory(LayoutCacheOperation.LayoutWithConstraints)
         val finalConstraints =
             if (minLines > 1) {
@@ -180,9 +214,16 @@ internal class ParagraphLayoutCache(
             )
         if (
             prefetchedKey != null &&
-                tryApplyPrefetchedParagraph(prefetchedKey, finalConstraints, layoutDirection)
+                tryApplyPrefetchedParagraph(
+                    prefetchedKey,
+                    finalConstraints,
+                    layoutDirection,
+                    textMeasureAttemptId,
+                    nodeId,
+                )
         ) {
             trace("compose:text:prefetch:fast_path") { observeFontChanges }
+            traceTextMeasureOutcome(textMeasureAttemptId, nodeId, "paragraph_reused")
             return true
         }
         if (localDensity != null) {
@@ -216,12 +257,27 @@ internal class ParagraphLayoutCache(
                             localSize.height < localParagraph.height)
                 prevConstraints = finalConstraints
             }
+            traceTextMeasureOutcome(
+                textMeasureAttemptId,
+                nodeId,
+                if (intrinsicsPrefetchResultId != null) "intrinsics_reused"
+                else "fallback_no_prefetch",
+            )
             return false
         }
 
         paragraph =
             trace("compose:text:prefetch:fast_path_not") {
-                    layoutText(finalConstraints, layoutDirection)
+                    LazyPrefetchTrace.textSection(
+                        "text_visible_fallback_layout",
+                        fields = {
+                            textMeasureIdentityFields(textMeasureAttemptId, nodeId) +
+                                "|" +
+                                "reason=${if (intrinsicsPrefetchResultId != null) "paragraph_only" else "no_prefetch"}"
+                        },
+                    ) {
+                        layoutText(finalConstraints, layoutDirection)
+                    }
                 }
                 .also {
                     prevConstraints = finalConstraints
@@ -234,6 +290,11 @@ internal class ParagraphLayoutCache(
                         overflow != TextOverflow.Visible &&
                             (localSize.width < it.width || localSize.height < it.height)
                 }
+        traceTextMeasureOutcome(
+            textMeasureAttemptId,
+            nodeId,
+            if (intrinsicsPrefetchResultId != null) "intrinsics_reused" else "fallback_no_prefetch",
+        )
         return true
     }
 
@@ -399,14 +460,71 @@ internal class ParagraphLayoutCache(
         prevConstraints = Constraints.fixed(0, 0)
         layoutSize = IntSize(0, 0)
         didOverflow = false
+        paragraphPrefetchResultId = null
+        intrinsicsPrefetchResultId = null
     }
 
     internal fun tryApplyPrefetchedParagraph(
         key: TextPrefetchKey,
         constraints: Constraints,
         layoutDirection: LayoutDirection,
+        textMeasureAttemptId: Long = 0L,
+        nodeId: Long = 0L,
     ): Boolean {
-        val prefetchedLayout = TextPrefetchSupport.tryConsume(key) ?: return false
+        val resolvedNodeId =
+            if (nodeId != 0L) nodeId
+            else if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) {
+                LazyPrefetchTrace.shortId(this)
+            } else {
+                0L
+            }
+        val isFullTrace = LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)
+        val textKeyId = if (isFullTrace) LazyPrefetchTrace.shortId(key) else 0L
+        val queryId = if (isFullTrace) LazyPrefetchTrace.nextId() else 0L
+        val premeasureContext = LazyPrefetchTrace.currentPremeasureContext()
+        val ownerContext = LazyPrefetchTrace.currentContext()
+        val itemMeasureContext = LazyPrefetchTrace.currentItemMeasureContext()
+        val ownerId =
+            ownerContext?.ownerId ?: premeasureContext?.ownerId ?: itemMeasureContext?.ownerId ?: 0L
+        val precomposeId =
+            ownerContext?.precomposeId
+                ?: premeasureContext?.precomposeId
+                ?: itemMeasureContext?.precomposeId
+                ?: 0L
+        val consumptionContext =
+            if (TextPrefetchMeasureContext.isActive()) "prefetch_measure" else "visible_measure"
+        LazyPrefetchTrace.textPoint("text_global_query") {
+            "o=$ownerId|p=$precomposeId|" +
+                "k=$textKeyId|q=$queryId|n=$resolvedNodeId|ctx=$consumptionContext|" +
+                "m=${premeasureContext?.premeasureAttemptId ?: 0}|tm=$textMeasureAttemptId"
+        }
+        val prefetchedLayout: PrefetchedParagraphLayout
+        val prefetchedResultId: Long
+        if (isFullTrace) {
+            val queryResult = TextPrefetchSupport.query(key)
+            val ready = queryResult as? TextPrefetchQueryResult.Ready
+            if (ready == null) {
+                val event =
+                    when (queryResult) {
+                        is TextPrefetchQueryResult.Pending -> "text_global_miss_pending"
+                        is TextPrefetchQueryResult.Rejected -> "text_global_miss_rejected"
+                        TextPrefetchQueryResult.Evicted -> "text_global_miss_evicted"
+                        TextPrefetchQueryResult.Absent -> "text_global_miss_absent"
+                        is TextPrefetchQueryResult.Ready -> error("handled above")
+                    }
+                LazyPrefetchTrace.textPoint(event) {
+                    "o=$ownerId|p=$precomposeId|" +
+                        "k=$textKeyId|result=${queryResult.resultIdOrZero()}|q=$queryId|" +
+                        "n=$resolvedNodeId|ctx=$consumptionContext"
+                }
+                return false
+            }
+            prefetchedLayout = ready.layout
+            prefetchedResultId = ready.resultId
+        } else {
+            prefetchedLayout = TextPrefetchSupport.tryConsume(key) ?: return false
+            prefetchedResultId = 0L
+        }
         if (prefetchedLayout.layoutDirection != layoutDirection) {
             trace("compose:text:prefetch:fast_path_miss:layout_direction") {}
             return false
@@ -428,6 +546,12 @@ internal class ParagraphLayoutCache(
             ) {}
             paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
             intrinsicsLayoutDirection = layoutDirection
+            intrinsicsPrefetchResultId = prefetchedResultId
+            paragraphPrefetchResultId = null
+            LazyPrefetchTrace.textPoint("text_global_install_intrinsics_only_width") {
+                "o=$ownerId|p=$precomposeId|" +
+                    "result=$prefetchedResultId|q=$queryId|n=$resolvedNodeId|ctx=$consumptionContext"
+            }
             return false
         }
         if (constraints.minWidth > prefetchedParagraphWidth) {
@@ -438,12 +562,20 @@ internal class ParagraphLayoutCache(
             ) {}
             paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
             intrinsicsLayoutDirection = layoutDirection
+            intrinsicsPrefetchResultId = prefetchedResultId
+            paragraphPrefetchResultId = null
+            LazyPrefetchTrace.textPoint("text_global_install_intrinsics_only_min_width") {
+                "o=$ownerId|p=$precomposeId|" +
+                    "result=$prefetchedResultId|q=$queryId|n=$resolvedNodeId|ctx=$consumptionContext"
+            }
             return false
         }
         paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
         intrinsicsLayoutDirection = layoutDirection
         val localParagraph = prefetchedLayout.paragraph
         paragraph = localParagraph
+        paragraphPrefetchResultId = prefetchedResultId
+        intrinsicsPrefetchResultId = prefetchedResultId
         prevConstraints = constraints
         val localSize =
             constraints.constrain(
@@ -453,7 +585,28 @@ internal class ParagraphLayoutCache(
         didOverflow =
             overflow != TextOverflow.Visible &&
                 (localSize.width < localParagraph.width || localSize.height < localParagraph.height)
+        LazyPrefetchTrace.textPoint("text_global_install_full") {
+            "o=$ownerId|p=$precomposeId|" +
+                "result=$prefetchedResultId|q=$queryId|n=$resolvedNodeId|ctx=$consumptionContext"
+        }
         return true
+    }
+
+    private fun traceTextMeasureOutcome(attemptId: Long, nodeId: Long, outcome: String) {
+        if (attemptId == 0L) return
+        LazyPrefetchTrace.textPoint("text_visible_measure_outcome") {
+            textMeasureIdentityFields(attemptId, nodeId) +
+                "|" +
+                "result=${paragraphPrefetchResultId ?: intrinsicsPrefetchResultId ?: 0}|" +
+                "outcome=$outcome"
+        }
+    }
+
+    private fun textMeasureIdentityFields(attemptId: Long, nodeId: Long): String {
+        val context = LazyPrefetchTrace.currentItemMeasureContext()
+        return "o=${context?.ownerId ?: 0}|p=${context?.precomposeId ?: 0}|" +
+            "im=${context?.itemMeasureAttemptId ?: 0}|tm=$attemptId|n=$nodeId|" +
+            "frame=${context?.criticalFrameId ?: 0}"
     }
 
     /**
@@ -517,6 +670,15 @@ internal class ParagraphLayoutCache(
         "ParagraphLayoutCache(paragraph=${if (paragraph != null) "<paragraph>" else "null"}, " +
             "lastDensity=$lastDensity, history=$historyFlag, constraints=$)"
 }
+
+private fun TextPrefetchQueryResult.resultIdOrZero(): Long =
+    when (this) {
+        is TextPrefetchQueryResult.Pending -> resultId
+        is TextPrefetchQueryResult.Ready -> resultId
+        is TextPrefetchQueryResult.Rejected -> resultId
+        TextPrefetchQueryResult.Absent,
+        TextPrefetchQueryResult.Evicted -> 0L
+    }
 
 @JvmInline
 internal value class LayoutCacheOperation private constructor(val flag: Long) {

@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 package androidx.compose.foundation.lazy.layout
 
 import androidx.annotation.IntRange
@@ -37,6 +39,10 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.TraversableNode.Companion.TraverseDescendantsAction
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LazyPrefetchPremeasureTraceContext
+import androidx.compose.ui.platform.LazyPrefetchTrace
+import androidx.compose.ui.platform.LazyPrefetchTraceContext
+import androidx.compose.ui.platform.LazyPrefetchTraceLevel
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastForEach
@@ -461,6 +467,15 @@ internal class PrefetchHandleProvider(
     private val subcomposeLayoutState: SubcomposeLayoutState,
     private val executor: PrefetchScheduler,
 ) {
+    private var lazyPrefetchTraceOwnerId = 0L
+
+    private fun traceOwnerId(): Long {
+        if (lazyPrefetchTraceOwnerId == 0L) {
+            lazyPrefetchTraceOwnerId = LazyPrefetchTrace.nextId()
+        }
+        return lazyPrefetchTraceOwnerId
+    }
+
     // cleared during onDisposed.
     private var isStateActive: Boolean = true
     // when true we will pause the request with "has more work to do" before doing premeasure
@@ -573,6 +588,46 @@ internal class PrefetchHandleProvider(
         private var isApplied = false
         private var keyUsedForComposition: Any? = null
 
+        private var traceRequestId = 0L
+        private var tracePrecomposeId = 0L
+        private var traceItemKeyId = 0L
+        private var traceCurrentStageAttemptId = 0L
+        private var traceCurrentStage = "none"
+        private var tracePrecomposeWaitingApplyEmitted = false
+        private var traceContextValue: LazyPrefetchTraceContext? = null
+
+        private fun ensureTraceRequest(key: Any? = null) {
+            if (!LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) return
+            if (traceRequestId == 0L) traceRequestId = LazyPrefetchTrace.shortId(this)
+            if (key != null && traceItemKeyId == 0L) {
+                traceItemKeyId = LazyPrefetchTrace.shortId(key)
+            }
+        }
+
+        private fun ensureTracePrecompose(key: Any): LazyPrefetchTraceContext? {
+            if (!LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) return null
+            ensureTraceRequest(key)
+            if (tracePrecomposeId == 0L) {
+                tracePrecomposeId = LazyPrefetchTrace.nextId()
+                LazyPrefetchTrace.point("precompose_created") {
+                    "o=${traceOwnerId()}|r=$traceRequestId|p=$tracePrecomposeId|" +
+                        "i=$index|k=$traceItemKeyId"
+                }
+            }
+            return traceContext()
+        }
+
+        private fun traceContext(): LazyPrefetchTraceContext =
+            traceContextValue
+                ?: LazyPrefetchTraceContext(
+                        ownerId = traceOwnerId(),
+                        requestId = traceRequestId,
+                        precomposeId = tracePrecomposeId,
+                        itemIndex = index,
+                        itemKeyId = traceItemKeyId,
+                    )
+                    .also { traceContextValue = it }
+
         private var hasResolvedNestedPrefetches = false
         private var nestedPrefetchController: NestedPrefetchController? = null
         private var isUrgent = false
@@ -582,6 +637,12 @@ internal class PrefetchHandleProvider(
 
         override fun cancel() {
             if (!isCanceled) {
+                ensureTraceRequest()
+                LazyPrefetchTrace.markCancelled(traceContextValue)
+                LazyPrefetchTrace.point("request_cancelled") {
+                    "o=${traceOwnerId()}|r=$traceRequestId|p=$tracePrecomposeId|" +
+                        "s=$traceCurrentStage|reason=explicit_cancel|k=$traceItemKeyId"
+                }
                 isCanceled = true
                 cleanUp()
             }
@@ -598,23 +659,41 @@ internal class PrefetchHandleProvider(
             return (precomposeHandle?.getSize(placeableIndex) ?: IntSize.Zero)
         }
 
-        private fun shouldExecute(available: Long, average: Long): Boolean {
+        private fun shouldExecute(stage: String, available: Long, average: Long): Boolean {
             // Each step execution is prioritized as follows:
             // 1) If it is urgent, we always execute if we have time in the frame.
             // 2) In regular circumstances, we look at the average time this step took and execute
             // only if we have time.
             val required = if (isUrgent) 0 else average
-            return available > required
+            val admitted = available > required
+            if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
+                ensureTraceRequest()
+                traceCurrentStageAttemptId = LazyPrefetchTrace.nextId()
+                traceCurrentStage = stage
+                val decisionTimestamp = LazyPrefetchTrace.timestampNanos()
+                LazyPrefetchTrace.point("stage_admission") {
+                    "frame=${LazyPrefetchTrace.currentFrameId()}|r=$traceRequestId|" +
+                        "a=$traceCurrentStageAttemptId|p=$tracePrecomposeId|" +
+                        "s=$stage|before=$available|predicted=$average|urgent=${isUrgent.asInt()}|" +
+                        "admitted=${admitted.asInt()}|decision_ts=$decisionTimestamp|" +
+                        "last_update_ts=$traceLastBudgetUpdateTimestamp"
+                }
+            }
+            return admitted
         }
 
         private var availableTimeNanos = 0L
         private var elapsedTimeNanos = 0L
         private var startTime = markNow()
+        private var traceLastBudgetUpdateTimestamp = 0L
 
         private fun resetAvailableTimeTo(availableTimeNanos: Long) {
             this.availableTimeNanos = availableTimeNanos
             startTime = markNow()
             elapsedTimeNanos = 0L
+            if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
+                traceLastBudgetUpdateTimestamp = LazyPrefetchTrace.timestampNanos()
+            }
             traceValue("compose:lazy:prefetch:available_time_nanos", availableTimeNanos)
         }
 
@@ -623,7 +702,17 @@ internal class PrefetchHandleProvider(
             elapsedTimeNanos = (now - startTime).inWholeNanoseconds
             availableTimeNanos -= elapsedTimeNanos
             startTime = now
+            if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
+                traceLastBudgetUpdateTimestamp = LazyPrefetchTrace.timestampNanos()
+            }
             traceValue("compose:lazy:prefetch:available_time_nanos", availableTimeNanos)
+            if (traceCurrentStageAttemptId != 0L) {
+                LazyPrefetchTrace.point("stage_budget_after") {
+                    "frame=${LazyPrefetchTrace.currentFrameId()}|r=$traceRequestId|" +
+                        "a=$traceCurrentStageAttemptId|p=$tracePrecomposeId|" +
+                        "s=$traceCurrentStage|elapsed=$elapsedTimeNanos|after=$availableTimeNanos"
+                }
+            }
         }
 
         private inline fun <T> traceRequestEvent(event: String, block: () -> T): T =
@@ -662,13 +751,25 @@ internal class PrefetchHandleProvider(
             val itemProvider = itemContentFactory.itemProvider()
             val isValid = !isCanceled && index in 0 until itemProvider.itemCount
             if (!isValid) {
+                ensureTraceRequest()
+                LazyPrefetchTrace.markCancelled(traceContextValue)
+                LazyPrefetchTrace.point("request_cancelled") {
+                    "o=${traceOwnerId()}|r=$traceRequestId|p=$tracePrecomposeId|" +
+                        "s=$traceCurrentStage|reason=invalid_index|k=$traceItemKeyId"
+                }
                 cleanUp()
                 return false
             }
 
             val key = itemProvider.getKey(index)
+            ensureTraceRequest(key)
             if (keyUsedForComposition != null && key != keyUsedForComposition) {
                 // key for the requested index changed, the request is now invalid
+                LazyPrefetchTrace.markCancelled(traceContextValue)
+                LazyPrefetchTrace.point("request_cancelled") {
+                    "o=${traceOwnerId()}|r=$traceRequestId|p=$tracePrecomposeId|" +
+                        "s=$traceCurrentStage|reason=data_changed|k=$traceItemKeyId"
+                }
                 cleanUp()
                 return false
             }
@@ -684,6 +785,7 @@ internal class PrefetchHandleProvider(
                 if (ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled) {
                     if (
                         shouldExecute(
+                            "compose",
                             availableTimeNanos,
                             average.resumeTimeNanos + average.pauseTimeNanos,
                         )
@@ -693,9 +795,18 @@ internal class PrefetchHandleProvider(
                         }
                     }
                 } else {
-                    if (shouldExecute(availableTimeNanos, average.compositionTimeNanos)) {
+                    if (
+                        shouldExecute("compose", availableTimeNanos, average.compositionTimeNanos)
+                    ) {
                         trace("compose:lazy:prefetch:compose") {
-                            performFullComposition(key, contentType)
+                            LazyPrefetchTrace.section(
+                                "compose_full_work",
+                                fields = {
+                                    "r=$traceRequestId|a=$traceCurrentStageAttemptId|p=$tracePrecomposeId"
+                                },
+                            ) {
+                                performFullComposition(key, contentType)
+                            }
                         }
                         updateElapsedAndAvailableTime()
                         average.saveCompositionTimeNanos(elapsedTimeNanos)
@@ -709,7 +820,7 @@ internal class PrefetchHandleProvider(
             }
 
             if (pausedPrecomposition != null) {
-                if (shouldExecute(availableTimeNanos, average.applyTimeNanos)) {
+                if (shouldExecute("apply", availableTimeNanos, average.applyTimeNanos)) {
                     trace("compose:lazy:prefetch:apply") { performApply() }
                     updateElapsedAndAvailableTime()
                     average.saveApplyTimeNanos(elapsedTimeNanos)
@@ -726,13 +837,21 @@ internal class PrefetchHandleProvider(
                     constraints != null &&
                     !textPrefetchCollectionComplete
             ) {
-                if (!shouldExecute(availableTimeNanos, average.textCollectTimeNanos)) {
+                if (
+                    !shouldExecute("text_collect", availableTimeNanos, average.textCollectTimeNanos)
+                ) {
                     traceRequestEvent("defer_text_collect_window") {
                         return true
                     }
                 }
                 val hasMoreTextCollectionWork =
-                    scheduleNextTextPrefetchChunk(maxBudgetNanos = availableTimeNanos)
+                    if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) {
+                        LazyPrefetchTrace.withContext(traceContext()) {
+                            scheduleNextTextPrefetchChunk(maxBudgetNanos = availableTimeNanos)
+                        }
+                    } else {
+                        scheduleNextTextPrefetchChunk(maxBudgetNanos = availableTimeNanos)
+                    }
                 updateElapsedAndAvailableTime()
                 average.saveTextCollectTimeNanos(elapsedTimeNanos)
                 if (hasMoreTextCollectionWork) {
@@ -790,7 +909,7 @@ internal class PrefetchHandleProvider(
                         }
                     }
                 }
-                if (shouldExecute(availableTimeNanos, average.measureTimeNanos)) {
+                if (shouldExecute("measure", availableTimeNanos, average.measureTimeNanos)) {
                     trace("compose:lazy:prefetch:measure") { performMeasure(constraints) }
                     updateElapsedAndAvailableTime()
                     average.saveMeasureTimeNanos(elapsedTimeNanos)
@@ -839,26 +958,40 @@ internal class PrefetchHandleProvider(
                 pausedPrecomposition
                     ?: run {
                         val content = itemContentFactory.getContent(index, key, contentType)
-                        subcomposeLayoutState.createPausedPrecomposition(key, content).also {
-                            pausedPrecomposition = it
-                            keyUsedForComposition = key
-                        }
+                        val context = ensureTracePrecompose(key)
+                        (context?.let {
+                                LazyPrefetchTrace.withContext(it) {
+                                    subcomposeLayoutState.createPausedPrecomposition(key, content)
+                                }
+                            } ?: subcomposeLayoutState.createPausedPrecomposition(key, content))
+                            .also {
+                                pausedPrecomposition = it
+                                keyUsedForComposition = key
+                            }
                     }
 
             pauseRequested = false
 
             while (!composition.isComplete && !pauseRequested) {
-                composition.resume {
-                    if (!pauseRequested) {
-                        updateElapsedAndAvailableTime()
-                        averages.saveResumeTimeNanos(elapsedTimeNanos)
-                        pauseRequested =
-                            !shouldExecute(
-                                availableTimeNanos,
-                                averages.resumeTimeNanos + averages.pauseTimeNanos,
-                            )
+                LazyPrefetchTrace.section(
+                    "compose_resume_chunk",
+                    fields = {
+                        "r=$traceRequestId|a=$traceCurrentStageAttemptId|p=$tracePrecomposeId"
+                    },
+                ) {
+                    composition.resume {
+                        if (!pauseRequested) {
+                            updateElapsedAndAvailableTime()
+                            averages.saveResumeTimeNanos(elapsedTimeNanos)
+                            pauseRequested =
+                                !shouldExecute(
+                                    "compose",
+                                    availableTimeNanos,
+                                    averages.resumeTimeNanos + averages.pauseTimeNanos,
+                                )
+                        }
+                        pauseRequested
                     }
-                    pauseRequested
                 }
             }
 
@@ -867,6 +1000,12 @@ internal class PrefetchHandleProvider(
                 averages.savePauseTimeNanos(elapsedTimeNanos)
             } else {
                 averages.saveResumeTimeNanos(elapsedTimeNanos)
+                if (!tracePrecomposeWaitingApplyEmitted) {
+                    tracePrecomposeWaitingApplyEmitted = true
+                    LazyPrefetchTrace.point("precompose_complete_waiting_apply") {
+                        "o=${traceOwnerId()}|r=$traceRequestId|p=$tracePrecomposeId"
+                    }
+                }
             }
         }
 
@@ -874,8 +1013,18 @@ internal class PrefetchHandleProvider(
             requirePrecondition(precomposeHandle == null) { "Request was already composed!" }
             val content = itemContentFactory.getContent(index, key, contentType)
             keyUsedForComposition = key
-            precomposeHandle = subcomposeLayoutState.precompose(key, content)
+            val context = ensureTracePrecompose(key)
+            precomposeHandle =
+                context?.let {
+                    LazyPrefetchTrace.withContext(it) {
+                        subcomposeLayoutState.precompose(key, content)
+                    }
+                } ?: subcomposeLayoutState.precompose(key, content)
             isApplied = true
+            LazyPrefetchTrace.point("precompose_ready") {
+                "o=${traceOwnerId()}|r=$traceRequestId|p=$tracePrecomposeId|" +
+                    "placeables=${precomposeHandle?.placeablesCount ?: 0}"
+            }
             scheduleTextPrefetchAfterApply()
         }
 
@@ -884,6 +1033,10 @@ internal class PrefetchHandleProvider(
             precomposeHandle = precomposition.apply()
             pausedPrecomposition = null
             isApplied = true
+            LazyPrefetchTrace.point("precompose_ready") {
+                "o=${traceOwnerId()}|r=$traceRequestId|p=$tracePrecomposeId|" +
+                    "placeables=${precomposeHandle?.placeablesCount ?: 0}"
+            }
             scheduleTextPrefetchAfterApply()
         }
 
@@ -899,7 +1052,25 @@ internal class PrefetchHandleProvider(
                     "performComposition() must be called before performMeasure()"
                 }
             repeat(handle.placeablesCount) { placeableIndex ->
-                handle.premeasure(placeableIndex, constraints)
+                if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
+                    val attemptId = LazyPrefetchTrace.nextId()
+                    val context =
+                        LazyPrefetchPremeasureTraceContext(
+                            ownerId = traceOwnerId(),
+                            precomposeId = tracePrecomposeId,
+                            placeableIndex = placeableIndex,
+                            premeasureAttemptId = attemptId,
+                        )
+                    LazyPrefetchTrace.withPremeasureContext(context) {
+                        handle.premeasure(placeableIndex, constraints)
+                    }
+                    LazyPrefetchTrace.point("premeasure_ready") {
+                        "o=${traceOwnerId()}|p=$tracePrecomposeId|x=$placeableIndex|" +
+                            "m=$attemptId|c=${constraints.hashCode().toUInt().toLong()}"
+                    }
+                } else {
+                    handle.premeasure(placeableIndex, constraints)
+                }
             }
         }
 
@@ -932,6 +1103,13 @@ internal class PrefetchHandleProvider(
                                 TraverseDescendantsAction.ContinueTraversal
                             }
                             textPrefetchCandidateNodes = candidates
+                            LazyPrefetchTrace.recordExpectedTextNodes(
+                                traceContextValue,
+                                candidates.size,
+                            )
+                            LazyPrefetchTrace.textPoint("text_nodes_collected") {
+                                "o=${traceOwnerId()}|p=$tracePrecomposeId|count=${candidates.size}"
+                            }
                         }
 
                 val nodesToSchedule = mutableListOf<PrefetchTextNode>()
@@ -1080,6 +1258,8 @@ internal class PrefetchHandleProvider(
         }
     }
 }
+
+private fun Boolean.asInt(): Int = if (this) 1 else 0
 
 private const val TraversablePrefetchStateNodeKey =
     "androidx.compose.foundation.lazy.layout.TraversablePrefetchStateNode"

@@ -47,6 +47,7 @@ import androidx.compose.ui.layout.Remeasurement
 import androidx.compose.ui.node.LayoutNode.Companion.NotPlacedPlaceOrder
 import androidx.compose.ui.node.LayoutNode.LayoutState.Idle
 import androidx.compose.ui.node.Nodes.PointerInput
+import androidx.compose.ui.platform.LazyPrefetchTraceContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalViewConfiguration
@@ -1299,6 +1300,9 @@ internal class LayoutNode(
      */
     internal val measurePending: Boolean
         get() = layoutDelegate.measurePending
+
+    internal var lazyPrefetchMeasureTraceInfo: LazyPrefetchMeasureTraceInfo? = null
+    internal var lazyPrefetchItemTraceContext: LazyPrefetchTraceContext? = null
 
     /**
      * Tracks whether another layout pass is needed for the LayoutNode. Mutation to [layoutPending]
