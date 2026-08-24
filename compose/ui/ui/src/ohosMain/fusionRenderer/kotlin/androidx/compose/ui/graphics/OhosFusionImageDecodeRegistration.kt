@@ -26,7 +26,6 @@ import org.jetbrains.skia.OhosImageDecoder
 internal fun activateOhosFusionImageDecode() {
     installOhosTargetSizeDmaDecode(::decodeOhosFusionTargetSize)
     installOhosResourceImageDecode(::decodeOhosFusionResourceImage)
-    println("zcstag OhosFusionImageDecode activated targetSize=true resource=true")
 }
 
 private fun decodeOhosFusionTargetSize(
