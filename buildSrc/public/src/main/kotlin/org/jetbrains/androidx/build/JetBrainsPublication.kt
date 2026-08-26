@@ -231,6 +231,12 @@ object JetBrainsPublication {
                 supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
             ),
         ),
+        "GRAPHICS_SHAPES" to listOf(
+            ComposeComponent(
+                ":graphics:graphics-shapes",
+                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
+            ),
+        ),
         "NAVIGATION_EVENT" to listOf(
             ComposeComponent(
                 ":navigationevent:navigationevent",
@@ -277,6 +283,7 @@ object JetBrainsPublication {
     }
 
     fun mavenGroupFor(projectPath: String): String = when {
+        projectPath == ":graphics:graphics-shapes" -> "androidx.graphics"
         projectPath.startsWith(":compose:") ->
             JETBRAINS_COMPOSE_GROUP_PREFIX + projectPath
                 .removePrefix(":compose:")
