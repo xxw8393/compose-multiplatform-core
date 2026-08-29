@@ -47,6 +47,8 @@ extern void AndroidXComposeUIArkUIArkUIViewControllerOnIdle(void* controllerRef,
 extern void AndroidxComposeUiArkuiArkUiViewControllerDraw(void* controllerRef, void* canvas);
 extern void* AndroidxComposeUiArkuiArkUiViewControllerGetJsNode(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onKeyEvent(void* controllerRef);
+extern KBoolean androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeKeyEvent(
+    void* controllerRef, KLong keyCode, int nativeAction, KLong modifierKeyStates);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onPageHide(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onPageShow(void* controllerRef);
 extern KLong androidx_compose_ui_arkui_ArkUIViewController_acquireLifecycleLimit(void* controllerRef, int maxStateOrdinal);

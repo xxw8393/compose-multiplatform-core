@@ -83,6 +83,8 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
 
   dispatchTouchEvent(touchEvent: any /*TouchEvent*/, ignoreInteropView: boolean): boolean;
 
+  dispatchComposeKeyEvent(keyCode: number, nativeAction: number, modifierKeyStates: number): boolean;
+
   onKeyboardShow(keyboardHeight: number): void
 
   onKeyboardHide(): void

@@ -19,7 +19,6 @@
 #include "libkn_api.h"
 #include "xcomponent_log.h"
 #include "xcomponent_render.h"
-#include <hilog/log.h>
 
 namespace androidx::compose::ui::arkui::utils {
 void ArkUIViewController_setId(ArkUIViewController *controller, const std::string &id) {
@@ -266,6 +265,16 @@ void ArkUIViewController_onKeyEvent(ArkUIViewController *controller) {
         return;
     }
     androidx_compose_ui_arkui_ArkUIViewController_onKeyEvent(controller);
+}
+
+bool ArkUIViewController_dispatchComposeKeyEvent(ArkUIViewController *controller, int64_t keyCode,
+                                                 int32_t nativeAction, uint64_t modifierKeyStates) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_dispatchComposeKeyEvent: controller is null");
+        return false;
+    }
+    return static_cast<bool>(androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeKeyEvent(
+        controller, keyCode, nativeAction, static_cast<int64_t>(modifierKeyStates)));
 }
 
 void ArkUIViewController_dispatchTouchEvent(ArkUIViewController *controller, void *nativeTouchEvent,

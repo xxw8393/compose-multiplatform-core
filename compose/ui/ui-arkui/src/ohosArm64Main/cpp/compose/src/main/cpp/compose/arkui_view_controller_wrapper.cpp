@@ -449,6 +449,43 @@ static napi_value DispatchTouchEvent(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+static napi_value DispatchComposeKeyEvent(napi_env env, napi_callback_info info) {
+    size_t argc = 3;
+    napi_value args[3] = {nullptr, nullptr, nullptr};
+    napi_value thisArg = nullptr;
+    if (napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr) != napi_ok || argc < 3) {
+        napi_value result = nullptr;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+
+    int64_t keyCode = -1;
+    int32_t nativeAction = -1;
+    int64_t modifierKeyStates = 0;
+    if (napi_get_value_int64(env, args[0], &keyCode) != napi_ok ||
+        napi_get_value_int32(env, args[1], &nativeAction) != napi_ok ||
+        napi_get_value_int64(env, args[2], &modifierKeyStates) != napi_ok) {
+        napi_value result = nullptr;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+
+    void *controller = nullptr;
+    if (napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
+        napi_value result = nullptr;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+    const bool consumed = ArkUIViewController_dispatchComposeKeyEvent(
+        reinterpret_cast<ArkUIViewController *>(controller),
+        keyCode,
+        nativeAction,
+        static_cast<uint64_t>(modifierKeyStates));
+    napi_value result = nullptr;
+    napi_get_boolean(env, consumed, &result);
+    return result;
+}
+
 static napi_value KeyboardWillShow(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1] = {nullptr};
@@ -981,6 +1018,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     bindFunction(env, result, "onSurfaceHide", OnSurfaceHide);
     bindFunction(env, result, "onBackPress", OnBackPress);
     bindFunction(env, result, "dispatchTouchEvent", DispatchTouchEvent);
+    bindFunction(env, result, "dispatchComposeKeyEvent", DispatchComposeKeyEvent);
     bindFunction(env, result, "onKeyboardShow", KeyboardWillShow);
     bindFunction(env, result, "onKeyboardHide", KeyboardWillHide);
     bindFunction(env, result, "requestSyncRefresh", RequestSyncRefresh);

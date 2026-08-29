@@ -26,6 +26,7 @@ import androidx.compose.ui.arkui._ArkUIViewController_aboutToDisappear
 import androidx.compose.ui.arkui._ArkUIViewController_acquireLifecycleLimit
 import androidx.compose.ui.arkui._ArkUIViewController_cancelSyncRefresh
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchHoverEvent
+import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposeKeyEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchMouseEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchTouchEvent
 import androidx.compose.ui.arkui._ArkUIViewController_draw
@@ -236,6 +237,21 @@ fun _Export_ArkUIViewController_onFocusEvent(controllerRef: COpaquePointer) =
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onKeyEvent")
 fun _Export_ArkUIViewController_onKeyEvent(controllerRef: COpaquePointer) =
     _ArkUIViewController_onKeyEvent(controllerRef)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeKeyEvent")
+fun _Export_ArkUIViewController_dispatchComposeKeyEvent(
+    controllerRef: COpaquePointer,
+    keyCode: Long,
+    nativeAction: Int,
+    modifierKeyStates: Long,
+): Boolean =
+    _ArkUIViewController_dispatchComposeKeyEvent(
+        controllerRef,
+        keyCode,
+        nativeAction,
+        modifierKeyStates,
+    )
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchTouchEvent")

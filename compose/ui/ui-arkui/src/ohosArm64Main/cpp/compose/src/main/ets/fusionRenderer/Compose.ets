@@ -12,6 +12,7 @@ import { NodeContent } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeComponentHost';
+import { dispatchFusionPhysicalKeyEvent } from '../compose/keyboard/PhysicalKeyboardEventBridge';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { MediaQueryProxy } from '../compose/mediaquery/MediaQueryProxy';
@@ -73,6 +74,8 @@ export struct FusionRendererCompose {
   private mediaQueryProxy: MediaQueryProxy | null = null;
   private foldDisplayHandler: FoldDisplayHandler | null = null;
   private hostInitialized: boolean = false;
+  @State private physicalKeyboardProxyText: string = '';
+  private physicalKeyboardProxyFocused: boolean = false;
 
   aboutToAppear(): void {
     if (this.hostInitialized) {
@@ -154,6 +157,16 @@ export struct FusionRendererCompose {
     this.host.onConfigurationUpdate(config, this.requireController());
   }
 
+  private physicalKeyboardProxyId(): string {
+    return `${this.componentId}_PhysicalKeyboardInput`;
+  }
+
+  private requestPhysicalKeyboardFocus(): void {
+    if (!this.physicalKeyboardProxyFocused) {
+      focusControl.requestFocus(this.physicalKeyboardProxyId());
+    }
+  }
+
   build() {
     Stack() {
       Stack() {
@@ -205,12 +218,18 @@ export struct FusionRendererCompose {
             .backgroundColor(Color.Transparent)
             .hitTestBehavior(HitTestMode.Default)
             .onTouch(e => {
+              if (e.type === TouchType.Down) {
+                this.requestPhysicalKeyboardFocus();
+              }
               this.host.msgService.dragAndDropProxy?.updateTouchEvent(e);
               this.requireController().dispatchTouchEvent(e, true);
             })
         }
       }.backgroundColor(this.bgColor)
       .onTouch(e => {
+        if (!arkTsRenderNodeInterop && e.type === TouchType.Down) {
+          this.requestPhysicalKeyboardFocus();
+        }
         // In arkTsRenderNodeInterop mode, touch is handled by the sibling Stack above;
         // skip here to avoid double dispatchTouchEvent.
         if (!arkTsRenderNodeInterop) {
@@ -233,6 +252,34 @@ export struct FusionRendererCompose {
             this.nestedScroll?.onHostPanCancel?.();
           })
       )
+
+      TextInput({ text: this.physicalKeyboardProxyText })
+        .id(this.physicalKeyboardProxyId())
+        .width(1)
+        .height(1)
+        .position({ x: 0, y: 0 })
+        .opacity(0.01)
+        .backgroundColor(Color.Transparent)
+        .fontColor(Color.Transparent)
+        .caretColor(Color.Transparent)
+        .focusable(true)
+        .enableKeyboardOnFocus(false)
+        .hitTestBehavior(HitTestMode.None)
+        .accessibilityLevel('no')
+        .onFocus(() => {
+          this.physicalKeyboardProxyText = '';
+          this.physicalKeyboardProxyFocused = true;
+        })
+        .onBlur(() => {
+          this.physicalKeyboardProxyText = '';
+          this.physicalKeyboardProxyFocused = false;
+        })
+        .onChange(() => {
+          this.physicalKeyboardProxyText = '';
+        })
+        .onKeyEvent((event: KeyEvent) => {
+          return dispatchFusionPhysicalKeyEvent(this.requireController(), event);
+        })
 
       TextToolbarOverlay({ params: this.textToolbarParams })
         .width('100%')
