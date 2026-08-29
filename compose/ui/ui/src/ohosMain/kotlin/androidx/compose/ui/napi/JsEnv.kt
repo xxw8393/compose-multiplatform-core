@@ -19,6 +19,7 @@ package androidx.compose.ui.napi
 
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.internal.getCurrentThreadId
+import kotlin.concurrent.Volatile
 import kotlinx.cinterop.BooleanVar
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.COpaquePointer
@@ -105,24 +106,27 @@ object JsEnv {
     private var localeProviderRef: napi_ref? = null
 
     /** Thread that first called [init]; NAPI locale/string calls must run here or use fallbacks. */
-    private var napiOwnerThreadId: Long = -1L
+    @Volatile private var napiOwnerThreadId: Long = -1L
 
     internal fun getEnv(): napi_env? = globalNApiEnv
 
     fun init(env: napi_env) {
+        val currentThreadId = getCurrentThreadId()
         if (globalNApiEnv != env) {
             kLog.d("JsEnv::init updated env: $env")
             localeProviderRef?.let { deleteReference(it) }
             localeProviderRef = null
             globalNApiEnv = env
-        }
-        if (napiOwnerThreadId == -1L) {
-            napiOwnerThreadId = getCurrentThreadId()
+            napiOwnerThreadId = currentThreadId
+        } else if (napiOwnerThreadId == -1L) {
+            napiOwnerThreadId = currentThreadId
         }
     }
 
     internal fun isOnNapiOwnerThread(): Boolean =
-        napiOwnerThreadId == -1L || getCurrentThreadId() == napiOwnerThreadId
+        napiOwnerThreadId != -1L && getCurrentThreadId() == napiOwnerThreadId
+
+    private fun allowNapiCall(): Boolean = isOnNapiOwnerThread()
 
     /**
      * Register the Locale and string provider object from ETS (ArkTS).
@@ -303,6 +307,7 @@ object JsEnv {
         vararg args: napi_value?
     ): napi_value? {
         func ?: return null
+        if (!allowNapiCall()) return null
 
         return memScoped {
             val result = alloc<napi_valueVar>()

@@ -1455,11 +1455,12 @@ fun _ArkUIViewController_getId(controllerRef: COpaquePointer): String? =
 fun _ArkUIViewController_setEnv(controllerRef: COpaquePointer, env: napi_env) {
     JsEnv.init(env)
     controllerRef.getController()?.env = env
+    OhosNapiTextPlatformProvider.markEnvironmentSnapshotDirty()
 
     try {
-        OhosTextPlatformProviderRegistry.registerTextPlatformProvider(
-            OhosNapiTextPlatformProvider()
-        )
+        val provider = OhosNapiTextPlatformProvider()
+        OhosTextPlatformProviderRegistry.registerTextPlatformProvider(provider)
+        provider.refreshEnvironmentSnapshot()
     } catch (e: Exception) {
         // fallback in NativePlatformLocale and NativeStringDelegate
     }
@@ -1506,6 +1507,8 @@ fun _ArkUIViewController_setLocaleAndStringProvider(
     provider: napi_value,
 ) {
     JsEnv.registerLocaleAndStringProvider(provider)
+    (OhosTextPlatformProviderRegistry.getTextPlatformProvider() as? OhosNapiTextPlatformProvider)
+        ?.refreshEnvironmentSnapshot()
 }
 
 @InternalComposeApi

@@ -1,6 +1,7 @@
 package androidx.compose.ui.text.platform
 
 import androidx.compose.ui.text.intl.OhosPlatformLocale
+import kotlin.concurrent.Volatile
 
 /**
  * Provides a unified interface for HarmonyOS platform text-related functionality.
@@ -50,7 +51,7 @@ public interface OhosTextPlatformProvider {
 }
 
 public object OhosTextPlatformProviderRegistry {
-    private var textPlatformProvider: OhosTextPlatformProvider? = null
+    @Volatile private var textPlatformProvider: OhosTextPlatformProvider? = null
 
     fun registerTextPlatformProvider(provider: OhosTextPlatformProvider) {
         textPlatformProvider = provider
