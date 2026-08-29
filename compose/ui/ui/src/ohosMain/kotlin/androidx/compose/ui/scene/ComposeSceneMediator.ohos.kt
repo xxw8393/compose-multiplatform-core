@@ -38,6 +38,7 @@ import androidx.compose.ui.arkui.TouchEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
@@ -192,6 +193,7 @@ internal class ComposeSceneMediator(
     // isRequestDragAndDropTransferRequired returns true
     // Use a lazy reference to scene that will be initialized later to break the circular dependency
     private var sceneRef: ComposeScene? = null
+    private val textInputService = TextInputService()
     private val prefetchSchedulerOwner =
         OhosPlatformPrefetchScheduler.createOwner(controller::invalidate)
 
@@ -210,7 +212,7 @@ internal class ComposeSceneMediator(
     private val tempPlatformContext: PlatformContext by lazy {
         PlatformContextImpl(
             windowContext,
-            TextInputService(),
+            textInputService,
             PlatformTextToolbar(controller.messenger, PlatformClipboardProxy(controller.messenger)),
             semanticsOwnerListener,
             densityProvider = { scene.density },
@@ -352,6 +354,10 @@ internal class ComposeSceneMediator(
         // region Ohos Render Delegate
         renderDelegate.resetSurface()
         // endRegion
+    }
+
+    internal fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        return scene.sendKeyEvent(event)
     }
 
     fun onConfigurationUpdate() {

@@ -59,6 +59,7 @@ import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HarmonyOSHapticFeedback
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.ohosNativeKeyParamsToComposeKeyEvent
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.interop.ArkUIInteropContext
@@ -686,6 +687,20 @@ internal class ComposeArkUIViewContainer(
         ignoreInteropView: Boolean,
     ): Boolean {
         return inputStrategy.onDispatchTouch(nativeTouchEvent)
+    }
+
+    override fun dispatchComposeKeyEvent(
+        keyCode: Long,
+        nativeAction: Int,
+        modifierKeyStates: Long,
+    ): Boolean {
+        val event =
+            ohosNativeKeyParamsToComposeKeyEvent(
+                keyCode = keyCode,
+                nativeAction = nativeAction,
+                modifierKeyStates = modifierKeyStates.toULong(),
+            )
+        return mediator?.dispatchKeyEvent(event) ?: false
     }
 
     // Render Backend Isolation Frame Dispatch

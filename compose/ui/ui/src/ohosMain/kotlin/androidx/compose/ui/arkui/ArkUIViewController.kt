@@ -206,6 +206,12 @@ internal sealed interface InternalArkUIViewController :
 
     fun onKeyEvent() {}
 
+    fun dispatchComposeKeyEvent(
+        keyCode: Long,
+        nativeAction: Int,
+        modifierKeyStates: Long,
+    ): Boolean = false
+
     fun onConfigurationUpdate() {}
 
     fun onCoordinateOffsetsChanged(positionInWindow: Offset, positionOnScreen: Offset) {}
@@ -1730,6 +1736,17 @@ fun _ArkUIViewController_onFocusEvent(controllerRef: COpaquePointer) {
 fun _ArkUIViewController_onKeyEvent(controllerRef: COpaquePointer) {
     controllerRef.getController()?.onKeyEvent()
 }
+
+@InternalComposeApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeKeyEvent")
+fun _ArkUIViewController_dispatchComposeKeyEvent(
+    controllerRef: COpaquePointer,
+    keyCode: Long,
+    nativeAction: Int,
+    modifierKeyStates: Long,
+): Boolean =
+    controllerRef.getController()?.dispatchComposeKeyEvent(keyCode, nativeAction, modifierKeyStates)
+        ?: false
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchTouchEvent")

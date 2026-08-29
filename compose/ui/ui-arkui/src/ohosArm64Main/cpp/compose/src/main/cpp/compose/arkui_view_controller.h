@@ -58,6 +58,8 @@ void ArkUIViewController_draw(ArkUIViewController *controller, napi_value canvas
 void* ArkUiViewControllerGetJsNode(ArkUIViewController *controller);
 void ArkUIViewController_onFocusEvent(ArkUIViewController *controller);
 void ArkUIViewController_onKeyEvent(ArkUIViewController *controller);
+bool ArkUIViewController_dispatchComposeKeyEvent(ArkUIViewController *controller, int64_t keyCode,
+                                                 int32_t nativeAction, uint64_t modifierKeyStates);
 void ArkUIViewController_dispatchTouchEvent(ArkUIViewController *controller, void *nativeTouchEvent,
                                             bool ignoreInteropView);
 void ArkUIViewController_dispatchMouseEvent(ArkUIViewController *controller);
