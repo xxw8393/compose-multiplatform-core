@@ -1,84 +1,127 @@
 package androidx.compose.ui.text.platform
 
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.nApiValue
-import androidx.compose.ui.graphics.kLog
-import androidx.compose.ui.text.intl.OhosPlatformLocale
 import androidx.compose.ui.platform.makeSynchronizedObject
 import androidx.compose.ui.platform.synchronized
-import androidx.compose.ui.platform.SynchronizedObject
+import androidx.compose.ui.text.intl.OhosPlatformLocale
 
 internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
 
+    private data class PlatformEnvironmentSnapshot(
+        val language: String,
+        val script: String,
+        val region: String,
+        val languageTag: String,
+        val isRtl: Boolean,
+        val displayDensity: Float,
+        val isSystemDarkTheme: Boolean,
+    )
+
     companion object {
         private val lock = makeSynchronizedObject()
-        private var cachedLanguage: String? = null
-        private var cachedScript: String? = null
-        private var cachedRegion: String? = null
-        private var cachedLanguageTag: String? = null
-        private var cachedIsRtl: Boolean? = null
+        private val fallbackEnvironmentSnapshot =
+            PlatformEnvironmentSnapshot(
+                language = "zh",
+                script = "",
+                region = "CN",
+                languageTag = "zh-CN",
+                isRtl = false,
+                displayDensity = 1f,
+                isSystemDarkTheme = false,
+            )
+        private var environmentSnapshot: PlatformEnvironmentSnapshot? = null
+        private var environmentSnapshotDirty = true
+        private var environmentGeneration = 0L
         private var cachedPreferredLanguages: List<OhosPlatformLocale>? = null
-        private var cachedDisplayDensity: Float? = null
-        private var cachedIsSystemDarkTheme: Boolean? = null
         private val cachedParsedLocales = mutableMapOf<String, OhosPlatformLocale>()
 
         fun clear() {
             synchronized(lock) {
-                cachedLanguage = null
-                cachedScript = null
-                cachedRegion = null
-                cachedLanguageTag = null
-                cachedIsRtl = null
                 cachedPreferredLanguages = null
-                cachedDisplayDensity = null
-                cachedIsSystemDarkTheme = null
                 cachedParsedLocales.clear()
+            }
+        }
+
+        internal fun markEnvironmentSnapshotDirty() {
+            synchronized(lock) {
+                environmentSnapshotDirty = true
+                environmentGeneration++
+                cachedPreferredLanguages = null
             }
         }
     }
 
     override fun invalidatePlatformCaches() {
-        invokeLocaleRefreshOnProvider()
         clear()
-        kLog.d("OhosNapiTextPlatformProvider: platform caches cleared")
+        markEnvironmentSnapshotDirty()
+        val isOwnerThread = JsEnv.isOnNapiOwnerThread()
+        if (isOwnerThread) {
+            invokeLocaleRefreshOnProvider()
+            refreshEnvironmentSnapshot()
+        }
+        kLog.d("OhosNapiTextPlatformProvider: platform caches invalidated")
     }
 
     /** @see invalidatePlatformCaches */
     internal fun clearLocaleCache() = invalidatePlatformCaches()
 
-    override fun getDisplayDensity(): Float {
+    override fun getDisplayDensity(): Float = getEnvironmentSnapshot().displayDensity
+
+    override fun isSystemDarkTheme(): Boolean = getEnvironmentSnapshot().isSystemDarkTheme
+
+    internal fun refreshEnvironmentSnapshot(): Boolean {
+        if (!JsEnv.isOnNapiOwnerThread()) return false
+
+        val generation: Long
+        val previous: PlatformEnvironmentSnapshot?
         synchronized(lock) {
-            cachedDisplayDensity?.let { return it }
+            generation = environmentGeneration
+            previous = environmentSnapshot
         }
-        val density = loadDisplayDensityFromNapi()
+
+        val fallback = previous ?: fallbackEnvironmentSnapshot
+        val language = callGlobalFunction("__locale_getLanguage") ?: fallback.language
+        val script = callGlobalFunction("__locale_getScript") ?: fallback.script
+        val region = callGlobalFunction("__locale_getRegion") ?: fallback.region
+        val languageTag = callGlobalFunction("__locale_getLanguageTag") ?: fallback.languageTag
+        val isRtl =
+            callGlobalBooleanFunction("__locale_isRtl")
+                ?: (language == "ar" || language == "he" || language == "fa" || language == "ur")
+        val displayDensity =
+            callGlobalFunction("__display_getDensity")?.toFloatOrNull()?.takeIf { it > 0f }
+                ?: fallback.displayDensity
+        val isSystemDarkTheme =
+            callGlobalFunction("__theme_getColorMode")?.trim()?.let { it == "0" }
+                ?: fallback.isSystemDarkTheme
+        val updated =
+            PlatformEnvironmentSnapshot(
+                language = language,
+                script = script,
+                region = region,
+                languageTag = languageTag,
+                isRtl = isRtl,
+                displayDensity = displayDensity,
+                isSystemDarkTheme = isSystemDarkTheme,
+            )
+
         synchronized(lock) {
-            cachedDisplayDensity = density
+            if (generation != environmentGeneration) return false
+            val snapshotChanged = environmentSnapshot != updated
+            environmentSnapshot = updated
+            environmentSnapshotDirty = false
+            if (snapshotChanged) cachedPreferredLanguages = null
         }
-        return density
+        return true
     }
 
-    override fun isSystemDarkTheme(): Boolean {
-        synchronized(lock) {
-            cachedIsSystemDarkTheme?.let { return it }
-        }
-        val dark = loadIsSystemDarkThemeFromNapi()
-        synchronized(lock) {
-            cachedIsSystemDarkTheme = dark
-        }
-        return dark
-    }
+    private fun getEnvironmentSnapshot(): PlatformEnvironmentSnapshot {
+        val shouldRefresh =
+            synchronized(lock) { environmentSnapshotDirty && JsEnv.isOnNapiOwnerThread() }
+        if (shouldRefresh) refreshEnvironmentSnapshot()
 
-    private fun loadDisplayDensityFromNapi(): Float {
-        val raw = callGlobalFunction("__display_getDensity") ?: return 1f
-        return raw.toFloatOrNull()?.takeIf { it > 0f } ?: 1f
-    }
-
-    /**
-     * ArkTS [__theme_getColorMode]: "0" = dark, "1" = light, "-1" = not set (treat as light).
-     */
-    private fun loadIsSystemDarkThemeFromNapi(): Boolean {
-        val raw = callGlobalFunction("__theme_getColorMode") ?: return false
-        return raw.trim() == "0"
+        return synchronized(lock) { environmentSnapshot ?: fallbackEnvironmentSnapshot }
     }
 
     private fun invokeLocaleRefreshOnProvider() {
@@ -112,85 +155,20 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
     }
 
     /** Use registered locale/string provider (ArkTS no globalThis); fallback to global for compatibility. */
-    private fun getProviderOrGlobal() =
-        JsEnv.getLocaleProvider() ?: JsEnv.getGlobal()
-
-    override fun getLanguage(): String {
-        synchronized(lock) {
-            cachedLanguage?.let { return it }
-        }
-        if (!JsEnv.isOnNapiOwnerThread()) return "zh"
-        val result = callGlobalFunction("__locale_getLanguage") ?: "zh"
-        synchronized(lock) {
-            cachedLanguage = result
-        }
-        return result
+    private fun getProviderOrGlobal(): platform.ArkTS.ArkTS_Napi_NativeModule.napi_value? {
+        if (!JsEnv.isOnNapiOwnerThread()) return null
+        return JsEnv.getLocaleProvider() ?: JsEnv.getGlobal()
     }
 
-    override fun getScript(): String {
-        synchronized(lock) {
-            cachedScript?.let { return it }
-        }
-        if (!JsEnv.isOnNapiOwnerThread()) return ""
-        val result = callGlobalFunction("__locale_getScript") ?: ""
-        synchronized(lock) {
-            cachedScript = result
-        }
-        return result
-    }
+    override fun getLanguage(): String = getEnvironmentSnapshot().language
 
-    override fun getRegion(): String {
-        synchronized(lock) {
-            cachedRegion?.let { return it }
-        }
-        if (!JsEnv.isOnNapiOwnerThread()) return "CN"
-        val result = callGlobalFunction("__locale_getRegion") ?: "CN"
-        synchronized(lock) {
-            cachedRegion = result
-        }
-        return result
-    }
+    override fun getScript(): String = getEnvironmentSnapshot().script
 
-    override fun getLanguageTag(): String {
-        synchronized(lock) {
-            cachedLanguageTag?.let { return it }
-        }
-        if (!JsEnv.isOnNapiOwnerThread()) return "zh-CN"
-        val result = callGlobalFunction("__locale_getLanguageTag") ?: "zh-CN"
-        synchronized(lock) {
-            cachedLanguageTag = result
-        }
-        return result
-    }
+    override fun getRegion(): String = getEnvironmentSnapshot().region
 
-    override fun isRtl(): Boolean {
-        synchronized(lock) {
-            cachedIsRtl?.let { return it }
-        }
-        if (!JsEnv.isOnNapiOwnerThread()) return false
-        return try {
-            val target = getProviderOrGlobal()
-            if (target == null) {
-                return false
-            }
+    override fun getLanguageTag(): String = getEnvironmentSnapshot().languageTag
 
-            val func = JsEnv.getNamedProperty(target, "__locale_isRtl")
-            if (func == null) {
-                kLog.d("OhosNapiTextPlatformProvider.isRtl: not found, 返回false")
-                return false
-            }
-
-            val result = JsEnv.callFunction(target, func)
-            val isRtl = result?.let { JsEnv.getValueBool(it) } ?: false
-            synchronized(lock) {
-                cachedIsRtl = isRtl
-            }
-            return isRtl
-        } catch (e: Exception) {
-            kLog.d("OhosNapiTextPlatformProvider.isRtl: error, ${e.message},return false")
-            false
-        }
-    }
+    override fun isRtl(): Boolean = getEnvironmentSnapshot().isRtl
 
 
     override fun getPreferredLanguages(): List<OhosPlatformLocale> {
@@ -525,6 +503,16 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
             val result = JsEnv.callFunction(target, func)
             val value = result?.let { JsEnv.getValueStringUtf8(it) }
             value
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun callGlobalBooleanFunction(functionName: String): Boolean? {
+        return try {
+            val target = getProviderOrGlobal() ?: return null
+            val func = JsEnv.getNamedProperty(target, functionName) ?: return null
+            JsEnv.callFunction(target, func)?.let { JsEnv.getValueBool(it) }
         } catch (e: Exception) {
             null
         }
