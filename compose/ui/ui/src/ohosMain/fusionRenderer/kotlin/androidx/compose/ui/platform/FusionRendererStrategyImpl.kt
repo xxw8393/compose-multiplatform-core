@@ -162,6 +162,7 @@ internal class FusionRendererFrameDispatcher(
                 container.surfaceCallbacksClosed ||
                 container.nativeSurfaceHasBeenDestroyed
             ) return
+            container.mediator?.onFusionFrameStarted()
             container.fusionRendererPendingOnIdle = true
             if (!container.fusionRendererInvalid) return
             container.fusionRendererInvalid = false
@@ -172,6 +173,7 @@ internal class FusionRendererFrameDispatcher(
 
     override fun onIdle(timeLeft: Long) {
         if (!container.isActive()) return
+        container.mediator?.onFusionFrameIdle(timeLeft)
         if (container.fusionRendererPendingOnIdle) {
             container.fusionRendererPendingOnIdle = false
         }

@@ -399,6 +399,14 @@ internal class ComposeSceneMediator(
         }
     }
 
+    fun onFusionFrameStarted() {
+        prefetchSchedulerOwner.useFusionIdleBudget()
+    }
+
+    fun onFusionFrameIdle(timeLeftNanos: Long) {
+        prefetchSchedulerOwner.onFusionFrameIdle(timeLeftNanos)
+    }
+
     fun onBackgroundFramePulse(timestamp: Long) {
         withLtpoSyncReporting {
             if (hasBackgroundFrameDemand()) {

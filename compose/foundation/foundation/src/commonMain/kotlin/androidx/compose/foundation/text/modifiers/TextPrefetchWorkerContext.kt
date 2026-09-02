@@ -17,6 +17,5 @@
 package androidx.compose.foundation.text.modifiers
 
 import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.Dispatchers
 
-internal fun textPrefetchWorkerCoroutineContext(): CoroutineContext = Dispatchers.Default
+internal expect fun textPrefetchWorkerCoroutineContext(): CoroutineContext
