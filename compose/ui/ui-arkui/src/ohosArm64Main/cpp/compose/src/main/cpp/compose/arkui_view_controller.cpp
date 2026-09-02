@@ -286,6 +286,24 @@ void ArkUIViewController_dispatchTouchEvent(ArkUIViewController *controller, voi
     androidx_compose_ui_arkui_ArkUIViewController_dispatchTouchEvent(controller, nativeTouchEvent, ignoreInteropView);
 }
 
+bool ArkUIViewController_dispatchComposeMouseEvent(ArkUIViewController *controller, void *nativeMouseEvent) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_dispatchComposeMouseEvent: controller is null");
+        return false;
+    }
+    return static_cast<bool>(
+        androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeMouseEvent(controller, nativeMouseEvent));
+}
+
+bool ArkUIViewController_dispatchComposePinchEvent(ArkUIViewController *controller, void *nativePinchEvent) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_dispatchComposePinchEvent: controller is null");
+        return false;
+    }
+    return static_cast<bool>(
+        androidx_compose_ui_arkui_ArkUIViewController_dispatchComposePinchEvent(controller, nativePinchEvent));
+}
+
 void ArkUIViewController_dispatchMouseEvent(ArkUIViewController *controller) {
     if (controller == nullptr) {
         LOGE("ArkUIViewController_dispatchMouseEvent: controller is null");

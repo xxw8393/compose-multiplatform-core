@@ -15,11 +15,12 @@ import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeCo
 import { RenderFrameManager } from '../compose/ComposeNode';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { FoldDisplayHandler } from '../compose/window/FoldDisplayHandler';
+import { buildComposeMouseDispatchPayload, shouldSkipTouchDispatchForCompose } from '../compose/input/MouseEventBridge';
 import {
   OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX,
   OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID,
 } from '../compose/OhosComposeControllerIdContracts';
-import { dispatchAxisToCompose } from '../compose/input/AxisEventBridge';
+import { dispatchAxisToCompose } from '../compose/input/InputFallbackDispatcher';
 
 interface ScanRange {
   start: number;
@@ -527,7 +528,15 @@ export struct SkiaRenderCompose {
       }.backgroundColor(this.bgColor)
       .onTouch(e => {
         this.host.msgService.dragAndDropProxy?.updateTouchEvent(e);
+        if (shouldSkipTouchDispatchForCompose(e)) {
+          return;
+        }
         this.requireController().dispatchTouchEvent(e, true);
+      })
+      .onMouse((event: object) => {
+        if (!event) return;
+        const payload = buildComposeMouseDispatchPayload(event);
+        this.requireController().dispatchComposeMouseEvent(payload);
       })
       .onAxisEvent((event?: object) => {
         if (!event) {

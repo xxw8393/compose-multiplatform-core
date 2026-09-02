@@ -62,6 +62,8 @@ bool ArkUIViewController_dispatchComposeKeyEvent(ArkUIViewController *controller
                                                  int32_t nativeAction, uint64_t modifierKeyStates);
 void ArkUIViewController_dispatchTouchEvent(ArkUIViewController *controller, void *nativeTouchEvent,
                                             bool ignoreInteropView);
+bool ArkUIViewController_dispatchComposeMouseEvent(ArkUIViewController *controller, void *nativeMouseEvent);
+bool ArkUIViewController_dispatchComposePinchEvent(ArkUIViewController *controller, void *nativePinchEvent);
 void ArkUIViewController_dispatchMouseEvent(ArkUIViewController *controller);
 void ArkUIViewController_dispatchHoverEvent(ArkUIViewController *controller);
 void ArkUIViewController_keyboardWillShow(ArkUIViewController *controller, double keyboardHeight);

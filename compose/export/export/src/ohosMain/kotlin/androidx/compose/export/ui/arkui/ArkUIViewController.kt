@@ -27,6 +27,8 @@ import androidx.compose.ui.arkui._ArkUIViewController_acquireLifecycleLimit
 import androidx.compose.ui.arkui._ArkUIViewController_cancelSyncRefresh
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchHoverEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposeKeyEvent
+import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposeMouseEvent
+import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposePinchEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchMouseEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchTouchEvent
 import androidx.compose.ui.arkui._ArkUIViewController_draw
@@ -261,6 +263,20 @@ fun _Export_ArkUIViewController_dispatchTouchEvent(
     ignoreInteropView: Boolean,
 ): Boolean =
     _ArkUIViewController_dispatchTouchEvent(controllerRef, nativeTouchEvent, ignoreInteropView)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeMouseEvent")
+fun _Export_ArkUIViewController_dispatchComposeMouseEvent(
+    controllerRef: COpaquePointer,
+    nativeMouseEvent: napi_value,
+): Boolean = _ArkUIViewController_dispatchComposeMouseEvent(controllerRef, nativeMouseEvent)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposePinchEvent")
+fun _Export_ArkUIViewController_dispatchComposePinchEvent(
+    controllerRef: COpaquePointer,
+    nativePinchEvent: napi_value,
+): Boolean = _ArkUIViewController_dispatchComposePinchEvent(controllerRef, nativePinchEvent)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchMouseEvent")

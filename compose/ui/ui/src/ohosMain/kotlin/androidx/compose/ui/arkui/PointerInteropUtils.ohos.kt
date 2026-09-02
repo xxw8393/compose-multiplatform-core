@@ -18,6 +18,7 @@
 package androidx.compose.ui.arkui
 
 import androidx.compose.ui.input.pointer.PointerEvent
+import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.napi.asInt
 import androidx.compose.ui.napi.asLong
@@ -47,6 +48,14 @@ class TouchEvent(nativeEvent: napi_value?) : JsObject(nativeEvent) {
         const val ACTION_MOVE = 2
         const val ACTION_CANCEL = 3
     }
+}
+
+/** True when the native JSON carries at least one entry in [changedTouches]. */
+internal fun TouchEvent.hasInteropTouchPoints(): Boolean {
+    val native = nativeEvent ?: return false
+    val changedTouches = JsEnv.getNamedProperty(native, "changedTouches") ?: return false
+    if (!JsEnv.isArray(changedTouches)) return false
+    return JsEnv.getArrayLength(changedTouches) > 0
 }
 
 /**
@@ -79,6 +88,10 @@ private fun PointerEvent.toTouchEventScope(
     val touchEvent = nativeEvent as? TouchEvent ?: return
     requireNotNull(touchEvent) {
         "The PointerEvent receiver cannot have a null TouchEvent."
+    }
+    // Axis fallback payloads do not carry touch points and must not enter ArkUI touch interop.
+    if (!touchEvent.hasInteropTouchPoints()) {
+        return
     }
 
     if (cancel) {

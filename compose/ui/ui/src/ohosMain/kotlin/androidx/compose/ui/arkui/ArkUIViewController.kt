@@ -220,6 +220,10 @@ internal sealed interface InternalArkUIViewController :
 
     fun dispatchTouchEvent(nativeTouchEvent: napi_value, ignoreInteropView: Boolean) = false
 
+    fun dispatchComposeMouseEvent(nativeMouseEvent: napi_value): Boolean = false
+
+    fun dispatchComposePinchEvent(nativePinchEvent: napi_value): Boolean = false
+
     fun dispatchMouseEvent() {}
 
     fun dispatchHoverEvent() {}
@@ -1759,6 +1763,20 @@ fun _ArkUIViewController_dispatchTouchEvent(
     ignoreInteropView: Boolean,
 ): Boolean =
     controllerRef.getController()?.dispatchTouchEvent(nativeTouchEvent, ignoreInteropView) ?: false
+
+@InternalComposeApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeMouseEvent")
+fun _ArkUIViewController_dispatchComposeMouseEvent(
+    controllerRef: COpaquePointer,
+    nativeMouseEvent: napi_value,
+): Boolean = controllerRef.getController()?.dispatchComposeMouseEvent(nativeMouseEvent) ?: false
+
+@InternalComposeApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposePinchEvent")
+fun _ArkUIViewController_dispatchComposePinchEvent(
+    controllerRef: COpaquePointer,
+    nativePinchEvent: napi_value,
+): Boolean = controllerRef.getController()?.dispatchComposePinchEvent(nativePinchEvent) ?: false
 
 @InternalComposeApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchMouseEvent")

@@ -449,6 +449,44 @@ static napi_value DispatchTouchEvent(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+static napi_value DispatchComposeMouseEvent(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_value thisArg = nullptr;
+    napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr);
+
+    void *controller = nullptr;
+    if (argc < 1 || napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
+        napi_value result = nullptr;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+    const bool consumed = ArkUIViewController_dispatchComposeMouseEvent(
+        reinterpret_cast<ArkUIViewController *>(controller), args[0]);
+    napi_value result = nullptr;
+    napi_get_boolean(env, consumed, &result);
+    return result;
+}
+
+static napi_value DispatchComposePinchEvent(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_value thisArg = nullptr;
+    napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr);
+
+    void *controller = nullptr;
+    if (argc < 1 || napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
+        napi_value result = nullptr;
+        napi_get_boolean(env, false, &result);
+        return result;
+    }
+    const bool consumed = ArkUIViewController_dispatchComposePinchEvent(
+        reinterpret_cast<ArkUIViewController *>(controller), args[0]);
+    napi_value result = nullptr;
+    napi_get_boolean(env, consumed, &result);
+    return result;
+}
+
 static napi_value DispatchComposeKeyEvent(napi_env env, napi_callback_info info) {
     size_t argc = 3;
     napi_value args[3] = {nullptr, nullptr, nullptr};
@@ -1018,6 +1056,8 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     bindFunction(env, result, "onSurfaceHide", OnSurfaceHide);
     bindFunction(env, result, "onBackPress", OnBackPress);
     bindFunction(env, result, "dispatchTouchEvent", DispatchTouchEvent);
+    bindFunction(env, result, "dispatchComposeMouseEvent", DispatchComposeMouseEvent);
+    bindFunction(env, result, "dispatchComposePinchEvent", DispatchComposePinchEvent);
     bindFunction(env, result, "dispatchComposeKeyEvent", DispatchComposeKeyEvent);
     bindFunction(env, result, "onKeyboardShow", KeyboardWillShow);
     bindFunction(env, result, "onKeyboardHide", KeyboardWillHide);

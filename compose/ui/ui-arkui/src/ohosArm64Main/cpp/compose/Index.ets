@@ -27,6 +27,8 @@ export { RenderFrameManager, ComposeChildRenderNode, NodeStatusModify } from './
 
 export { ArkUIViewController, LifecycleLimitHandle } from 'libcompose_arkui_utils.so'
 
+export { forwardHostKeyEvent } from './src/main/ets/compose/input/InputFallbackDispatcher'
+
 // ─── Fusion-renderer–only exports ─────────────────────────────────────────────
 // Consumers under skia self-rendering must not import these — they have no meaningful
 // runtime behavior outside the fusion backend. They are bundled into the HAR

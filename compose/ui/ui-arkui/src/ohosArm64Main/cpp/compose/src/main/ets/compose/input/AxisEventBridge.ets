@@ -130,11 +130,5 @@ export function dispatchAxisToCompose(
     altKey: modifiers.alt,
   };
 
-  if (action !== AXIS_ACTION_UPDATE) {
-    console.log(
-      `zcstag AxisEventBridge action=${action} wheel=${hasScrollStep} ` +
-      `delta=(${horizontal},${vertical}) position=(${x},${y})`,
-    );
-  }
   return controller.dispatchTouchEvent(payload, true);
 }

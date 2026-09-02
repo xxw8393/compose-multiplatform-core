@@ -54,6 +54,8 @@ internal interface DrawPipeline {
 internal interface InputStrategy {
     fun shouldDispatchTouch(): Boolean
     fun onDispatchTouch(nativeTouchEvent: napi_value): Boolean
+    fun onDispatchComposeMouse(nativeMouseEvent: napi_value): Boolean
+    fun onDispatchComposePinch(nativePinchEvent: napi_value): Boolean
 }
 
 internal interface ContentBindingStrategy {

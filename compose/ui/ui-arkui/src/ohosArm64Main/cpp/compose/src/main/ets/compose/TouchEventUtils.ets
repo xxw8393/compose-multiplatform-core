@@ -30,8 +30,8 @@ export function transformTouchEvent(
     tiltY: transform(event.tiltY),
     sourceTool: event.sourceTool,
     type: event.type,
-    touches: event.touches.map(touch => transformTouchObject(touch, transform)),
-    changedTouches: event.changedTouches.map(touch => transformTouchObject(touch, transform)),
+    touches: (event.touches ?? []).map(touch => transformTouchObject(touch, transform)),
+    changedTouches: (event.changedTouches ?? []).map(touch => transformTouchObject(touch, transform)),
     stopPropagation: event.stopPropagation,
   } as TouchEvent
   return transformedEvent
@@ -68,10 +68,10 @@ export function transformHistoricalPoint(
 }
 
 export function offsetTouchEventLocalPosition(event: TouchEvent, offset: Offset) {
-  event.touches.forEach(touch => {
+  event.touches?.forEach(touch => {
     offsetTouchObjectLocalPosition(touch, offset)
   })
-  event.changedTouches.forEach(touch => {
+  event.changedTouches?.forEach(touch => {
     offsetTouchObjectLocalPosition(touch, offset)
   })
 }

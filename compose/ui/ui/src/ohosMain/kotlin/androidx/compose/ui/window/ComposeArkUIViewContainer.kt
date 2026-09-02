@@ -689,6 +689,12 @@ internal class ComposeArkUIViewContainer(
         return inputStrategy.onDispatchTouch(nativeTouchEvent)
     }
 
+    override fun dispatchComposeMouseEvent(nativeMouseEvent: napi_value): Boolean =
+        inputStrategy.onDispatchComposeMouse(nativeMouseEvent)
+
+    override fun dispatchComposePinchEvent(nativePinchEvent: napi_value): Boolean =
+        inputStrategy.onDispatchComposePinch(nativePinchEvent)
+
     override fun dispatchComposeKeyEvent(
         keyCode: Long,
         nativeAction: Int,
@@ -954,7 +960,9 @@ internal class ComposeArkUIViewContainer(
                     override fun setKeyEventListener(
                         onPreviewKeyEvent: ((KeyEvent) -> Boolean)?,
                         onKeyEvent: ((KeyEvent) -> Boolean)?,
-                    ) {}
+                    ) {
+                        mediator?.setKeyEventListener(onPreviewKeyEvent, onKeyEvent)
+                    }
 
                     override fun setOutsidePointerEventListener(
                         onOutsidePointerEvent:

@@ -208,6 +208,16 @@ internal class FusionRendererInputStrategy(
         if (!container.isActive()) return true
         return container.mediator?.sendPointerEvent(container.requiredEnv, nativeTouchEvent) ?: false
     }
+
+    override fun onDispatchComposeMouse(nativeMouseEvent: napi_value): Boolean {
+        if (!container.isActive()) return true
+        return container.mediator?.sendComposeMousePointerEvent(nativeMouseEvent) ?: false
+    }
+
+    override fun onDispatchComposePinch(nativePinchEvent: napi_value): Boolean {
+        if (!container.isActive()) return true
+        return container.mediator?.sendComposePinchPointerEvent(nativePinchEvent) ?: false
+    }
 }
 
 internal class FusionRendererInteropContentWrappingDelegate(

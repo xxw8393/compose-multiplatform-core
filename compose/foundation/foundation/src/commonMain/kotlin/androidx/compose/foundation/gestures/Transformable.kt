@@ -21,7 +21,16 @@ import androidx.compose.foundation.gestures.TransformEvent.TransformDelta
 import androidx.compose.foundation.gestures.TransformEvent.TransformStarted
 import androidx.compose.foundation.gestures.TransformEvent.TransformStopped
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusTargetModifierNode
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.KeyInputModifierNode
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -148,22 +157,55 @@ private class TransformableElement(
     }
 }
 
+private const val KEYBOARD_ZOOM_STEP = 1.1f
+
 private class TransformableNode(
     private var state: TransformableState,
     private var canPan: (Offset) -> Boolean,
     private var lockRotationOnZoomPan: Boolean,
     private var enabled: Boolean,
-) : DelegatingNode(), PointerInputModifierNode, CompositionLocalConsumerModifierNode {
+) : DelegatingNode(),
+    PointerInputModifierNode,
+    KeyInputModifierNode,
+    CompositionLocalConsumerModifierNode {
 
     private val updatedCanPan: (Offset) -> Boolean = { canPan.invoke(it) }
     private val channel = Channel<TransformEvent>(capacity = Channel.UNLIMITED)
 
     private var scrollConfig: ScrollConfig? = null
 
+    init {
+        delegate(FocusTargetModifierNode())
+    }
+
     override fun onAttach() {
         super.onAttach()
         scrollConfig = platformScrollConfig()
     }
+
+    override fun onKeyEvent(event: KeyEvent): Boolean {
+        if (!enabled || event.type != KeyEventType.KeyDown) return false
+        if (!event.isCtrlPressed && !event.isMetaPressed) return false
+        val zoomChange =
+            when (event.key) {
+                Key.Plus, Key.Equals, Key.NumPadAdd -> KEYBOARD_ZOOM_STEP
+                Key.Minus, Key.NumPadSubtract -> 1f / KEYBOARD_ZOOM_STEP
+                else -> return false
+            }
+        channel.trySend(TransformStarted)
+        channel.trySend(
+            TransformDelta(
+                centroid = Offset.Zero,
+                zoomChange = zoomChange,
+                panChange = Offset.Zero,
+                rotationChange = 0f,
+            )
+        )
+        channel.trySend(TransformStopped)
+        return true
+    }
+
+    override fun onPreKeyEvent(event: KeyEvent): Boolean = false
 
     private val pointerInputNode =
         delegate(
