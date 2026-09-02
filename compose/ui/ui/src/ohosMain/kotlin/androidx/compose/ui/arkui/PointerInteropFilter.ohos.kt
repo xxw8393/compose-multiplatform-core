@@ -23,6 +23,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputFilter
 import androidx.compose.ui.input.pointer.PointerInputModifier
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
@@ -303,6 +304,9 @@ internal class PointerInteropFilter : PointerInputModifier {
              * @return The resulting changes (fully consumed or untouched).
              */
             private fun dispatchToView(pointerEvent: PointerEvent) {
+                if (pointerEvent.type == PointerEventType.Scroll) {
+                    return
+                }
                 var consumeChanges = false
                 val changes = pointerEvent.changes
 

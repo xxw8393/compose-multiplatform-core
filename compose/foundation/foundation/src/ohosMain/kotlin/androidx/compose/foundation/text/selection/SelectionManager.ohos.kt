@@ -18,11 +18,17 @@
 package androidx.compose.foundation.text.selection
 
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.isCtrlPressed
+import androidx.compose.ui.input.key.isMetaPressed
+import androidx.compose.ui.input.key.key
 
-// TODO("补API；临时写死)
-internal actual fun isCopyKeyEvent(keyEvent: KeyEvent): Boolean =
-    false
+internal actual fun isCopyKeyEvent(keyEvent: KeyEvent): Boolean {
+    val key = keyEvent.key
+    return (key == Key.C && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)) ||
+        key == Key.Copy
+}
 
 // TODO("补API；临时写死)
 internal actual fun Modifier.selectionMagnifier(manager: SelectionManager): Modifier =

@@ -326,6 +326,27 @@ internal class ComposeSceneMediator(
 
     private val activeChangedPointers = mutableMapOf<PointerId, ComposeScenePointer>()
 
+    /** Ctrl/Shift/Alt held across key streams and merged into pointer/axis events. */
+    private val heldPointerKeyboardModifiers = OhosHeldPointerKeyboardModifiers()
+
+    private val pointerInputRouter by lazy {
+        OhosComposePointerInputRouter(
+            scene = { scene },
+            heldModifiers = heldPointerKeyboardModifiers,
+            activeChangedPointers = activeChangedPointers,
+            suppressGc = ::suppressGCIfNeed,
+        )
+    }
+
+    private val keyInputRouter by lazy {
+        OhosComposeKeyInputRouter(
+            textInputService = textInputService,
+            scene = { scene },
+            heldModifiers = heldPointerKeyboardModifiers,
+            pointerInputRouter = pointerInputRouter,
+        )
+    }
+
     internal fun currentSemanticsOwner() = semanticsOwnerListener?.currentSemanticsOwner
 
     // @todo
@@ -357,8 +378,13 @@ internal class ComposeSceneMediator(
         // endRegion
     }
 
-    internal fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        return scene.sendKeyEvent(event)
+    internal fun dispatchKeyEvent(event: KeyEvent): Boolean = keyInputRouter.dispatchKeyEvent(event)
+
+    internal fun setKeyEventListener(
+        onPreviewKeyEvent: ((KeyEvent) -> Boolean)?,
+        onKeyEvent: ((KeyEvent) -> Boolean)?,
+    ) {
+        keyInputRouter.setKeyEventListener(onPreviewKeyEvent, onKeyEvent)
     }
 
     fun onConfigurationUpdate() {
@@ -556,6 +582,15 @@ internal class ComposeSceneMediator(
             return it
         }
 
+        pointerInputRouter.dispatchScrollIfPresent(
+            event = event,
+            density = scene.density.density,
+            getChangedPointers = { nativeEvent, density ->
+                nativeEvent.getChangedPointers(density)
+            },
+            eventTimestampMillis = { nativeEvent -> nativeEvent.timestamp },
+        )?.let { return it }
+
         // region Ohos Pointer Cancel Handling
         // 3 = Cancel: Invalidate the current touch stream, consistent with Android's ACTION_CANCEL
         if (event.rawTouchType == 3) {
@@ -573,6 +608,7 @@ internal class ComposeSceneMediator(
                 frameRateSink?.onTouchActive(false)
             }
             activeChangedPointers.clear()
+            pointerInputRouter.resetMouseButtonHeldBits()
             scene.cancelPointerInput()
             return true
         }
@@ -639,8 +675,16 @@ internal class ComposeSceneMediator(
                     scene.sendPointerEvent(
                         eventType = eventType,
                         pointers = pointers,
+                        buttons = pointerInputRouter.aggregateScenePointerButtons(pointers),
+                        keyboardModifiers = OhosNapiMultiDeviceInputReader.readKeyboardModifiers(event),
+                        scrollDelta = Offset.Zero,
                         timeMillis = event.timestamp,
                         nativeEvent = TouchEvent(event),
+                        button =
+                            OhosNapiMultiDeviceInputReader.pickChangedButton(
+                                changedPointers,
+                                eventType,
+                            ),
                     )
                 }
             }
@@ -671,16 +715,6 @@ internal class ComposeSceneMediator(
                 event.readNumber(AXIS_Y).toFloat() * density,
             )
 
-        if (
-            dispatch.eventType == PointerEventType.PanStart ||
-                dispatch.eventType == PointerEventType.PanEnd
-        ) {
-            println(
-                "zcstag ComposeAxisInput eventType=${dispatch.eventType} " +
-                    "delta=$delta position=$position"
-            )
-        }
-
         val result =
             scene.sendPointerEvent(
                 eventType = dispatch.eventType,
@@ -690,15 +724,25 @@ internal class ComposeSceneMediator(
                 timeMillis = event.timestamp,
                 type = PointerType.Mouse,
                 keyboardModifiers =
-                    PointerKeyboardModifiers(
-                        isCtrlPressed = event.readBoolean(AXIS_CTRL_KEY),
-                        isShiftPressed = event.readBoolean(AXIS_SHIFT_KEY),
-                        isAltPressed = event.readBoolean(AXIS_ALT_KEY),
+                    heldPointerKeyboardModifiers.merge(
+                        PointerKeyboardModifiers(
+                            isCtrlPressed = event.readBoolean(AXIS_CTRL_KEY),
+                            isShiftPressed = event.readBoolean(AXIS_SHIFT_KEY),
+                            isAltPressed = event.readBoolean(AXIS_ALT_KEY),
+                        )
                     ),
                 nativeEvent = TouchEvent(event),
             )
         return result.anyChangeConsumed
     }
+
+    @OptIn(InternalComposeApi::class, ExperimentalComposeApi::class, ExperimentalComposeUiApi::class)
+    fun sendComposeMousePointerEvent(event: napi_value): Boolean =
+        pointerInputRouter.sendMousePointerEvent(event, scene.density.density)
+
+    @OptIn(InternalComposeApi::class, ExperimentalComposeApi::class, ExperimentalComposeUiApi::class)
+    fun sendComposePinchPointerEvent(event: napi_value): Boolean =
+        pointerInputRouter.sendPinchPointerEvent(event, scene.density.density)
 
     private inline fun <R> withLtpoSyncReporting(block: () -> R): R {
         val container = controller as? ComposeArkUIViewContainer ?: return block()

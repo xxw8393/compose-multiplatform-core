@@ -324,6 +324,8 @@ internal class TextInputService : PlatformTextInputService {
     }
 
     fun onPreviewKeyEvent(event: KeyEvent): Boolean {
+        // Hardware Enter/Backspace belong to Compose when no text-input session is active.
+        if (currentInput == null) return false
         return when (event.key) {
             Key.Enter -> handleEnterKey(event)
             Key.Backspace -> handleBackspace(event)

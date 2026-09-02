@@ -13,6 +13,7 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeComponentHost';
 import { dispatchFusionPhysicalKeyEvent } from '../compose/keyboard/PhysicalKeyboardEventBridge';
+import { buildComposeMouseDispatchPayload, shouldSkipTouchDispatchForCompose } from '../compose/input/MouseEventBridge';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { MediaQueryProxy } from '../compose/mediaquery/MediaQueryProxy';
@@ -22,7 +23,7 @@ import {
 } from '../compose/OhosComposeControllerIdContracts';
 import { FoldDisplayHandler } from '../compose/window/FoldDisplayHandler';
 import { NestedScrollInterop } from '../compose/NestedScrollInterop';
-import { dispatchAxisToCompose } from '../compose/input/AxisEventBridge';
+import { dispatchAxisToCompose } from '../compose/input/InputFallbackDispatcher';
 /** 必须从 0 起；首条 id 契约见 `../compose/OhosComposeControllerIdContracts.ets` 与 Kotlin `OhosComposeControllerIdContracts`。 */
 let GeneratedIndex = 0;
 
@@ -223,6 +224,9 @@ export struct FusionRendererCompose {
                 this.requestPhysicalKeyboardFocus();
               }
               this.host.msgService.dragAndDropProxy?.updateTouchEvent(e);
+              if (shouldSkipTouchDispatchForCompose(e)) {
+                return;
+              }
               this.requireController().dispatchTouchEvent(e, true);
             })
         }
@@ -235,8 +239,16 @@ export struct FusionRendererCompose {
         // skip here to avoid double dispatchTouchEvent.
         if (!arkTsRenderNodeInterop) {
           this.host.msgService.dragAndDropProxy?.updateTouchEvent(e);
+          if (shouldSkipTouchDispatchForCompose(e)) {
+            return;
+          }
           this.requireController().dispatchTouchEvent(e, true);
         }
+      })
+      .onMouse((event: object) => {
+        if (!event) return;
+        const payload = buildComposeMouseDispatchPayload(event);
+        this.requireController().dispatchComposeMouseEvent(payload);
       })
       .onAxisEvent((event?: object) => {
         if (!event) {

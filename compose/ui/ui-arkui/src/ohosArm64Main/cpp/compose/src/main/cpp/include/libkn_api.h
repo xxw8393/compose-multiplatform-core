@@ -34,6 +34,10 @@ extern void androidx_compose_ui_arkui_ArkUIViewController_aboutToDisappear(void*
 extern void androidx_compose_ui_arkui_ArkUIViewController_cancelSyncRefresh(void* controllerRef, int refreshId);
 extern void androidx_compose_ui_arkui_ArkUIViewController_dispatchHoverEvent(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_dispatchMouseEvent(void* controllerRef);
+extern KBoolean androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeMouseEvent(
+    void* controllerRef, void* nativeMouseEvent);
+extern KBoolean androidx_compose_ui_arkui_ArkUIViewController_dispatchComposePinchEvent(
+    void* controllerRef, void* nativePinchEvent);
 extern KBoolean androidx_compose_ui_arkui_ArkUIViewController_dispatchTouchEvent(void* controllerRef, void* nativeTouchEvent, KBoolean ignoreInteropView);
 extern const char* androidx_compose_ui_arkui_ArkUIViewController_getId(void* controllerRef);
 extern void* androidx_compose_ui_arkui_ArkUIViewController_getXComponentRender(void* controllerRef);
