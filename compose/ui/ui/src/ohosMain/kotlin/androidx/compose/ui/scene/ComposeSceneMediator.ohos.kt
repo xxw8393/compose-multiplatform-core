@@ -42,6 +42,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.interop.ArkUIInteropContext
 import androidx.compose.ui.interop.OhosTrace
@@ -551,6 +552,10 @@ internal class ComposeSceneMediator(
 
     @OptIn(InternalComposeApi::class, ExperimentalComposeApi::class)
     private fun sendPointerEventInner(env: napi_env, event: napi_value): Boolean {
+        dispatchAxisEventIfPresent(event)?.let {
+            return it
+        }
+
         // region Ohos Pointer Cancel Handling
         // 3 = Cancel: Invalidate the current touch stream, consistent with Android's ACTION_CANCEL
         if (event.rawTouchType == 3) {
@@ -644,6 +649,57 @@ internal class ComposeSceneMediator(
         return consumed
     }
 
+    @OptIn(InternalComposeUiApi::class)
+    private fun dispatchAxisEventIfPresent(event: napi_value): Boolean? {
+        if (!event.isComposeAxisEvent) return null
+
+        val density = scene.density.density
+        val delta =
+            Offset(
+                event.readNumber(AXIS_HORIZONTAL).toFloat() * density,
+                event.readNumber(AXIS_VERTICAL).toFloat() * density,
+            )
+        val dispatch =
+            resolveOhosAxisDispatch(
+                actionValue = event.readInt(AXIS_ACTION),
+                isMouseWheel = event.readBoolean(IS_MOUSE_WHEEL),
+                delta = delta,
+            ) ?: return false
+        val position =
+            Offset(
+                event.readNumber(AXIS_X).toFloat() * density,
+                event.readNumber(AXIS_Y).toFloat() * density,
+            )
+
+        if (
+            dispatch.eventType == PointerEventType.PanStart ||
+                dispatch.eventType == PointerEventType.PanEnd
+        ) {
+            println(
+                "zcstag ComposeAxisInput eventType=${dispatch.eventType} " +
+                    "delta=$delta position=$position"
+            )
+        }
+
+        val result =
+            scene.sendPointerEvent(
+                eventType = dispatch.eventType,
+                position = position,
+                scrollDelta = dispatch.scrollDelta,
+                panGestureOffset = dispatch.panOffset,
+                timeMillis = event.timestamp,
+                type = PointerType.Mouse,
+                keyboardModifiers =
+                    PointerKeyboardModifiers(
+                        isCtrlPressed = event.readBoolean(AXIS_CTRL_KEY),
+                        isShiftPressed = event.readBoolean(AXIS_SHIFT_KEY),
+                        isAltPressed = event.readBoolean(AXIS_ALT_KEY),
+                    ),
+                nativeEvent = TouchEvent(event),
+            )
+        return result.anyChangeConsumed
+    }
+
     private inline fun <R> withLtpoSyncReporting(block: () -> R): R {
         val container = controller as? ComposeArkUIViewContainer ?: return block()
         return OhosLtpoSyncReportingScope.withContext(container.ltpoReportingContext, block)
@@ -678,6 +734,35 @@ internal class ComposeSceneMediator(
     companion object {
         private const val TYPE = "type"
         private const val TIMESTAMP = "timestamp"
+        private const val IS_COMPOSE_AXIS_EVENT = "isComposeAxisEvent"
+        private const val AXIS_ACTION = "axisAction"
+        private const val AXIS_HORIZONTAL = "axisHorizontal"
+        private const val AXIS_VERTICAL = "axisVertical"
+        private const val IS_MOUSE_WHEEL = "isMouseWheel"
+        private const val AXIS_X = "x"
+        private const val AXIS_Y = "y"
+        private const val AXIS_CTRL_KEY = "ctrlKey"
+        private const val AXIS_SHIFT_KEY = "shiftKey"
+        private const val AXIS_ALT_KEY = "altKey"
+
+        private val napi_value.isComposeAxisEvent: Boolean
+            get() = readBoolean(IS_COMPOSE_AXIS_EVENT)
+
+        private fun napi_value.readBoolean(name: String): Boolean {
+            val prop = JsEnv.getNamedProperty(this, name) ?: return false
+            return JsEnv.getType(prop) == napi_valuetype.napi_boolean &&
+                JsEnv.getValueBool(prop) == true
+        }
+
+        private fun napi_value.readInt(name: String): Int {
+            val prop = JsEnv.getNamedProperty(this, name) ?: return 0
+            return if (JsEnv.isNumber(prop)) JsEnv.getValueInt32(prop, 0) else 0
+        }
+
+        private fun napi_value.readNumber(name: String): Double {
+            val prop = JsEnv.getNamedProperty(this, name) ?: return 0.0
+            return if (JsEnv.isNumber(prop)) JsEnv.getValueDouble(prop) ?: 0.0 else 0.0
+        }
 
         /**
          * Original touch type: 0=Down, 1=Up, 2=Move, 3=Cancel. Used when Cancel (3) triggers
