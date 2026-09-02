@@ -22,6 +22,7 @@ import {
 } from '../compose/OhosComposeControllerIdContracts';
 import { FoldDisplayHandler } from '../compose/window/FoldDisplayHandler';
 import { NestedScrollInterop } from '../compose/NestedScrollInterop';
+import { dispatchAxisToCompose } from '../compose/input/AxisEventBridge';
 /** 必须从 0 起；首条 id 契约见 `../compose/OhosComposeControllerIdContracts.ets` 与 Kotlin `OhosComposeControllerIdContracts`。 */
 let GeneratedIndex = 0;
 
@@ -236,6 +237,12 @@ export struct FusionRendererCompose {
           this.host.msgService.dragAndDropProxy?.updateTouchEvent(e);
           this.requireController().dispatchTouchEvent(e, true);
         }
+      })
+      .onAxisEvent((event?: object) => {
+        if (!event) {
+          return false;
+        }
+        return dispatchAxisToCompose(this.requireController(), event);
       })
       .gesture(
         PanGesture({ direction: this.nestedScroll ? PanDirection.All : PanDirection.None })

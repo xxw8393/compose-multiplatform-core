@@ -19,6 +19,7 @@ import {
   OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX,
   OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID,
 } from '../compose/OhosComposeControllerIdContracts';
+import { dispatchAxisToCompose } from '../compose/input/AxisEventBridge';
 
 interface ScanRange {
   start: number;
@@ -527,6 +528,12 @@ export struct SkiaRenderCompose {
       .onTouch(e => {
         this.host.msgService.dragAndDropProxy?.updateTouchEvent(e);
         this.requireController().dispatchTouchEvent(e, true);
+      })
+      .onAxisEvent((event?: object) => {
+        if (!event) {
+          return false;
+        }
+        return dispatchAxisToCompose(this.requireController(), event);
       })
 
     TextToolbarOverlay({ params: this.textToolbarParams })
