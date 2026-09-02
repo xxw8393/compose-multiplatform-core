@@ -18,9 +18,9 @@ import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.interop.OhosTrace
-import androidx.compose.ui.util.trace
 import kotlin.concurrent.Volatile
 import kotlin.math.max
+import kotlin.math.min
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -32,19 +32,16 @@ internal object OhosPlatformPrefetchScheduler {
 
     private const val LowPriority = 0
     private const val HighPriority = 1
-    // Accept active-display refresh rates from roughly 120 Hz to 30 Hz. Longer gaps are
-    // invalidate-on-demand or dropped-frame intervals and must not inflate the prefetch budget.
-    private val frameIntervalRangeNs = 8_000_000L..34_000_000L
-
     private val lock = platformLockObject()
     private val queue = mutableListOf<PrefetchTask>()
     private val coroutineScope = CoroutineScope(Dispatchers.Main)
     private val requestScope = PrefetchRequestScopeImpl()
+    private val vsyncIntervalTracker = OhosVsyncIntervalTracker()
 
     @Volatile private var executionScheduled = false
     private var frameStartTimeNanos = 0L
-    private var lastFrameTimeNanos = 0L
     private var frameId = 0L
+    private var activeFusionOwnerCount = 0
 
     @Volatile private var frameIntervalNanos = 1_000_000_000L / 60
 
@@ -90,6 +87,14 @@ internal object OhosPlatformPrefetchScheduler {
             synchronized(lock) {
                 if (owner.isDisposed) return
                 owner.isDisposed = true
+                if (owner.usesFusionIdleBudget) {
+                    owner.usesFusionIdleBudget = false
+                    activeFusionOwnerCount = max(0, activeFusionOwnerCount - 1)
+                    if (activeFusionOwnerCount == 0) {
+                        requestScope.budgetSource = OhosPrefetchBudgetSource.TrustedVsyncDeadline
+                        requestScope.localDeadlineNanos = 0L
+                    }
+                }
                 val queueSizeBefore = queue.size
                 queue.removeAll { it.owner === owner }
                 if (queue.isEmpty()) executionScheduled = false
@@ -114,38 +119,88 @@ internal object OhosPlatformPrefetchScheduler {
         )
     }
 
-    internal fun onFrame(frameTimeNanos: Long) {
-        val shouldExecute =
-            synchronized(lock) {
-                if (!executionScheduled || queue.isEmpty()) {
-                    false
-                } else {
-                    executionScheduled = false
-                    true
-                }
+    internal fun useFusionIdleBudget(owner: OhosPlatformPrefetchSchedulerOwner) {
+        synchronized(lock) {
+            if (owner.isDisposed) return
+            if (!owner.usesFusionIdleBudget) {
+                owner.usesFusionIdleBudget = true
+                activeFusionOwnerCount++
             }
-        if (!shouldExecute) return
-        frameId++
-        if (lastFrameTimeNanos > 0L) {
-            val delta = frameTimeNanos - lastFrameTimeNanos
-            if (delta in frameIntervalRangeNs) frameIntervalNanos = delta
+            if (requestScope.budgetSource != OhosPrefetchBudgetSource.ArkUiIdleTimeLeft) {
+                requestScope.budgetSource = OhosPrefetchBudgetSource.ArkUiIdleTimeLeft
+                requestScope.localDeadlineNanos = 0L
+            }
         }
-        lastFrameTimeNanos = frameTimeNanos
-        // Fusion frame timestamps use the system VSync time base, while currentNanoTime() is
-        // process-relative on Kotlin/Native. Keep the raw timestamp for interval estimation, but
-        // calculate the prefetch budget entirely in the currentNanoTime() domain.
-        frameStartTimeNanos = currentNanoTime()
-        LazyPrefetchTrace.point("frame_draw_finished") {
-            "frame=$frameId|source=frame_callback|finished=$frameStartTimeNanos|draw_elapsed=0"
+    }
+
+    internal fun onFusionFrameIdle(owner: OhosPlatformPrefetchSchedulerOwner, timeLeftNanos: Long) {
+        useFusionIdleBudget(owner)
+        if (owner.isDisposed) return
+
+        val nowNanos = currentNanoTime()
+        val update =
+            synchronized(lock) {
+                if (owner.isDisposed) return
+                resolveFusionIdleDeadline(
+                        nowNanos = nowNanos,
+                        timeLeftNanos = timeLeftNanos,
+                        currentDeadlineNanos = requestScope.localDeadlineNanos,
+                    )
+                    .also { result ->
+                        if (result.status == FusionIdleDeadlineStatus.Updated) {
+                            requestScope.localDeadlineNanos = result.deadlineNanos
+                        }
+                    }
+            }
+        when (update.status) {
+            FusionIdleDeadlineStatus.Updated ->
+                OhosTrace.traceValue(
+                    "compose:lazy:prefetch:local_deadline_nanos",
+                    update.deadlineNanos,
+                )
+            FusionIdleDeadlineStatus.InvalidBudget -> {
+                OhosTrace.traceValue("compose:lazy:prefetch:invalid_idle_budget", timeLeftNanos)
+            }
+            FusionIdleDeadlineStatus.Overflow -> {
+                OhosTrace.traceValue("compose:lazy:prefetch:idle_overflow", nowNanos)
+            }
         }
-        coroutineScope.launch { executeRequests() }
+    }
+
+    internal fun onFrame(frameTimeNanos: Long) {
+        OhosTrace.traceSync("compose:lazy:prefetch:shared_do_frame") {
+            val shouldExecute =
+                synchronized(lock) {
+                    if (!executionScheduled || queue.isEmpty()) {
+                        false
+                    } else {
+                        executionScheduled = false
+                        true
+                    }
+                }
+            if (!shouldExecute) return@traceSync
+            frameId++
+            frameIntervalNanos = vsyncIntervalTracker.onVsync(frameTimeNanos)
+            // The raw timestamp remains useful for interval estimation, but the trusted fallback
+            // deadline must stay in the currentNanoTime clock domain.
+            frameStartTimeNanos = currentNanoTime()
+            LazyPrefetchTrace.point("frame_draw_finished") {
+                "frame=$frameId|source=frame_callback|finished=$frameStartTimeNanos|draw_elapsed=0"
+            }
+            coroutineScope.launch { executeRequests() }
+        }
     }
 
     private fun executeRequests() {
-        OhosTrace.traceSync("ui", "lazy_prefetch", "execute_requests") {
+        OhosTrace.traceSync("compose:lazy:prefetch:shared_run") {
             val now = currentNanoTime()
-            requestScope.isFrameIdle = now > frameStartTimeNanos + 2 * frameIntervalNanos
-            requestScope.nextFrameTimeNanos = frameStartTimeNanos + frameIntervalNanos
+            if (requestScope.budgetSource == OhosPrefetchBudgetSource.TrustedVsyncDeadline) {
+                requestScope.isFrameIdle = now > frameStartTimeNanos + 2 * frameIntervalNanos
+                requestScope.nextFrameTimeNanos = frameStartTimeNanos + frameIntervalNanos
+            } else {
+                requestScope.isFrameIdle = false
+                requestScope.nextFrameTimeNanos = 0L
+            }
             if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
                 val realtimeElapsedNanos = max(0L, now - frameStartTimeNanos)
                 val dynamicBudgetNanos = max(0L, frameIntervalNanos - realtimeElapsedNanos)
@@ -181,12 +236,14 @@ internal object OhosPlatformPrefetchScheduler {
                     }
                 }
             ownerToRequestFrame?.requestFrame()
+            OhosTrace.traceValue("compose:lazy:prefetch:available_time_nanos", 0L)
         }
     }
 
     private fun runRequest(task: PrefetchTask): Boolean {
         if (task.owner.isDisposed) return false
         val availableTimeNanos = requestScope.availableTimeNanos()
+        OhosTrace.traceValue("compose:lazy:prefetch:available_time_nanos", availableTimeNanos)
         if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
             val sampleEmitTimeNanos = currentNanoTime()
             LazyPrefetchTrace.point("request_budget_sample") {
@@ -200,7 +257,7 @@ internal object OhosPlatformPrefetchScheduler {
             return true
         }
         val hasMoreWork =
-            trace("compose:lazy:prefetch:ohos") {
+            OhosTrace.traceSync("compose:lazy:prefetch:execute") {
                 LazyPrefetchTrace.withFrame(frameId) {
                     with(task.request) { requestScope.execute() }
                 }
@@ -221,15 +278,18 @@ internal object OhosPlatformPrefetchScheduler {
         var isFrameIdle = false
         var nextFrameTimeNanos = 0L
         var lastCalculationNowNanos = 0L
+        @Volatile var localDeadlineNanos = 0L
+        @Volatile var budgetSource = OhosPrefetchBudgetSource.TrustedVsyncDeadline
 
         override fun availableTimeNanos(): Long {
             val calculationNowNanos = currentNanoTime()
             lastCalculationNowNanos = calculationNowNanos
-            return if (isFrameIdle) {
-                Long.MAX_VALUE
-            } else {
-                max(0L, nextFrameTimeNanos - calculationNowNanos)
-            }
+            return calculatePrefetchAvailableTimeNanos(
+                budgetSource = budgetSource,
+                localDeadlineNanos = localDeadlineNanos,
+                trustedDeadlineNanos = nextFrameTimeNanos,
+                nowNanos = calculationNowNanos,
+            )
         }
     }
 }
@@ -243,6 +303,7 @@ internal constructor(
     private val requestFrameCallback: () -> Unit,
 ) : PlatformPrefetchScheduler {
     @Volatile internal var isDisposed = false
+    @Volatile internal var usesFusionIdleBudget = false
 
     override fun scheduleHighPriorityPrefetch(request: PlatformPrefetchRequest) {
         scheduler.scheduleHighPriorityPrefetch(this, request)
@@ -260,7 +321,98 @@ internal constructor(
         if (!isDisposed) scheduler.onFrame(frameTimeNanos)
     }
 
+    internal fun useFusionIdleBudget() {
+        if (!isDisposed) scheduler.useFusionIdleBudget(this)
+    }
+
+    internal fun onFusionFrameIdle(timeLeftNanos: Long) {
+        if (!isDisposed) scheduler.onFusionFrameIdle(this, timeLeftNanos)
+    }
+
     fun dispose() {
         scheduler.disposeOwner(this)
+    }
+}
+
+internal enum class OhosPrefetchBudgetSource {
+    TrustedVsyncDeadline,
+    ArkUiIdleTimeLeft,
+}
+
+internal enum class FusionIdleDeadlineStatus {
+    Updated,
+    InvalidBudget,
+    Overflow,
+}
+
+internal data class FusionIdleDeadlineUpdate(
+    val status: FusionIdleDeadlineStatus,
+    val deadlineNanos: Long = 0L,
+)
+
+internal fun resolveFusionIdleDeadline(
+    nowNanos: Long,
+    timeLeftNanos: Long,
+    currentDeadlineNanos: Long,
+): FusionIdleDeadlineUpdate {
+    if (timeLeftNanos <= 0L) {
+        return FusionIdleDeadlineUpdate(FusionIdleDeadlineStatus.InvalidBudget)
+    }
+    if (nowNanos > Long.MAX_VALUE - timeLeftNanos) {
+        return FusionIdleDeadlineUpdate(FusionIdleDeadlineStatus.Overflow)
+    }
+    val candidateDeadlineNanos = nowNanos + timeLeftNanos
+    val resolvedDeadlineNanos =
+        if (currentDeadlineNanos > nowNanos) {
+            min(currentDeadlineNanos, candidateDeadlineNanos)
+        } else {
+            candidateDeadlineNanos
+        }
+    return FusionIdleDeadlineUpdate(
+        status = FusionIdleDeadlineStatus.Updated,
+        deadlineNanos = resolvedDeadlineNanos,
+    )
+}
+
+internal fun calculatePrefetchAvailableTimeNanos(
+    budgetSource: OhosPrefetchBudgetSource,
+    localDeadlineNanos: Long,
+    trustedDeadlineNanos: Long,
+    nowNanos: Long,
+): Long =
+    when (budgetSource) {
+        OhosPrefetchBudgetSource.ArkUiIdleTimeLeft -> max(0L, localDeadlineNanos - nowNanos)
+        OhosPrefetchBudgetSource.TrustedVsyncDeadline ->
+            max(0L, trustedDeadlineNanos - nowNanos)
+    }
+
+internal class OhosVsyncIntervalTracker(
+    private val minimumDeltaNanos: Long = 1_000_000L,
+    private val maximumDeltaNanos: Long = 1_000_000_000L,
+    private val windowSize: Int = 8,
+    initialIntervalNanos: Long = 1_000_000_000L / 120L,
+) {
+    private val recentDeltasNanos = ArrayDeque<Long>()
+    private var lastFrameTimeNanos = 0L
+    var intervalNanos: Long = initialIntervalNanos
+        private set
+
+    fun onVsync(frameTimeNanos: Long): Long {
+        if (frameTimeNanos <= 0L) return intervalNanos
+        val previousFrameTimeNanos = lastFrameTimeNanos
+        if (previousFrameTimeNanos > 0L) {
+            val deltaNanos = frameTimeNanos - previousFrameTimeNanos
+            if (deltaNanos in minimumDeltaNanos..maximumDeltaNanos) {
+                recentDeltasNanos.addLast(deltaNanos)
+                while (recentDeltasNanos.size > windowSize) recentDeltasNanos.removeFirst()
+                intervalNanos = recentDeltasNanos.minOrNull() ?: intervalNanos
+                lastFrameTimeNanos = frameTimeNanos
+            } else if (deltaNanos >= minimumDeltaNanos) {
+                lastFrameTimeNanos = frameTimeNanos
+            }
+        } else {
+            lastFrameTimeNanos = frameTimeNanos
+        }
+        return intervalNanos
     }
 }
