@@ -1,6 +1,6 @@
 {
   "name": "@cpf-kmp-cmp/compose",
-  "version": "1.12.0-0.1.0-11",
+  "version": "1.12.0-0.1.0-12",
   "description": "Compose Multiplatform rendering library for OHOS, supporting both fusion-renderer and skia backends.",
   "main": "Index.ets",
   "author": "CPF-KMP-CMP",
