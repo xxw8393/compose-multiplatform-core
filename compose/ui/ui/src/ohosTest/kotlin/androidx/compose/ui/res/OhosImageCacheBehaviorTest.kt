@@ -1,0 +1,141 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.ui.res
+
+import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.runtime.snapshots.SnapshotStateObserver
+import androidx.compose.ui.graphics.ImageBitmap
+import kotlin.test.AfterTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+
+class OhosImageCacheBehaviorTest {
+    @Test
+    fun trimDoesNotInvalidateDisplayedImageButConfigurationStillDoes() {
+        OhosImageCache.setMaxSize(1024L)
+        Snapshot.sendApplyNotifications()
+        val observer = SnapshotStateObserver { it() }
+        var invalidations = 0
+        observer.start()
+        try {
+            observer.observeReads(Unit, { invalidations++ }) { OhosImageCache.snapshot() }
+            val before = OhosImageCache.snapshot()
+            OhosImageCache.clear() // Same entry point used by the low-memory callback.
+            Snapshot.sendApplyNotifications()
+            assertEquals(0, invalidations)
+            assertNotEquals(before.epoch, OhosImageCache.snapshot().epoch)
+            assertEquals(
+                before.configurationGeneration,
+                OhosImageCache.snapshot().configurationGeneration,
+            )
+            OhosImageCache.setMaxSize(0L)
+            Snapshot.sendApplyNotifications()
+            assertEquals(1, invalidations)
+        } finally {
+            observer.stop()
+            observer.clear()
+        }
+    }
+
+    @Test
+    fun cacheIdentityIncludesDecoderChoicesButNotScheduling() {
+        val config = OhosImageLoadConfig.snapshot()
+        fun key(options: OhosImageDecodeConfigSnapshot) =
+            buildDecodedBitmapCacheKey("image", 128, 128, null, options.decodeSizeBucketPx, options)
+        assertNotEquals(key(config), key(config.copy(nativeDmaEnabled = !config.nativeDmaEnabled)))
+        assertNotEquals(
+            key(config),
+            key(config.copy(skiaEncodedNoCopyEnabled = !config.skiaEncodedNoCopyEnabled)),
+        )
+        assertEquals(
+            key(config),
+            key(config.copy(decodeOnBackgroundThread = !config.decodeOnBackgroundThread)),
+        )
+    }
+
+    @AfterTest
+    fun disableCache() {
+        OhosImageCache.setMaxSize(0L)
+        OhosEncodedImageMetadataCache.clear()
+    }
+
+    @Test
+    fun putReportsOversizedBitmap() {
+        OhosImageCache.setMaxSize(3L)
+        val snapshot = OhosImageCache.snapshot()
+
+        assertEquals(
+            OhosImageCachePutResult.RejectedTooLarge,
+            OhosImageCache.putIfCurrentEpoch("too-large", ImageBitmap(1, 1), snapshot.epoch),
+        )
+        assertNull(OhosImageCache.get("too-large"))
+    }
+
+    @Test
+    fun clearRejectsOldProducerEpoch() {
+        OhosImageCache.setMaxSize(1024L)
+        val oldSnapshot = OhosImageCache.snapshot()
+        OhosImageCache.clear()
+
+        assertEquals(
+            OhosImageCachePutResult.RejectedStaleEpoch,
+            OhosImageCache.putIfCurrentEpoch("stale", ImageBitmap(1, 1), oldSnapshot.epoch),
+        )
+        assertNull(OhosImageCache.get("stale"))
+    }
+
+    @Test
+    fun currentEpochStoresBitmap() {
+        OhosImageCache.setMaxSize(1024L)
+        val snapshot = OhosImageCache.snapshot()
+        val bitmap = ImageBitmap(1, 1)
+
+        assertEquals(
+            OhosImageCachePutResult.Stored,
+            OhosImageCache.putIfCurrentEpoch("current", bitmap, snapshot.epoch),
+        )
+        assertSame(bitmap, OhosImageCache.get("current"))
+    }
+
+    @Test
+    fun metadataCacheUsesManagerGenerationAndPath() {
+        OhosEncodedImageMetadataCache.clear()
+        var loads = 0
+        val first =
+            OhosEncodedImageMetadataCache.getOrLoad(1L, "frame.png") {
+                loads++
+                10 to 20
+            }
+        val same =
+            OhosEncodedImageMetadataCache.getOrLoad(1L, "frame.png") {
+                loads++
+                30 to 40
+            }
+        val newManager =
+            OhosEncodedImageMetadataCache.getOrLoad(2L, "frame.png") {
+                loads++
+                30 to 40
+            }
+
+        assertSame(first, same)
+        assertEquals(OhosEncodedImageMetadata(30, 40), newManager)
+        assertEquals(2, loads)
+    }
+}
