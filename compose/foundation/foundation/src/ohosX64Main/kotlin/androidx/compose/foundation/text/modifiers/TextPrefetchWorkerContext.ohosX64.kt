@@ -18,7 +18,6 @@ package androidx.compose.foundation.text.modifiers
 
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Qos
 
-internal actual fun textPrefetchWorkerCoroutineContext(): CoroutineContext =
-    Dispatchers.Default + Qos.FFRT_QOS_USER_INTERACTIVE
+// Keep text layout compatible with host coroutine libraries without CPF-specific QoS entries.
+internal actual fun textPrefetchWorkerCoroutineContext(): CoroutineContext = Dispatchers.Default
