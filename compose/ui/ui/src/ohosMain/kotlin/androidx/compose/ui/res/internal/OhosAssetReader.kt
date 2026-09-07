@@ -6,12 +6,13 @@ import androidx.compose.runtime.synchronized
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.platform.Context
+import androidx.compose.ui.res.OhosImageCache
+import cnames.structs.NativeResourceManager
 import kotlin.concurrent.Volatile
-import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import cnames.structs.NativeResourceManager
 import platform.arkui.OH_ResourceManager_CloseRawFile
 import platform.arkui.OH_ResourceManager_GetRawFileSize
 import platform.arkui.OH_ResourceManager_InitNativeResourceManager
@@ -33,13 +34,27 @@ import platform.arkui.OH_ResourceManager_SeekRawFile
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 @OptIn(ExperimentalForeignApi::class)
 object OhosAssetReader {
-    /** Single global context. Set by the container at composition root. */
-    @Volatile
-    private var context: Context? = null
+    internal data class NativeResourceManagerLease(
+        val manager: CPointer<NativeResourceManager>,
+        val generation: Long,
+    )
 
-    /** Cached native resource manager; created in setContext (main thread), used by read/readPart (any thread). */
+    /** Single global context. Set by the container at composition root. */
+    @Volatile private var context: Context? = null
+
+    /**
+     * Cached native resource manager; created in setContext (main thread), used by read/readPart
+     * (any thread).
+     */
     @Volatile
     private var cachedNativeMgr: CPointer<NativeResourceManager>? = null
+
+    /** Generation of the manager currently stored in [cachedNativeMgr]. Guarded by [lock]. */
+    private var resourceManagerGeneration = 0L
+    private val observableManagerGeneration = androidx.compose.runtime.mutableStateOf(0L)
+
+    @androidx.compose.runtime.Composable
+    internal fun generationForComposition(): Long = observableManagerGeneration.value
 
     private val lock = platformLockObject()
     private val ioLock = platformLockObject()
@@ -52,6 +67,7 @@ object OhosAssetReader {
      * cached manager is released.
      */
     fun setContext(context: Context) {
+        var managerActivated = false
         synchronized(lock) {
             if (this.context === context && cachedNativeMgr != null) return
         }
@@ -72,8 +88,11 @@ object OhosAssetReader {
             } else {
                 cachedNativeMgr?.let { OH_ResourceManager_ReleaseNativeResourceManager(it) }
                 cachedNativeMgr = newMgr
+                resourceManagerGeneration++
+                managerActivated = true
             }
         }
+        if (managerActivated) onResourceManagerActivated()
     }
 
     private fun normalizePath(path: String): String =
@@ -87,22 +106,28 @@ object OhosAssetReader {
      */
     internal fun <T> withAcquiredNativeResourceManager(
         block: (CPointer<NativeResourceManager>) -> T
+    ): T = withAcquiredNativeResourceManagerLease { lease -> block(lease.manager) }
+
+    /** Captures a native manager and its generation atomically under the same lease. */
+    internal fun <T> withAcquiredNativeResourceManagerLease(
+        block: (NativeResourceManagerLease) -> T
     ): T {
-        val manager =
+        val lease =
             synchronized(lock) {
                 val current =
                     cachedNativeMgr ?: throw IllegalStateException("Context not initialized")
                 activeNativeManagerLeases++
-                current
+                NativeResourceManagerLease(current, resourceManagerGeneration)
             }
         return try {
-            block(manager)
+            block(lease)
         } finally {
             releaseNativeManagerLease()
         }
     }
 
     private fun releaseNativeManagerLease() {
+        var managerActivated = false
         synchronized(lock) {
             check(activeNativeManagerLeases > 0)
             activeNativeManagerLeases--
@@ -111,14 +136,26 @@ object OhosAssetReader {
                     cachedNativeMgr?.let { OH_ResourceManager_ReleaseNativeResourceManager(it) }
                     cachedNativeMgr = replacement
                     pendingNativeMgr = null
+                    resourceManagerGeneration++
+                    managerActivated = true
                 }
             }
         }
+        if (managerActivated) onResourceManagerActivated()
+    }
+
+    private fun onResourceManagerActivated() {
+        OhosImageCache.clear()
+        synchronized(lock) { observableManagerGeneration.value = resourceManagerGeneration }
     }
 
     /** Reads the full file. Uses only C API; safe to call from any thread. */
-    fun read(path: String): ByteArray =
-        withAcquiredNativeResourceManager { mgr ->
+    fun read(path: String): ByteArray = read(path, expectedGeneration = null)
+
+    internal fun read(path: String, expectedGeneration: Long?): ByteArray =
+        withAcquiredNativeResourceManagerLease { lease ->
+            checkGeneration(lease, expectedGeneration)
+            val mgr = lease.manager
             synchronized(ioLock) {
                 val normalizedPath = normalizePath(path)
                 val rawFile =
@@ -143,6 +180,14 @@ object OhosAssetReader {
                     OH_ResourceManager_CloseRawFile(rawFile)
                 }
             }
+        }
+
+    internal fun checkGeneration(lease: NativeResourceManagerLease, expectedGeneration: Long?) {
+        if (expectedGeneration != null && lease.generation != expectedGeneration) {
+            throw kotlinx.coroutines.CancellationException(
+                "ResourceManager changed during image load"
+            )
+        }
         }
 
     /** Reads a range of the file. Uses only C API; safe to call from any thread. */

@@ -17,30 +17,30 @@
 package androidx.compose.ui.res
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.OhosNativeDmaDecodeRequest
 import androidx.compose.ui.graphics.OhosResourceImageDecodeRequest
 import androidx.compose.ui.graphics.OhosResourceImageSource
 import androidx.compose.ui.graphics.OhosTargetSizeContentScaleMode
+import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.decodeImageBitmapWithNativeDma
 import androidx.compose.ui.graphics.decodeImageBitmapWithTargetSizeDma
 import androidx.compose.ui.graphics.decodeResourceImage
-import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.decodeToImageBitmap
 import androidx.compose.ui.graphics.isOhosResourceImageDecodeInstalled
 import androidx.compose.ui.graphics.isOhosTargetSizeDmaDecodeInstalled
 import androidx.compose.ui.graphics.kLog
-import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromRawFile
-import androidx.compose.ui.graphics.toComposeImageBitmapNoCopy
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.toComposeImageBitmapNoCopy
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LowMemoryMonitor
-import androidx.compose.ui.platform.OnLowMemoryCallback
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.JsObject
+import androidx.compose.ui.platform.LowMemoryMonitor
+import androidx.compose.ui.platform.OnLowMemoryCallback
 import androidx.compose.ui.res.internal.OhosAssetReader
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Codec
@@ -59,10 +59,7 @@ import org.jetbrains.skia.Surface
  * 资源字节通常来自 [OhosAssetReader]（rawfile 等），与 Compose Multiplatform 的 `ResourceReader` 宿主侧用法对齐。
  */
 object OhosImageLoadConfig {
-    /**
-     * 若为 true，栅格图优先走 `Image.makeFromEncoded` 解码路径；
-     * 解码失败时回退到 [ByteArray.decodeToImageBitmap]。
-     */
+    /** 若为 true，栅格图优先走 `Image.makeFromEncoded` 解码路径； 解码失败时回退到 [ByteArray.decodeToImageBitmap]。 */
     var useSkiaEncodedNoCopy: Boolean = true
 
     /**
@@ -111,6 +108,26 @@ object OhosImageLoadConfig {
      */
     var dmaSkipFirstWhenTargetToSrcMaxAxisRatio: Float = 0.2f
 }
+
+/** Immutable decode configuration captured when one image request is created. */
+internal data class OhosImageDecodeConfigSnapshot(
+    val targetSizeDecodeEnabled: Boolean,
+    val nativeDmaEnabled: Boolean,
+    val skiaEncodedNoCopyEnabled: Boolean,
+    val decodeOnBackgroundThread: Boolean,
+    val dmaSkipFirstWhenTargetToSrcMaxAxisRatio: Float,
+    val decodeSizeBucketPx: Int,
+)
+
+internal fun OhosImageLoadConfig.snapshot(): OhosImageDecodeConfigSnapshot =
+    OhosImageDecodeConfigSnapshot(
+        targetSizeDecodeEnabled = enableTargetSizeDecodeExperimental,
+        nativeDmaEnabled = useNativeDmaDecodeWhenAvailable,
+        skiaEncodedNoCopyEnabled = useSkiaEncodedNoCopy,
+        decodeOnBackgroundThread = decodeOnBackgroundThread,
+        dmaSkipFirstWhenTargetToSrcMaxAxisRatio = dmaSkipFirstWhenTargetToSrcMaxAxisRatio,
+        decodeSizeBucketPx = decodeSizeBucketPx,
+    )
 
 internal fun canUseComposeResourcePainterFastPath(
     enabled: Boolean,
@@ -192,16 +209,24 @@ internal fun buildDecodedBitmapCacheKey(
     targetHeightPx: Int?,
     contentScale: ContentScale?,
     bucketStepPx: Int = OhosImageLoadConfig.decodeSizeBucketPx,
+    decodeConfig: OhosImageDecodeConfigSnapshot? = null,
 ): String {
+    // Scheduling does not affect the cached pixels. Decoder/storage choices do.
+    val source =
+        if (decodeConfig == null) sourceKey
+        else
+            "$sourceKey@target=${decodeConfig.targetSizeDecodeEnabled}" +
+                "@dma=${decodeConfig.nativeDmaEnabled}@noCopy=${decodeConfig.skiaEncodedNoCopyEnabled}" +
+                "@ratio=${decodeConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio}"
     if (resolveTargetSizeState(targetWidthPx, targetHeightPx) != TargetSizeState.READY) {
-        return sourceKey
+        return source
     }
     val safeStep = if (bucketStepPx > 0) bucketStepPx else 16
     val bucket = SizeBucket(
         bucketWidth = ceilToBucket(targetWidthPx!!, safeStep),
         bucketHeight = ceilToBucket(targetHeightPx!!, safeStep),
     )
-    return "$sourceKey@w${bucket.bucketWidth}h${bucket.bucketHeight}@cs${contentScaleCacheKey(contentScale)}"
+    return "$source@w${bucket.bucketWidth}h${bucket.bucketHeight}@cs${contentScaleCacheKey(contentScale)}"
 }
 
 private fun ceilToBucket(value: Int, step: Int): Int {
@@ -293,11 +318,11 @@ private class LruCache<K : Any, V : Any>(
         return value
     }
 
-    fun put(key: K, value: V) = synchronized(lock) {
+    fun put(key: K, value: V): Boolean = synchronized(lock) {
         val size = sizeOf(value)
-        if (size > maxSizeBytes) return@synchronized
+        if (size > maxSizeBytes) return@synchronized false
 
-        val previous = map.remove(key)
+            val previous = map.remove(key)
         if (previous != null) {
             currentSize -= sizeOf(previous)
         }
@@ -313,12 +338,32 @@ private class LruCache<K : Any, V : Any>(
                 iterator.remove()
             }
         }
-    }
+            true
+        }
 
     fun clear() = synchronized(lock) {
         map.clear()
         currentSize = 0
     }
+}
+
+internal data class OhosImageCacheSnapshot(
+    val maxSizeBytes: Long,
+    val epoch: Long,
+    val configurationGeneration: Long = 0L,
+) {
+    val isEnabled: Boolean
+        get() = maxSizeBytes > 0L
+}
+
+internal sealed interface OhosImageCachePutResult {
+    data object Stored : OhosImageCachePutResult
+
+    data object Disabled : OhosImageCachePutResult
+
+    data object RejectedTooLarge : OhosImageCachePutResult
+
+    data object RejectedStaleEpoch : OhosImageCachePutResult
 }
 
 object OhosImageCache {
@@ -330,6 +375,8 @@ object OhosImageCache {
 
     private var maxSizeBytes: Long = DEFAULT_MAX_SIZE
     private var cache = createCache(DEFAULT_MAX_SIZE)
+    private var epoch = 0L
+    private val configurationGeneration = mutableStateOf(0L)
     private val lock = platformLockObject()
 
     /** Aligned with Android ImageVectorCache/ResourceIdCache: clear decode cache on low memory. */
@@ -346,31 +393,44 @@ object OhosImageCache {
     }
 
     private fun createCache(size: Long) = LruCache<String, ImageBitmap>(size) { bitmap ->
-        (bitmap.width * bitmap.height * 4).toLong()
+            bitmap.width.toLong() * bitmap.height.toLong() * 4L
+        }
+
+    /** Whether the cache is enabled. */
+    val isEnabled: Boolean
+        get() = synchronized(lock) { maxSizeBytes > 0L }
+
+    internal fun snapshot(): OhosImageCacheSnapshot =
+        synchronized(lock) {
+            OhosImageCacheSnapshot(maxSizeBytes, epoch, configurationGeneration.value)
+        }
+
+    /**
+     * Only explicit cache configuration changes invalidate composition; trimming is not a reload.
+     */
+    @Composable
+    internal fun snapshotForComposition(): OhosImageCacheSnapshot {
+        configurationGeneration.value
+        return snapshot()
     }
 
-    /**
-     * Whether the cache is enabled.
-     */
-    val isEnabled: Boolean get() = maxSizeBytes > 0
-
-    /**
-     * Configure the maximum size of the image cache in bytes.
-     * Set to 0 to disable caching.
-     */
+    /** Configure the maximum size of the image cache in bytes. Set to 0 to disable caching. */
     fun setMaxSize(sizeBytes: Long) {
         synchronized(lock) {
-            androidx.compose.ui.graphics.kLog.d("OhosImageCache: Setting max size to ${sizeBytes / 1024 / 1024} MB")
-            maxSizeBytes = sizeBytes
-            if (sizeBytes <= 0) {
-                cache.clear()
-            }
-            cache = createCache(sizeBytes)
+            val safeSizeBytes = sizeBytes.coerceAtLeast(0L)
+            androidx.compose.ui.graphics.kLog.d(
+                "OhosImageCache: Setting max size to ${safeSizeBytes / 1024 / 1024} MB"
+            )
+            epoch++
+            maxSizeBytes = safeSizeBytes
+            cache.clear()
+            cache = createCache(safeSizeBytes)
+            configurationGeneration.value++
         }
     }
 
     fun get(key: String): ImageBitmap? {
-        val bitmap = cache.get(key)
+        val bitmap = synchronized(lock) { cache.get(key) }
         if (bitmap != null) {
             androidx.compose.ui.graphics.kLog.d("OhosImageCache: Hit for key: $key")
         }
@@ -378,10 +438,42 @@ object OhosImageCache {
     }
 
     fun put(key: String, bitmap: ImageBitmap) {
-        androidx.compose.ui.graphics.kLog.d("OhosImageCache: Putting bitmap into cache for key: $key, size: ${(bitmap.width * bitmap.height * 4) / 1024} KB")
-        cache.put(key, bitmap)
+        val currentEpoch = snapshot().epoch
+        putIfCurrentEpoch(key = key, bitmap = bitmap, expectedEpoch = currentEpoch)
     }
-    fun clear() = cache.clear()
+
+    internal fun putIfCurrentEpoch(
+        key: String,
+        bitmap: ImageBitmap,
+        expectedEpoch: Long,
+    ): OhosImageCachePutResult {
+        val sizeBytes = bitmap.width.toLong() * bitmap.height.toLong() * 4L
+        val result =
+            synchronized(lock) {
+                when {
+                    expectedEpoch != epoch -> OhosImageCachePutResult.RejectedStaleEpoch
+                    maxSizeBytes <= 0L -> OhosImageCachePutResult.Disabled
+                    sizeBytes > maxSizeBytes -> OhosImageCachePutResult.RejectedTooLarge
+                    cache.put(key, bitmap) -> OhosImageCachePutResult.Stored
+                    else -> OhosImageCachePutResult.RejectedTooLarge
+                }
+            }
+        if (result == OhosImageCachePutResult.Stored) {
+            androidx.compose.ui.graphics.kLog.d(
+                "OhosImageCache: Putting bitmap into cache for key: $key, " +
+                    "size: ${sizeBytes / 1024L} KB"
+            )
+        }
+        return result
+    }
+
+    fun clear() {
+        synchronized(lock) {
+            epoch++
+            cache.clear()
+        }
+        OhosEncodedImageMetadataCache.clear()
+    }
 }
 
 /**
@@ -410,25 +502,50 @@ fun loadImageBitmap(
     sourceKey: String = "unknown",
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
+): ImageBitmap =
+    loadImageBitmapWithConfig(
+        bytes = bytes,
+        directContext = directContext,
+        targetWidthPx = targetWidthPx,
+        targetHeightPx = targetHeightPx,
+        sourceKey = sourceKey,
+        contentScale = contentScale,
+        decodeConfig =
+            OhosImageLoadConfig.snapshot().let { snapshot ->
+                if (enableTargetSizeDecodeOverride == null) {
+                    snapshot
+                } else {
+                    snapshot.copy(targetSizeDecodeEnabled = enableTargetSizeDecodeOverride)
+                }
+            },
+    )
+
+internal fun loadImageBitmapWithConfig(
+    bytes: ByteArray,
+    directContext: DirectContext?,
+    targetWidthPx: Int?,
+    targetHeightPx: Int?,
+    sourceKey: String,
+    contentScale: ContentScale?,
+    decodeConfig: OhosImageDecodeConfigSnapshot,
 ): ImageBitmap {
     OhosImageDecodeTrace.decodeStart(
         path = sourceKey,
         width = targetWidthPx ?: -1,
         height = targetHeightPx ?: -1,
     )
-    val targetSizeDecodeEnabled =
-        enableTargetSizeDecodeOverride ?: OhosImageLoadConfig.enableTargetSizeDecodeExperimental
+    val targetSizeDecodeEnabled = decodeConfig.targetSizeDecodeEnabled
     val scaleKey = contentScaleCacheKey(contentScale)
     val skipDmaFirstForStrongDownscale =
         targetSizeDecodeEnabled &&
-            OhosImageLoadConfig.useSkiaEncodedNoCopy &&
+            decodeConfig.skiaEncodedNoCopyEnabled &&
             resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY &&
-            OhosImageLoadConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio > 0f &&
+            decodeConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio > 0f &&
             shouldSkipDmaFirstForStrongDownscale(
                 bytes = bytes,
                 targetWidthPx = targetWidthPx!!,
                 targetHeightPx = targetHeightPx!!,
-                maxAxisRatio = OhosImageLoadConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio,
+                maxAxisRatio = decodeConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio,
             )
     if (!skipDmaFirstForStrongDownscale) {
         tryLoadImageBitmapWithFusionTargetSizeDma(
@@ -438,7 +555,8 @@ fun loadImageBitmap(
             targetHeightPx = targetHeightPx,
             contentScale = contentScale,
             targetSizeDecodeEnabled = targetSizeDecodeEnabled,
-        )?.let {
+                nativeDmaEnabled = decodeConfig.nativeDmaEnabled,
+            )?.let {
             OhosImageDecodeTrace.decodeSuccess(sourceKey, it.width, it.height, usedDma = true)
             return it
         }
@@ -450,7 +568,8 @@ fun loadImageBitmap(
             targetHeightPx = targetHeightPx,
             targetSizeDecodeEnabled = targetSizeDecodeEnabled,
             scaleKey = scaleKey,
-        )?.let {
+                nativeDmaEnabled = decodeConfig.nativeDmaEnabled,
+            )?.let {
             if (targetSizeDecodeEnabled) {
                 kLog.d(
                     "ImageDecode:",
@@ -459,13 +578,13 @@ fun loadImageBitmap(
             }
             return it
         }
-    } else if (OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable && directContext != null) {
+    } else if (decodeConfig.nativeDmaEnabled && directContext != null) {
         kLog.d(
             "ImageDecode:",
-            "dma_skip source=$sourceKey reason=strong_downscale_prefers_skia_first ratio=${OhosImageLoadConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio} target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey"
+            "dma_skip source=$sourceKey reason=strong_downscale_prefers_skia_first ratio=${decodeConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio} target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey",
         )
     }
-    if (OhosImageLoadConfig.useSkiaEncodedNoCopy) {
+    if (decodeConfig.skiaEncodedNoCopyEnabled) {
         try {
             if (targetSizeDecodeEnabled &&
                 resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY
@@ -536,8 +655,10 @@ private fun tryLoadImageBitmapWithFusionTargetSizeDma(
     targetHeightPx: Int?,
     contentScale: ContentScale?,
     targetSizeDecodeEnabled: Boolean,
+    nativeDmaEnabled: Boolean,
 ): ImageBitmap? {
-    if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable ||
+    if (
+        !nativeDmaEnabled ||
         !targetSizeDecodeEnabled ||
         !isOhosTargetSizeDmaDecodeInstalled() ||
         resolveTargetSizeState(targetWidthPx, targetHeightPx) != TargetSizeState.READY
@@ -630,12 +751,13 @@ private fun tryLoadImageBitmapWithNativeDma(
     targetHeightPx: Int?,
     targetSizeDecodeEnabled: Boolean,
     scaleKey: String,
+    nativeDmaEnabled: Boolean,
 ): ImageBitmap? {
-    if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable || directContext == null) {
+    if (!nativeDmaEnabled || directContext == null) {
         if (targetSizeDecodeEnabled) {
             kLog.d(
                 "ImageDecode:",
-                "dma_skip source=$sourceKey reason=${if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) "dma_disabled" else "null_direct_context"} target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey"
+                "dma_skip source=$sourceKey reason=${if (!nativeDmaEnabled) "dma_disabled" else "null_direct_context"} target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey"
             )
         }
         return null
@@ -901,20 +1023,23 @@ internal fun tryLoadOhosMediaResourceWithDma(
     targetWidthPx: Int?,
     targetHeightPx: Int?,
     contentScale: ContentScale?,
+    decodeConfig: OhosImageDecodeConfigSnapshot = OhosImageLoadConfig.snapshot(),
+    expectedManagerGeneration: Long? = null,
 ): ImageBitmap? {
-    if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable ||
+    if (!decodeConfig.nativeDmaEnabled ||
         !isOhosResourceImageDecodeInstalled()
     ) {
         return null
     }
-    return OhosAssetReader.withAcquiredNativeResourceManager { manager ->
+    return OhosAssetReader.withAcquiredNativeResourceManagerLease { lease ->
+        OhosAssetReader.checkGeneration(lease, expectedManagerGeneration)
         decodeResourceImage(
-            source = OhosResourceImageSource.MediaResource(manager, resId),
+            source = OhosResourceImageSource.MediaResource(lease.manager, resId),
             request = OhosResourceImageDecodeRequest(
                 targetWidthPx = targetWidthPx,
                 targetHeightPx = targetHeightPx,
                 contentScaleMode = contentScale.toOhosTargetSizeMode(),
-                decodeSizeBucketPx = OhosImageLoadConfig.decodeSizeBucketPx,
+                decodeSizeBucketPx = decodeConfig.decodeSizeBucketPx,
             ),
         )
     }
@@ -925,21 +1050,24 @@ internal fun tryLoadOhosRawFileWithDma(
     targetWidthPx: Int?,
     targetHeightPx: Int?,
     contentScale: ContentScale?,
+    decodeConfig: OhosImageDecodeConfigSnapshot = OhosImageLoadConfig.snapshot(),
+    expectedManagerGeneration: Long? = null,
 ): ImageBitmap? {
-    if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable ||
+    if (!decodeConfig.nativeDmaEnabled ||
         !isOhosResourceImageDecodeInstalled()
     ) {
         return null
     }
     val normalizedPath = OhosAssetReader.normalizeRawFilePath(path)
-    return OhosAssetReader.withAcquiredNativeResourceManager { manager ->
+    return OhosAssetReader.withAcquiredNativeResourceManagerLease { lease ->
+        OhosAssetReader.checkGeneration(lease, expectedManagerGeneration)
         decodeResourceImage(
-            source = OhosResourceImageSource.RawFile(manager, normalizedPath),
+            source = OhosResourceImageSource.RawFile(lease.manager, normalizedPath),
             request = OhosResourceImageDecodeRequest(
                 targetWidthPx = targetWidthPx,
                 targetHeightPx = targetHeightPx,
                 contentScaleMode = contentScale.toOhosTargetSizeMode(),
-                decodeSizeBucketPx = OhosImageLoadConfig.decodeSizeBucketPx,
+                decodeSizeBucketPx = decodeConfig.decodeSizeBucketPx,
             ),
         )
     }
@@ -953,6 +1081,7 @@ internal fun loadImageFromResource(
     targetHeightPx: Int?,
     contentScale: ContentScale?,
     allowNativeDma: Boolean = true,
+    decodeConfig: OhosImageDecodeConfigSnapshot = OhosImageLoadConfig.snapshot(),
 ): ImageBitmap {
     if (allowNativeDma) {
         val result = tryLoadOhosMediaResourceWithDma(
@@ -960,7 +1089,8 @@ internal fun loadImageFromResource(
             targetWidthPx = targetWidthPx,
             targetHeightPx = targetHeightPx,
             contentScale = contentScale,
-        )
+                decodeConfig = decodeConfig,
+            )
         if (result != null) {
             OhosImageDecodeTrace.decodeSuccess("resId_$resId", result.width, result.height, usedDma = true)
             return result
@@ -974,13 +1104,14 @@ internal fun loadImageFromResource(
     val data = JsEnv.getArrayBufferData(resourceManager.call("getMediaContentSync", resId.nApiValue()))
         ?: throw IllegalArgumentException("Failed to load resource ID: $resId")
 
-    return loadImageBitmap(
+    return loadImageBitmapWithConfig(
         bytes = data,
         directContext = skiaDirectContext,
         targetWidthPx = targetWidthPx,
         targetHeightPx = targetHeightPx,
         sourceKey = "resId_$resId",
         contentScale = contentScale,
+        decodeConfig = decodeConfig,
     )
 }
 
@@ -991,28 +1122,33 @@ internal fun loadImageFromResource(
     targetWidthPx: Int?,
     targetHeightPx: Int?,
     contentScale: ContentScale?,
+    decodeConfig: OhosImageDecodeConfigSnapshot = OhosImageLoadConfig.snapshot(),
+    expectedManagerGeneration: Long? = null,
 ): ImageBitmap {
-    if (OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) {
+    if (decodeConfig.nativeDmaEnabled) {
         val result = tryLoadOhosRawFileWithDma(
             path = path,
             targetWidthPx = targetWidthPx,
             targetHeightPx = targetHeightPx,
             contentScale = contentScale,
-        )
+                decodeConfig = decodeConfig,
+                expectedManagerGeneration = expectedManagerGeneration,
+            )
         if (result != null) {
             OhosImageDecodeTrace.decodeSuccess("path_$path", result.width, result.height, usedDma = true)
             return result
         }
         OhosImageDecodeTrace.fallback("path_$path", "resource_dma_failed")
     }
-    val data = OhosAssetReader.read(path)
-    return loadImageBitmap(
+    val data = OhosAssetReader.read(path, expectedManagerGeneration)
+    return loadImageBitmapWithConfig(
         bytes = data,
         directContext = skiaDirectContext,
         targetWidthPx = targetWidthPx,
         targetHeightPx = targetHeightPx,
         sourceKey = "path_$path",
         contentScale = contentScale,
+        decodeConfig = decodeConfig,
     )
 }
 

@@ -16,6 +16,10 @@
 
 package androidx.compose.ui.res
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -24,23 +28,112 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastRoundToInt
 
+@Immutable
+internal data class OhosPainterSourceIdentity(
+    val sourceKey: String,
+    val resourceManagerGeneration: Long,
+)
+
+@Immutable
+internal data class OhosPainterRequest(
+    val sourceIdentity: OhosPainterSourceIdentity,
+    val decodeKey: OhosPainterDecodeKey,
+    val intrinsicSize: Size,
+)
+
+@Immutable
+internal data class OhosPainterRequestToken(val generation: Long, val request: OhosPainterRequest)
+
+@Immutable
+internal data class OhosPresentedFrame(
+    val request: OhosPainterRequest?,
+    val bitmap: ImageBitmap,
+    val intrinsicSize: Size,
+) {
+    val sourceIdentity: OhosPainterSourceIdentity?
+        get() = request?.sourceIdentity
+}
+
 internal class OhosAutoTargetPainter(
     val decodeTarget: OhosImageDecodeTarget,
-    private val bitmap: ImageBitmap?,
-    private val intrinsicHint: Size? = null,
+    bitmap: ImageBitmap?,
+    intrinsicHint: Size? = null,
     private val preferIntrinsicHintAfterDecode: Boolean = false,
 ) : Painter() {
+    private val initialIntrinsicSize = resolveInitialIntrinsicSize(bitmap, intrinsicHint)
+    private var presentedFrameState by
+        mutableStateOf(
+            bitmap?.let {
+                OhosPresentedFrame(
+                    request = null,
+                    bitmap = it,
+                    intrinsicSize = initialIntrinsicSize,
+                )
+            }
+        )
+    private var pendingIntrinsicSizeState by mutableStateOf(intrinsicHint.validOrNull())
+    private var currentRequestToken: OhosPainterRequestToken? = null
+    private var nextRequestGeneration = 0L
     private var localAlpha = 1f
     private var localColorFilter: ColorFilter? = null
 
+    internal val currentBitmap: ImageBitmap?
+        get() = presentedFrameState?.bitmap
+
+    internal val presentedFrame: OhosPresentedFrame?
+        get() = presentedFrameState
+
+    internal fun isReadyFor(request: OhosPainterRequest): Boolean =
+        presentedFrameState?.request == request
+
+    /**
+     * Starts a request once. Ordinary recomposition with an equal request reuses the same token.
+     */
+    internal fun beginRequest(request: OhosPainterRequest): OhosPainterRequestToken {
+        if (currentRequestToken?.request == request) {
+            currentRequestToken?.let {
+                return it
+            }
+        }
+        val token = OhosPainterRequestToken(generation = ++nextRequestGeneration, request = request)
+        currentRequestToken = token
+        if (presentedFrameState == null) {
+            pendingIntrinsicSizeState = request.intrinsicSize.validOrNull()
+        }
+        return token
+    }
+
+    /** Commits bitmap and intrinsic atomically only while [token] is still the current request. */
+    internal fun commitIfCurrent(token: OhosPainterRequestToken, bitmap: ImageBitmap): Boolean {
+        if (currentRequestToken != token) return false
+        val frame =
+            OhosPresentedFrame(
+                request = token.request,
+                bitmap = bitmap,
+                intrinsicSize = token.request.intrinsicSize,
+            )
+        presentedFrameState = frame
+        pendingIntrinsicSizeState = frame.intrinsicSize.validOrNull()
+        return true
+    }
+
+    /**
+     * Applies a failure only to the current request and never lets a different resource impersonate
+     * it.
+     */
+    internal fun failIfCurrent(token: OhosPainterRequestToken, error: Throwable): Boolean {
+        if (currentRequestToken != token) return false
+        if (presentedFrameState?.sourceIdentity != token.request.sourceIdentity) {
+            presentedFrameState = null
+            pendingIntrinsicSizeState = token.request.intrinsicSize.validOrNull()
+        }
+        return true
+    }
+
     override val intrinsicSize: Size
         get() {
-            val validIntrinsicHint = intrinsicHint?.takeIf { it.width > 0f && it.height > 0f }
-            if (preferIntrinsicHintAfterDecode && validIntrinsicHint != null) {
-                return validIntrinsicHint
-            }
-            return bitmap?.let { Size(it.width.toFloat(), it.height.toFloat()) }
-                ?: validIntrinsicHint
+            return presentedFrameState?.intrinsicSize?.validOrNull()
+                ?: pendingIntrinsicSizeState
                 ?: Size.Unspecified
         }
 
@@ -62,7 +155,7 @@ internal class OhosAutoTargetPainter(
                 fromLayout = false,
             )
         }
-        val image = bitmap ?: return
+        val image = presentedFrameState?.bitmap ?: return
         drawImage(
             image = image,
             dstSize = IntSize(size.width.fastRoundToInt(), size.height.fastRoundToInt()),
@@ -70,4 +163,16 @@ internal class OhosAutoTargetPainter(
             colorFilter = localColorFilter,
         )
     }
+
+    private fun resolveInitialIntrinsicSize(bitmap: ImageBitmap?, intrinsicHint: Size?): Size {
+        val validIntrinsicHint = intrinsicHint.validOrNull()
+        if (preferIntrinsicHintAfterDecode && validIntrinsicHint != null) {
+            return validIntrinsicHint
+        }
+        return bitmap?.let { Size(it.width.toFloat(), it.height.toFloat()) }
+            ?: validIntrinsicHint
+            ?: Size.Unspecified
+    }
 }
+
+private fun Size?.validOrNull(): Size? = this?.takeIf { it.width > 0f && it.height > 0f }
