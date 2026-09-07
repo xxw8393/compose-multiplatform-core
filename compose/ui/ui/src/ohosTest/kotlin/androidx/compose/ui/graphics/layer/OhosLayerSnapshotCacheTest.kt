@@ -24,6 +24,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import org.jetbrains.skia.Surface
+import org.jetbrains.skia.impl.use
 
 @OptIn(InternalComposeApi::class, InternalComposeUiApi::class)
 class OhosLayerSnapshotCacheTest {
