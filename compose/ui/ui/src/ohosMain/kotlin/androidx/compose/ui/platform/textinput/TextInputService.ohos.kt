@@ -62,8 +62,6 @@ internal class TextInputService : PlatformTextInputService {
     private var currentInput: CurrentInput? = null
     private var currentImeOptions: ImeOptions? = null
     private var currentImeActionHandler: ((ImeAction) -> Unit)? = null
-    private var automationInputEnabled = false
-    private var automationInputConnection: InputConnection? = null
 
     /**
      * A channel that is used to debounce rapid operations such as showing/hiding the keyboard and
@@ -187,44 +185,6 @@ internal class TextInputService : PlatformTextInputService {
             log(TAG, "$DEBUG_CLASS.hideSoftwareKeyboard")
         }
         sendInputCommand(HideKeyboard)
-    }
-
-    internal fun enableAutomationInput() {
-        automationInputEnabled = true
-    }
-
-    internal fun bindAutomationInputConnection(connection: InputConnection) {
-        if (automationInputEnabled) {
-            automationInputConnection = connection
-        }
-    }
-
-    internal fun unbindAutomationInputConnection(connection: InputConnection) {
-        if (automationInputConnection === connection) {
-            automationInputConnection = null
-        }
-    }
-
-    internal fun insertAutomationText(text: String): Boolean {
-        if (!automationInputEnabled || text.isEmpty()) return false
-        if (currentInput != null) {
-            sendEditCommand(CommitTextCommand(text, 1))
-            return true
-        }
-        val connection = automationInputConnection ?: return false
-        connection.insertText(text)
-        return true
-    }
-
-    internal fun deleteAutomationTextBackward(): Boolean {
-        if (!automationInputEnabled) return false
-        if (currentInput != null) {
-            sendEditCommand(BackspaceCommand())
-            return true
-        }
-        val connection = automationInputConnection ?: return false
-        connection.deleteBackward()
-        return true
     }
 
     private fun sendInputCommand(command: TextInputCommand) {

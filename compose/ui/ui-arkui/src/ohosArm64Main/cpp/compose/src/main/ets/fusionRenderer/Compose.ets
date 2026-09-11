@@ -12,9 +12,8 @@ import { NodeContent } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeComponentHost';
-import { dispatchAxisToCompose } from '../compose/input/InputFallbackDispatcher';
+import { dispatchAxisToCompose, dispatchComposeKeyFromArkTs } from '../compose/input/InputFallbackDispatcher';
 import { buildComposeMouseDispatchPayload, shouldSkipTouchDispatchForCompose } from '../compose/input/MouseEventBridge';
-import { dispatchFusionPhysicalKeyEvent } from '../compose/keyboard/PhysicalKeyboardEventBridge';
 import { common } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { MediaQueryProxy } from '../compose/mediaquery/MediaQueryProxy';
@@ -48,9 +47,6 @@ const arkTsRenderNodeInterop: boolean = !capiRenderNodeSupported;
 // Cross-axis nested-scroll gate: distance (px) the dominant axis must lead by before the gate
 // locks the gesture to that axis until touch-up (anti-flicker near the 45° boundary). See gateAllowsInner.
 const XAXIS_GATE_CONFIRM_PX: number = 8;
-const AUTOMATION_INPUT_INSERT_TEXT = 'compose.ui:AutomationInput.insertText';
-const AUTOMATION_INPUT_DELETE_BACKWARD = 'compose.ui:AutomationInput.deleteBackward';
-const KEYCODE_DEL = 2055;
 
 @Component
 export struct FusionRendererCompose {
@@ -102,8 +98,6 @@ export struct FusionRendererCompose {
   };
   // @State must remain in the struct: drives TextToolbarOverlay in build()
   @State private textToolbarParams: TextToolbarParams = new TextToolbarParams();
-  @State private automationInputProxyText: string = '';
-  private automationInputProxyForwardedText: string = '';
   // Shared infrastructure: node slots, lifecycle, keyboard, drag, screen-change, etc.
   private host = new ComposeComponentHost();
   private mediaQueryProxy: MediaQueryProxy | null = null;
@@ -128,7 +122,6 @@ export struct FusionRendererCompose {
    * gestures to this node degrades to the previous behaviour instead of freezing the inner engine.
    */
   private gateArenaUsable: boolean = false;
-  private physicalKeyboardProxyFocused: boolean = false;
 
   aboutToAppear(): void {
     if (this.hostInitialized) {
@@ -246,43 +239,9 @@ export struct FusionRendererCompose {
     this.host.onConfigurationUpdate(config, this.requireController());
   }
 
-  private automationInputProxyId(): string {
-    return `${resolveComposeComponentId(this.componentId, this.requireController().getId())}_AutomationInput`;
-  }
-
-  private requestAutomationInputFocus(): void {
-    if (!this.physicalKeyboardProxyFocused) {
-      focusControl.requestFocus(this.automationInputProxyId());
-    }
-  }
-
-  private onAutomationInputProxyChange(value: string): void {
-    if (value.length === 0) {
-      this.automationInputProxyText = '';
-      this.automationInputProxyForwardedText = '';
-      return;
-    }
-
-    const previousValue = this.automationInputProxyForwardedText;
-    this.automationInputProxyText = value;
-    this.automationInputProxyForwardedText = value;
-    if (!value.startsWith(previousValue)) {
-      return;
-    }
-
-    const insertedText = value.substring(previousValue.length);
-    if (insertedText.length === 0) {
-      return;
-    }
-    this.host.msgService.messenger.send(AUTOMATION_INPUT_INSERT_TEXT, insertedText);
-  }
-
-  private onAutomationInputProxyKeyEvent(event: KeyEvent): boolean {
-    if (event.keyCode !== KEYCODE_DEL || event.type !== KeyType.Down) {
-      return false;
-    }
-    const result = this.host.msgService.messenger.send(AUTOMATION_INPUT_DELETE_BACKWARD, '');
-    return result === '1';
+  private requestInputFocus(): void {
+    // The rendering host owns native keyboard focus; Compose owns the focused editor.
+    this.getUIContext().getFocusController().requestFocus(this.componentId);
   }
 
   build() {
@@ -297,7 +256,6 @@ export struct FusionRendererCompose {
         }
         // FusionRenderer: compose layer via NodeContainer driven by ComposeNodeController
         NodeContainer(this.composeNodeController)
-          .id(this.componentId)
           .width('100%')
           .height('100%')
           // The compose layer must not escape its own surface. Compose drives ArkUI RenderNodes
@@ -356,13 +314,21 @@ export struct FusionRendererCompose {
               }
               if (this.gateAllowsInner(e)) {
                 if (e.type === TouchType.Down) {
-                  this.requestAutomationInputFocus();
+                  this.requestInputFocus();
                 }
                 this.requireController().dispatchTouchEvent(e, true);
               }
             })
         }
       }.backgroundColor(this.bgColor)
+      .id(this.componentId)
+      // A clickable scope can hold focus itself when its Compose content has no native focus node.
+      // Register before focusable: ArkUI otherwise keeps the scope dependent on child focus.
+      .onClick(() => { this.requestInputFocus(); })
+      .focusable(true)
+      .onKeyEvent((event: KeyEvent): boolean => {
+        return dispatchComposeKeyFromArkTs(this.requireController(), event);
+      })
       .onTouch(e => {
         // In arkTsRenderNodeInterop mode, touch is handled by the sibling Stack above;
         // skip here to avoid double dispatchTouchEvent.
@@ -373,7 +339,7 @@ export struct FusionRendererCompose {
           }
           if (this.gateAllowsInner(e)) {
             if (e.type === TouchType.Down) {
-              this.requestAutomationInputFocus();
+              this.requestInputFocus();
             }
             this.requireController().dispatchTouchEvent(e, true);
           }
@@ -390,39 +356,6 @@ export struct FusionRendererCompose {
         if (!event) return false;
         return dispatchAxisToCompose(this.requireController(), event);
       })
-
-      TextInput({ text: this.automationInputProxyText })
-        .id(this.automationInputProxyId())
-        .width(1)
-        .height(1)
-        .position({ x: 0, y: 0 })
-        .opacity(0.01)
-        .backgroundColor(Color.Transparent)
-        .fontColor(Color.Transparent)
-        .caretColor(Color.Transparent)
-        .focusable(true)
-        .enableKeyboardOnFocus(false)
-        .hitTestBehavior(HitTestMode.None)
-        .accessibilityLevel('no')
-        .onFocus(() => {
-          this.physicalKeyboardProxyFocused = true;
-          this.automationInputProxyText = '';
-          this.automationInputProxyForwardedText = '';
-        })
-        .onBlur(() => {
-          this.physicalKeyboardProxyFocused = false;
-          this.automationInputProxyText = '';
-          this.automationInputProxyForwardedText = '';
-        })
-        .onChange((value: string) => {
-          this.onAutomationInputProxyChange(value);
-        })
-        .onKeyEvent((event: KeyEvent) => {
-          if (dispatchFusionPhysicalKeyEvent(this.requireController(), event)) {
-            return true;
-          }
-          return this.onAutomationInputProxyKeyEvent(event);
-        })
 
       TextToolbarOverlay({ params: this.textToolbarParams })
         .width('100%')
