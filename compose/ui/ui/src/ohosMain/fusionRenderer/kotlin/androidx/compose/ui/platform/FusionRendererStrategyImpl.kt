@@ -264,9 +264,10 @@ internal class FusionRendererInteropContentWrappingDelegate(
 }
 
 internal class FusionRendererContentBindingStrategy : ContentBindingStrategy {
-    override fun onMediatorCreated(mediator: ComposeSceneMediator, content: @Composable () -> Unit) {
-        mediator.installFusionAutomationInputHandlers()
-    }
+    override fun onMediatorCreated(
+        mediator: ComposeSceneMediator,
+        content: @Composable () -> Unit,
+    ) = Unit
 
     override fun onFirstSurfaceChanged(mediator: ComposeSceneMediator, content: @Composable () -> Unit) {
         mediator.setContent(content)
