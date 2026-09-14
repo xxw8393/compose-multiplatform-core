@@ -32,6 +32,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.material3.adaptive") {
         androidLibrary {
             compileSdk = 35
@@ -41,11 +42,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -54,8 +51,10 @@ androidXMultiplatform {
     sourceSets {
         commonMain.dependencies {
             api(project(":compose:material3:adaptive:adaptive-layout"))
+            //region ohos
             implementation(project(":compose:foundation:foundation"))
             implementation(project(":compose:ui:ui-util"))
+            //endregion
         }
 
         androidMain.dependencies {

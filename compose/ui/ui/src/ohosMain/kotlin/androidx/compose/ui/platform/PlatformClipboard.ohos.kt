@@ -13,73 +13,114 @@ package androidx.compose.ui.platform
 
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.text.AnnotatedString
-import org.jetbrains.skiko.IClipboardProxy
-import org.jetbrains.skiko.PlatformProxy
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.toKString
+import org.jetbrains.skia.ExternalSymbolName
 
+/**
+ * Opaque handle for the OHOS system pasteboard (ArkUI via `skikobridge_napi_clipboard_*`).
+ * Prefer [Clipboard] / [ClipboardManager]; this exists for API parity with other platforms
+ * (iOS → [platform.UIKit.UIPasteboard], Desktop → AWT clipboard).
+ */
+actual class NativeClipboard private constructor() {
+    companion object {
+        val system: NativeClipboard = NativeClipboard()
+    }
+}
 
-//region Ohos Code
-actual class NativeClipboard
-@ExperimentalComposeUiApi
-internal constructor(
-    internal val proxy: IClipboardProxy?
-)
+@OptIn(ExperimentalForeignApi::class)
+@ExternalSymbolName("skikobridge_napi_clipboard_set_text")
+private external fun skikobridge_napi_clipboard_set_text(text: CPointer<ByteVar>)
+
+@OptIn(ExperimentalForeignApi::class)
+@ExternalSymbolName("skikobridge_napi_clipboard_get_text")
+private external fun skikobridge_napi_clipboard_get_text(): CPointer<ByteVar>?
+
+@ExternalSymbolName("skikobridge_napi_clipboard_has_text")
+private external fun skikobridge_napi_clipboard_has_text(): Boolean
+
+@OptIn(ExperimentalForeignApi::class)
+private object OhosSystemClipboard {
+    fun setText(text: String) {
+        try {
+            memScoped {
+                skikobridge_napi_clipboard_set_text(text.cstr.ptr)
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    fun getText(): String? =
+        try {
+            skikobridge_napi_clipboard_get_text()?.toKString()
+        } catch (_: Exception) {
+            null
+        }
+
+    fun hasText(): Boolean =
+        try {
+            skikobridge_napi_clipboard_has_text()
+        } catch (_: Exception) {
+            false
+        }
+}
 
 internal class OhosPlatformClipboard internal constructor() : Clipboard {
-    // In-app fallback cache: on some devices `pasteboard.getDataSync().getPrimaryText()` may fail
-    // intermittently (see logs: Invalid raw data size:0 / napi failed:3). This cache guarantees
-    // copy->paste within the same app works even if system pasteboard read fails.
+    // In-app fallback cache: on some devices pasteboard read may fail intermittently
+    // (Invalid raw data size:0 / napi failed:3). Cache keeps copy→paste working in-app.
     private var cachedPlainText: String? = null
 
     override suspend fun getClipEntry(): ClipEntry? {
-        cachedPlainText?.let { cached ->
-            if (cached.isNotEmpty()) {
-                return ClipEntry.withPlainText(cached)
-            }
+        val systemText = OhosSystemClipboard.getText()
+        if (!systemText.isNullOrEmpty()) {
+            cachedPlainText = systemText
+            return ClipEntry.withPlainText(systemText)
         }
-        val text = PlatformProxy.clipboardProxy?.getText()
-        if (text.isNullOrEmpty()) return null
-        cachedPlainText = text
-        return ClipEntry.withPlainText(text)
+        val cached = cachedPlainText
+        return if (!cached.isNullOrEmpty()) {
+            ClipEntry.withPlainText(cached)
+        } else {
+            null
+        }
     }
 
     override suspend fun setClipEntry(clipEntry: ClipEntry?) {
         if (clipEntry == null) {
-            // No explicit clear API on Skiko clipboard yet; set empty string to behave like empty.
             cachedPlainText = null
-            PlatformProxy.clipboardProxy?.setText("")
+            OhosSystemClipboard.setText("")
         } else {
             val text = clipEntry.getPlainText() ?: ""
             cachedPlainText = text
-            PlatformProxy.clipboardProxy?.setText(text)
+            OhosSystemClipboard.setText(text)
         }
     }
 
     override val nativeClipboard: NativeClipboard
-        get() = NativeClipboard(PlatformProxy.clipboardProxy)
+        get() = NativeClipboard.system
 }
 
 @Suppress("DEPRECATION")
 private class OhosPlatformClipboardManager : ClipboardManager {
     private val clipboard = OhosPlatformClipboard()
 
-    override fun getText(): AnnotatedString? {
-        val text = PlatformProxy.clipboardProxy?.getText() ?: return null
-        return AnnotatedString(text)
-    }
+    override fun getText(): AnnotatedString? =
+        OhosSystemClipboard.getText()?.let(::AnnotatedString)
 
     override fun setText(annotatedString: AnnotatedString) {
-        PlatformProxy.clipboardProxy?.setText(annotatedString.text)
+        OhosSystemClipboard.setText(annotatedString.text)
     }
 
-    override fun hasText(): Boolean = PlatformProxy.clipboardProxy?.hasText() == true
+    override fun hasText(): Boolean = OhosSystemClipboard.hasText()
 
-    override fun getClip(): ClipEntry? {
-        val text = PlatformProxy.clipboardProxy?.getText() ?: return null
-        return ClipEntry.withPlainText(text)
-    }
+    override fun getClip(): ClipEntry? =
+        OhosSystemClipboard.getText()?.let(ClipEntry::withPlainText)
 
     override fun setClip(clipEntry: ClipEntry?) {
-        PlatformProxy.clipboardProxy?.setText(clipEntry?.getPlainText() ?: "")
+        OhosSystemClipboard.setText(clipEntry?.getPlainText().orEmpty())
     }
 
     override val nativeClipboard: NativeClipboard
@@ -87,13 +128,10 @@ private class OhosPlatformClipboardManager : ClipboardManager {
 }
 
 @Suppress("DEPRECATION")
-internal actual fun createPlatformClipboardManager(): ClipboardManager {
-    return OhosPlatformClipboardManager()
-}
+internal actual fun createPlatformClipboardManager(): ClipboardManager =
+    OhosPlatformClipboardManager()
 
-internal actual fun createPlatformClipboard(): Clipboard {
-    return OhosPlatformClipboard()
-}
+internal actual fun createPlatformClipboard(): Clipboard = OhosPlatformClipboard()
 
 actual class ClipEntry
 @ExperimentalComposeUiApi
@@ -118,6 +156,4 @@ internal constructor() {
             hasPlainText = true
         }
     }
-
 }
-//endregion

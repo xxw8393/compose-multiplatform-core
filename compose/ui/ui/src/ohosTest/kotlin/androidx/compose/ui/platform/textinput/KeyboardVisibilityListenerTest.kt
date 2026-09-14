@@ -40,11 +40,15 @@ class KeyboardVisibilityListenerTest {
         val focusOffset = mutableStateOf(12.dp)
         val listener = createListener(this, callback, overlapHeight, focusOffset)
 
-        listener.keyboardInsetWillAnimateToZero()
+        try {
+            listener.keyboardInsetWillAnimateToZero()
 
-        assertEquals(0.dp, overlapHeight.value)
-        assertEquals(0.dp, focusOffset.value)
-        assertEquals(0, callback.invocationCount)
+            assertEquals(0.dp, overlapHeight.value)
+            assertEquals(0.dp, focusOffset.value)
+            assertEquals(0, callback.invocationCount)
+        } finally {
+            listener.dispose()
+        }
     }
 
     @Test
@@ -52,9 +56,13 @@ class KeyboardVisibilityListenerTest {
         val callback = RecordingKeyboardHideCallback()
         val listener = createListener(this, callback)
 
-        listener.keyboardWillHideFromImeStatus()
+        try {
+            listener.keyboardWillHideFromImeStatus()
 
-        assertEquals(1, callback.invocationCount)
+            assertEquals(1, callback.invocationCount)
+        } finally {
+            listener.dispose()
+        }
     }
 
     @Test
@@ -64,11 +72,15 @@ class KeyboardVisibilityListenerTest {
         val focusOffset = mutableStateOf(12.dp)
         val listener = createListener(this, callback, overlapHeight, focusOffset)
 
-        listener.keyboardInsetWillAnimateToZero()
-        listener.keyboardWillShow(keyboardHeight = 760f)
+        try {
+            listener.keyboardInsetWillAnimateToZero()
+            listener.keyboardWillShow(keyboardHeight = 760f)
 
-        assertEquals(760.dp, overlapHeight.value)
-        assertEquals(0, callback.invocationCount)
+            assertEquals(760.dp, overlapHeight.value)
+            assertEquals(0, callback.invocationCount)
+        } finally {
+            listener.dispose()
+        }
     }
 
     @Test
@@ -78,11 +90,15 @@ class KeyboardVisibilityListenerTest {
         val focusOffset = mutableStateOf(12.dp)
         val listener = createListener(this, callback, overlapHeight, focusOffset)
 
-        listener.keyboardImeSessionDidEnd()
+        try {
+            listener.keyboardImeSessionDidEnd()
 
-        assertEquals(0.dp, overlapHeight.value)
-        assertEquals(0.dp, focusOffset.value)
-        assertEquals(1, callback.invocationCount)
+            assertEquals(0.dp, overlapHeight.value)
+            assertEquals(0.dp, focusOffset.value)
+            assertEquals(1, callback.invocationCount)
+        } finally {
+            listener.dispose()
+        }
     }
 
     @Test
@@ -92,11 +108,15 @@ class KeyboardVisibilityListenerTest {
         val focusOffset = mutableStateOf(12.dp)
         val listener = createListener(this, callback, overlapHeight, focusOffset)
 
-        listener.keyboardSoftKeyboardPanelDidHide()
+        try {
+            listener.keyboardSoftKeyboardPanelDidHide()
 
-        assertEquals(0.dp, overlapHeight.value)
-        assertEquals(0.dp, focusOffset.value)
-        assertEquals(0, callback.invocationCount)
+            assertEquals(0.dp, overlapHeight.value)
+            assertEquals(0.dp, focusOffset.value)
+            assertEquals(0, callback.invocationCount)
+        } finally {
+            listener.dispose()
+        }
     }
 
     @Test

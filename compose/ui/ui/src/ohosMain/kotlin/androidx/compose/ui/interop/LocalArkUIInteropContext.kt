@@ -19,6 +19,7 @@ package androidx.compose.ui.interop
 
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.OhosLock
+import androidx.compose.ui.util.fastForEach
 
 enum class ArkUIInteropState {
     BEGAN, UNCHANGED, ENDED
@@ -51,12 +52,16 @@ interface ArkUIInteropTransaction {
 
 internal fun ArkUIInteropTransaction.isEmpty() = actions.isEmpty() && state == ArkUIInteropState.UNCHANGED
 internal fun ArkUIInteropTransaction.isNotEmpty() = !isEmpty()
+internal fun ArkUIInteropTransaction.performActions() {
+    actions.fastForEach { it() }
+}
+
+internal fun ArkUIInteropTransaction.hasDelayedGeometry(): Boolean =
+    (this as? ArkUIInteropMutableTransaction)?.hasDelayedGeometry == true
 
 private class ArkUIInteropMutableTransaction : ArkUIInteropTransaction {
     override val actions = mutableListOf<ArkUIInteropAction>()
-    var addedViewActionCount = 0
-    var removedViewActionCount = 0
-    var genericActionCount = 0
+    var hasDelayedGeometry = false
     override var state = ArkUIInteropState.UNCHANGED
         set(value) {
             field = when (value) {
@@ -85,6 +90,13 @@ class ArkUIInteropContext(
 ) {
     private val lock: OhosLock = OhosLock()
     private var transaction = ArkUIInteropMutableTransaction()
+    private var nextFrameTransaction: ArkUIInteropMutableTransaction? = null
+    internal var isDelayGeometryOneFrameEnabled = false
+        private set
+
+    internal fun setDelayGeometryOneFrameEnabled(enabled: Boolean) {
+        isDelayGeometryOneFrameEnabled = enabled
+    }
 
     /**
      * Number of views, created by interop API and present in current view hierarchy
@@ -104,24 +116,36 @@ class ArkUIInteropContext(
 
         lock.doLocked {
             if (hierarchyChange == ArkUIInteropViewHierarchyChange.VIEW_ADDED) {
-                transaction.addedViewActionCount++
                 if (viewsCount == 0) {
                     transaction.state = ArkUIInteropState.BEGAN
                 }
                 viewsCount += 1
-            } else if (hierarchyChange == null) {
-                transaction.genericActionCount++
             }
 
             transaction.actions.add(action)
 
             if (hierarchyChange == ArkUIInteropViewHierarchyChange.VIEW_REMOVED) {
-                transaction.removedViewActionCount++
                 viewsCount -= 1
                 if (viewsCount == 0) {
                     transaction.state = ArkUIInteropState.ENDED
                 }
             }
+        }
+    }
+
+    internal fun deferGeometryAction(action: () -> Unit) {
+        if (!isDelayGeometryOneFrameEnabled) {
+            deferAction(action = action)
+            return
+        }
+
+        requestRedraw()
+        lock.doLocked {
+            val delayedTransaction = nextFrameTransaction ?: ArkUIInteropMutableTransaction().also {
+                nextFrameTransaction = it
+            }
+            delayedTransaction.hasDelayedGeometry = true
+            delayedTransaction.actions.add(action)
         }
     }
 
@@ -131,24 +155,21 @@ class ArkUIInteropContext(
     fun retrieve(): ArkUIInteropTransaction =
         lock.doLocked {
             val result = transaction
-            transaction = ArkUIInteropMutableTransaction()
+            transaction = nextFrameTransaction ?: ArkUIInteropMutableTransaction()
+            nextFrameTransaction = null
             result
         }
-}
 
-internal data class ArkUIInteropActionCounts(
-    val addedViews: Int,
-    val removedViews: Int,
-    val genericActions: Int,
-)
-
-internal fun ArkUIInteropTransaction.actionCounts(): ArkUIInteropActionCounts {
-    val mutableTransaction = this as? ArkUIInteropMutableTransaction
-    return ArkUIInteropActionCounts(
-        addedViews = mutableTransaction?.addedViewActionCount ?: 0,
-        removedViews = mutableTransaction?.removedViewActionCount ?: 0,
-        genericActions = mutableTransaction?.genericActionCount ?: actions.size,
-    )
+    internal fun retrieveAll(): List<ArkUIInteropTransaction> =
+        lock.doLocked {
+            buildList {
+                if (transaction.isNotEmpty()) add(transaction)
+                nextFrameTransaction?.takeIf { it.isNotEmpty() }?.let(::add)
+            }.also {
+                transaction = ArkUIInteropMutableTransaction()
+                nextFrameTransaction = null
+            }
+        }
 }
 
 internal inline fun <T> OhosLock.doLocked(block: () -> T): T {

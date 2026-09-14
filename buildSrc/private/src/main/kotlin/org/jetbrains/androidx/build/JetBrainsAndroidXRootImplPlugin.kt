@@ -35,6 +35,14 @@ class JetBrainsAndroidXRootImplPlugin @Inject constructor(
 ) : Plugin<Project> {
     override fun apply(project: Project) {
         project.allprojects { subproject ->
+            //region ohos
+            // Select the configured OHOS Skiko renderer artifacts for every KMP consumer,
+            // including integration-test launchers that do not apply JetBrainsAndroidXPlugin.
+            subproject.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
+                subproject.configureOhosSkikoDependencyResolution()
+            }
+            //endregion
+
             // Apply capability rule to resolve conflicts between org.jetbrains.androidx.* and androidx.*
             subproject.configureJetBrainsCapabilityResolution()
 

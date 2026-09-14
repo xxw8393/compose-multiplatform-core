@@ -23,9 +23,13 @@ import org.jetbrains.kotlin.konan.target.Family
 plugins {
     id("AndroidXPlugin")
     id("AndroidXComposePlugin")
+    //region ohos
+    id("JetBrainsAndroidXPlugin")
+    //endregion
 }
 
 androidXMultiplatform {
+    ohos()
     androidLibrary {
         namespace = "androidx.compose.runtime.testutils"
     }
@@ -42,6 +46,8 @@ androidXMultiplatform {
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
+        findByName("ohosX64Main")?.kotlin?.srcDir("src/ohosArm64Main/kotlin")
+
         commonMain.dependencies {
             implementation(project(":compose:runtime:runtime"))
             implementation(libs.kotlinTest)
@@ -50,6 +56,7 @@ androidXMultiplatform {
         }
 
         create("unixMain").dependsOn(nativeMain)
+        ohosMain.dependsOn(unixMain)
         appleMain.dependsOn(unixMain)
         linuxMain.dependsOn(unixMain)
     }
@@ -63,4 +70,3 @@ androidx {
     description = "Compose runtime test utils shared between runtime and compiler tests."
     kotlinTarget = KotlinTarget.KOTLIN_2_3
 }
-

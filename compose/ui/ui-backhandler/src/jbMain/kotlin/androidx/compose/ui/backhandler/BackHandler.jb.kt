@@ -21,8 +21,10 @@ package androidx.compose.ui.backhandler
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.currentCompositeKeyHashCode
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
@@ -51,7 +53,6 @@ actual fun PredictiveBackHandler(
         dispatcher.addHandler(handler)
         onDispose { handler.remove() }
     }
-
 }
 
 @OptIn(InternalComposeUiApi::class)
@@ -59,6 +60,7 @@ actual fun PredictiveBackHandler(
 @ExperimentalComposeUiApi
 @Composable
 actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
+    val currentOnBack by rememberUpdatedState(onBack)
     val owner = LocalNavigationEventDispatcherOwner.current ?: error(
         "No NavigationEventDispatcher was provided via LocalNavigationEventDispatcherOwner"
     )
@@ -73,14 +75,14 @@ actual fun BackHandler(enabled: Boolean, onBack: () -> Unit) {
         dispatcher.addHandler(handler)
         onDispose { handler.remove() }
     }
-
-    DisposableEffect(enabled, onBack) {
+    // When a platform registers a provider (e.g. OHOS), also handle system back key via the registry
+    DisposableEffect(enabled) {
         val provider = PlatformBackHandlerDispatcherProviderRegistry.getProvider()
         if (!enabled || provider == null) {
-            return@DisposableEffect onDispose {}
+            return@DisposableEffect onDispose { }
         }
         val cancel = provider.addOnBackPressedCallback {
-            onBack()
+            currentOnBack()
             true
         }
         onDispose { cancel() }

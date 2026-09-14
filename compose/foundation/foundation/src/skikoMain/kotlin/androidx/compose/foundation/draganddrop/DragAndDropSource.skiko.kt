@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerInputScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.Picture
@@ -44,14 +45,24 @@ internal actual object DragAndDropSourceDefaults {
 
 private suspend fun PointerInputScope.detectDragStart(onDragStart: (Offset) -> Unit) {
     coroutineScope {
-        launch {
+        /**
+         * 
+         * Purpose: Fix the issue where the first long press on ohos does not respond
+         * Problem analysis:
+         * - On the first long press, the coroutine may not have fully started yet, causing the first event to be lost
+         * - Using UNDISPATCHED ensures that the coroutine starts immediately and no events are missed
+         * 
+         * Reference: SuspendingPointerInputFilter also uses UNDISPATCHED to avoid missing the first event
+        */
+        launch(start = CoroutineStart.UNDISPATCHED) {
             detectDragGestures(
                 matcher = PointerMatcher.mouse(PointerButton.Primary),
                 onDragStart = onDragStart,
                 onDrag = { _ -> }
             )
         }
-        launch {
+       
+        launch(start = CoroutineStart.UNDISPATCHED) {
             detectTapGestures(
                 matcher = PointerMatcher.touch,
                 onLongPress = onDragStart

@@ -44,10 +44,13 @@ interface WindowPropertiesRefreshFields {
 export class WindowStageManager implements ComponentLifecycleObserver {
   private static readonly MSG_GET_PREFERRED_ORIENTATION = "compose.ui:WindowStage.getPreferredOrientation"
   private static readonly MSG_SET_PREFERRED_ORIENTATION = "compose.ui:WindowStage.setPreferredOrientation"
+  private static readonly MSG_GET_WINDOW_ID = "compose.ui:WindowStage.getWindowId"
   private windowStage: window.WindowStage
   private messenger: Messenger
   private componentLifecycle: ComponentLifecycle
   private mainWindow: window.Window | null = null
+  /** Cached main window id for page-level DPI CAPI; filled when main window is ready. */
+  private cachedWindowId: number | null = null
   private windowStageEventCallback: Callback<window.WindowStageEventType> = (event) => {
     const eventString = this.eventToString(event)
     this.messenger.send("compose.ui:WindowStage.onWindowStageEvent", eventString)
@@ -85,10 +88,11 @@ export class WindowStageManager implements ComponentLifecycleObserver {
 
   aboutToAppear(): void {
     this.windowStage.on("windowStageEvent", this.windowStageEventCallback)
-
+    
     // Get main window and register window size change listeners
     this.windowStage.getMainWindow().then((_window: window.Window) => {
       this.mainWindow = _window
+      this.cacheWindowIdFrom(_window)
 
       // Register window size change listener
       try {
@@ -114,7 +118,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
 
   aboutToDisappear(): void {
     this.windowStage.off("windowStageEvent", this.windowStageEventCallback)
-
+    
     // Unregister main window event listeners
     if (this.mainWindow) {
       try {
@@ -128,8 +132,9 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       } catch (err) {
         ComposeLogger.e(TAG, `WindowStageManager: Failed to unregister rotationChange listener - ${err}`)
       }
-
+      
       this.mainWindow = null
+      this.cachedWindowId = null
     }
   }
 
@@ -141,6 +146,46 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       this.setPreferredOrientationValue(message);
       return '';
     })
+    this.messenger.onReceive(WindowStageManager.MSG_GET_WINDOW_ID, () => {
+      return this.getWindowIdValue();
+    })
+  }
+
+  /** Main window id used as the CAPI parameter of page-level DPI notification. */
+  private getWindowIdValue(): string {
+    try {
+      if (this.cachedWindowId != null) {
+        return String(this.cachedWindowId)
+      }
+      const mainWindow = this.getMainWindowSyncSafe()
+      if (mainWindow) {
+        this.cacheWindowIdFrom(mainWindow)
+        if (this.cachedWindowId != null) {
+          return String(this.cachedWindowId)
+        }
+      }
+      ComposeLogger.w(TAG, 'WindowStageManager: getWindowIdValue - main window not ready yet')
+      return ''
+    } catch (err) {
+      ComposeLogger.e(TAG, `WindowStageManager: Failed to get window id - ${err}`)
+      return ''
+    }
+  }
+
+  private cacheWindowIdFrom(windowObj: window.Window): void {
+    try {
+      const id = windowObj.getWindowProperties().id
+      if (typeof id === 'number' && Number.isFinite(id)) {
+        this.cachedWindowId = id
+        ComposeLogger.d(TAG, `WindowStageManager: cached windowId=${id}`)
+        // Push to Kotlin so PageDpiNotifier does not depend on a pull round-trip timing.
+        this.messenger.send('compose.ui:WindowStage.onWindowId', String(id))
+      } else {
+        ComposeLogger.w(TAG, `WindowStageManager: invalid window id=${id}`)
+      }
+    } catch (err) {
+      ComposeLogger.e(TAG, `WindowStageManager: Failed to cache window id - ${err}`)
+    }
   }
 
   private getMainWindowSyncSafe(): window.Window | null {

@@ -22,13 +22,13 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.platform.makeSynchronizedObject
 import androidx.compose.foundation.platform.synchronized
 import androidx.compose.foundation.text.ceilToIntPx
-import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.platform.LazyPrefetchTrace
 import androidx.compose.ui.platform.LazyPrefetchTraceLevel
 import androidx.compose.ui.text.Paragraph
 import androidx.compose.ui.text.ParagraphIntrinsics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.text.resolveDefaults
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -48,7 +48,9 @@ private const val PREFETCH_TEXT_EVICTED_KEYS_LIMIT = 256
 
 internal const val TraversablePrefetchTextNodeKey = "compose:text:prefetch:simple_text_node"
 
-internal data class TextPrefetchCandidateHint(val priority: Int)
+internal data class TextPrefetchCandidateHint(
+    val priority: Int,
+)
 
 internal interface PrefetchTextNode : TraversableNode {
     fun collectPrefetchCandidateHint(): TextPrefetchCandidateHint?
@@ -67,7 +69,10 @@ internal interface PrefetchTextNode : TraversableNode {
     fun buildTextPrefetchKey(constraints: Constraints): TextPrefetchKey?
 }
 
-private fun isSimpleTextPrefetchEligible(text: String, maxLines: Int): Boolean {
+private fun isSimpleTextPrefetchEligible(
+    text: String,
+    maxLines: Int,
+): Boolean {
     if (maxLines != 1 && maxLines != Int.MAX_VALUE) return false
     if (text.isEmpty()) return false
     return text.indexOf('\n') < 0 && text.indexOf('\r') < 0
@@ -168,21 +173,20 @@ internal object TextPrefetchSupport {
         maxLines: Int,
         minLines: Int,
         constraints: Constraints,
-    ): TextPrefetchKey =
-        TextPrefetchKey(
-            text = text,
-            styleHash = styleHashOf(style),
-            densityBits = density.density.toRawBits(),
-            fontScaleBits = density.fontScale.toRawBits(),
-            layoutDirectionOrdinal = layoutDirection.ordinal,
-            resolverHash = resolverHashOf(fontFamilyResolver),
-            overflowOrdinal = overflow.hashCode(),
-            softWrap = softWrap,
-            maxLines = maxLines,
-            minLines = minLines,
-            maxWidth = normalizeMaxWidth(constraints),
-            maxHeight = normalizeMaxHeight(constraints),
-        )
+    ): TextPrefetchKey = TextPrefetchKey(
+        text = text,
+        styleHash = styleHashOf(style),
+        densityBits = density.density.toRawBits(),
+        fontScaleBits = density.fontScale.toRawBits(),
+        layoutDirectionOrdinal = layoutDirection.ordinal,
+        resolverHash = resolverHashOf(fontFamilyResolver),
+        overflowOrdinal = overflow.hashCode(),
+        softWrap = softWrap,
+        maxLines = maxLines,
+        minLines = minLines,
+        maxWidth = normalizeMaxWidth(constraints),
+        maxHeight = normalizeMaxHeight(constraints),
+    )
 
     fun query(key: TextPrefetchKey): TextPrefetchQueryResult {
         return synchronized(lock) {
@@ -203,27 +207,34 @@ internal object TextPrefetchSupport {
         }
     }
 
-    fun tryConsume(key: TextPrefetchKey): PrefetchedParagraphLayout? =
-        synchronized(lock) {
+    fun tryConsume(key: TextPrefetchKey): PrefetchedParagraphLayout? {
+        return synchronized(lock) {
             when (val entry = cache[key]) {
                 is CacheEntry.Ready -> {
                     cache.remove(key)
                     cache[key] = entry
                     entry.layout
                 }
-                is CacheEntry.Pending,
-                is CacheEntry.TracedPending,
                 is CacheEntry.Rejected,
-                is CacheEntry.TracedRejected -> null
+                is CacheEntry.TracedRejected -> {
+                    null
+                }
+                is CacheEntry.Pending,
+                is CacheEntry.TracedPending -> {
+                    null
+                }
                 null -> {
                     recentlyEvictedKeys.remove(key)
                     null
                 }
             }
         }
+    }
 
     fun areReady(keys: List<TextPrefetchKey>): Boolean =
-        synchronized(lock) { keys.all { cache[it] is CacheEntry.Ready } }
+        synchronized(lock) {
+            keys.all { cache[it] is CacheEntry.Ready }
+        }
 
     fun runTextPrefetchIfAbsent(
         key: TextPrefetchKey,
@@ -236,7 +247,7 @@ internal object TextPrefetchSupport {
         softWrap: Boolean,
         maxLines: Int,
         minLines: Int,
-        constraints: Constraints,
+        constraints: Constraints
     ) {
         val taskId = traceIdIfFull()
         val resultId = traceIdIfFull()
@@ -270,21 +281,20 @@ internal object TextPrefetchSupport {
 
         val layout =
             runCatching {
-                    createPrefetchedParagraphLayout(
-                        key = key,
-                        text = text,
-                        resolvedStyle = resolvedStyle,
-                        density = density,
-                        layoutDirection = layoutDirection,
-                        fontFamilyResolver = fontFamilyResolver,
-                        overflow = overflow,
-                        softWrap = softWrap,
-                        maxLines = maxLines,
-                        minLines = minLines,
-                        constraints = constraints,
-                    )
-                }
-                .getOrNull()
+                createPrefetchedParagraphLayout(
+                    key = key,
+                    text = text,
+                    resolvedStyle = resolvedStyle,
+                    density = density,
+                    layoutDirection = layoutDirection,
+                    fontFamilyResolver = fontFamilyResolver,
+                    overflow = overflow,
+                    softWrap = softWrap,
+                    maxLines = maxLines,
+                    minLines = minLines,
+                    constraints = constraints
+                )
+            }.getOrNull()
         synchronized(lock) {
             val pending = cache[key]
             if (layout != null) {
@@ -316,7 +326,10 @@ internal object TextPrefetchSupport {
         }
     }
 
-    fun scheduleIfAbsent(key: TextPrefetchKey, producer: () -> PrefetchedParagraphLayout?) {
+    fun scheduleIfAbsent(
+        key: TextPrefetchKey,
+        producer: () -> PrefetchedParagraphLayout?,
+    ) {
         if (!ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled) return
         val taskId = traceIdIfFull()
         val resultId = traceIdIfFull()
@@ -350,7 +363,8 @@ internal object TextPrefetchSupport {
 
         LazyPrefetchTrace.textSection("launch_worker", fields = { "t=$taskId|result=$resultId" }) {
             scope.launch(CoroutineName("prefetch-text-layout")) {
-                val layout = runCatching(producer).getOrNull()
+                val layout =
+                    runCatching(producer).getOrNull()
                 synchronized(lock) {
                     if (layout != null) {
                         recentlyEvictedKeys.remove(key)
@@ -459,8 +473,8 @@ internal object TextPrefetchSupport {
             return emptyList()
         }
 
-        val context =
-            nodes.firstNotNullOfOrNull { it.capturePrefetchContext() } ?: return emptyList()
+        val context = nodes.firstNotNullOfOrNull { it.capturePrefetchContext() }
+            ?: return emptyList()
         val density = context.first
         val layoutDirection = context.second
 
@@ -488,10 +502,7 @@ internal object TextPrefetchSupport {
                     trace("compose:text:prefetch:batch:worker_execute_node") {
                         runCatching {
                             nodesToPrefetch[index].prefetchLayout(
-                                keys[index],
-                                constraints,
-                                density,
-                                layoutDirection,
+                                keys[index], constraints, density, layoutDirection
                             )
                         }
                     }
@@ -689,7 +700,12 @@ private fun createPrefetchedParagraphLayout(
     constraints: Constraints,
 ): PrefetchedParagraphLayout? {
     val normalizedConstraints =
-        Constraints(minWidth = 0, maxWidth = key.maxWidth, minHeight = 0, maxHeight = key.maxHeight)
+        Constraints(
+            minWidth = 0,
+            maxWidth = key.maxWidth,
+            minHeight = 0,
+            maxHeight = key.maxHeight,
+        )
     val paragraphIntrinsics =
         ParagraphIntrinsics(
             text = text,

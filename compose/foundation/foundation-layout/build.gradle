@@ -33,6 +33,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.foundation") {
         androidLibrary {
             compileSdk = 35
@@ -41,11 +42,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -53,10 +50,12 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
+            //region ohos
+            implementation(project(":collection:collection"))
+            //endregion
             api(project(":compose:ui:ui"))
             implementation(project(":compose:runtime:runtime"))
             implementation(project(":compose:ui:ui-util"))
-            implementation(project(":collection:collection"))
             implementation(project(":compose:ui:ui-unit"))
         }
 

@@ -158,7 +158,7 @@ internal abstract class LazyLineContentAdapter: ScrollbarAdapter {
      */
     protected abstract val lineSpacing: Int
 
-    @JsName("averageVisibleLineSizeProperty")
+    //@JsName("averageVisibleLineSizeProperty")
     private val averageVisibleLineSize by derivedStateOf {
         if (totalLineCount() == 0)
             0.0

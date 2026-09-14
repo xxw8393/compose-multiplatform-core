@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+
 import androidx.build.PlatformIdentifier
 import androidx.build.SoftwareType
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -27,6 +28,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.material") {
         androidLibrary {
             compileSdk = 35
@@ -36,11 +38,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -48,7 +46,9 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
+            //region ohos
             api(project(":navigation:navigation-compose"))
+            //endregion
             implementation(project(":compose:material:material"))
             implementation(libs.kotlinSerializationCore)
         }
@@ -88,22 +88,10 @@ androidXMultiplatform {
             dependsOn(nonAndroidMain)
         }
 
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
         nativeTest {
             dependsOn(nonAndroidTest)
         }
 
-        webMain {
-            dependsOn(nonAndroidMain)
-        }
-
-        webTest {
-            dependsOn(nonAndroidTest)
-        }
     }
 }
 

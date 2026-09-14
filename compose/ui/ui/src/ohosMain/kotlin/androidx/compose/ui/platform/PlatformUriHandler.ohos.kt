@@ -17,12 +17,22 @@
 
 package androidx.compose.ui.platform
 
-import org.jetbrains.skiko.PlatformProxy
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.memScoped
+import org.jetbrains.skia.ExternalSymbolName
 
-private class OhosUriHandler : UriHandler {
+@OptIn(ExperimentalForeignApi::class)
+@ExternalSymbolName("skikobridge_napi_open_uri")
+private external fun skikobridge_napi_open_uri(uri: CPointer<ByteVar>)
+
+@OptIn(ExperimentalForeignApi::class)
+private object OhosUriHandler : UriHandler {
     override fun openUri(uri: String) {
-        PlatformProxy.uriProxy?.openUri(uri)
+        memScoped { skikobridge_napi_open_uri(uri.cstr.ptr) }
     }
 }
 
-internal actual fun createPlatformUriHandler(): UriHandler = OhosUriHandler()
+internal actual fun createPlatformUriHandler(): UriHandler = OhosUriHandler

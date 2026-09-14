@@ -307,6 +307,8 @@ internal constructor(
     }
 }
 
+internal expect fun defaultLineHeightStyleTrim(): LineHeightStyle.Trim
+
 /**
  * @return [this] if there is a [FontFamily] defined, otherwise copies [this] with [default] as the
  *   [FontFamily].
@@ -316,7 +318,10 @@ private fun TextStyle.withDefaultFontFamily(default: FontFamily): TextStyle {
 }
 
 internal val DefaultLineHeightStyle =
-    LineHeightStyle(alignment = LineHeightStyle.Alignment.Center, trim = LineHeightStyle.Trim.None)
+    LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = defaultLineHeightStyleTrim(),
+    )
 
 internal val DefaultTextStyle =
     TextStyle.Default.copy(

@@ -35,76 +35,20 @@ import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromRawFile
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.Context
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalOhosComposeControllerId
+import androidx.compose.ui.platform.LocalOhosSkiaDirectContext
+import androidx.compose.ui.platform.LocalOhosSkiaDirectContextGeneration
+import androidx.compose.ui.platform.resolveOhosImageDecodeSessionKey
 import androidx.compose.ui.res.internal.OhosAssetReader
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.withContext
-
-private class OhosDecodeFlight<T> {
-    val result = CompletableDeferred<T>()
-    var users = 0
-}
-
-private class OhosDecodeFlightRetryException : Exception()
-
-private class OhosDecodeFlightRegistry<K : Any, T> {
-    private val guard = platformLockObject()
-    private val flights = mutableMapOf<K, OhosDecodeFlight<T>>()
-
-    /**
-     * Shares one result only among callers that overlap in time; this is not a persistent cache.
-     */
-    suspend fun decodeOnce(key: K, block: suspend () -> T): T {
-        while (true) {
-            var isProducer = false
-            val entry =
-                synchronized(guard) {
-                    flights[key]?.also { it.users++ }
-                        ?: OhosDecodeFlight<T>().also {
-                            it.users = 1
-                            flights[key] = it
-                            isProducer = true
-                        }
-                }
-            try {
-                if (isProducer) {
-                    try {
-                        val value = block()
-                        entry.result.complete(value)
-                        return value
-                    } catch (error: CancellationException) {
-                        synchronized(guard) { if (flights[key] === entry) flights.remove(key) }
-                        entry.result.completeExceptionally(OhosDecodeFlightRetryException())
-                        throw error
-                    } catch (error: Throwable) {
-                        entry.result.completeExceptionally(error)
-                        throw error
-                    }
-                }
-                return entry.result.await()
-            } catch (_: OhosDecodeFlightRetryException) {
-                // The cancelled producer removed the flight; retry to elect a new producer.
-            } finally {
-                synchronized(guard) {
-                    entry.users--
-                    if (entry.users == 0 && flights[key] === entry) flights.remove(key)
-                }
-            }
-        }
-    }
-}
 
 internal enum class OhosPackagedResourceSource {
     RawFile,
@@ -121,33 +65,7 @@ internal data class OhosPainterDecodeKey(
     val targetHeightPx: Int? = null,
 )
 
-private const val RAW_FILE_RESOURCE_DECODE_PARALLELISM = 6
-private const val MEDIA_RESOURCE_DECODE_PARALLELISM = 4
 private const val COMPOSE_RESOURCE_MAX_CALLSITE_JOBS = 16
-
-private object OhosPackagedResourceDecodeLimiter {
-    private val rawFileSemaphore = Semaphore(RAW_FILE_RESOURCE_DECODE_PARALLELISM)
-    private val mediaResourceSemaphore = Semaphore(MEDIA_RESOURCE_DECODE_PARALLELISM)
-
-    suspend fun <T> withPermit(source: OhosPackagedResourceSource, block: suspend () -> T): T {
-        val semaphore =
-            when (source) {
-                OhosPackagedResourceSource.RawFile -> rawFileSemaphore
-                OhosPackagedResourceSource.MediaResource -> mediaResourceSemaphore
-            }
-        var acquired = false
-        return try {
-            semaphore.acquire()
-            acquired = true
-            block()
-        } finally {
-            if (acquired) semaphore.release()
-        }
-    }
-}
-
-private val OhosPainterDecodeFlightRegistry =
-    OhosDecodeFlightRegistry<Pair<OhosPainterDecodeKey, Long>, ImageBitmap>()
 
 internal sealed interface OhosCallsiteLoadResult<out T> {
     data class Success<T>(val value: T) : OhosCallsiteLoadResult<T>
@@ -240,6 +158,18 @@ private data class OhosComposeResourceMetadata(
     val height: Int,
 )
 
+/**
+ * [Painter] plus the [Modifier] chain required for OHOS target-size decode (layout + optional visibility).
+ *
+ * ```
+ * val resource = rememberOhosPainterResource("rawfile/photo.jpg")
+ * Image(
+ *     painter = resource.painter,
+ *     contentDescription = null,
+ *     modifier = resource.modifier.then(Modifier.size(96.dp)),
+ * )
+ * ```
+ */
 @Immutable
 class OhosPainterResource(
     val painter: Painter,
@@ -247,6 +177,9 @@ class OhosPainterResource(
     val isLoading: Boolean = false,
 )
 
+/**
+ * Bundled painter + layout/visibility modifiers for rawfile paths.
+ */
 @Composable
 fun rememberOhosPainterResource(
     path: String,
@@ -254,15 +187,28 @@ fun rememberOhosPainterResource(
     targetHeightPx: Int? = null,
     contentScale: ContentScale? = null,
     decodeOnlyWhenVisible: Boolean = OhosImageLoadConfig.decodeOnlyWhenVisibleDefault,
-): OhosPainterResource = rememberOhosResourcePainterBundle(
-    sourceKey = "path_$path",
-    rawFilePath = path,
-    explicitTargetWidthPx = targetWidthPx,
-    explicitTargetHeightPx = targetHeightPx,
-    contentScale = contentScale,
-    decodeOnlyWhenVisible = decodeOnlyWhenVisible,
-)
+): OhosPainterResource {
+    val skiaDirectContext = LocalOhosSkiaDirectContext.current
+    val controllerId = LocalOhosComposeControllerId.current
+    val skiaGeneration = LocalOhosSkiaDirectContextGeneration.current
+    return rememberOhosResourcePainterBundle(
+        cacheKey = "path_$path",
+        explicitTargetWidthPx = targetWidthPx,
+        explicitTargetHeightPx = targetHeightPx,
+        contentScale = contentScale,
+        skiaDirectContext = skiaDirectContext,
+        skiaGeneration = skiaGeneration,
+        controllerId = controllerId,
+        encodedBytes = EmptyEncodedBytes,
+        rawFilePath = path,
+        decodeOnlyWhenVisible = decodeOnlyWhenVisible,
+        sourceKey = "path_$path",
+    )
+}
 
+/**
+ * Bundled painter + layout/visibility modifiers for resource IDs.
+ */
 @Composable
 fun rememberOhosPainterResource(
     resId: Int,
@@ -270,15 +216,38 @@ fun rememberOhosPainterResource(
     targetHeightPx: Int? = null,
     contentScale: ContentScale? = null,
     decodeOnlyWhenVisible: Boolean = OhosImageLoadConfig.decodeOnlyWhenVisibleDefault,
-): OhosPainterResource = rememberOhosResourcePainterBundle(
-    sourceKey = "resId_$resId",
-    mediaResId = resId,
-    explicitTargetWidthPx = targetWidthPx,
-    explicitTargetHeightPx = targetHeightPx,
-    contentScale = contentScale,
-    decodeOnlyWhenVisible = decodeOnlyWhenVisible,
-)
+): OhosPainterResource {
+    val skiaDirectContext = LocalOhosSkiaDirectContext.current
+    val controllerId = LocalOhosComposeControllerId.current
+    val skiaGeneration = LocalOhosSkiaDirectContextGeneration.current
+    return rememberOhosResourcePainterBundle(
+        cacheKey = "resId_$resId",
+        explicitTargetWidthPx = targetWidthPx,
+        explicitTargetHeightPx = targetHeightPx,
+        contentScale = contentScale,
+        skiaDirectContext = skiaDirectContext,
+        skiaGeneration = skiaGeneration,
+        controllerId = controllerId,
+        encodedBytes = EmptyEncodedBytes,
+        decodeOnlyWhenVisible = decodeOnlyWhenVisible,
+        sourceKey = "resId_$resId",
+        mediaResId = resId,
+    )
+}
 
+/**
+ * Lazy list helper: layout prefetch may run off-screen, but decode waits until visible.
+ *
+ * ```
+ * val image = rememberOhosLazyListImage(item.path, contentScale = ContentScale.Crop)
+ * Image(
+ *     painter = image.painter,
+ *     contentDescription = item.title,
+ *     contentScale = ContentScale.Crop,
+ *     modifier = image.modifier.then(Modifier.size(96.dp)),
+ * )
+ * ```
+ */
 @Composable
 fun rememberOhosLazyListImage(
     path: String,
@@ -314,8 +283,13 @@ fun rememberOhosComposeResourcePainter(
     val cacheConfiguration = OhosImageCache.snapshotForComposition()
     if (!cacheConfiguration.isEnabled) return null
 
-    val context = LocalContext.current
-    val managerGeneration = OhosAssetReader.generationForComposition()
+    val controllerId = LocalOhosComposeControllerId.current
+    val skiaDirectContext = LocalOhosSkiaDirectContext.current
+    val skiaGeneration = LocalOhosSkiaDirectContextGeneration.current
+    val decodeSession = remember(controllerId, skiaDirectContext, skiaGeneration) {
+        resolveOhosImageDecodeSessionKey(controllerId, skiaDirectContext)
+    }
+    val managerGeneration = OhosAssetReader.generationForComposition(controllerId)
     val target = rememberOhosImageDecodeTarget(decodeOnlyWhenVisible = false)
     val scope = rememberCoroutineScope()
     val loadController =
@@ -324,13 +298,14 @@ fun rememberOhosComposeResourcePainter(
         }
     val decodeConfig = OhosImageLoadConfig.snapshot()
     val cachePolicy =
-        remember(cacheConfiguration.configurationGeneration, managerGeneration, decodeConfig) {
+        remember(cacheConfiguration.configurationGeneration, managerGeneration, decodeConfig, decodeSession) {
             OhosPainterCachePolicy<OhosPainterDecodeKey>()
         }
     val metadata =
-        remember(path, managerGeneration) {
+        remember(path, controllerId, managerGeneration) {
             runCatching {
-                    OhosAssetReader.withAcquiredNativeResourceManagerLease { lease ->
+                    OhosAssetReader.withAcquiredNativeResourceManagerLease(controllerId) { lease ->
+                        OhosAssetReader.checkGeneration(lease, managerGeneration)
                         val normalizedPath = OhosAssetReader.normalizeRawFilePath(path)
                         OhosEncodedImageMetadataCache.getOrLoad(lease.generation, normalizedPath) {
                                 peekEncodedImageDimensionsFromRawFile(lease.manager, normalizedPath)
@@ -365,19 +340,23 @@ fun rememberOhosComposeResourcePainter(
     val cacheKey =
         remember(
             sourceIdentity,
+            decodeSession,
             resourceDensityDpi,
             targetDensityDpi,
             decodeTargetWidthPx,
             decodeTargetHeightPx,
             decodeConfig,
         ) {
-            buildDecodedBitmapCacheKey(
+            buildSessionAwareDecodedBitmapCacheKey(
                 sourceKey =
                     "${sourceIdentity.sourceKey}_rm${sourceIdentity.resourceManagerGeneration}_" +
                         "rd${resourceDensityDpi}_td${targetDensityDpi}",
+                cacheOwnerKey = decodeSession.cacheOwnerKey,
                 targetWidthPx = decodeTargetWidthPx,
                 targetHeightPx = decodeTargetHeightPx,
                 contentScale = null,
+                targetSizeDecodeEnabled = decodeConfig.targetSizeDecodeEnabled,
+                directContextGeneration = decodeSession.generation,
                 bucketStepPx = decodeConfig.decodeSizeBucketPx,
                 decodeConfig = decodeConfig,
             )
@@ -404,7 +383,9 @@ fun rememberOhosComposeResourcePainter(
         }
     val latestRequest by rememberUpdatedState(request)
     var synchronousRequest by remember(cachePolicy) { mutableStateOf<OhosPainterRequest?>(null) }
-    val cachedBitmap = if (shouldDecode) OhosImageCache.get(cacheKey) else null
+    val cachedBitmap = if (shouldDecode) {
+        getCachedOhosComposeResourceImage(cacheKey, decodeSession, skiaDirectContext)
+    } else null
     SideEffect {
         // A warm frame is already ready. Apply it before drawing this composition instead of
         // postponing the cache hit to a coroutine and displaying the previous animation frame.
@@ -430,7 +411,7 @@ fun rememberOhosComposeResourcePainter(
         if (!shouldDecode || painter.isReadyFor(request)) return@LaunchedEffect
         val token = painter.beginRequest(request)
         val cacheSnapshot = OhosImageCache.snapshot()
-        OhosImageCache.get(cacheKey)?.let { cached ->
+        getCachedOhosComposeResourceImage(cacheKey, decodeSession, skiaDirectContext)?.let { cached ->
             painter.commitIfCurrent(token, cached)
             cachePolicy.consumed(decodeKey, cacheSnapshot.epoch)
             return@LaunchedEffect
@@ -443,15 +424,18 @@ fun rememberOhosComposeResourcePainter(
                 ) {
                     // Equivalent scheduling to the original blocking resource fallback. Do not
                     // suspend between decoding and committing: a 100ms ticker must not starve it.
-                    loadImageFromResource(
-                            context = context,
+                    loadOhosComposeResourceImageSync(
                             path = path,
-                            skiaDirectContext = null,
+                            controllerId = controllerId,
+                            expectedManagerGeneration = metadata.resourceManagerGeneration,
+                            decodeConfig = decodeConfig,
+                            cacheKey = cacheKey,
+                            sourceKey = sourceIdentity.sourceKey,
                             targetWidthPx = decodeTargetWidthPx,
                             targetHeightPx = decodeTargetHeightPx,
                             contentScale = null,
-                            decodeConfig = decodeConfig,
-                            expectedManagerGeneration = metadata.resourceManagerGeneration,
+                            directContext = skiaDirectContext,
+                            decodeSession = decodeSession,
                         )
                         .also { bitmap ->
                             val result =
@@ -472,24 +456,20 @@ fun rememberOhosComposeResourcePainter(
                                 },
                             ) {
                                 val bitmap =
-                                    OhosPainterDecodeFlightRegistry.decodeOnce(
-                                        decodeKey to cacheSnapshot.epoch
-                                    ) {
-                                        OhosPackagedResourceDecodeLimiter.withPermit(
-                                            OhosPackagedResourceSource.RawFile
-                                        ) {
-                                            decodeRawFile(
-                                                context = context,
-                                                path = path,
-                                                targetWidthPx = decodeTargetWidthPx,
-                                                targetHeightPx = decodeTargetHeightPx,
-                                                contentScale = null,
-                                                decodeConfig = decodeConfig,
-                                                expectedManagerGeneration =
-                                                    metadata.resourceManagerGeneration,
-                                            )
-                                        }
-                                    }
+                                    loadOhosComposeResourceImage(
+                                        path = path,
+                                        controllerId = controllerId,
+                                        expectedManagerGeneration = metadata.resourceManagerGeneration,
+                                        decodeConfig = decodeConfig,
+                                        cacheKey = cacheKey,
+                                        sourceKey = sourceIdentity.sourceKey,
+                                        targetWidthPx = decodeTargetWidthPx,
+                                        targetHeightPx = decodeTargetHeightPx,
+                                        contentScale = null,
+                                        directContext = skiaDirectContext,
+                                        decodeSession = decodeSession,
+                                        cacheEpoch = cacheSnapshot.epoch,
+                                    )
                                 currentCoroutineContext().ensureActive()
                                 val putResult =
                                     OhosImageCache.putIfCurrentEpoch(
@@ -524,239 +504,4 @@ fun rememberOhosComposeResourcePainter(
         }
     }
     return painter
-}
-
-@Composable
-internal fun rememberOhosResourcePainterBundle(
-    sourceKey: String,
-    rawFilePath: String? = null,
-    mediaResId: Int? = null,
-    explicitTargetWidthPx: Int? = null,
-    explicitTargetHeightPx: Int? = null,
-    contentScale: ContentScale? = null,
-    decodeOnlyWhenVisible: Boolean,
-): OhosPainterResource {
-    require((rawFilePath != null) xor (mediaResId != null))
-    val context = LocalContext.current
-    val target = rememberOhosImageDecodeTarget(decodeOnlyWhenVisible)
-    val targetWidthPx = explicitTargetWidthPx ?: target.widthPx
-    val targetHeightPx = explicitTargetHeightPx ?: target.heightPx
-    val targetReady = resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY
-    val shouldDecode = target.shouldStartDecode(targetReady)
-    val decodeConfig = OhosImageLoadConfig.snapshot()
-    val decodeTargetWidthPx = if (decodeConfig.targetSizeDecodeEnabled) targetWidthPx else null
-    val decodeTargetHeightPx = if (decodeConfig.targetSizeDecodeEnabled) targetHeightPx else null
-    val managerGeneration = OhosAssetReader.generationForComposition()
-    val cacheKey =
-        remember(
-            sourceKey,
-            decodeTargetWidthPx,
-            decodeTargetHeightPx,
-            contentScale,
-            decodeConfig,
-            managerGeneration,
-        ) {
-            buildDecodedBitmapCacheKey(
-                sourceKey = "${sourceKey}_rm$managerGeneration",
-                targetWidthPx = decodeTargetWidthPx,
-                targetHeightPx = decodeTargetHeightPx,
-                contentScale = contentScale,
-                bucketStepPx = decodeConfig.decodeSizeBucketPx,
-                decodeConfig = decodeConfig,
-            )
-        }
-    var imageBitmap by remember(sourceKey) { mutableStateOf<ImageBitmap?>(null) }
-    var isLoading by remember(sourceKey) { mutableStateOf(false) }
-
-    LaunchedEffect(
-        sourceKey,
-        decodeTargetWidthPx,
-        decodeTargetHeightPx,
-        contentScale,
-        shouldDecode,
-        decodeConfig,
-        managerGeneration,
-    ) {
-        if (!shouldDecode) return@LaunchedEffect
-        val cacheSnapshot = OhosImageCache.snapshot()
-        if (cacheSnapshot.isEnabled) {
-            OhosImageCache.get(cacheKey)?.let {
-                imageBitmap = it
-                return@LaunchedEffect
-            }
-        }
-
-        isLoading = true
-        OhosImageDecodeTrace.decodeStart(
-            sourceKey,
-            decodeTargetWidthPx ?: -1,
-            decodeTargetHeightPx ?: -1,
-        )
-        try {
-            val source =
-                if (rawFilePath != null) {
-                    OhosPackagedResourceSource.RawFile
-                } else {
-                    OhosPackagedResourceSource.MediaResource
-                }
-            val decodeKey =
-                OhosPainterDecodeKey(
-                    cacheKey = cacheKey,
-                    source = source,
-                    resourceManagerGeneration = managerGeneration,
-                    options = decodeConfig,
-                    targetWidthPx = decodeTargetWidthPx,
-                    targetHeightPx = decodeTargetHeightPx,
-                )
-            val decoded =
-                OhosPainterDecodeFlightRegistry.decodeOnce(decodeKey to cacheSnapshot.epoch) {
-                    (if (cacheSnapshot.isEnabled) OhosImageCache.get(cacheKey) else null)
-                        ?: OhosPackagedResourceDecodeLimiter.withPermit(source) {
-                            decodePackagedResource(
-                                    context = context,
-                                    sourceKey = sourceKey,
-                                    rawFilePath = rawFilePath,
-                                    mediaResId = mediaResId,
-                                    targetWidthPx = decodeTargetWidthPx,
-                                    targetHeightPx = decodeTargetHeightPx,
-                                    contentScale = contentScale,
-                                    decodeConfig = decodeConfig,
-                                    expectedManagerGeneration = managerGeneration,
-                                )
-                                .also { bitmap ->
-                                    if (cacheSnapshot.isEnabled) {
-                                        OhosImageCache.putIfCurrentEpoch(
-                                            key = cacheKey,
-                                            bitmap = bitmap,
-                                            expectedEpoch = cacheSnapshot.epoch,
-                                        )
-                                    }
-                                }
-                        }
-                }
-            imageBitmap = decoded
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Throwable) {
-            OhosImageDecodeTrace.decodeFail(
-                sourceKey,
-                error.message ?: error::class.simpleName.orEmpty())
-            kLog.e("OhosPainterResource:",
-                "decode failed source=$sourceKey reason=${error.message}",
-            )
-        } finally {
-            isLoading = false
-        }
-    }
-
-    val painter =
-        remember(target, imageBitmap) {
-            OhosAutoTargetPainter(decodeTarget = target, bitmap = imageBitmap)
-        }
-    val modifier =
-        remember(painter, decodeOnlyWhenVisible) {
-            buildOhosAutoDecodeModifier(painter, decodeOnlyWhenVisible)
-        }
-    return OhosPainterResource(painter = painter, modifier = modifier, isLoading = isLoading)
-}
-
-private suspend fun decodeRawFile(
-    context: Context,
-    path: String,
-    targetWidthPx: Int?,
-    targetHeightPx: Int?,
-    contentScale: ContentScale?,
-    decodeConfig: OhosImageDecodeConfigSnapshot,
-    expectedManagerGeneration: Long? = null,
-): ImageBitmap =
-    if (decodeConfig.decodeOnBackgroundThread) {
-        withContext(Dispatchers.Default) {
-            loadImageFromResource(
-                context = context,
-                path = path,
-                skiaDirectContext = null,
-                targetWidthPx = targetWidthPx,
-                targetHeightPx = targetHeightPx,
-                contentScale = contentScale,
-                decodeConfig = decodeConfig,
-                expectedManagerGeneration = expectedManagerGeneration,
-            )
-        }
-    } else {
-        loadImageFromResource(
-            context = context,
-            path = path,
-            skiaDirectContext = null,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
-            contentScale = contentScale,
-            decodeConfig = decodeConfig,
-            expectedManagerGeneration = expectedManagerGeneration,
-        )
-    }
-
-private suspend fun decodePackagedResource(
-    context: Context,
-    sourceKey: String,
-    rawFilePath: String?,
-    mediaResId: Int?,
-    targetWidthPx: Int?,
-    targetHeightPx: Int?,
-    contentScale: ContentScale?,
-    decodeConfig: OhosImageDecodeConfigSnapshot,
-    expectedManagerGeneration: Long,
-): ImageBitmap {
-    if (rawFilePath != null) {
-        return decodeRawFile(
-            context = context,
-            path = rawFilePath,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
-            contentScale = contentScale,
-            decodeConfig = decodeConfig,
-            expectedManagerGeneration = expectedManagerGeneration,
-        )
-    }
-    val id = checkNotNull(mediaResId)
-    val dmaResult =
-        if (decodeConfig.decodeOnBackgroundThread) {
-            withContext(Dispatchers.Default) {
-                tryLoadOhosMediaResourceWithDma(
-                    resId = id,
-                    targetWidthPx = targetWidthPx,
-                    targetHeightPx = targetHeightPx,
-                    contentScale = contentScale,
-                    decodeConfig = decodeConfig,
-                    expectedManagerGeneration = expectedManagerGeneration,
-                )
-            }
-        } else {
-            tryLoadOhosMediaResourceWithDma(
-                resId = id,
-                targetWidthPx = targetWidthPx,
-                targetHeightPx = targetHeightPx,
-                contentScale = contentScale,
-                decodeConfig = decodeConfig,
-                expectedManagerGeneration = expectedManagerGeneration,
-            )
-        }
-    if (dmaResult != null) {
-        OhosImageDecodeTrace.decodeSuccess(
-            sourceKey,
-            dmaResult.width,
-            dmaResult.height,
-            usedDma = true,
-        )
-        return dmaResult
-    }
-    return loadImageFromResource(
-        context = context,
-        resId = id,
-        skiaDirectContext = null,
-        targetWidthPx = targetWidthPx,
-        targetHeightPx = targetHeightPx,
-        contentScale = contentScale,
-        allowNativeDma = false,
-        decodeConfig = decodeConfig,
-    )
 }

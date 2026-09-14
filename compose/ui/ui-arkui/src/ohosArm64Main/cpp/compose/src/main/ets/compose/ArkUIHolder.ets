@@ -17,11 +17,53 @@
 
 import { ArkUIView } from './ArkUIView'
 
-export type Holder = ArkUIView
+/**
+ * Detachable build-arg for BuilderNode.
+ *
+ * BuilderNode retains its build() parameter object. Passing ArkUIView directly
+ * forms ArkUIView → builderNode → params(=ArkUIView), which prevents @Component
+ * destruction (aboutToDisappear never / delayed until GC). clear() breaks that
+ * edge before dispose(), matching HarmonyOS BuilderNode circular-ref guidance.
+ */
+export class ArkUIViewBinding {
+  private view: ArkUIView | null
+
+  constructor(view: ArkUIView) {
+    this.view = view
+  }
+
+  /** Non-null while mounted; used by holderBuilder / Provide. */
+  get attachedView(): ArkUIView {
+    const view = this.view
+    if (view == null) {
+      console.error('[ArkUIViewBinding] accessed after clear()')
+      throw new Error('ArkUIViewBinding has been cleared')
+    }
+    return view
+  }
+
+  get builder(): (args: object) => void {
+    return this.attachedView.builder
+  }
+
+  get parameter(): Object {
+    return this.attachedView.parameter
+  }
+
+  clear(): void {
+    this.view = null
+  }
+}
+
+export type Holder = ArkUIViewBinding
 
 @Builder
-export function holderBuilder(holder: Holder) {
-  ArkUIHolder({ holder: holder, builder: holder.builder, state: holder.parameter })
+export function holderBuilder(binding: Holder) {
+  ArkUIHolder({
+    holder: binding.attachedView,
+    builder: binding.builder,
+    state: binding.parameter
+  })
 }
 
 const EmptyObject: object = new Object()

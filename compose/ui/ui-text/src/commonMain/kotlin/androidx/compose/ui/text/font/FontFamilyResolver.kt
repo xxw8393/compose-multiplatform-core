@@ -248,6 +248,12 @@ internal class TypefaceRequestCache {
         }
     }
 
+    fun clear() {
+        synchronized(lock) {
+            resultCache.evictAll()
+        }
+    }
+
     // @VisibleForTesting
     internal fun get(typefaceRequest: TypefaceRequest) =
         synchronized(lock) { resultCache.get(typefaceRequest) }

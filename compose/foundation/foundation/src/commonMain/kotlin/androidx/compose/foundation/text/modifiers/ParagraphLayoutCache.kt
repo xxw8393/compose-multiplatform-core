@@ -18,6 +18,8 @@
 
 package androidx.compose.foundation.text.modifiers
 
+import androidx.compose.foundation.platform.synchronized
+import androidx.compose.foundation.platform.makeSynchronizedObject
 import androidx.annotation.VisibleForTesting
 import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.ceilToIntPx
@@ -94,8 +96,42 @@ internal class ParagraphLayoutCache(
             paragraphIntrinsics?.hasStaleResolvedFonts
         }
 
-    /** The last computed paragraph */
-    internal var paragraph: Paragraph? = null
+    private var _paragraph: Paragraph? = null
+
+    /** The last computed paragraph; may be null after LRU eviction until [ensureParagraph]. */
+    internal var paragraph: Paragraph?
+        get() {
+            val current = _paragraph
+            if (current != null) {
+                ParagraphLayoutCacheRegistry.markUsed(this)
+            }
+            return current
+        }
+        set(value) {
+            _paragraph = value
+            if (value != null) {
+                ParagraphLayoutCacheRegistry.markUsed(this)
+            } else {
+                ParagraphLayoutCacheRegistry.unregister(this)
+            }
+        }
+
+    /**
+     * Returns a laid-out [Paragraph], reconstructing from [prevConstraints] if LRU evicted the cache.
+     * Call from measure/draw instead of relying on the [paragraph] getter for side effects.
+     */
+    internal fun ensureParagraph(): Paragraph? {
+        _paragraph?.let {
+            ParagraphLayoutCacheRegistry.markUsed(this)
+            return it
+        }
+        val localLayoutDirection = intrinsicsLayoutDirection ?: return null
+        if (density == null) return null
+        val reconstructed = layoutText(prevConstraints, localLayoutDirection)
+        _paragraph = reconstructed
+        ParagraphLayoutCacheRegistry.markUsed(this)
+        return reconstructed
+    }
 
     /** The text did overflow */
     internal var didOverflow: Boolean = false
@@ -212,8 +248,8 @@ internal class ParagraphLayoutCache(
                 minLines = minLines,
                 constraints = finalConstraints,
             )
-        if (
-            prefetchedKey != null &&
+        if (prefetchedKey != null) {
+            val didUseFastPath =
                 tryApplyPrefetchedParagraph(
                     prefetchedKey,
                     finalConstraints,
@@ -221,10 +257,13 @@ internal class ParagraphLayoutCache(
                     textMeasureAttemptId,
                     nodeId,
                 )
-        ) {
-            trace("compose:text:prefetch:fast_path") { observeFontChanges }
-            traceTextMeasureOutcome(textMeasureAttemptId, nodeId, "paragraph_reused")
-            return true
+            if (didUseFastPath) {
+                 trace("compose:text:prefetch:fast_path") {
+                observeFontChanges
+                 }
+                traceTextMeasureOutcome(textMeasureAttemptId, nodeId, "paragraph_reused")
+                return true
+            }
         }
         if (localDensity != null) {
             maybeSchedulePrefetchedParagraph(
@@ -244,7 +283,7 @@ internal class ParagraphLayoutCache(
         if (!newLayoutWillBeDifferent(finalConstraints, layoutDirection)) {
             if (finalConstraints != prevConstraints) {
                 // ensure size and overflow is still accurate
-                val localParagraph = paragraph!!
+                val localParagraph = ensureParagraph()!!
                 val layoutWidth = min(localParagraph.maxIntrinsicWidth, localParagraph.width)
                 val localSize =
                     finalConstraints.constrain(
@@ -268,28 +307,27 @@ internal class ParagraphLayoutCache(
 
         paragraph =
             trace("compose:text:prefetch:fast_path_not") {
-                    LazyPrefetchTrace.textSection(
-                        "text_visible_fallback_layout",
-                        fields = {
-                            textMeasureIdentityFields(textMeasureAttemptId, nodeId) +
-                                "|" +
-                                "reason=${if (intrinsicsPrefetchResultId != null) "paragraph_only" else "no_prefetch"}"
-                        },
-                    ) {
-                        layoutText(finalConstraints, layoutDirection)
-                    }
+                LazyPrefetchTrace.textSection(
+                    "text_visible_fallback_layout",
+                    fields = {
+                        textMeasureIdentityFields(textMeasureAttemptId, nodeId) +
+                            "|" +
+                            "reason=${if (intrinsicsPrefetchResultId != null) "paragraph_only" else "no_prefetch"}"
+                    },
+                ) {
+                    layoutText(finalConstraints, layoutDirection)
                 }
-                .also {
-                    prevConstraints = finalConstraints
-                    val localSize =
-                        finalConstraints.constrain(
-                            IntSize(it.width.ceilToIntPx(), it.height.ceilToIntPx())
-                        )
-                    layoutSize = localSize
-                    didOverflow =
-                        overflow != TextOverflow.Visible &&
-                            (localSize.width < it.width || localSize.height < it.height)
-                }
+            }.also {
+                prevConstraints = finalConstraints
+                val localSize =
+                    finalConstraints.constrain(
+                        IntSize(it.width.ceilToIntPx(), it.height.ceilToIntPx())
+                    )
+                layoutSize = localSize
+                didOverflow =
+                    overflow != TextOverflow.Visible &&
+                        (localSize.width < it.width || localSize.height < it.height)
+            }
         traceTextMeasureOutcome(
             textMeasureAttemptId,
             nodeId,
@@ -425,7 +463,7 @@ internal class ParagraphLayoutCache(
         layoutDirection: LayoutDirection,
     ): Boolean {
         // paragraph and paragraphIntrinsics are from previous run
-        val localParagraph = paragraph ?: return true
+        val localParagraph = _paragraph ?: return true
         val localParagraphIntrinsics = paragraphIntrinsics ?: return true
         // no layout yet
 
@@ -530,20 +568,17 @@ internal class ParagraphLayoutCache(
             return false
         }
         val effectiveMaxWidth =
-            if (constraints.maxWidth > 0 && constraints.maxWidth != Constraints.Infinity) {
-                constraints.maxWidth
-            } else {
-                Constraints.Infinity
+            when {
+                constraints.maxWidth > 0 && constraints.maxWidth != Constraints.Infinity ->
+                    constraints.maxWidth
+                else -> Constraints.Infinity
             }
         val prefetchedParagraphWidth = prefetchedLayout.paragraph.width.ceilToIntPx()
         if (
             effectiveMaxWidth != Constraints.Infinity &&
                 effectiveMaxWidth < prefetchedParagraphWidth
         ) {
-            trace(
-                "compose:text:prefetch:fast_path_miss:width reason=width " +
-                    "prefetchedWidth=$prefetchedParagraphWidth currentMaxWidth=$effectiveMaxWidth"
-            ) {}
+            trace("compose:text:prefetch:fast_path_miss:width reason=width prefetchedWidth=$prefetchedParagraphWidth currentMaxWidth=$effectiveMaxWidth") {}
             paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
             intrinsicsLayoutDirection = layoutDirection
             intrinsicsPrefetchResultId = prefetchedResultId
@@ -555,11 +590,7 @@ internal class ParagraphLayoutCache(
             return false
         }
         if (constraints.minWidth > prefetchedParagraphWidth) {
-            trace(
-                "compose:text:prefetch:fast_path_miss:minWidth reason=minWidth " +
-                    "prefetchedWidth=$prefetchedParagraphWidth " +
-                    "currentMinWidth=${constraints.minWidth}"
-            ) {}
+            trace("compose:text:prefetch:fast_path_miss:minWidth reason=minWidth prefetchedWidth=$prefetchedParagraphWidth currentMinWidth=${constraints.minWidth}") {}
             paragraphIntrinsics = prefetchedLayout.paragraphIntrinsics
             intrinsicsLayoutDirection = layoutDirection
             intrinsicsPrefetchResultId = prefetchedResultId
@@ -621,7 +652,7 @@ internal class ParagraphLayoutCache(
         val localLayoutDirection = intrinsicsLayoutDirection ?: return null
         val localDensity = density ?: return null
         val annotatedString = AnnotatedString(text)
-        paragraph ?: return null
+        _paragraph ?: return null
         paragraphIntrinsics ?: return null
         val finalConstraints = prevConstraints.copyMaxDimensions()
 
@@ -669,6 +700,32 @@ internal class ParagraphLayoutCache(
     override fun toString(): String =
         "ParagraphLayoutCache(paragraph=${if (paragraph != null) "<paragraph>" else "null"}, " +
             "lastDensity=$lastDensity, history=$historyFlag, constraints=$)"
+
+    internal fun clearParagraph() {
+        _paragraph = null
+        paragraphIntrinsics = null
+    }
+}
+
+internal object ParagraphLayoutCacheRegistry {
+    private val lock = makeSynchronizedObject()
+    private val lruCache = LinkedHashMap<ParagraphLayoutCache, Boolean>()
+
+    fun markUsed(cache: ParagraphLayoutCache) = synchronized(lock) {
+        lruCache.remove(cache)
+        lruCache[cache] = true
+        if (lruCache.size > 300) {
+            val oldest = lruCache.keys.firstOrNull()
+            if (oldest != null) {
+                lruCache.remove(oldest)
+                oldest.clearParagraph()
+            }
+        }
+    }
+
+    fun unregister(cache: ParagraphLayoutCache) = synchronized(lock) {
+        lruCache.remove(cache)
+    }
 }
 
 private fun TextPrefetchQueryResult.resultIdOrZero(): Long =

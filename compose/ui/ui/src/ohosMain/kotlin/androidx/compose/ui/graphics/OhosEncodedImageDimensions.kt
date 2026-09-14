@@ -16,17 +16,70 @@
 
 package androidx.compose.ui.graphics
 
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_peekImageSizeFromData
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_peekImageSizeFromFile
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_peekImageSizeFromRawFile
 import cnames.structs.NativeResourceManager
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.UByteVar
 import kotlinx.cinterop.UIntVar
+import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.value
 
-/** Reads encoded-image dimensions without decoding pixel content or selecting a renderer. */
+/**
+ * Reads encoded-image dimensions through the OHOS image utility without selecting a renderer.
+ */
+@OptIn(ExperimentalForeignApi::class)
+internal fun peekEncodedImageDimensionsFromData(encoded: ByteArray): Pair<Int, Int>? {
+    if (encoded.isEmpty()) return null
+    return encoded.usePinned { pinned ->
+        memScoped {
+            val width = alloc<UIntVar>()
+            val height = alloc<UIntVar>()
+            val ok = androidx_compose_ui_arkui_utils_peekImageSizeFromData(
+                data = pinned.addressOf(0).reinterpret<UByteVar>(),
+                size = encoded.size.toULong(),
+                out_width = width.ptr,
+                out_height = height.ptr,
+            )
+            if (ok == 0) {
+                null
+            } else {
+                val w = width.value.toInt()
+                val h = height.value.toInt()
+                if (w <= 0 || h <= 0) null else w to h
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+internal fun peekEncodedImageDimensionsFromFile(filePath: String): Pair<Int, Int>? {
+    if (filePath.isEmpty()) return null
+    return memScoped {
+        val width = alloc<UIntVar>()
+        val height = alloc<UIntVar>()
+        val ok = androidx_compose_ui_arkui_utils_peekImageSizeFromFile(
+            path = filePath,
+            out_width = width.ptr,
+            out_height = height.ptr,
+        )
+        if (ok == 0) {
+            null
+        } else {
+            val w = width.value.toInt()
+            val h = height.value.toInt()
+            if (w <= 0 || h <= 0) null else w to h
+        }
+    }
+}
+
 @OptIn(ExperimentalForeignApi::class)
 internal fun peekEncodedImageDimensionsFromRawFile(
     nativeResourceManager: CPointer<NativeResourceManager>,
@@ -39,19 +92,15 @@ internal fun peekEncodedImageDimensionsFromRawFile(
         val ok = androidx_compose_ui_arkui_utils_peekImageSizeFromRawFile(
             nativeResourceManager = nativeResourceManager,
             path = rawFilePath,
-            outWidth = width.ptr,
-            outHeight = height.ptr,
+            out_width = width.ptr,
+            out_height = height.ptr,
         )
         if (ok == 0) {
             null
         } else {
-            val resolvedWidth = width.value.toInt()
-            val resolvedHeight = height.value.toInt()
-            if (resolvedWidth <= 0 || resolvedHeight <= 0) {
-                null
-            } else {
-                resolvedWidth to resolvedHeight
-            }
+            val w = width.value.toInt()
+            val h = height.value.toInt()
+            if (w <= 0 || h <= 0) null else w to h
         }
     }
 }

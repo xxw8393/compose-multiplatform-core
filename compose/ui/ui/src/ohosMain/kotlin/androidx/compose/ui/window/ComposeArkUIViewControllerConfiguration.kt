@@ -18,7 +18,7 @@
 package androidx.compose.ui.window
 
 import androidx.compose.runtime.ExperimentalComposeApi
-import androidx.compose.ui.arkui.OhosComposeControllerIdAllocator
+import androidx.compose.ui.graphics.layer.DefaultOffscreenSurfacePool
 import androidx.compose.ui.platform.FrameMetricsSamplingConfig
 import androidx.compose.ui.platform.FrameMetricsUploader
 import androidx.compose.ui.platform.SlowFrameThresholdMode
@@ -59,7 +59,8 @@ class ComposeArkUIViewControllerConfiguration {
      *
      * 默认留空：在 [ComposeArkUIViewContainer] 初始化时由 [OhosComposeControllerIdAllocator] 分配
      * `` Compose_0 ``、`` Compose_1 ``、…（进程内单调递增，与先前「默认首实例 Compose_0」兼容）。
-     * 也可显式设为任意字符串；多实例时请保证在 CMP 侧唯一。
+     * 也可显式设置未占用的规范 id `` Compose_<n> ``。非法或已被存活实例占用的显式 id 会被忽略，框架改用
+     * 同一个进程级自增分配器生成实际 id，并将结果回写到本配置。
      */
     var id: String = ""
 
@@ -67,16 +68,17 @@ class ComposeArkUIViewControllerConfiguration {
      * Whether to enable offscreen layer snapshot cache for this instance (OHOS).
      * When true, [CompositingStrategy.Offscreen] layers may reuse cached snapshots to reduce redraw cost.
      * When false, offscreen layers always re-render each frame (e.g. for video player instances).
-     * Default: true.
+     * Default: false (opt-in; align with [OhosImageCache] L2 default off).
      *
     * Only applies to Skia (self-render) mode; ignored when fusion renderer mode is active.
      */
-    var offscreenCacheEnabled: Boolean = true
+    var offscreenCacheEnabled: Boolean = false
 
     /**
      * - This budget controls the total number of strong references held for "render result snapshot (Skia Image snapshot) reuse".
      * - Does not manage GPU textures/FBO IDs; does not implement a unified texture pool.
-     * Unit: bytes. Default: 0 (disabled).
+     * Unit: bytes. When [offscreenCacheEnabled] is true and this is 0, [resolvedOffscreenSnapshotBudgetBytes]
+     * applies [DEFAULT_OFFSCREEN_SNAPSHOT_BUDGET_WHEN_ENABLED] (8 MiB).
      *
     * Only applies to Skia (self-render) mode; ignored when fusion renderer mode is active.
      */
@@ -125,4 +127,38 @@ class ComposeArkUIViewControllerConfiguration {
      * Does not send `FRAME_DROP` HiAppEvent. Ignored when [enableFrameMetricsAutoTrace] is false.
      */
     var enableFrameMetricsPerformanceRadarOnDropped: Boolean = true
+
+    /**
+     * OHOS offscreen Surface pool: maximum number of pooled surfaces.
+     * When full, LRU eviction frees space for newly returned surfaces.
+     * Default from [DefaultOffscreenSurfacePool.Defaults] (single source of truth).
+     */
+    var offscreenSurfacePoolMaxEntries: Int = DefaultOffscreenSurfacePool.Defaults.maxEntries
+
+    /**
+     * OHOS offscreen Surface pool: maximum total pixels (width * height summed) across all pooled surfaces.
+     * 0 = unlimited. Default from [DefaultOffscreenSurfacePool.Defaults].
+     */
+    var offscreenSurfacePoolMaxTotalPixels: Long = DefaultOffscreenSurfacePool.Defaults.maxTotalPixels
+
+    /** Effective snapshot budget when offscreen cache is enabled. */
+    internal fun resolvedOffscreenSnapshotBudgetBytes(): Long {
+        if (!offscreenCacheEnabled) return 0L
+        return offscreenSnapshotBudgetBytes.takeIf { it > 0L }
+            ?: DEFAULT_OFFSCREEN_SNAPSHOT_BUDGET_WHEN_ENABLED
+    }
+
+    internal companion object {
+        private const val DEFAULT_OFFSCREEN_SNAPSHOT_BUDGET_WHEN_ENABLED = 8L * 1024 * 1024
+    }
+
+    /**
+     * If set to true, Compose renders on a dedicated render thread when possible.
+     *
+     * This API is intended as a fallback switch in case there are issues with parallel rendering.
+     * Changing this setting outside of the `configure` argument scope has no effect.
+     *
+     * Parallel rendering currently applies only to the Skia self-render backend on OHOS.
+     */
+    var skiaParallelRendering: Boolean = false
 }

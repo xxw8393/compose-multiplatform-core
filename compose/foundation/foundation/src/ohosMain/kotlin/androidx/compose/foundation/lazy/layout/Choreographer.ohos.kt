@@ -17,4 +17,37 @@
 
 package androidx.compose.foundation.lazy.layout
 
-// Compose 1.12 supplies frame timing to prefetch through PlatformPrefetchRequestScope.
+import androidx.compose.runtime.staticCompositionLocalOf
+
+val LocalChoreographer = staticCompositionLocalOf<Choreographer> { AbsentChoreographer }
+
+/**
+ * 简单版单线程的Choreographer,只在主线程使用,未实现线程安全
+ * */
+open class Choreographer {
+
+    /**
+     * 绘制时间戳
+     * */
+    private var drawingTimeNs = 0L
+
+    /**
+     * 获取绘制时间戳,单位ns
+     * */
+    open fun getDrawingTimeNs(): Long = drawingTimeNs
+
+    /**
+     * 触发Draw的时间
+     * */
+    open fun onDraw(timestamp: Long) {
+        drawingTimeNs = timestamp
+    }
+}
+
+internal object AbsentChoreographer : Choreographer() {
+    override fun getDrawingTimeNs(): Long =
+        error("CompositionLocal LocalChoreographer not provided")
+
+    override fun onDraw(timestamp: Long) =
+        error("CompositionLocal LocalChoreographer not provided")
+}

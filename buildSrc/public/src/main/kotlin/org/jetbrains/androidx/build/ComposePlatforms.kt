@@ -2,11 +2,9 @@
  * Copyright 2020-2021 JetBrains s.r.o. and respective authors and developers.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the LICENSE.txt file.
  */
-
 package org.jetbrains.androidx.build
 
 import java.util.*
-import org.gradle.api.Project
 
 /**
  * The name or alternative names can be used in gradle.properties of the modules (in arbitrary case).
@@ -15,12 +13,16 @@ import org.gradle.api.Project
 enum class ComposePlatforms(vararg val alternativeNames: String) {
     KotlinMultiplatform("Common", "Metadata"),
     Desktop("Jvm"),
-    Android("Android"),
+    //region ohos
+    Android("Android", "Jvm"),
+    //endregion
     Js("Web"),
     WasmJs("Web"),
     MacosArm64("Macos"),
-    IosArm64("Ios"),
-    IosSimulatorArm64("Ios"),
+    //region ohos
+    IosArm64("Ios", "UIKit"),
+    IosSimulatorArm64("Ios", "UIKit"),
+    //endregion
     TvosArm64("TvOs"),
     TvosSimulatorArm64("TvOs"),
     WatchosArm64("WatchOs"),
@@ -29,8 +31,10 @@ enum class ComposePlatforms(vararg val alternativeNames: String) {
     LinuxX64("Linux"),
     LinuxArm64("Linux"),
     MingwX64("Mingw"),
-    OhosArm64("Ohos", "ohosArm64"),
-    OhosX64("Ohos", "ohosX64"),
+    //region ohos
+    OhosArm64("Ohos"),
+    OhosX64("Ohos"),
+    //endregion
     ;
 
     private val namesLowerCased by lazy {
@@ -84,32 +88,30 @@ enum class ComposePlatforms(vararg val alternativeNames: String) {
             MacosArm64
         )
 
-        val WEB = EnumSet.of(
-            Js,
-            WasmJs
-        )
-
+        //region ohos
         val OHOS = EnumSet.of(
             OhosArm64,
             OhosX64
         )
 
+        //endregion
+        val WEB = EnumSet.of(
+            Js,
+            WasmJs
+        )
+
         val DARWIN = IOS + WATCH_OS + TV_OS + MACOS_NATIVE
 
+        //region ohos
         val GENERATE_KLIB = WEB + LINUX_NATIVE + WINDOWS_NATIVE + DARWIN + OHOS
+        //endregion
 
         val SKIKO_SUPPORT =
-            EnumSet.of(KotlinMultiplatform) +
-                JVM_BASED +
-                IOS +
-                MACOS_NATIVE +
-                LINUX_NATIVE +
-                TV_OS +
-                OHOS
+            //region ohos
+            EnumSet.of(KotlinMultiplatform) + JVM_BASED + IOS + MACOS_NATIVE + WEB + OHOS
+            //endregion
 
-        private val PARSABLE = EnumSet.allOf(ComposePlatforms::class.java)
-
-        val ALL = PARSABLE - OHOS
+        val ALL = EnumSet.allOf(ComposePlatforms::class.java)
 
         /**
          * Maps comma separated list of platforms into a set of [ComposePlatforms]
@@ -126,7 +128,7 @@ enum class ComposePlatforms(vararg val alternativeNames: String) {
                     return ALL
                 }
 
-                val matchingPlatforms = PARSABLE.filter { it.matches(name) }
+                val matchingPlatforms = ALL.filter { it.matches(name) }
                 if (matchingPlatforms.isNotEmpty()) {
                     platforms.addAll(matchingPlatforms)
                 } else {

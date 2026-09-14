@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+
 import androidx.build.SoftwareType
 import androidx.build.PlatformIdentifier
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -27,6 +28,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.navigation") {
         androidLibrary {
             compileSdk = 35
@@ -36,12 +38,8 @@ androidXMultiplatform {
         }
     }
     desktop()
-    linux()
     mac()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -51,6 +49,7 @@ androidXMultiplatform {
         commonMain.dependencies {
             api(project(":navigation:navigation-runtime"))
             api(project(":navigation:navigation-common"))
+            //region ohos
             api(project(":compose:animation:animation"))
             api(project(":compose:runtime:runtime"))
             api(project(":compose:runtime:runtime-saveable"))
@@ -65,6 +64,7 @@ androidXMultiplatform {
             implementation(project(":lifecycle:lifecycle-viewmodel-compose"))
             implementation(project(":savedstate:savedstate"))
             implementation(project(":savedstate:savedstate-compose"))
+            //endregion
             implementation(libs.kotlinCoroutinesCore)
             implementation(libs.kotlinSerializationCore)
         }
@@ -152,8 +152,10 @@ androidXMultiplatform {
             dependsOn(nonAndroidMain)
             dependencies {
                 // To comply with Klib resolver until https://youtrack.jetbrains.com/issue/KT-61096 is fixed
+                //region ohos
                 implementation(project(":savedstate:savedstate"))
                 implementation(project(":savedstate:savedstate-compose"))
+                //endregion
             }
         }
 
@@ -165,30 +167,10 @@ androidXMultiplatform {
             dependsOn(nonJvmMain)
         }
 
-        linuxMain {
-            kotlin.srcDir("src/unsupportedNativeMain/kotlin")
-        }
-
-        tvosMain {
-            kotlin.srcDir("src/unsupportedNativeMain/kotlin")
-        }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
         nativeTest {
             dependsOn(nonJvmTest)
         }
 
-        webMain {
-            dependsOn(nonJvmMain)
-        }
-
-        webTest {
-            dependsOn(nonJvmTest)
-        }
     }
 }
 

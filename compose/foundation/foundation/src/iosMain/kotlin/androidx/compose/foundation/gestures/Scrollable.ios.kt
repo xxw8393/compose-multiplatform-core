@@ -20,11 +20,15 @@ import androidx.compose.animation.core.generateDecayAnimationSpec
 import androidx.compose.foundation.cupertino.CupertinoScrollDecayAnimationSpec
 import androidx.compose.foundation.gestures.cupertino.CupertinoFlingBehavior
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ComposeTabService
 import androidx.compose.runtime.remember
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 
 internal actual fun platformScrollableDefaultFlingBehavior(): ScrollableDefaultFlingBehavior =
-    CupertinoFlingBehavior(CupertinoScrollDecayAnimationSpec().generateDecayAnimationSpec())
+    CupertinoFlingBehavior(
+        CupertinoScrollDecayAnimationSpec().generateDecayAnimationSpec(),
+        scrollAnimationFixUpEnabled = ComposeTabService.composeIOSScrollAnimationFixUpEnable,
+    )
 
 @Composable
 internal actual fun rememberPlatformDefaultFlingBehavior(): FlingBehavior =

@@ -30,6 +30,7 @@ import kotlinx.coroutines.withContext
 internal class CupertinoFlingBehavior(
     private val flingDecay: DecayAnimationSpec<Float>,
     private val motionDurationScale: MotionDurationScale = DefaultScrollMotionDurationScale,
+    private val scrollAnimationFixUpEnabled: Boolean = false,
 
     /*
      * Post-drag inertia with velocity below [velocityThreshold] value will be consumed entirely
@@ -61,7 +62,14 @@ internal class CupertinoFlingBehavior(
                     lastValue = value
                     velocityLeft = this.velocity
                     // avoid rounding errors and stop if anything is unconsumed
-                    if (abs(delta - consumed) > 0.5f) this.cancelAnimation()
+                    if (abs(delta - consumed) > 0.5f) {
+                        this.cancelAnimation()
+                    }
+                    // region Tencent Code
+                    else if (scrollAnimationFixUpEnabled && abs(value) > 0 && abs(delta) < 1) {
+                        this.forceStopAnimation()
+                    }
+                    // endregion
                 }
                 velocityLeft
             } else {

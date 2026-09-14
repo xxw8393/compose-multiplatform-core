@@ -20,7 +20,6 @@ package org.jetbrains.androidx.build
 
 import androidx.build.AndroidXMultiplatformExtension
 import androidx.build.ProjectLayoutType.Companion.isJetBrainsFork
-import androidx.build.multiplatformExtension
 import javax.inject.Inject
 import kotlinx.validation.ApiValidationExtension
 import kotlinx.validation.ExperimentalBCVApi
@@ -33,6 +32,7 @@ import org.gradle.api.tasks.testing.logging.TestLogEvent
 import org.gradle.kotlin.dsl.apply
 import org.jetbrains.kotlin.gradle.dsl.KotlinMultiplatformExtension
 import org.jetbrains.kotlin.gradle.plugin.KotlinMultiplatformPluginWrapper
+import org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget
 
 class JetBrainsAndroidXImplPlugin @Inject constructor(
     val componentFactory: SoftwareComponentFactory
@@ -59,11 +59,23 @@ class JetBrainsAndroidXImplPlugin @Inject constructor(
         enableBinaryCompatibilityValidator(project)
         val multiplatformExtension =
             project.extensions.getByType(KotlinMultiplatformExtension::class.java)
+        //region ohos
+        val compatibilityVersion = JETBRAINS_COMPILE_KOTLIN_VERSION.apiVersion.version
+        multiplatformExtension.sourceSets.configureEach { sourceSet ->
+            sourceSet.languageSettings.languageVersion = compatibilityVersion
+            sourceSet.languageSettings.apiVersion = compatibilityVersion
+        }
+        project.configureOhosBuildConfig(multiplatformExtension)
+        //endregion
 
-        // Parallel-graph back-end: consume `redirect { }` target declarations and re-root each
-        // redirect target onto an empty `redirectCommonMain` that depends on the androidx.* coord.
+        // Use the upstream 1.12 parallel graph for redirected target publications.
         project.extensions.findByType(AndroidXMultiplatformExtension::class.java)
-            ?.let { mpe -> project.applyParallelRedirectGraph(multiplatformExtension, mpe) }
+            //region ohos
+            ?.let { mpe ->
+                project.applyParallelRedirectGraph(multiplatformExtension, mpe)
+                project.configureCommonMetadataCompilation(multiplatformExtension, mpe)
+            }
+            //endregion
     }
 }
 
@@ -88,17 +100,18 @@ private fun Project.configureTests() {
 private fun enableBinaryCompatibilityValidator(project: Project) {
     project.afterEvaluate {
         if (JetBrainsPublication.shouldPublish(project)) {
-            val hasOhosTarget =
-                project.multiplatformExtension?.targets?.any {
-                    it.name == "ohosArm64" || it.name == "ohosX64"
-                } == true
-            if (hasOhosTarget) {
-                project.logger.lifecycle(
-                    "KOTLIN-VERSION-RISK: Skip BCV for ${project.path} because " +
-                        "kotlinx.binary-compatibility-validator cannot map OHOS targets."
-                )
-                return@afterEvaluate
-            }
+            // BCV 0.17.0 has a closed Konan-target name table and crashes while configuring
+            // custom OHOS targets. Keep publication and compilation available until BCV adds
+            // an extension point for third-party Kotlin/Native targets.
+            //region ohos
+            val hasOhosTarget = project.extensions
+                .getByType(KotlinMultiplatformExtension::class.java)
+                .targets
+                .filterIsInstance<KotlinNativeTarget>()
+                .any { it.konanTarget.name.startsWith("ohos_") }
+            if (hasOhosTarget) return@afterEvaluate
+
+            //endregion
             project.apply(plugin = "org.jetbrains.kotlinx.binary-compatibility-validator")
             project.extensions.getByType(ApiValidationExtension::class.java).apply {
                 klib.enabled = true

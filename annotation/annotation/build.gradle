@@ -15,23 +15,28 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidNative()
-    ios()
-    js()
-    jvm()
-    linux()
-    mac()
-    mingwX64()
-    ohosArm64()
-    ohosX64()
-    tvos()
-    wasmJs()
-    watchos()
+    //region ohos
+    ohos()
+    // Keep the old fork's publication model: OHOS is built locally, while platforms already
+    // provided by AndroidX are represented by redirect variants.
+    redirect("androidx.annotation") {
+        androidNative()
+        ios()
+        jvm()
+        js()
+        linux()
+        mac()
+        mingwX64()
+        tvos()
+        wasmJs()
+        watchos()
+    }
+    //endregion
 
     defaultPlatform(PlatformIdentifier.JVM)
 }
 
-tasks.matching { it.name == "jvmJar" }.configureEach {
+jvmJar {
     // Strip out typedef classes. For Android libraries, this is done
     // automatically by the Gradle plugin, but the Annotation library is a
     // plain jar, built by the regular Gradle java plugin. The typedefs
@@ -49,22 +54,8 @@ task annotationsZip(type: Zip) {
 
 // add annotations jar task as artifacts
 artifacts {
-    def jvmJarTask = tasks.findByName("jvmJar")
-    if (jvmJarTask != null) {
-        archives jvmJarTask
-    }
+    archives jvmJar
     archives annotationsZip
-}
-
-dependencies {
-    constraints {
-        // Prevents symbols duplication with old versions of JetBrains' fork.
-        // Starting with Compose Multiplatform 1.8.0, "annotation-internal" published as empty
-        // artifact with dependency to this androidx module.
-        commonMainImplementation("org.jetbrains.compose.annotation-internal:annotation:1.8.0") {
-            because "prevents symbols duplication"
-        }
-    }
 }
 
 androidx {

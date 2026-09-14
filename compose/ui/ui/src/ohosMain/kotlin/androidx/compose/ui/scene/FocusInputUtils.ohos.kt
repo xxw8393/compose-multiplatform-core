@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package androidx.compose.ui.scene
 
 import androidx.compose.ui.Modifier
@@ -21,6 +20,12 @@ import androidx.compose.ui.focus.FocusOwner
 import androidx.compose.ui.focus.FocusTargetNode
 import androidx.compose.ui.platform.PlatformTextInputModifierNode
 
+/**
+ * Whether the scene's active keyboard focus is on a text input (TextField / BasicTextField).
+ *
+ * Used when [androidx.compose.ui.semantics.SemanticsOwner] is unavailable (e.g. fusion before
+ * accessibility provider registers) as a fallback for IME hide / [keyboardImeSessionDidEnd].
+ */
 internal fun FocusOwner.isActiveFocusOnTextInput(): Boolean {
     val target = activeFocusTargetNode ?: return false
     if (!target.isAttached) return false
@@ -29,6 +34,7 @@ internal fun FocusOwner.isActiveFocusOnTextInput(): Boolean {
 
 private fun FocusTargetNode.hasPlatformTextInputInFocusHierarchy(): Boolean {
     if (node.containsPlatformTextInputInModifierChain()) return true
+    // FocusTarget and PlatformTextInputModifierNode are often siblings on the same layout node.
     val tailNode = node.coordinator?.tail?.node ?: return false
     return tailNode.containsPlatformTextInputInModifierChain()
 }

@@ -41,6 +41,7 @@ val MainScreen = Screen.Selection(
     Components,
     BugReproducers,
     GraphicsComponents,
+    Screen.Example("CachedPagesDemo") { CachedPagesDemo() }, //region Ohos
     Screen.Example("Example1") { Example1() },
     Screen.Example("ImageViewer") { ImageViewer() },
     Screen.Example("ViewModelExample") { ViewModelExample() },

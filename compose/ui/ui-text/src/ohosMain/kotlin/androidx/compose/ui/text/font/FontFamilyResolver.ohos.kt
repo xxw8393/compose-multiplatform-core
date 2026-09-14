@@ -5,19 +5,20 @@
 
 package androidx.compose.ui.text.font
 
+import androidx.annotation.RestrictTo
+
 internal actual fun createPlatformResolveInterceptor(): PlatformResolveInterceptor =
-    OhosPlatformResolveInterceptor
+    OHOSResolveInterceptor
 
-public object OHOSResolveInterceptor {
+/**
+ * OHOS platform resolve interceptor — mirrors JetBrains [IOSResolveInterceptor]:
+ * accessibility / config font-weight scale only. No FontRastr second channel.
+ */
+@RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+public object OHOSResolveInterceptor : PlatformResolveInterceptor {
+
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
     public var fontWeightScale: Float = 1.0f
-        set(value) {
-            if (field != value) {
-                field = value
-                cache.clear()
-            }
-        }
-
-    public var boldTextEnabled: Boolean = false
         set(value) {
             if (field != value) {
                 field = value
@@ -27,27 +28,14 @@ public object OHOSResolveInterceptor {
 
     private val cache = mutableMapOf<Int, FontWeight>()
 
-    public fun interceptFontWeight(fontWeight: FontWeight): FontWeight {
-        val finalFontWeight = if (boldTextEnabled) {
-            FontWeight((fontWeight.weight + 200).coerceIn(1, 900))
-        } else {
-            fontWeight
-        }
+    override fun interceptFontFamily(fontFamily: FontFamily?): FontFamily? = fontFamily
 
-        if (fontWeightScale == 1.0f) {
-            return finalFontWeight
-        }
-
-        val originalWeight = finalFontWeight.weight
-        return cache[originalWeight] ?: FontWeight(
-            (originalWeight * fontWeightScale).toInt().coerceIn(1, 900)
-        ).also {
-            cache[originalWeight] = it
-        }
+    override fun interceptFontWeight(fontWeight: FontWeight): FontWeight {
+        if (fontWeightScale == 1.0f) return fontWeight
+        val originalWeight = fontWeight.weight
+        cache[originalWeight]?.let { return it }
+        val scaled = FontWeight((originalWeight * fontWeightScale).toInt().coerceIn(1, 900))
+        cache[originalWeight] = scaled
+        return scaled
     }
-}
-
-private object OhosPlatformResolveInterceptor : PlatformResolveInterceptor {
-    override fun interceptFontWeight(fontWeight: FontWeight): FontWeight =
-        OHOSResolveInterceptor.interceptFontWeight(fontWeight)
 }

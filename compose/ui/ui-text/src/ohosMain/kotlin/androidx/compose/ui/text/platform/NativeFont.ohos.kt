@@ -1,0 +1,89 @@
+/*
+ * Copyright 2026
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+package androidx.compose.ui.text.platform
+
+import androidx.compose.ui.text.ExperimentalTextApi
+import androidx.compose.ui.text.InternalTextApi
+import org.jetbrains.skia.FontStyle as SkFontStyle
+import org.jetbrains.skia.Typeface as SkTypeface
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontStyle
+import org.jetbrains.skia.Data
+import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.FontSlant
+import org.jetbrains.skia.FontWidth
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.OHOSResolveInterceptor
+
+/**
+ * Strategy for creating a [LoadedFont] typeface.
+ *
+ * **Commercial Skia path:** [DefaultLoadedFontTypefaceLoader] via [FontMgr].
+ *
+ * **Legacy (fusion / OHRender) path:** optional [LoadedFontTypefaceLoaders.fusionLoader]
+ * injected only from the fusionRenderer source set when that backend is activated.
+ * Legacy must not leak into skikoMain ParagraphBuilder / PlatformFont.
+ */
+@InternalTextApi
+interface LoadedFontTypefaceLoader {
+    fun loadTypeface(data: ByteArray, ttcIndex: Int): SkTypeface
+}
+
+/**
+ * Resolver for the active [LoadedFontTypefaceLoader].
+ *
+ * [fusionLoader] is a **legacy** injection point (fusion / OHRender). Classic Skia builds
+ * leave it null and always use [DefaultLoadedFontTypefaceLoader].
+ */
+@InternalTextApi
+object LoadedFontTypefaceLoaders {
+    /** Legacy fusion/OHRender loader; null on commercial Skia path. */
+    var fusionLoader: LoadedFontTypefaceLoader? = null
+
+    val active: LoadedFontTypefaceLoader
+        get() = fusionLoader ?: DefaultLoadedFontTypefaceLoader
+}
+
+/** Commercial Skia self-render loader. */
+@InternalTextApi
+object DefaultLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
+    override fun loadTypeface(data: ByteArray, ttcIndex: Int): SkTypeface =
+        FontMgr.default.makeFromData(Data.makeFromBytes(data), ttcIndex)
+            ?: error("loadTypeface makeFromData failed")
+}
+
+@OptIn(ExperimentalTextApi::class, InternalTextApi::class)
+internal actual fun loadTypeface(font: Font): SkTypeface {
+    if (font !is PlatformFont) {
+        throw IllegalArgumentException("Unsupported font type: $font")
+    }
+    @Suppress("REDUNDANT_ELSE_IN_WHEN")
+    return when (font) {
+        is LoadedFont -> LoadedFontTypefaceLoaders.active.loadTypeface(font.getData(), 0)
+        is SystemFont -> FontMgr.default.legacyMakeTypeface(font.identity, font.skFontStyle)
+            ?: error("loadTypeface legacyMakeTypeface failed")
+        else -> throw IllegalArgumentException("Unsupported font type: $font")
+    }.cloneWithVariationSettings(font.variationSettings)
+}
+
+private val Font.skFontStyle: SkFontStyle
+    get() = SkFontStyle(
+        weight = OHOSResolveInterceptor.interceptFontWeight(this.weight).weight,
+        width = FontWidth.NORMAL,
+        slant = if (style == FontStyle.Italic) FontSlant.ITALIC else FontSlant.UPRIGHT
+    )
+
+internal actual fun currentPlatform(): Platform = Platform.OHOS

@@ -11,29 +11,23 @@ pluginManagement {
         }
          */
         if (true /* In JetBrains Fork */) {
-            // Use the joint-dev Maven proxy for OHOS-adapted build plugins.
-            def composeKotlinLocalRepo =
-                    gradle.startParameter.projectProperties["compose.kotlin.local.repo"] ?:
-                            System.getProperty("compose.kotlin.local.repo") ?:
-                                    System.getenv("KOTLIN_LOCAL_REPO")
-            if (composeKotlinLocalRepo != null && !composeKotlinLocalRepo.trim().isEmpty()) {
-                maven {
-                    url = file(composeKotlinLocalRepo).toURI()
-                    content {
-                        includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
-                    }
-                }
-            }
-            google()
-            maven {
-                url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public"
-            }
             mavenCentral {
                 url = "https://cache-redirector.jetbrains.com/maven-central"
             }
+            google()
             maven {
                 url = "https://plugins.gradle.org/m2/"
             }
+            //region ohos
+            maven {
+                url = "https://maven.eazytec-cloud.com/nexus/repository/maven-inner/"
+                content { includeGroupByRegex("org\\.jetbrains\\.kotlin.*") }
+            }
+            maven {
+                url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public/"
+                content { includeGroupByRegex("org\\.jetbrains\\.kotlin.*") }
+            }
+            //endregion
         }
     }
     includeBuild("androidx-settings-plugins")
@@ -422,10 +416,8 @@ def includeProject(String name, filePath, List<BuildType> filter = []) {
 //  needed only for the fork
 
 includeProject(":annotation:annotation")
-includeProject(":collection:collection")
-includeProject(":navigationevent:navigationevent")
-includeProject(":navigationevent:navigationevent-testing")
 includeProject(":annotation:annotation-sampled")
+includeProject(":collection:collection")
 includeProject(":compose:animation")
 includeProject(":compose:animation:animation")
 includeProject(":compose:animation:animation-lint")
@@ -456,6 +448,7 @@ includeProject(":compose:foundation:foundation-lint")
 includeProject(":compose:foundation:foundation:integration-tests:foundation-demos")
 includeProject(":compose:foundation:foundation:foundation-samples", "compose/foundation/foundation/samples")
 includeProject(":compose:integration-tests")
+includeProject(":compose:integration-tests:ohos-test-launcher")
 //includeProject(":compose:integration-tests:demos")
 includeProject(":compose:integration-tests:demos:common")
 includeProject(":compose:integration-tests:docs-snippets")
@@ -489,13 +482,14 @@ includeProject(":compose:material3:material3:material3-samples", "compose/materi
 includeProject(":compose:runtime")
 includeProject(":compose:runtime:runtime")
 includeProject(":compose:runtime:runtime-annotation")
-includeProject(":compose:runtime:runtime-annotation:runtime-annotation-samples", "compose/runtime/runtime-annotation/samples")
 includeProject(":compose:runtime:runtime-lint")
 includeProject(":compose:runtime:runtime-livedata")
 includeProject(":compose:runtime:runtime-livedata:runtime-livedata-samples", "compose/runtime/runtime-livedata/samples")
+//region ohos
 includeProject(":compose:runtime:runtime-retain")
-includeProject(":compose:runtime:runtime-retain:runtime-retain-samples", "compose/runtime/runtime-retain/samples")
 includeProject(":compose:runtime:runtime-retain-lint")
+includeProject(":compose:runtime:runtime-retain:runtime-retain-samples", "compose/runtime/runtime-retain/samples")
+//endregion
 includeProject(":compose:runtime:runtime-tracing")
 includeProject(":compose:runtime:runtime-rxjava2")
 includeProject(":compose:runtime:runtime-rxjava2:runtime-rxjava2-samples", "compose/runtime/runtime-rxjava2/samples")
@@ -508,6 +502,8 @@ includeProject(":compose:runtime:runtime:runtime-samples", "compose/runtime/runt
 includeProject(":compose:test-utils")
 includeProject(":compose:ui")
 includeProject(":compose:ui:ui")
+includeProject(":compose:ui:ui-adaptive")
+includeProject(":compose:ui:ui-arkui")
 includeProject(":compose:ui:ui-android-stubs")
 includeProject(":compose:ui:ui-geometry")
 includeProject(":compose:ui:ui-graphics")
@@ -534,13 +530,12 @@ includeProject(":compose:ui:ui-viewbinding")
 includeProject(":compose:ui:ui-viewbinding:ui-viewbinding-samples", "compose/ui/ui-viewbinding/samples")
 includeProject(":compose:ui:ui:integration-tests:ui-demos")
 includeProject(":compose:ui:ui:ui-samples", "compose/ui/ui/samples")
-includeProject(":compose:ui:ui-arkui")
 includeProject(":compose:ui:ui-uikit")
 includeProject(":compose:ui:ui-backhandler")
 
-includeProject(":graphics:graphics-shapes")
-
 includeProject(":kruth:kruth")
+
+includeProject(":graphics:graphics-shapes")
 
 includeProject(":lint-checks")
 includeProject(":lint-checks:integration-tests")
@@ -560,11 +555,14 @@ includeProject(":navigation:navigation-common")
 includeProject(":navigation:navigation-compose")
 includeProject(":navigation:navigation-runtime")
 includeProject(":navigation:navigation-testing")
-includeProject(":navigation3:navigation3-runtime")
 includeProject(":navigation3:navigation3-ui")
+includeProject(":navigation3:navigation3-runtime")
+includeProject(":navigationevent:navigationevent")
 includeProject(":navigationevent:navigationevent-compose")
+includeProject(":navigationevent:navigationevent-testing")
 includeProject(":savedstate:savedstate")
 includeProject(":savedstate:savedstate-compose")
+includeProject(":window:window-core")
 
 includeProject(":internal-testutils-common", "testutils/testutils-common",)
 includeProject(":internal-testutils-runtime", "testutils/testutils-runtime")
@@ -606,20 +604,24 @@ includeProject(":lifecycle:lifecycle-viewmodel-compose:lifecycle-viewmodel-compo
 includeProject(":lint-checks:integration-tests", "mpp/stub-project")
 includeProject(":navigation3:navigation3-ui:integration-tests:navigation3-demos", "mpp/stub-project")
 includeProject(":navigation3:navigation3-ui:navigation3-ui-samples", "mpp/stub-project")
+//region ohos
+includeProject(":navigation3:navigation3-runtime:navigation3-runtime-samples", "mpp/stub-project")
+//endregion
 includeProject(":navigation:navigation-common-lint", "mpp/stub-project")
 includeProject(":navigation:navigation-compose-lint", "mpp/stub-project")
 includeProject(":navigation:navigation-compose:integration-tests:navigation-demos", "mpp/stub-project")
 includeProject(":navigation:navigation-compose:navigation-compose-samples", "mpp/stub-project")
 includeProject(":navigation:navigation-runtime-lint", "mpp/stub-project")
-includeProject(":navigation3:navigation3-runtime:navigation3-runtime-samples", "mpp/stub-project")
 includeProject(":navigationevent:navigationevent-samples", "mpp/stub-project")
+//region ohos
+includeProject(":compose:runtime:runtime-annotation:runtime-annotation-samples", "mpp/stub-project")
+includeProject(":window:window-core-samples", "mpp/stub-project")
+//endregion
 includeProject(":paging:paging-compose", "mpp/stub-project")
 includeProject(":paging:paging-compose:integration-tests", "mpp/stub-project")
 includeProject(":paging:paging-compose:integration-tests:paging-demos", "mpp/stub-project")
 includeProject(":savedstate:savedstate-ktx", "mpp/stub-project")
 includeProject(":test:screenshot:screenshot", "mpp/stub-project")
-includeProject(":window:window-core")
-includeProject(":window:window-core-samples", "window/window-core/samples")
 includeProject(":window:window-testing", "mpp/stub-project")
 
 // ---------------------------------------------------------------------

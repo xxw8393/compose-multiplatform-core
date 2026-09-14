@@ -44,11 +44,11 @@ private var ohosUiDispatcherDispatchLoopDepth: Int = 0
  * Ported from AndroidUiDispatcher.
  *
  * This dispatcher handles events using both Handler.post and Choreographer.postFrameCallback.
- * It processes tasks whenever the first callback occurs (either onFrame or run),
+ * It processes tasks whenever the first callback occurs (either onFrame or run), 
  * ensuring tasks are executed as early as possible within a frame.
  *
  * Implements [MonotonicFrameClock] to ensure [withFrameNanos] can drive [ChoreographerManager]
- * for background heartbeats and frame-based animations.
+ * for frame-based animations while the page is active.
  */
 class OhosUiDispatcher private constructor(
     val choreographer: Choreographer,
@@ -75,11 +75,23 @@ class OhosUiDispatcher private constructor(
     override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
         return suspendCancellableCoroutine { continuation ->
             val callback = object : FrameCallback {
+                // region ohos
+                override val isFrameClockAwaiter: Boolean = true
+                // endregion
+
                 override fun doFrame(frameTimeNanos: Long) {
+                    // region ohos
+                    if (!continuation.isActive) return
+                    // endregion
                     continuation.resume(onFrame(frameTimeNanos))
                 }
             }
             choreographer.postFrameCallback(callback)
+            // region ohos
+            continuation.invokeOnCancellation {
+                choreographer.removeFrameCallback(callback)
+            }
+            // endregion
         }
     }
 
@@ -97,8 +109,14 @@ class OhosUiDispatcher private constructor(
      * A process-wide counter is wrong: Ace accessibility hover runs on another thread; if that thread saw
      * "already inside loop", [isDispatchNeeded] would be false and Compose would run off-thread (SIGSEGV).
      */
-    override fun isDispatchNeeded(context: CoroutineContext): Boolean =
-        ohosUiDispatcherDispatchLoopDepth == 0
+    override fun isDispatchNeeded(context: CoroutineContext): Boolean {
+        // region OHOS
+        // FrameRecomposer can be created from inside this dispatch loop. GlobalSnapshotManager
+        // probes its bare FlushCoroutineDispatcher during registration; treating that probe as
+        // immediate would skip the snapshot apply pump and lose draw-only state invalidations.
+        return ohosUiDispatcherDispatchLoopDepth == 0 || context is FlushCoroutineDispatcher
+        // endregion
+    }
 
     private val dispatchCallback = object : FrameCallback, Runnable {
         override fun run() {

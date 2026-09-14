@@ -7,10 +7,10 @@ import kotlin.math.max
 import org.jetbrains.skia.Image
 
 /**
- * SR002-AR002 (OHOS): Offscreen snapshot budget / LRU for render-result reuse.
+ * Offscreen snapshot budget / LRU for render-result reuse.
  *
  * Important:
- * - This is NOT SR004 image resource cache (decoded ImageBitmap).
+ * - This is NOT YUV image resource cache (decoded ImageBitmap).
  * - This does NOT manage GPU texture/FBO ids.
  * - It only holds strong references to Skia [Image] snapshots and enforces a budget via LRU.
  *
@@ -54,13 +54,14 @@ internal object OhosOffscreenSnapshotBudget {
         internal var prev: Entry? = null
         internal var next: Entry? = null
         internal var pinCount: Int = 0
+        internal var pendingRelease: Boolean = false
 
         val imageOrNull: Image?
             get() = image
     }
 
     fun register(image: Image, widthPx: Int, heightPx: Int): Entry {
-        // SR002-AR002: use a simple estimate; do not attempt to infer VRAM usage.
+        // Use a simple estimate; do not attempt to infer VRAM usage.
         val bytes = max(0, widthPx) * max(0, heightPx) * 4L
         val entry = Entry(image, estimatedBytes = bytes)
         val toClose = mutableListOf<Image>()
@@ -97,6 +98,9 @@ internal object OhosOffscreenSnapshotBudget {
             val toClose = mutableListOf<Image>()
             synchronized(lock) {
                 entry.pinCount--
+                if (entry.pinCount == 0 && entry.pendingRelease) {
+                    closeEntryLocked(entry, toClose)
+                }
                 evictLocked(toClose)
             }
             toClose.forEach { it.close() }
@@ -106,12 +110,12 @@ internal object OhosOffscreenSnapshotBudget {
     fun release(entry: Entry) {
         val toClose = mutableListOf<Image>()
         synchronized(lock) {
-            val img = entry.image ?: return
-            entry.image = null
-            removeLocked(entry)
-            _currentSizeBytes -= entry.estimatedBytes
-            _entryCount--
-            toClose.add(img)
+            if (entry.image == null) return
+            if (entry.pinCount > 0) {
+                entry.pendingRelease = true
+                return
+            }
+            closeEntryLocked(entry, toClose)
             evictLocked(toClose)
         }
         toClose.forEach { it.close() }
@@ -136,10 +140,23 @@ internal object OhosOffscreenSnapshotBudget {
     private fun collectAllImagesLocked(out: MutableList<Image>) {
         var cur = head
         while (cur != null) {
-            cur.image?.let(out::add)
-            cur.image = null
+            if (cur.pinCount > 0) {
+                cur.pendingRelease = true
+            } else {
+                cur.image?.let(out::add)
+                cur.image = null
+            }
             cur = cur.next
         }
+    }
+
+    private fun closeEntryLocked(entry: Entry, toClose: MutableList<Image>) {
+        entry.image?.let(toClose::add)
+        entry.image = null
+        entry.pendingRelease = false
+        removeLocked(entry)
+        _currentSizeBytes -= entry.estimatedBytes
+        _entryCount--
     }
 
     private fun evictLocked(toClose: MutableList<Image>) {
@@ -193,3 +210,4 @@ internal object OhosOffscreenSnapshotBudget {
         entry.next = null
     }
 }
+

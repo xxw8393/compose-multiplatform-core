@@ -31,85 +31,42 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        namespace = "androidx.lifecycle.runtime.compose"
+    //region ohos
+    ohos()
+    //endregion
+    redirect("androidx.lifecycle") {
+        androidLibrary {
+            namespace = "org.jetbrains.lifecycle.runtime.compose"
+        }
+        //region ohos
+        desktop()
+        mingwX64()
+        linux()
+        mac()
+        tvos()
+        watchos()
+        js()
+        wasmJs()
+        //endregion
     }
-    desktop()
-    mingwX64()
-    linux()
-    mac()
     ios()
-    tvos()
-    watchos()
-    js()
-    wasmJs()
-    ohosArm64()
-    ohosX64()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
-        commonMain.dependencies {
-            api(project(":lifecycle:lifecycle-runtime"))
-            api(project(":annotation:annotation"))
-            api(project(":compose:runtime:runtime"))
-        }
-
-        commonTest.dependencies {
-            implementation(libs.kotlinTest)
-        }
-
-        androidMain.dependencies {
-            // Although this artifact is empty, it ensures that upgrading
-            // `lifecycle-runtime-compose` also updates `lifecycle-runtime-ktx`
-            // in cases where our constraints fail (e.g., internally in AndroidX
-            // when using project dependencies).
-            def lifecycleRuntimeKtx = findProject(":lifecycle:lifecycle-runtime-ktx")
-            if (lifecycleRuntimeKtx != null) {
-                api(lifecycleRuntimeKtx)
+        commonMain {
+            dependencies {
+                // Keep direct references to fork versions to correctly resolve
+                // new redirections to Google's artifacts.
+                //region ohos
+                api(project(":annotation:annotation"))
+                //endregion
+                implementation(project(":lifecycle:lifecycle-common"))
+                api(project(":lifecycle:lifecycle-runtime"))
+                //region ohos
+                api(project(":compose:runtime:runtime"))
+                //endregion
             }
-        }
-
-        androidDeviceTest.dependencies {
-            implementation(project(":lifecycle:lifecycle-runtime-testing"))
-            implementation(project(":compose:ui:ui-test"))
-            implementation(project(":compose:test-utils"))
-            implementation(libs.testRules)
-            implementation(libs.testRunner)
-            implementation(libs.kotlinTest)
-            implementation(project(":kruth:kruth"))
-        }
-
-        create("nonAndroidMain").dependsOn(commonMain)
-        create("nonAndroidTest").dependsOn(commonTest)
-
-        desktopMain.dependsOn(nonAndroidMain)
-        desktopTest.dependsOn(nonAndroidTest)
-
-        nonJvmMain.dependsOn(nonAndroidMain)
-        nonJvmTest.dependsOn(nonAndroidTest)
-    }
-}
-
-dependencies {
-    def lifecycleRuntimeComposeLint = findProject(":lifecycle:lifecycle-runtime-compose-lint")
-    if (lifecycleRuntimeComposeLint != null) {
-        lintPublish(lifecycleRuntimeComposeLint)
-    }
-
-    constraints {
-        // Prevents runtime resolution failures. The reflection fallback for Compose 1.6.*
-        // was removed to eliminate brittle cross-package coupling. This constraint ensures
-        // the runtime provides the statically defined LocalLifecycleOwner.
-        androidMainImplementation("androidx.compose.ui:ui:1.7.0") {
-            because "Requires Compose 1.7+ to resolve LocalLifecycleOwner without reflection"
-        }
-
-        // Prevents symbols duplication with old versions of JetBrains' fork.
-        // Starting with version 2.9.5, this module is published as empty artifact with dependency
-        // to this androidx module.
-        commonMainImplementation("org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose:2.9.5") {
-            because "prevents symbols duplication"
         }
     }
 }
@@ -119,9 +76,4 @@ androidx {
     type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
     inceptionYear = "2021"
     description = "Compose integration with Lifecycle"
-    def lifecycleRuntimeComposeSamples =
-        findProject(":lifecycle:lifecycle-runtime-compose:lifecycle-runtime-compose-samples")
-    if (lifecycleRuntimeComposeSamples != null) {
-        samples(lifecycleRuntimeComposeSamples)
-    }
 }

@@ -24,8 +24,6 @@
 
 import androidx.build.PlatformIdentifier
 import androidx.build.SoftwareType
-import androidx.build.KmpPlatformsKt
-import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
 plugins {
     id("AndroidXPlugin")
@@ -33,38 +31,29 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        compileSdk = 35
-        namespace = "androidx.graphics.shapes"
+    //region ohos
+    ohos()
+    //endregion
+    //region ohos
+    redirect("androidx.graphics") {
+        androidLibrary {
+            namespace = "org.jetbrains.androidx.graphics.shapes"
+        }
+        desktop()
+        ios()
+        mac()
+        linux()
+        watchos()
+        tvos()
+        js()
+        wasmJs()
     }
-    desktop()
-    mac()
-    linux()
-    ios()
-    ohosArm64()
-    ohosX64()
-    js()
-    wasmJs()
+    //endregion
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 }
 
 kotlin {
-    if (KmpPlatformsKt.enableJs(project)) {
-        js {
-            browser()
-        }
-    }
-    if (KmpPlatformsKt.enableWasmJs(project)) {
-        wasmJs()
-    }
-
-    watchosArm64()
-    watchosArm32()
-    watchosSimulatorArm64()
-    tvosArm64()
-    tvosSimulatorArm64()
-
     sourceSets {
         configureEach {
             languageSettings.optIn("kotlin.RequiresOptIn")
@@ -86,99 +75,21 @@ kotlin {
             }
         }
 
-        jvmMain {
-            dependsOn(commonMain)
-            dependencies {
-            }
-        }
-
-        jvmTest {
-            dependsOn(commonTest)
-            dependencies {
-            }
-        }
-
         androidMain {
-            dependsOn(jvmMain)
             dependencies {
                 implementation("androidx.core:core-ktx:1.10.0")
                 implementation("androidx.annotation:annotation-experimental:1.4.1")
             }
         }
 
-        androidInstrumentedTest {
-            dependsOn(jvmTest)
-            dependencies {
-                implementation(libs.testRules)
-                implementation(libs.testRunner)
-                implementation(libs.junit)
-            }
-        }
-
-        desktopMain {
-            dependsOn(jvmMain)
-        }
-
-        desktopTest {
-            dependsOn(jvmTest)
-        }
-
-        nonJvmMain {
-            dependsOn(commonMain)
-        }
-
-        nonJvmTest {
-            dependsOn(commonTest)
-        }
-
-        nativeMain {
-            dependsOn(nonJvmMain)
-        }
-
-        nativeTest {
-            dependsOn(nonJvmTest)
-        }
-
-        jsMain {
-            dependsOn(nonJvmMain)
-            dependencies {
-                implementation(libs.kotlinStdlib)
-            }
-        }
-
-        jsTest {
-            dependencies {
-                implementation(libs.kotlinStdlib)
-                implementation(libs.kotlinTest)
-            }
-        }
-
-        wasmJsMain {
-            dependsOn(nonJvmMain)
-            dependencies {
-                implementation(libs.kotlinStdlib)
-            }
-        }
-
-        wasmJsTest {
-            dependencies {
-                implementation(libs.kotlinStdlib)
-                implementation(libs.kotlinTest)
-            }
-        }
-
-        targets.configureEach { target ->
-            if (target.platformType == KotlinPlatformType.native) {
-                target.compilations["main"].defaultSourceSet.dependsOn(nativeMain)
-                target.compilations["test"].defaultSourceSet.dependsOn(nativeTest)
-            }
-        }
     }
 }
 
 androidx {
     name = "Graphics Shapes"
+    //region ohos
     type = SoftwareType.PUBLISHED_LIBRARY
+    //endregion
     mavenVersion = LibraryVersions.GRAPHICS_SHAPES
     inceptionYear = "2022"
     description = "create and render rounded polygonal shapes"

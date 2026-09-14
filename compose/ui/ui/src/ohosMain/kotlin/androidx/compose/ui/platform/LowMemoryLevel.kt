@@ -100,11 +100,11 @@ object LowMemoryMonitor {
     fun addCallback(callback: OnLowMemoryCallback) {
         synchronized(lock) {
             if (callback in callbacks) {
-                kLog.d("LowMemory:", "addCallback ignored (duplicate) callback=${callback.identity()}")
+                kLog.d("LowMemory: addCallback ignored (duplicate) callback=${callback.identity()}")
                 return
             }
             callbacks.add(callback)
-            kLog.i("LowMemory:", "addCallback callback=${callback.identity()} total=${callbacks.size}")
+            kLog.i("LowMemory: addCallback callback=${callback.identity()} total=${callbacks.size}")
         }
     }
 
@@ -115,8 +115,7 @@ object LowMemoryMonitor {
         synchronized(lock) {
             val removed = callbacks.remove(callback)
             kLog.i(
-                "LowMemory:",
-                "removeCallback callback=${callback.identity()} removed=$removed total=${callbacks.size}"
+                "LowMemory: removeCallback callback=${callback.identity()} removed=$removed total=${callbacks.size}"
             )
         }
     }
@@ -128,24 +127,21 @@ object LowMemoryMonitor {
     fun notifyLowMemory(level: LowMemoryLevel, appInForeground: Boolean = true) {
         val list = synchronized(lock) { callbacks.toList() }
         kLog.i(
-            "LowMemory:",
-            "Dispatch begin level=${level.name}(${level.value}) foreground=$appInForeground callbacks=${list.size}"
+            "LowMemory: Dispatch begin level=${level.name}(${level.value}) foreground=$appInForeground callbacks=${list.size}"
         )
         list.forEach { callback ->
             try {
                 callback.onLowMemory(level, appInForeground)
                 kLog.d(
-                    "LowMemory:",
-                    "Callback success callback=${callback.identity()} level=${level.name} foreground=$appInForeground"
+                    "LowMemory: Callback success callback=${callback.identity()} level=${level.name} foreground=$appInForeground"
                 )
             } catch (t: Throwable) {
                 kLog.e(
-                    "LowMemory:",
-                    "Callback failed callback=${callback.identity()} level=${level.name} foreground=$appInForeground error=${t.message}"
+                    "LowMemory: Callback failed callback=${callback.identity()} level=${level.name} foreground=$appInForeground error=${t.message}"
                 )
             }
         }
-        kLog.i("LowMemory:", "Dispatch end level=${level.name} foreground=$appInForeground")
+        kLog.i("LowMemory: Dispatch end level=${level.name} foreground=$appInForeground")
     }
 
     /**
@@ -161,8 +157,7 @@ object LowMemoryMonitor {
                 mapOhosMemoryLevelToLowMemoryLevel(rawLevel)
             }
         kLog.i(
-            "LowMemory:",
-            "Host notify raw=$rawLevel foreground=$appInForeground -> level=${level.name}(${level.value}) " +
+            "LowMemory: Host notify raw=$rawLevel foreground=$appInForeground -> level=${level.name}(${level.value}) " +
                 "(source=${if (androidSpace) "android_trim" else "ohos_memory_level"})"
         )
         notifyLowMemory(level, appInForeground)

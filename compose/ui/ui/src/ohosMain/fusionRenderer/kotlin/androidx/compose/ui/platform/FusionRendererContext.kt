@@ -11,7 +11,6 @@ import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_registerF
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.OhosTrace
-import androidx.compose.ui.interop.TraceChainToken
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.call
 import androidx.compose.ui.napi.nApiValue
@@ -19,39 +18,17 @@ import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.staticCFunction
-import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.impl.SkikoOverlayExports
 import org.jetbrains.skiko.ArkTsContext
 import org.jetbrains.skiko.CRenderNode
 import org.jetbrains.skiko.JsRenderNode
 import org.jetbrains.skiko.RenderNode
-import org.jetbrains.skiko.currentNanoTime
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ref
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 internal val FUSION_RENDERER_VIEW_MAP = HashMap<Int, ComposeArkUIViewContainer>()
-private val FUSION_RENDERER_FRAME_TRACE_TOKENS = HashMap<Int, ArrayDeque<TraceChainToken>>()
-private val FUSION_RENDERER_DRAW_TRACE_TOKENS = HashMap<Int, ArrayDeque<TraceChainToken>>()
 
-private fun HashMap<Int, ArrayDeque<TraceChainToken>>.enqueue(id: Int, token: TraceChainToken) {
-    getOrPut(id) { ArrayDeque() }.addLast(token)
-}
-
-private fun HashMap<Int, ArrayDeque<TraceChainToken>>.endOldest(id: Int) {
-    val tokens = get(id) ?: return
-    OhosTrace.endChain(tokens.removeFirst())
-    if (tokens.isEmpty()) remove(id)
-}
-
-private fun HashMap<Int, ArrayDeque<TraceChainToken>>.endNewest(id: Int) {
-    val tokens = get(id) ?: return
-    OhosTrace.endChain(tokens.removeLast())
-    if (tokens.isEmpty()) remove(id)
-}
-
-private fun HashMap<Int, ArrayDeque<TraceChainToken>>.endAll(id: Int) {
-    remove(id)?.forEach { token -> OhosTrace.endChain(token) }
-}
 private fun napi_value.getFrameManager(): FrameManager =
     JsImportFrameManager(JsEnv.createReference(this))
 
@@ -71,7 +48,7 @@ private class JsImportFrameManager(private var instance: napi_ref?) : FrameManag
 
     override fun buildArkUIView(view: ArkUIView) {
         val arkUIView = this.instance.call("buildView", view.name.nApiValue(), view.parameter.jsValue)
-        OhosTrace.traceSync("bindJs") {
+        OhosTrace.traceSync("FusionRendererContext:buildArkUIView") {
             view.bindJs(arkUIView)
         }
     }
@@ -90,23 +67,15 @@ private class JsImportFrameManager(private var instance: napi_ref?) : FrameManag
 
 @OptIn(ExperimentalForeignApi::class)
 fun fusionRendererNodeDrawCallback(id: Int, canvas: COpaquePointer) {
-    FUSION_RENDERER_FRAME_TRACE_TOKENS.endOldest(id)
-    FUSION_RENDERER_DRAW_TRACE_TOKENS.endOldest(id)
     val renderNodeUIView = FUSION_RENDERER_VIEW_MAP[id] ?: run {
         kLog.w("fusionRendererNodeDrawCallback: no view for id=$id in VIEW_MAP")
         return
     }
-    val frameTime = currentNanoTime()
-    OhosTrace.traceSync("ui", "fusion_renderer", "draw_callback") {
-        OhosTrace.traceValue(
-            "ui",
-            "fusion_renderer",
-            "draw_callback_timestamp",
-            frameTime,
-            "ns",
-        )
-        renderNodeUIView.onDraw(Canvas.makeFromNative(canvas.rawValue), frameTime, frameTime)
-    }
+    // Overlay puncture: makeFromNative lives on fusion Companion extension; call the
+    // api-base SkikoOverlayExports so both/api+overlay compiles without relying on
+    // extension import visibility across unique_name boundaries.
+    renderNodeUIView.onDraw(SkikoOverlayExports.makeUnmanagedCanvas(canvas.rawValue), 0, 0)
+    ChoreographerManager.onRenderNodeRedrawFinished(id)
 }
 
 private fun BasicArkUIViewController.fusionRendererContext(): FusionRendererContext? =
@@ -141,9 +110,39 @@ internal fun initFusionRendererContext(
     fixed: Boolean
 ) {
     ArkTsContext.initEnv(env)
+    ArkTsContext.initRatio(ratio.toFloat())
     JsRenderNode.initJsRenderNodeContext(nodeConstructor, statusModifyConstructor, staticCFunction(::fusionRendererNodeDrawCallback))
-    JsRenderNode.setPixelRatio(ratio)
+    updateFusionRendererPixelRatio(ratio)
     CRenderNode.setCAPIFixed(fixed)
+}
+
+internal fun updateFusionRendererPixelRatio(ratio: Double) {
+    JsRenderNode.setPixelRatio(ratio)
+}
+
+internal fun syncFusionRendererDensityAfterConfigurationChange(
+    container: ComposeArkUIViewContainer,
+    surfaceWidth: Int,
+    surfaceHeight: Int,
+) {
+    // Called only from Fusion SurfaceLifecycleHandler. Resolve context first so JsRenderNode is
+    // never touched when context is unavailable (avoids IrLinkageError with skia-only skiko).
+    val ctx = getOrCreateFusionRendererContext(container) ?: return
+    val ratio = container.rawDensity.toDouble()
+    updateFusionRendererPixelRatio(ratio)
+    kLog.d(
+        "syncFusionRendererDensityAfterConfigurationChange[v3-forceResize] ratio=$ratio " +
+            "surface=${surfaceWidth}x$surfaceHeight"
+    )
+    if (surfaceWidth > 0 && surfaceHeight > 0) {
+        // Some fused-renderer stacks keep an internal "same size" short-circuit while density
+        // changed but px size remains unchanged. Force a tiny resize pulse to break the cache,
+        // then restore the real size so vp<->px mapping is recalculated with latest ratio.
+        val pulseWidth = if (surfaceWidth > 1) surfaceWidth - 1 else surfaceWidth + 1
+        ctx.resize(pulseWidth, surfaceHeight)
+        ctx.resize(surfaceWidth, surfaceHeight)
+    }
+    ctx.notifyRedraw()
 }
 
 internal fun getOrCreateFusionRendererContext(container: ComposeArkUIViewContainer): FusionRendererContext? =
@@ -171,7 +170,7 @@ internal class FusionRendererContext(
     internal var renderNode: RenderNode? = null
         private set
 
-    private val uiDvsyncLease = FusionRendererUiDvsyncLease()
+    private val uiDvsyncLease = FusionRendererUiDvsyncLease(container.hashCode())
 
     override val renderNodeId: Int?
         get() = renderNode?.id
@@ -228,35 +227,8 @@ internal class FusionRendererContext(
         (renderNode as? JsRenderNode)?.getJsNode()
 
     fun notifyRedraw() {
-        OhosTrace.tracePoint("ui", "fusion_renderer", "notify_redraw")
-        val id = renderNodeId
-        if (id != null) {
-            FUSION_RENDERER_DRAW_TRACE_TOKENS.enqueue(
-                id,
-                OhosTrace.beginChain("ui", "fusion_renderer", "notify_to_draw")
-            )
-        }
-        try {
-            renderNode?.notifyRedraw()
-        } catch (throwable: Throwable) {
-            if (id != null) {
-                FUSION_RENDERER_DRAW_TRACE_TOKENS.endNewest(id)
-            }
-            throw throwable
-        }
-    }
-
-    fun beginPostFrameCallbackTrace() {
-        val id = renderNodeId ?: return
-        FUSION_RENDERER_FRAME_TRACE_TOKENS.enqueue(
-            id,
-            OhosTrace.beginChain("ui", "fusion_renderer", "post_frame_callback_to_draw")
-        )
-    }
-
-    fun cancelPostFrameCallbackTrace() {
-        val id = renderNodeId ?: return
-        FUSION_RENDERER_FRAME_TRACE_TOKENS.endNewest(id)
+        OhosTrace.tracePoint("FusionRendererContext:notifyRedraw")
+        renderNode?.notifyRedraw()
     }
 
     fun resize(width: Int, height: Int) {
@@ -279,11 +251,7 @@ internal class FusionRendererContext(
         uiDvsyncLease.dispose()
         frameMgr?.onDispose()
         frameMgr = null
-        renderNode?.id?.let { id ->
-            FUSION_RENDERER_FRAME_TRACE_TOKENS.endAll(id)
-            FUSION_RENDERER_DRAW_TRACE_TOKENS.endAll(id)
-            FUSION_RENDERER_VIEW_MAP.remove(id)
-        }
+        FUSION_RENDERER_VIEW_MAP.remove(renderNode?.id)
         if (accessibilityRootNodeRegistered) {
             androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(container.id)
             kLog.d("FusionAccessibility:", "root node unregistered", container.id)

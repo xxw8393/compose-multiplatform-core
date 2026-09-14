@@ -31,17 +31,21 @@ plugins {
 }
 
 androidXMultiplatform {
-    ios()
-    js()
-    jvm()
-    linux()
-    mac()
-    mingwX64()
-    ohosArm64()
-    ohosX64()
-    tvos()
-    wasmJs()
-    watchos()
+    //region ohos
+    ohos()
+    // Keep the old fork's publication model: only OHOS uses the local implementation.
+    redirect("androidx.collection") {
+        ios()
+        jvm()
+        js()
+        linux()
+        mac()
+        mingwX64()
+        tvos()
+        wasmJs()
+        watchos()
+    }
+    //endregion
 
     defaultPlatform(PlatformIdentifier.JVM)
 
@@ -52,13 +56,17 @@ androidXMultiplatform {
         }
 
         commonMain.dependencies {
+            //region ohos
+            // OHOS needs the fork's OHOS variant. Redirected targets resolve this project's
+            // corresponding empty redirect variant, so they still use upstream AndroidX.
             api(project(":annotation:annotation"))
+            //endregion
         }
 
         commonTest.dependencies {
             implementation(libs.kotlinTest)
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+            implementation(libs.kotlinCoroutinesCore)
+            implementation(libs.kotlinCoroutinesTest)
         }
 
         jvmMain.dependencies {
@@ -66,6 +74,9 @@ androidXMultiplatform {
         }
 
         nonJsTest.dependsOn(commonTest)
+        def commonNonWebTest = maybeCreate("commonNonWebTest")
+        commonNonWebTest.dependsOn(commonTest)
+        ohosTest.dependsOn(commonNonWebTest)
         jvmTest {
             dependsOn(nonJsTest)
             dependencies {
@@ -77,29 +88,19 @@ androidXMultiplatform {
 
         unixMain.dependsOn(nativeMain)
         appleMain.dependsOn(unixMain)
-        linuxMain.dependsOn(unixMain)
 
+        //region ohos
         def jbMain = maybeCreate("jbMain")
         jbMain.dependsOn(commonMain)
         jbMain.dependencies {
             implementation(libs.atomicFu)
         }
-        jvmMain.dependsOn(jbMain)
-        nativeMain.dependsOn(jbMain)
+        // Redirected targets stay on redirectCommonMain. Only OHOS consumes the fork implementation.
+        ohosMain.dependsOn(jbMain)
 
+        //endregion
         nativeTest.dependsOn(nonJsTest)
         wasmJsTest.dependsOn(nonJsTest)
-    }
-}
-
-dependencies {
-    constraints {
-        // Prevents symbols duplication with old versions of JetBrains' fork.
-        // Starting with Compose Multiplatform 1.8.0, "collection-internal" published as empty
-        // artifact with dependency to this androidx module.
-        commonMainImplementation("org.jetbrains.compose.collection-internal:collection:1.8.0") {
-            because "prevents symbols duplication"
-        }
     }
 }
 

@@ -43,8 +43,13 @@ enum class KotlinTarget(val apiVersion: KotlinVersion, val catalogVersion: Strin
     KOTLIN_2_1(KotlinVersion.KOTLIN_2_1, "kotlin21"),
     KOTLIN_2_2(KotlinVersion.KOTLIN_2_2, "kotlin22"),
     KOTLIN_2_3(KotlinVersion.KOTLIN_2_3, "kotlin23"),
+    //region ohos
+    KOTLIN_2_4(KotlinVersion.KOTLIN_2_4, "kotlin"),
+    //endregion
     DEFAULT(JETBRAINS_COMPILE_KOTLIN_VERSION),
-    LATEST(KOTLIN_2_3);
+    //region ohos
+    LATEST(KOTLIN_2_4);
+    //endregion
 
     constructor(
         kotlinTarget: KotlinTarget

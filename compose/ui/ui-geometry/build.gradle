@@ -31,6 +31,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.ui") {
         androidLibrary {
             namespace = "org.jetbrains.androidx.compose.ui.geometry"
@@ -39,11 +40,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 

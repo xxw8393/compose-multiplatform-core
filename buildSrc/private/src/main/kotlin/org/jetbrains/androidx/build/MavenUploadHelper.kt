@@ -40,17 +40,18 @@ import org.dom4j.DocumentFactory
 import org.dom4j.Element
 import org.dom4j.io.SAXReader
 import org.dom4j.io.XMLWriter
+import org.gradle.api.Action
 import org.gradle.api.Project
 import org.gradle.api.XmlProvider
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.component.ComponentWithVariants
 import org.gradle.api.component.SoftwareComponent
 import org.gradle.api.component.SoftwareComponentFactory
+import org.gradle.api.credentials.PasswordCredentials
 import org.gradle.api.internal.component.SoftwareComponentInternal
 import org.gradle.api.internal.component.UsageContext
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.provider.Provider
-import org.gradle.api.artifacts.repositories.PasswordCredentials
 import org.gradle.api.publish.PublishingExtension
 import org.gradle.api.publish.maven.MavenPom
 import org.gradle.api.publish.maven.MavenPublication
@@ -131,17 +132,34 @@ private fun Project.configureComponentPublishing(
     configure<PublishingExtension> {
         repositories {
             it.maven { repo ->
-                repo.name = "Maven"
-                val composeRepoUrl = providers.environmentVariable("COMPOSE_REPO_URL").orNull
-                if (composeRepoUrl.isNullOrBlank()) {
-                    repo.setUrl(getRepositoryDirectory())
-                } else {
-                    repo.setUrl(composeRepoUrl)
-                    repo.credentials(PasswordCredentials::class.java) {
-                        it.username = providers.environmentVariable("COMPOSE_REPO_USERNAME").orNull
-                        it.password = providers.environmentVariable("COMPOSE_REPO_KEY").orNull
+                repo.apply {
+                    setUrl(findProperty("maven.remote.url").toString())
+                    credentials {
+                        it.username = findProperty("maven.remote.username")?.toString()
+                        it.password = findProperty("maven.remote.password")?.toString()
+
+                        if (it.username.isNullOrBlank() || it.password.isNullOrBlank()) {
+                            logger.warn(
+                                """
+                                |Maven credentials are not properly configured.
+                                |Get them here: ${findProperty("maven.remote.manager.url")}.
+                                """.trimMargin()
+                            )
+                        }
                     }
                 }
+            }
+        }
+        repositories {
+            it.maven { repo ->
+                repo.name = "RemoteMaven"
+                repo.setUrl(findProperty("maven.remote.url").toString())
+                repo.isAllowInsecureProtocol = true
+                val passwordCredentials = Action<PasswordCredentials> { credentials ->
+                    credentials.username = findProperty("maven.remote.username")?.toString()
+                    credentials.password = findProperty("maven.remote.password")?.toString()
+                }
+                repo.credentials(passwordCredentials)
             }
         }
         publications {
@@ -181,12 +199,26 @@ private fun Project.configureComponentPublishing(
     }
 
     project.tasks.withType(GenerateModuleMetadata::class.java).configureEach { task ->
+        val metadataOutputFile = task.outputFile
+        //region ohos
+        val ohosSkikoVersion =
+            if (task.name.startsWith("generateMetadataFileForOhos", ignoreCase = true)) {
+                versionCatalogVersion("skikoOhos")
+            } else {
+                null
+            }
+        //endregion
 //        val capabilitiesToRemove = publishedRedirectionCapabilities() // TODO CMP-10368 fix old capability mechanism after migration to new artifact redirection
         task.doLast {
-            val metadataFile = task.outputFile.asFile.get()
+            val metadataFile = metadataOutputFile.asFile.get()
             val metadataString = metadataFile.readText()
             val modifiedMetadataString = modifyGradleMetadata(metadataString) { metadata ->
 //                filterGradleMetadataCapabilities(metadata, capabilitiesToRemove)  // TODO CMP-10368 fix old capability mechanism after migration to new artifact redirection
+                //region ohos
+                if (ohosSkikoVersion != null) {
+                    replaceOhosSkikoDependencyVersions(metadata, ohosSkikoVersion)
+                }
+                //endregion
                 sortGradleMetadataDependencies(metadata)
             }
 
@@ -220,9 +252,10 @@ private fun Project.configureComponentPublishing(
             } else {
                 emptyMap()
             }
+            val destination = task.destination
 
             task.doLast {
-                val pomFile = task.destination
+                val pomFile = destination
                 val pom = pomFile.readText()
                 val modifiedPom = modifyPomDependencies(pom, originalToRedirected)
                 if (pom != modifiedPom) {
@@ -445,6 +478,32 @@ private fun modifyGradleMetadata(
     return stringWriter.toString()
 }
 
+//region ohos
+/** Keeps OHOS Skiko versions consistent between POM and Gradle module metadata. */
+private fun replaceOhosSkikoDependencyVersions(metadata: JsonObject, skikoVersion: String) {
+    metadata.getAsJsonArray("variants")?.forEach { variantElement ->
+        val variant = variantElement as? JsonObject ?: return@forEach
+        listOf("dependencies", "dependencyConstraints").forEach { sectionName ->
+            variant.getAsJsonArray(sectionName)?.forEach { dependencyElement ->
+                val dependency = dependencyElement as? JsonObject ?: return@forEach
+                val group = dependency.get("group")?.asString ?: return@forEach
+                val module = dependency.get("module")?.asString ?: return@forEach
+                if (group != "org.jetbrains.skiko" || !module.startsWith("skiko")) return@forEach
+                val version =
+                    dependency.getAsJsonObject("version")
+                        ?: JsonObject().also { dependency.add("version", it) }
+                val keys = listOf("requires", "strictly", "prefers").filter(version::has)
+                if (keys.isEmpty()) {
+                    version.addProperty("requires", skikoVersion)
+                } else {
+                    keys.forEach { version.addProperty(it, skikoVersion) }
+                }
+            }
+        }
+    }
+}
+//endregion
+
 private fun MavenPublication.suppressRedirectionPomMetadataWarnings() {
     listOf("ApiElements", "RuntimeElements", "SourcesElements", "MetadataElements").forEach { suffix ->
         suppressPomMetadataWarningsFor("${name}$suffix-published")
@@ -551,7 +610,9 @@ private fun Project.disableBaseKmpPublications() {
     listOf("publish", "publishToMavenLocal").forEach { taskName ->
         tasks.named(taskName).configure { publishTask ->
             publishTask.setDependsOn(publishTask.dependsOn.filterNot {
-                (it as String).startsWith("publishKotlinMultiplatform")
+                //region ohos
+                (it as String).startsWith("publishKotlinMultiplatformPublication")
+                //endregion
             })
         }
     }

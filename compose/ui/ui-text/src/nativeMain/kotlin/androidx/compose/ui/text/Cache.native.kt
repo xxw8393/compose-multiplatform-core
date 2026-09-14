@@ -21,24 +21,21 @@ import androidx.compose.ui.text.platform.synchronized
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.ref.WeakReference
 
-internal actual class WeakKeysCache<K : Any, V : Any> {
+internal actual class WeakKeysCache<K : Any, V: Any> {
     // TODO Use WeakHashMap once available https://youtrack.jetbrains.com/issue/KT-48075
     private val cache = HashMap<Key<K>, V>()
     private val lock = makeSynchronizedObject()
-
-    actual fun getOrPut(key: K, loader: (K) -> V): V =
-        synchronized(lock) {
-            cache.entries.removeAll { !it.key.isAvailable }
-            cache.getOrPut(Key(key)) { loader(key) }
-        }
+    actual fun getOrPut(key: K, loader: (K) -> V): V = synchronized(lock) {
+        cache.entries.removeAll { !it.key.isAvailable }
+        cache.getOrPut(Key(key)) { loader(key) }
+    }
 
     @OptIn(ExperimentalNativeApi::class)
     internal class Key<K : Any>(key: K) {
         private val ref = WeakReference(key)
         private val hash: Int = key.hashCode()
 
-        val isAvailable
-            get() = ref.value != null
+        val isAvailable get() = ref.value != null
 
         override fun equals(other: Any?): Boolean {
             if (this === other) return true

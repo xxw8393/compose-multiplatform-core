@@ -14,7 +14,12 @@
  * limitations under the License.
  */
 
-@file:Suppress("NOTHING_TO_INLINE", "KotlinRedundantDiagnosticSuppress")
+@file:Suppress(
+    "NOTHING_TO_INLINE", "KotlinRedundantDiagnosticSuppress",
+    //region ohos
+    "OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE",
+    //endregion
+)
 
 package androidx.compose.runtime.composer.gapbuffer.changelist
 

@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -33,6 +36,7 @@ import androidx.compose.ui.layout.FirstBaseline
 import androidx.compose.ui.layout.LastBaseline
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.layoutId
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
@@ -44,6 +48,7 @@ import androidx.compose.ui.util.fastForEachIndexed
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * [Material Design alert dialog](https://material.io/components/dialogs#alert-dialog)
@@ -240,36 +245,26 @@ internal fun AlertDialogContent(
  *
  * If [title] and/or [text] do not have any baselines, the spacing will just be applied from the
  * edge of their layouts instead as a best effort implementation.
+ *
+ * OHOS-FORK(multi_device): Conditionally scrolls [text] when content overflows bounded height.
+ * Replaces upstream [Layout]-only baseline layout without scroll. Intentionally in commonMain
+ * because bounded dialog height applies to all targets.
  */
 @Composable
 internal fun ColumnScope.AlertDialogBaselineLayout(
     title: @Composable (() -> Unit)?,
     text: @Composable (() -> Unit)?,
 ) {
-    Layout(
-        {
-            title?.let { title ->
-                Box(TitlePadding.layoutId("title").align(Alignment.Start)) { title() }
-            }
-            text?.let { text ->
-                Box(TextPadding.layoutId("text").align(Alignment.Start)) { text() }
-            }
-        },
-        Modifier.weight(1f, false),
-    ) { measurables, constraints ->
-        // Measure with loose constraints for height as we don't want the text to take up more
-        // space than it needs
+    val scrollState = rememberScrollState()
+    SubcomposeLayout(Modifier.weight(1f, false)) { constraints ->
         val titlePlaceable =
-            measurables
-                .fastFirstOrNull { it.layoutId == "title" }
-                ?.measure(constraints.copy(minHeight = 0))
-        val textPlaceable =
-            measurables
-                .fastFirstOrNull { it.layoutId == "text" }
-                ?.measure(constraints.copy(minHeight = 0))
+            title?.let {
+                subcompose(TitleSlotId) {
+                    Box(TitlePadding.layoutId(TitleSlotId).align(Alignment.Start)) { title() }
+                }[0].measure(constraints.copy(minHeight = 0))
+            }
 
-        val layoutWidth = max(titlePlaceable?.width ?: 0, textPlaceable?.width ?: 0)
-
+        val titleOffset = TitleBaselineDistanceFromTop.roundToPx()
         val firstTitleBaseline =
             titlePlaceable?.get(FirstBaseline)?.let { baseline ->
                 if (baseline == AlignmentLine.Unspecified) null else baseline
@@ -278,16 +273,8 @@ internal fun ColumnScope.AlertDialogBaselineLayout(
             titlePlaceable?.get(LastBaseline)?.let { baseline ->
                 if (baseline == AlignmentLine.Unspecified) null else baseline
             } ?: 0
-
-        val titleOffset = TitleBaselineDistanceFromTop.roundToPx()
-
-        // Place the title so that its first baseline is titleOffset from the top
         val titlePositionY = titleOffset - firstTitleBaseline
-
-        val firstTextBaseline =
-            textPlaceable?.get(FirstBaseline)?.let { baseline ->
-                if (baseline == AlignmentLine.Unspecified) null else baseline
-            } ?: 0
+        val titleHeightWithSpacing = titlePlaceable?.let { it.height + titlePositionY } ?: 0
 
         val textOffset =
             if (titlePlaceable == null) {
@@ -296,42 +283,84 @@ internal fun ColumnScope.AlertDialogBaselineLayout(
                 TextBaselineDistanceFromTitle.roundToPx()
             }
 
-        // Combined height of title and spacing above
-        val titleHeightWithSpacing = titlePlaceable?.let { it.height + titlePositionY } ?: 0
-
-        // Align the bottom baseline of the text with the bottom baseline of the title, and then
-        // add the offset
-        val textPositionY =
-            if (titlePlaceable == null) {
-                // If there is no title, just place the text offset from the top of the dialog
-                textOffset - firstTextBaseline
-            } else {
-                if (lastTitleBaseline == 0) {
-                    // If `title` has no baseline, just place the text's baseline textOffset from
-                    // the
-                    // bottom of the title
-                    titleHeightWithSpacing - firstTextBaseline + textOffset
-                } else {
-                    // Otherwise place the text's baseline textOffset from the title's last baseline
-                    (titlePositionY + lastTitleBaseline) - firstTextBaseline + textOffset
-                }
+        val plainTextPlaceable =
+            text?.let { scrollText ->
+                subcompose(TextProbeSlotId) {
+                    Box(TextPadding.layoutId(TextSlotId).align(Alignment.Start)) { scrollText() }
+                }[0].measure(constraints.copy(minHeight = 0))
             }
 
-        // Combined height of text and spacing above
+        val firstTextBaseline =
+            plainTextPlaceable?.get(FirstBaseline)?.let { baseline ->
+                if (baseline == AlignmentLine.Unspecified) null else baseline
+            } ?: 0
+        val textPositionY =
+            if (titlePlaceable == null) {
+                textOffset - firstTextBaseline
+            } else if (lastTitleBaseline == 0) {
+                titleHeightWithSpacing - firstTextBaseline + textOffset
+            } else {
+                (titlePositionY + lastTitleBaseline) - firstTextBaseline + textOffset
+            }
+
         val textHeightWithSpacing =
-            textPlaceable?.let {
+            plainTextPlaceable?.let {
                 if (lastTitleBaseline == 0) {
-                    textPlaceable.height + textOffset - firstTextBaseline
+                    plainTextPlaceable.height + textOffset - firstTextBaseline
                 } else {
-                    textPlaceable.height + textOffset -
+                    plainTextPlaceable.height + textOffset -
                         firstTextBaseline -
                         ((titlePlaceable?.height ?: 0) - lastTitleBaseline)
                 }
             } ?: 0
 
+        val layoutWidth =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                max(titlePlaceable?.width ?: 0, plainTextPlaceable?.width ?: 0)
+            }
         val layoutHeight = titleHeightWithSpacing + textHeightWithSpacing
 
-        layout(layoutWidth, layoutHeight) {
+        val needsScroll =
+            constraints.hasBoundedHeight &&
+                layoutHeight > constraints.maxHeight &&
+                text != null
+
+        val textPlaceable =
+            if (needsScroll) {
+                val scrollText = text
+                val remainingHeight = (constraints.maxHeight - textPositionY).coerceAtLeast(0)
+                val minTextHeight =
+                    minOf(
+                        (plainTextPlaceable!!.height * MinVisibleTextHeightFraction).roundToInt(),
+                        (constraints.maxHeight * MinTextAreaFraction).roundToInt(),
+                        remainingHeight,
+                    )
+                val maxTextHeight = remainingHeight.coerceAtLeast(minTextHeight)
+                subcompose(ScrollTextSlotId) {
+                    Box(
+                        Modifier
+                            .layoutId(TextSlotId)
+                            .heightIn(max = maxTextHeight.toDp())
+                            .verticalScroll(scrollState)
+                            .then(TextPadding),
+                    ) {
+                        scrollText()
+                    }
+                }[0].measure(
+                    constraints.copy(
+                        minHeight = 0,
+                        maxHeight = maxTextHeight,
+                    ),
+                )
+            } else {
+                plainTextPlaceable
+            }
+
+        val outputHeight = if (needsScroll) constraints.maxHeight else layoutHeight
+
+        layout(layoutWidth, outputHeight) {
             titlePlaceable?.place(0, titlePositionY)
             textPlaceable?.place(0, textPositionY)
         }
@@ -440,6 +469,12 @@ internal fun AlertDialogFlowRow(
 
 private val TitlePadding = Modifier.padding(start = 24.dp, end = 24.dp)
 private val TextPadding = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 28.dp)
+private const val TitleSlotId = "title"
+private const val TextSlotId = "text"
+private const val TextProbeSlotId = "textProbe"
+private const val ScrollTextSlotId = "scrollText"
+private const val MinTextAreaFraction = 0.3f
+private const val MinVisibleTextHeightFraction = 0.25f
 // Baseline distance from the first line of the title to the top of the dialog
 private val TitleBaselineDistanceFromTop = 40.sp
 // Baseline distance from the first line of the text to the last line of the title

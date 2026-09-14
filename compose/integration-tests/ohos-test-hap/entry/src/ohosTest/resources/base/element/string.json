@@ -1,0 +1,16 @@
+{
+  "string": [
+    {
+      "name": "module_test_desc",
+      "value": "Compose OHOS test module"
+    },
+    {
+      "name": "TestAbility_desc",
+      "value": "Compose OHOS test ability"
+    },
+    {
+      "name": "TestAbility_label",
+      "value": "ComposeTest"
+    }
+  ]
+}

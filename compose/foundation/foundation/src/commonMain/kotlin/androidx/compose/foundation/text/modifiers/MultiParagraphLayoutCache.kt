@@ -21,6 +21,7 @@ import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.ceilToIntPx
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextLayoutCacheConfig
 import androidx.compose.ui.text.MultiParagraph
 import androidx.compose.ui.text.MultiParagraphIntrinsics
 import androidx.compose.ui.text.Placeholder
@@ -365,17 +366,42 @@ internal class MultiParagraphLayoutCache(
         layoutDirection: LayoutDirection,
     ): MultiParagraph {
         val localParagraphIntrinsics = setLayoutDirection(layoutDirection)
+        val finalConstraints = finalConstraints(
+            constraints,
+            softWrap,
+            overflow,
+            localParagraphIntrinsics.maxIntrinsicWidth,
+        )
+        val finalMaxLines = finalMaxLines(softWrap, overflow, maxLines)
+
+        if (TextLayoutCacheConfig.useGlobalMultiParagraphCache) {
+            val key = MultiParagraphCacheKey(
+                text = text,
+                style = style,
+                placeholders = placeholders.orEmpty(),
+                densityDpi = density!!.density,
+                densityFontScale = density!!.fontScale,
+                constraints = finalConstraints,
+                maxLines = finalMaxLines,
+                overflow = overflow,
+                layoutDirection = layoutDirection,
+                fontFamilyResolver = fontFamilyResolver,
+            )
+            GlobalMultiParagraphCache.get(key)?.let { return it }
+            val newMultiParagraph = MultiParagraph(
+                intrinsics = localParagraphIntrinsics,
+                constraints = finalConstraints,
+                maxLines = finalMaxLines,
+                overflow = overflow,
+            )
+            GlobalMultiParagraphCache.put(key, newMultiParagraph)
+            return newMultiParagraph
+        }
 
         return MultiParagraph(
             intrinsics = localParagraphIntrinsics,
-            constraints =
-                finalConstraints(
-                    constraints,
-                    softWrap,
-                    overflow,
-                    localParagraphIntrinsics.maxIntrinsicWidth,
-                ),
-            maxLines = finalMaxLines(softWrap, overflow, maxLines),
+            constraints = finalConstraints,
+            maxLines = finalMaxLines,
             overflow = overflow,
         )
     }
@@ -530,3 +556,68 @@ private operator fun TextUnit.times(other: TextUnit): TextUnit {
 }
 
 private val DefaultFontSize = 14.sp
+
+internal data class MultiParagraphCacheKey(
+    val text: AnnotatedString,
+    val style: TextStyle,
+    val placeholders: List<AnnotatedString.Range<Placeholder>>,
+    val densityDpi: Float,
+    val densityFontScale: Float,
+    val constraints: Constraints,
+    val maxLines: Int,
+    val overflow: TextOverflow,
+    val layoutDirection: LayoutDirection,
+    val fontFamilyResolver: FontFamily.Resolver,
+)
+
+internal expect fun registerGlobalMultiParagraphCacheLowMemoryHook()
+
+internal object GlobalMultiParagraphCache {
+    /** Entry-count cap; see [TextLayoutCacheConfig.multiParagraphMaxEntries]. */
+
+    /** Full text longer than this is never cached globally. */
+    private const val MAX_CHARS_TO_CACHE = 768
+
+    private val lock = androidx.compose.foundation.platform.makeSynchronizedObject()
+    private val cache = LinkedHashMap<MultiParagraphCacheKey, MultiParagraph>(16, 0.75f)
+
+    init {
+        registerGlobalMultiParagraphCacheLowMemoryHook()
+    }
+
+    private fun shouldCacheKey(key: MultiParagraphCacheKey): Boolean =
+        key.text.length <= MAX_CHARS_TO_CACHE
+
+    fun get(key: MultiParagraphCacheKey): MultiParagraph? =
+        androidx.compose.foundation.platform.synchronized(lock) {
+            val value = cache[key]
+            if (value != null) {
+                if (value.intrinsics.hasStaleResolvedFonts) {
+                    cache.remove(key)
+                    return@synchronized null
+                }
+                cache.remove(key)
+                cache[key] = value
+            }
+            value
+        }
+
+    fun put(key: MultiParagraphCacheKey, value: MultiParagraph) {
+        if (TextLayoutCacheConfig.multiParagraphMaxEntries <= 0) return
+        if (!shouldCacheKey(key)) return
+        androidx.compose.foundation.platform.synchronized(lock) {
+            cache.remove(key)
+            cache[key] = value
+            if (cache.size > TextLayoutCacheConfig.multiParagraphMaxEntries) {
+                val oldestKey = cache.keys.firstOrNull()
+                if (oldestKey != null) {
+                    cache.remove(oldestKey)
+                }
+            }
+        }
+    }
+
+    fun clear() = androidx.compose.foundation.platform.synchronized(lock) {
+        cache.clear()
+    }
+}

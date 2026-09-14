@@ -56,8 +56,10 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
 
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.ComposeArkUIViewContainer
+import androidx.compose.ui.window.WindowDecorApiSupport
 import androidx.compose.ui.window.clearNapiException
 import androidx.compose.ui.window.getWindowDecorHeight
 import androidx.compose.ui.window.getTitleButtonRect
@@ -90,56 +92,302 @@ val LocalPlatformInsetsHolder = staticCompositionLocalOf<PlatformInsetsHolder> {
     error("No PlatformInsetsHolder provided")
 }
 
-@InternalComposeUiApi
+/** Dynamic Compose 1.12 window-insets view over the OHOS avoid-area holder. */
+@OptIn(InternalComposeUiApi::class)
 internal class OhosPlatformWindowInsets(
     private val holder: PlatformInsetsHolder,
-    private val excludedSafeInsets: Boolean = false,
-    private val excludedIme: Boolean = false,
+    private val safeInsetsExcluded: Boolean = false,
+    private val imeExcluded: Boolean = false,
+    private val contentOffset: IntOffset = IntOffset.Zero,
+    private val contentSize: IntSize = IntSize.Zero,
+    private val isSplitPaneRoot: Boolean = false,
 ) : PlatformWindowInsets {
-    private val statusBarInsets = dynamicInsets(excludedSafeInsets) { statusBars }
-    private val navigationBarInsets = dynamicInsets(excludedSafeInsets) { navigationBars }
+    private fun dynamic(values: () -> PlatformInsetsValues): PlatformInsets = PlatformInsets(
+        getLeft = { values().left },
+        getTop = { values().top },
+        getRight = { values().right },
+        getBottom = { values().bottom },
+    )
 
-    override val displayCutout = dynamicInsets(excludedSafeInsets) { displayCutout }
-    override val ime = dynamicInsets(excludedIme) { ime }
-    override val navigationBars: PlatformInsets = navigationBarInsets
-    override val statusBars: PlatformInsets = statusBarInsets
-    override val systemBars: PlatformInsets = statusBarInsets.union(navigationBarInsets)
-    override val systemGestures = dynamicInsets(excludedSafeInsets) { systemGestures }
-    override val tappableElement: PlatformInsets = navigationBarInsets
-
-    override fun excluding(safeInsets: Boolean, ime: Boolean): PlatformWindowInsets {
-        val nextExcludedSafeInsets = excludedSafeInsets || safeInsets
-        val nextExcludedIme = excludedIme || ime
-        if (
-            nextExcludedSafeInsets == excludedSafeInsets &&
-            nextExcludedIme == excludedIme
-        ) {
-            return this
-        }
-        return OhosPlatformWindowInsets(
-            holder = holder,
-            excludedSafeInsets = nextExcludedSafeInsets,
-            excludedIme = nextExcludedIme,
-        )
+    private val zeroIfSafeExcluded: (PlatformInsetsValues) -> PlatformInsetsValues = {
+        if (safeInsetsExcluded) PlatformInsetsValues.Zero else it
     }
 
-    private fun dynamicInsets(
-        excluded: Boolean,
-        values: PlatformInsetsHolder.() -> PlatformInsetsValues,
-    ): PlatformInsets = if (excluded) {
-        PlatformInsets.Zero
-    } else {
-        PlatformInsets(
-            getLeft = { holder.values().left },
-            getTop = { holder.values().top },
-            getRight = { holder.values().right },
-            getBottom = { holder.values().bottom },
+    private val decorManager
+        get() = (holder.owner as? ComposeArkUIViewContainer)?.windowDecorManager
+
+    private val isImmersiveLayout: Boolean
+        get() = decorManager?.isImmersiveLayout ?: false
+
+    private fun immersiveAware(values: PlatformInsetsValues): PlatformInsetsValues =
+        if (isImmersiveLayout) values else PlatformInsetsValues.Zero
+
+    private fun resolvedDisplayCutout(): PlatformInsetsValues {
+        val containerSize = holder.containerSize
+        val cutoutInsets =
+            when {
+                contentSize.width > 0 && contentSize.height > 0 ->
+                    holder.displayCutoutArea.toPaneInsets(
+                        contentOffset,
+                        contentSize,
+                        containerSize,
+                        holder.statusBars,
+                        holder.navigationBars,
+                        isImmersiveLayout,
+                    )
+                isSplitPaneRoot && containerSize.width > 0 && containerSize.height > 0 ->
+                    holder.displayCutoutArea.toSplitPaneRootInsets(
+                        containerSize,
+                        holder.statusBars,
+                        holder.navigationBars,
+                        isImmersiveLayout,
+                    )
+                containerSize.width > 0 && containerSize.height > 0 ->
+                    holder.displayCutoutArea.toPaneInsets(
+                        IntOffset.Zero,
+                        containerSize,
+                        containerSize,
+                        holder.statusBars,
+                        holder.navigationBars,
+                        isImmersiveLayout,
+                    )
+                else -> holder.displayCutout
+            }
+        return cutoutInsets
+            .excludeTopCoveredByStatusBar(holder.statusBars, isImmersiveLayout)
+            .excludeBottomCoveredByNavigationBar(holder.navigationBars, isImmersiveLayout)
+    }
+
+    override val captionBar: PlatformInsets = dynamic {
+        val values =
+            if (decorManager?.isDecorVisible != false || holder.windowTitleButton.top == 0) {
+                PlatformInsetsValues.Zero
+            } else {
+                PlatformInsetsValues(0, holder.windowDecor.top, 0, 0)
+            }
+        zeroIfSafeExcluded(values)
+    }
+    override val displayCutout: PlatformInsets = dynamic {
+        zeroIfSafeExcluded(resolvedDisplayCutout())
+    }
+    override val ime: PlatformInsets = dynamic {
+        if (imeExcluded) PlatformInsetsValues.Zero else holder.ime
+    }
+    override val mandatorySystemGestures: PlatformInsets = dynamic {
+        PlatformInsetsValues.Zero
+    }
+    override val navigationBars: PlatformInsets = dynamic {
+        zeroIfSafeExcluded(immersiveAware(holder.navigationBars))
+    }
+    override val statusBars: PlatformInsets = dynamic {
+        zeroIfSafeExcluded(immersiveAware(holder.statusBars))
+    }
+    override val systemBars: PlatformInsets = PlatformInsets(
+        getLeft = { maxOf(statusBars.left, navigationBars.left, captionBar.left) },
+        getTop = { maxOf(statusBars.top, navigationBars.top, captionBar.top) },
+        getRight = { maxOf(statusBars.right, navigationBars.right, captionBar.right) },
+        getBottom = { maxOf(statusBars.bottom, navigationBars.bottom, captionBar.bottom) },
+    )
+    override val systemGestures: PlatformInsets = dynamic {
+        zeroIfSafeExcluded(immersiveAware(holder.systemGestures))
+    }
+    override val tappableElement: PlatformInsets
+        get() = navigationBars
+
+    override fun forContentBounds(
+        offset: IntOffset,
+        size: IntSize,
+        isSplitPaneRoot: Boolean,
+    ): PlatformWindowInsets =
+        OhosPlatformWindowInsets(
+            holder = holder,
+            safeInsetsExcluded = safeInsetsExcluded,
+            imeExcluded = imeExcluded,
+            contentOffset = offset,
+            contentSize = size,
+            isSplitPaneRoot = isSplitPaneRoot,
+        )
+
+    override fun excluding(safeInsets: Boolean, ime: Boolean): PlatformWindowInsets {
+        if (!safeInsets && !ime) return this
+        return OhosPlatformWindowInsets(
+            holder = holder,
+            safeInsetsExcluded = safeInsetsExcluded || safeInsets,
+            imeExcluded = imeExcluded || ime,
+            contentOffset = contentOffset,
+            contentSize = contentSize,
+            isSplitPaneRoot = isSplitPaneRoot,
         )
     }
 }
 
+private fun PlatformAvoidArea.toPaneInsets(
+    paneOffset: IntOffset,
+    paneSize: IntSize,
+    containerSize: IntSize,
+    statusBars: PlatformInsetsValues,
+    navigationBars: PlatformInsetsValues,
+    isImmersiveLayout: Boolean,
+): PlatformInsetsValues {
+    val paneBounds = EffectivePaneBounds.from(paneOffset, paneSize, containerSize)
+        ?: return PlatformInsetsValues.Zero
+    val top = topRect.intersect(paneBounds)?.let { it.bottom - paneBounds.top } ?: 0
+    val left = leftRect.intersect(paneBounds)?.let { it.right - paneBounds.left } ?: 0
+    val right =
+        rightRect.toNonImmersiveRightInset(
+            paneBounds,
+            containerSize,
+            statusBars,
+            navigationBars,
+            isImmersiveLayout,
+        ) ?: rightRect.intersect(paneBounds)?.let { paneBounds.right - it.left } ?: 0
+    val bottom =
+        bottomRect.toNonImmersiveBottomInset(
+            paneBounds,
+            containerSize,
+            statusBars,
+            navigationBars,
+            isImmersiveLayout,
+        ) ?: bottomRect.intersect(paneBounds)?.let { paneBounds.bottom - it.top } ?: 0
+    return PlatformInsetsValues(left, top, right, bottom)
+}
+
+private fun PlatformAvoidArea.toSplitPaneRootInsets(
+    containerSize: IntSize,
+    statusBars: PlatformInsetsValues,
+    navigationBars: PlatformInsetsValues,
+    isImmersiveLayout: Boolean,
+): PlatformInsetsValues {
+    val paneBounds = EffectivePaneBounds.from(IntOffset.Zero, containerSize, containerSize)
+        ?: return PlatformInsetsValues.Zero
+    val top = topRect.intersect(paneBounds)?.let { it.bottom - paneBounds.top } ?: 0
+    val bottom =
+        bottomRect.toNonImmersiveBottomInset(
+            paneBounds,
+            containerSize,
+            statusBars,
+            navigationBars,
+            isImmersiveLayout,
+        ) ?: bottomRect.intersect(paneBounds)?.let { paneBounds.bottom - it.top } ?: 0
+    return PlatformInsetsValues(left = 0, top = top, right = 0, bottom = bottom)
+}
+
+private fun PlatformInsetsValues.excludeTopCoveredByStatusBar(
+    statusBars: PlatformInsetsValues,
+    isImmersiveLayout: Boolean,
+): PlatformInsetsValues {
+    val adjustedTop =
+        if (!isImmersiveLayout && top > 0 && statusBars.top > 0) {
+            (top - statusBars.top).coerceAtLeast(0)
+        } else {
+            top
+        }
+    return if (adjustedTop == top) this else PlatformInsetsValues(left, adjustedTop, right, bottom)
+}
+
+private fun PlatformInsetsValues.excludeBottomCoveredByNavigationBar(
+    navigationBars: PlatformInsetsValues,
+    isImmersiveLayout: Boolean,
+): PlatformInsetsValues {
+    val adjustedBottom =
+        if (!isImmersiveLayout && bottom > 0 && navigationBars.bottom > 0) {
+            (bottom - navigationBars.bottom).coerceAtLeast(0)
+        } else {
+            bottom
+        }
+    return if (adjustedBottom == bottom) this
+    else PlatformInsetsValues(left, top, right, adjustedBottom)
+}
+
+private fun PlatformAvoidRect.toNonImmersiveRightInset(
+    paneBounds: EffectivePaneBounds,
+    containerSize: IntSize,
+    statusBars: PlatformInsetsValues,
+    navigationBars: PlatformInsetsValues,
+    isImmersiveLayout: Boolean,
+): Int? {
+    if (isImmersiveLayout || width <= 0 || height <= 0) return null
+    val verticalReferenceTop = (paneBounds.top - statusBars.top.coerceAtLeast(0)).coerceAtLeast(0)
+    val verticalReferenceBottom = paneBounds.bottom + navigationBars.bottom.coerceAtLeast(0)
+    if (maxOf(top, verticalReferenceTop) >= minOf(bottom, verticalReferenceBottom)) return 0
+    val containerRight = containerSize.width.takeIf { it > 0 } ?: paneBounds.right
+    val visibleRightBar = navigationBars.right.coerceAtLeast(0)
+    val isRightEdgePane = paneBounds.right >= (containerRight - visibleRightBar).coerceAtLeast(0)
+    val overlapsPaneHorizontally = maxOf(left, paneBounds.left) < minOf(right, paneBounds.right)
+    if (!isRightEdgePane && !overlapsPaneHorizontally) return 0
+    val physicalRight =
+        if (right <= containerRight) containerRight
+        else (containerRight + visibleRightBar).coerceAtLeast(right)
+    if (left >= physicalRight || (!isRightEdgePane && left >= paneBounds.right)) return 0
+    val effectivePaneRight = if (isRightEdgePane) physicalRight else paneBounds.right
+    return (effectivePaneRight - left).coerceAtLeast(0)
+}
+
+private fun PlatformAvoidRect.toNonImmersiveBottomInset(
+    paneBounds: EffectivePaneBounds,
+    containerSize: IntSize,
+    statusBars: PlatformInsetsValues,
+    navigationBars: PlatformInsetsValues,
+    isImmersiveLayout: Boolean,
+): Int? {
+    if (isImmersiveLayout || width <= 0 || height <= 0) return null
+    if (maxOf(left, paneBounds.left) >= minOf(right, paneBounds.right)) return 0
+    val containerBottom = containerSize.height.takeIf { it > 0 } ?: paneBounds.bottom
+    val physicalBottom =
+        if (bottom <= containerBottom) containerBottom
+        else {
+            val visibleBarsHeight =
+                statusBars.top.coerceAtLeast(0) + navigationBars.bottom.coerceAtLeast(0)
+            (containerBottom + visibleBarsHeight).coerceAtLeast(bottom)
+        }
+    if (top >= physicalBottom) return 0
+    return (physicalBottom - top).coerceAtLeast(0)
+}
+
+private fun PlatformAvoidRect.intersect(paneBounds: EffectivePaneBounds): IntersectRect? {
+    if (width <= 0 || height <= 0) return null
+    val intersectionLeft = maxOf(left, paneBounds.left)
+    val intersectionTop = maxOf(top, paneBounds.top)
+    val intersectionRight = minOf(right, paneBounds.right)
+    val intersectionBottom = minOf(bottom, paneBounds.bottom)
+    if (intersectionLeft >= intersectionRight || intersectionTop >= intersectionBottom) return null
+    return IntersectRect(intersectionLeft, intersectionTop, intersectionRight, intersectionBottom)
+}
+
+private data class EffectivePaneBounds(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    companion object {
+        fun from(
+            paneOffset: IntOffset,
+            paneSize: IntSize,
+            containerSize: IntSize,
+        ): EffectivePaneBounds? {
+            if (paneSize.width <= 0 || paneSize.height <= 0) return null
+            val rawRight = paneOffset.x + paneSize.width
+            val rawBottom = paneOffset.y + paneSize.height
+            val left = maxOf(paneOffset.x, 0)
+            val top = maxOf(paneOffset.y, 0)
+            val right = minOf(rawRight, containerSize.width.takeIf { it > 0 } ?: rawRight)
+            val bottom = minOf(rawBottom, containerSize.height.takeIf { it > 0 } ?: rawBottom)
+            if (left >= right || top >= bottom) return null
+            return EffectivePaneBounds(left, top, right, bottom)
+        }
+    }
+}
+
+private data class IntersectRect(
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+)
+
 @InternalComposeApi
-class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewController) {
+class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewController) {
 
     val containerSize: IntSize
         get() = currentContainerSize()
@@ -204,8 +452,17 @@ class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewCont
         }
 
         internalOwner.messenger.onReceive("compose.ui:WindowInsets.refreshAll") {
-            windowDecor = initWindowDecorInsets(owner.context)
-            windowTitleButton = initWindowTitleButtonInsets(owner.context)
+            try {
+                windowDecor = initWindowDecorInsets(owner.context)
+                windowTitleButton = initWindowTitleButtonInsets(owner.context)
+                statusBarArea = initAvoidAreaValue(owner.context, TYPE_SYSTEM)
+                navigationBarArea = initAvoidAreaValue(owner.context, TYPE_NAVIGATION_INDICATOR)
+                displayCutoutArea = initAvoidAreaValue(owner.context, TYPE_CUTOUT)
+                keyboardArea = initAvoidAreaValue(owner.context, TYPE_KEYBOARD)
+                systemGestureArea = initAvoidAreaValue(owner.context, TYPE_SYSTEM_GESTURE)
+            } catch (e: Throwable) {
+                kLog.w("PlatformInsetsHolder: refreshAll failed: ${e.message}")
+            }
             ""
         }
     }
@@ -235,6 +492,7 @@ class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewCont
                 TYPE_KEYBOARD -> keyboardArea = area
                 TYPE_NAVIGATION_INDICATOR -> navigationBarArea = area
             }
+            (owner as? ComposeArkUIViewContainer)?.windowDecorManager?.refreshImmersiveLayout()
         }
 
         context.rawValue.asJsObject()
@@ -308,12 +566,19 @@ class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewCont
         containerHeight: Int
     ): Int =
         insetOrZero(rect.height) {
-            if (type == TYPE_NAVIGATION_INDICATOR) {
-                rect.height
-            } else {
-                containerHeight - rect.top
+            when (type) {
+                // In non-immersive mode, the keyboard avoid area includes the navigation bar inset.
+                TYPE_KEYBOARD -> (rect.height - keyboardNavigationBottomInset()).coerceAtLeast(0)
+                TYPE_NAVIGATION_INDICATOR -> rect.height
+                else -> containerHeight - rect.top
             }
         }
+
+    private fun keyboardNavigationBottomInset(): Int {
+        val isImmersiveLayout =
+            (owner as? ComposeArkUIViewContainer)?.windowDecorManager?.isImmersiveLayout ?: false
+        return if (isImmersiveLayout) 0 else navigationBars.bottom
+    }
 
     private fun avoidAreaTypeOrNull(typeValue: Int): AvoidAreaType? =
         when (typeValue) {
@@ -335,12 +600,12 @@ class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewCont
 
     /**
      * Enable listening for changes in the rectangular area of minimize, maximize, and close buttons on the window title bar.
-     *
+     * 
      * Effective for window forms with title bar and three-button area.
      * If using Stage model, this interface needs to be used after loadContent() or setUIContent() takes effect.
-     *
+     * 
      * Corresponds to HarmonyOS API: window.on('windowTitleButtonRectChange')
-     *
+     * 
      * @param context Application context
      */
     private fun bindTitleButtonRectListener(context: Context) {
@@ -392,12 +657,12 @@ class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewCont
 
     /**
      * Disable listening for changes in the rectangular area of minimize, maximize, and close buttons on the window title bar.
-     *
+     * 
      * Effective for window forms with title bar and three-button area.
      * If using Stage model, this interface needs to be used after loadContent() or setUIContent() takes effect.
-     *
+     * 
      * Corresponds to HarmonyOS API: window.off('windowTitleButtonRectChange')
-     *
+     * 
      * @param context Application context
      */
     private fun unbindTitleButtonRectListener(context: Context) {
@@ -433,6 +698,9 @@ class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewCont
      * If getWindowDecorVisible returns true, then top = getWindowDecorHeight(), otherwise 0.
      */
     private fun initWindowDecorInsets(context: Context): PlatformInsetsValues {
+        if (!WindowDecorApiSupport.isSupported(context)) {
+            return PlatformInsetsValues.Zero
+        }
         val decorHeightVp = getWindowDecorHeight(context)
         val decorHeightPx = (decorHeightVp * currentDensity()).toInt()
         return PlatformInsetsValues(left = 0, top = decorHeightPx, right = 0, bottom = 0)
@@ -455,6 +723,15 @@ class PlatformInsetsHolder internal constructor(private val owner: ArkUIViewCont
             return LocalPlatformInsetsHolder.current
         }
 
+    }
+
+    internal fun refreshAfterDensityChange() {
+        try {
+            windowDecor = initWindowDecorInsets(owner.context)
+            windowTitleButton = initWindowTitleButtonInsets(owner.context)
+        } catch (e: Throwable) {
+            kLog.w("PlatformInsetsHolder: refreshAfterDensityChange failed: ${e.message}")
+        }
     }
 }
 

@@ -108,5 +108,17 @@ internal fun translationFor(localeTag: String) = when(localeTag) {
     "zh_HK" -> Translations.zhHK()
     "zh_TW" -> Translations.zhTW()
     "zu" -> Translations.zu()
+    // BCP 47 (hyphen) compatibility e.g. for OHOS
+    "en-AU" -> Translations.enAU()
+    "en-CA" -> Translations.enCA()
+    "en-GB" -> Translations.enGB()
+    "en-IN" -> Translations.enIN()
+    "es-US" -> Translations.esUS()
+    "fr-CA" -> Translations.frCA()
+    "pt-BR" -> Translations.ptBR()
+    "pt-PT" -> Translations.ptPT()
+    "zh-CN" -> Translations.zhCN()
+    "zh-HK" -> Translations.zhHK()
+    "zh-TW" -> Translations.zhTW()
     else -> null
 }

@@ -67,6 +67,7 @@ internal fun LazyLayoutMeasureScope.measurePager(
     density: Density,
     layout: (Int, Int, Placeable.PlacementScope.() -> Unit) -> MeasureResult,
     placeablesCache: MutableIntObjectMap<List<Placeable>>,
+    disableScrollLoading: Boolean //region Tencent
 ): PagerMeasureResult {
     requirePrecondition(beforeContentPadding >= 0) { "negative beforeContentPadding" }
     requirePrecondition(afterContentPadding >= 0) { "negative afterContentPadding" }
@@ -333,11 +334,18 @@ internal fun LazyLayoutMeasureScope.measurePager(
             }
         }
 
+        //region Tencent
+        // do not compose extra pages when user ser disableScrollLoading
+        var beyondBoundsPageCountOverride = beyondViewportPageCount;
+        if (currentFirstPageScrollOffset != 0 && disableScrollLoading) {
+            beyondBoundsPageCountOverride = 0;
+        }
+        //endRegion Tencent
         // Compose extra pages before
         val extraPagesBefore =
             createPagesBeforeList(
                 currentFirstPage = currentFirstPage,
-                beyondViewportPageCount = coercedBeyondViewportPageCount,
+                beyondViewportPageCount = beyondBoundsPageCountOverride, //region Tencent
                 pinnedPages = pinnedPages,
             ) {
                 getAndMeasure(
@@ -363,7 +371,7 @@ internal fun LazyLayoutMeasureScope.measurePager(
             createPagesAfterList(
                 currentLastPage = visiblePages.last().index,
                 pagesCount = pageCount,
-                beyondViewportPageCount = coercedBeyondViewportPageCount,
+                beyondViewportPageCount = beyondBoundsPageCountOverride, //region Tencent
                 pinnedPages = pinnedPages,
             ) {
                 getAndMeasure(
@@ -496,7 +504,7 @@ internal fun LazyLayoutMeasureScope.measurePager(
             pageSize = pageAvailableSize,
             pageSpacing = spaceBetweenPages,
             afterContentPadding = afterContentPadding,
-            beyondViewportPageCount = coercedBeyondViewportPageCount,
+            beyondViewportPageCount = beyondBoundsPageCountOverride, //region Tencent
             canScrollForward = index < pageCount || currentMainAxisOffset > maxOffset,
             currentPage = newCurrentPage,
             currentPageOffsetFraction = currentPageOffsetFraction,

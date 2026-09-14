@@ -18,17 +18,28 @@ package androidx.compose.ui.graphics
 
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.LayerSnapshotCache
 import org.jetbrains.skiko.node.RenderNode
 import org.jetbrains.skiko.node.RenderNodeContext
 
 @InternalComposeUiApi
 class SkiaGraphicsContext(
     measureDrawBounds: Boolean = false,
+    layerSnapshotCache: LayerSnapshotCache? = null,
+    layerSnapshotCacheProvider: (() -> LayerSnapshotCache?)? = null,
 ): GraphicsContext {
+    private val resolveLayerSnapshotCache: () -> LayerSnapshotCache? =
+        layerSnapshotCacheProvider ?: { layerSnapshotCache }
+    private val layerPool = SkiaGraphicsLayerPool()
+
     private val renderNodeContext = RenderNodeContext(
         measureDrawBounds = measureDrawBounds,
     )
     private var isClosed = false
+
+    init {
+        SkiaGraphicsContextRegistry.register(this)
+    }
 
     // Temporary workaround to disable state tracking workaround inside old internal layers
     var activeGraphicsLayersCount = 0
@@ -37,7 +48,15 @@ class SkiaGraphicsContext(
     fun dispose() {
         require(!isClosed) { "GraphicsContext is already closed" }
         isClosed = true
+        SkiaGraphicsContextRegistry.unregister(this)
+        layerPool.discardLayers(this)
         renderNodeContext.close()
+    }
+
+    internal fun drainLayerPool(retainRatio: Float) {
+        if (retainRatio <= 0f) {
+            layerPool.discardLayers(this)
+        }
     }
 
     fun setLightingInfo(
@@ -62,15 +81,31 @@ class SkiaGraphicsContext(
     override fun createGraphicsLayer(): GraphicsLayer {
         require(!isClosed) { "GraphicsContext is already closed" }
         activeGraphicsLayersCount++
+        val cache = resolveLayerSnapshotCache()
+        // Pooled layers keep the cache ref from their first creation; skip pool when snapshot cache is on.
+        if (GraphicsLayerPoolConfig.ENABLE_GRAPHICS_LAYER_POOL && cache == null) {
+            layerPool.acquireOrNull()?.let { return it }
+        }
         return GraphicsLayer(
-            renderNode = RenderNode(renderNodeContext)
+            renderNode = RenderNode(renderNodeContext),
+            layerSnapshotCache = cache
         )
     }
 
     override fun releaseGraphicsLayer(layer: GraphicsLayer) {
-        if (!layer.isReleased) {
-            activeGraphicsLayersCount--
+        if (layer.isReleased) return
+        activeGraphicsLayersCount--
+        if (
+            !isClosed &&
+                GraphicsLayerPoolConfig.ENABLE_GRAPHICS_LAYER_POOL &&
+                layerPool.release(layer)
+        ) {
+            return
         }
+        layer.release()
+    }
+
+    internal fun discardPooledLayer(layer: GraphicsLayer) {
         layer.release()
     }
 }

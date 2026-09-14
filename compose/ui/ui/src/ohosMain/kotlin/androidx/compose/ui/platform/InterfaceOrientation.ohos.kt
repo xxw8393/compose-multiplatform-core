@@ -19,52 +19,36 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.InternalComposeApi
-import androidx.compose.runtime.staticCompositionLocalOf
-import platform.LocalizationKit.Resourcemanager.*
+import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_LANDSCAPE
+import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_LANDSCAPE_INVERTED
+import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_PORTRAIT
+import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_PORTRAIT_INVERTED
 
 /**
- * InterfaceOrientation enum
- * HarmonyOS implementation: add rawValue to store the native HarmonyOS direction value
+ * Wraps valid layout values for OHOS DISPLAY_ORIENTATION
+ *
+ * The Orientation of current display, see [Huawei Developer](https://developer.huawei.com/consumer/cn/doc/best-practices/bpta-matext-guide#section6795030182116)
+
+ * - [Portrait] = [DISPLAY_MANAGER_PORTRAIT] = 0
+ * - [PortraitUpsideDown] = [DISPLAY_MANAGER_PORTRAIT_INVERTED] = 2
+ * - [LandscapeLeft] = [DISPLAY_MANAGER_LANDSCAPE] = 1
+ * - [LandscapeRight] = [DISPLAY_MANAGER_LANDSCAPE_INVERTED] = 3
  */
 @InternalComposeApi
 @Immutable
-enum class InterfaceOrientation(private val rawValue: ResourceManager_Direction) {
-    Portrait(DIRECTION_VERTICAL),  // Portrait
-    PortraitUpsideDown(DIRECTION_VERTICAL),  // Portrait upside down (may not be supported on HarmonyOS, use VERTICAL)
-    LandscapeLeft(DIRECTION_HORIZONTAL),  // Landscape (left)
-    LandscapeRight(DIRECTION_HORIZONTAL);  // Landscape (right)
+enum class InterfaceOrientation(private val rawValue: UInt) {
+    Portrait(DISPLAY_MANAGER_PORTRAIT),
+    PortraitUpsideDown(DISPLAY_MANAGER_PORTRAIT_INVERTED),
+    LandscapeLeft(DISPLAY_MANAGER_LANDSCAPE),
+    LandscapeRight(DISPLAY_MANAGER_LANDSCAPE_INVERTED);
 
     companion object {
-        /**
-         * Converts from native HarmonyOS direction value to InterfaceOrientation
-         * HarmonyOS implementation: convert from ResourceManager_Direction to InterfaceOrientation
-         */
-        fun getByRawValue(orientation: ResourceManager_Direction): InterfaceOrientation? {
+
+        fun getByRawValue(orientation: UInt): InterfaceOrientation? {
             return entries.firstOrNull {
                 it.rawValue == orientation
             }
         }
 
-        /**
-         * Get InterfaceOrientation from ResourceManager_Configuration
-         * Get the screen orientation from the system configuration's direction field
-         */
-        fun fromConfiguration(config: ResourceManager_Configuration): InterfaceOrientation? {
-            return getByRawValue(config.direction)
-        }
-
-        /**
-         * Get InterfaceOrientation from RotationChangeInfo.orientation (API 19+, 4 directions).
-         * HarmonyOS: 0=竖屏, 1=反向横屏, 2=反向竖屏, 3=横屏.
-         */
-        fun fromRotation(orientation: Int): InterfaceOrientation? {
-            return when (orientation) {
-                0 -> Portrait
-                1 -> LandscapeLeft   // 反向横屏
-                2 -> PortraitUpsideDown  // 反向竖屏
-                3 -> LandscapeRight  // 横屏
-                else -> null
-            }
-        }
     }
 }

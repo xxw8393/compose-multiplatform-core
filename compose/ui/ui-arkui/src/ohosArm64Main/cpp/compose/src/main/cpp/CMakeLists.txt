@@ -63,11 +63,13 @@ find_library(
 
 find_library(libnative_vsync-lib native_vsync)
 find_library(libhitrace-lib hitrace_ndk.z)
+find_library(libqos-lib qos)
 
 find_library(OHOS_IMAGE_SOURCE_LIB image_source)
-find_library(OHOS_PIXELMAP_LIB pixelmap_ndk.z)
+# links pixelmap (GetNativeBuffer); fall back to pixelmap_ndk.z if absent.
+find_library(OHOS_PIXELMAP_LIB pixelmap)
 if(NOT OHOS_PIXELMAP_LIB)
-    find_library(OHOS_PIXELMAP_LIB pixelmap)
+    find_library(OHOS_PIXELMAP_LIB pixelmap_ndk.z)
 endif()
 find_library(OHOS_NATIVE_BUFFER_LIB native_buffer)
 find_library(OHOS_HIAPPEVENT_LIB hiappevent_ndk.z)
@@ -94,6 +96,7 @@ target_link_libraries(
     ${OHOS_NATIVE_BUFFER_LIB}
     ${OHOS_HIAPPEVENT_LIB}
     ${libnative_vsync-lib}
+    ${libqos-lib}
 )
 
 # ------------------------------------------------------------------------------

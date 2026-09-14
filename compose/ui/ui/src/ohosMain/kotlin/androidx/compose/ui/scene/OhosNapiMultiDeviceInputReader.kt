@@ -106,7 +106,7 @@ internal object OhosNapiMultiDeviceInputReader {
     }
 
     /** Shift+wheel: route dominant vertical notch to X; native X (e.g. trackpad) wins. */
-    private fun remapScrollAxesForShiftWheel(
+    internal fun remapScrollAxesForShiftWheel(
         sxRaw: Double,
         syRaw: Double,
         shiftPressed: Boolean,

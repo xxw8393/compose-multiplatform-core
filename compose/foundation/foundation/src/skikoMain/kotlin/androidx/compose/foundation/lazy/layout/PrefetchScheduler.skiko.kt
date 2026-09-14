@@ -28,12 +28,14 @@ import androidx.compose.ui.platform.PlatformPrefetchScheduler
 
 @OptIn(InternalComposeUiApi::class)
 @Composable
-internal actual fun rememberDefaultPrefetchScheduler(): PrefetchScheduler {
+//region ohos
+internal fun rememberSkikoDefaultPrefetchScheduler(): PrefetchScheduler {
     val platformScheduler = LocalPlatformPrefetchScheduler.current
     return remember(platformScheduler) {
         PlatformPrefetchSchedulerAdapter(platformScheduler)
     }
 }
+//endregion
 
 @OptIn(InternalComposeUiApi::class)
 private class PlatformPrefetchSchedulerAdapter(

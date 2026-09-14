@@ -140,6 +140,11 @@ val ALL_ANDROIDX_PROPERTIES =
         FilteredAnchorTask.PROP_PATH_PREFIX,
         YARN_OFFLINE_MODE,
         FORCE_BENCHMARK_AOT_COMPILATION,
+        //region ohos
+        KLOG_LEVEL,
+        OHOS_TRACE_ENABLED,
+        OHOS_LTPO_DIAGNOSTICS,
+        //endregion
     ) + AndroidConfigImpl.GRADLE_PROPERTIES
 
 /**
@@ -149,6 +154,17 @@ val ALL_ANDROIDX_PROPERTIES =
 fun Project.shouldAddGroupConstraints(): Provider<Boolean> =
     project.providers.gradleProperty(ADD_GROUP_CONSTRAINTS).map { s -> s.toBoolean() }.orElse(true)
 
+//region ohos
+/** Minimum log level compiled into the OHOS graphics implementation. */
+const val KLOG_LEVEL = "androidx.kLogLevel"
+
+/** Whether OHOS HiTrace calls are compiled in. */
+const val OHOS_TRACE_ENABLED = "androidx.ohosTraceEnabled"
+
+/** Enables LTPO diagnostics in addition to the log-level and trace switches. */
+const val OHOS_LTPO_DIAGNOSTICS = "androidx.ohosLtpoDiagnostics"
+
+//endregion
 /**
  * Returns alternative project url that will be used as "url" property in publishing maven artifact
  * metadata.

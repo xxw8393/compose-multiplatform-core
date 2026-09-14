@@ -15,6 +15,13 @@ typedef struct RawFile RawFile;
 struct NativeResourceManager;
 typedef struct NativeResourceManager NativeResourceManager;
 
+/** OHOS RawFileDescriptor (apis-localization-kit); used by ImageSource CreateFromRawFile. */
+typedef struct {
+    int fd;
+    long offset;
+    long length;
+} RawFileDescriptor;
+
 NativeResourceManager *OH_ResourceManager_InitNativeResourceManager(void *env, void *jsResMgr);
 void OH_ResourceManager_ReleaseNativeResourceManager(NativeResourceManager *resMgr);
 RawFile *OH_ResourceManager_OpenRawFile(const NativeResourceManager *mgr, const char *fileName);

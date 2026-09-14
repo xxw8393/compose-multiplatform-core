@@ -69,9 +69,9 @@ class ComposeEnvironmentCallbackImpl implements ComposeEnvironmentCallback {
  * struct — only non-decorated fields and methods live here.
  */
 export class ComposeComponentHost {
-  readonly touchableRootView = new ArkUIRootView();
-  readonly foreRootView = new ArkUIRootView();
-  readonly backRootView = new ArkUIRootView();
+  touchableRootView: ArkUIRootView = new ArkUIRootView();
+  foreRootView: ArkUIRootView = new ArkUIRootView();
+  backRootView: ArkUIRootView = new ArkUIRootView();
   readonly lifecycle: ComponentLifecycleImpl = new ComponentLifecycleImpl();
   readonly msgService: ComposeMessengerServices = new ComposeMessengerServices();
   keyboardManager: KeyboardManager | null = null;
@@ -104,7 +104,9 @@ export class ComposeComponentHost {
     }
   }
 
-  /** Invoked by [ComposeEnvironmentCallbackImpl] when ApplicationContext reports onMemoryLevel. */
+  /**
+   * Invoked by [ComposeEnvironmentCallbackImpl] when ApplicationContext reports onMemoryLevel.
+   */
   dispatchEnvironmentMemoryLevel(level: number): void {
     const fg = this.appInForegroundByWindowStage ? '1' : '0';
     const payload = `${level},${fg}`;
@@ -118,6 +120,8 @@ export class ComposeComponentHost {
   /**
    * Lifecycle entry point: locale init, controller binding, messenger services, context setup.
    * Call this at the start of @Component.aboutToAppear(), before any mode-specific setup.
+   * @param preComposed when true, controller init/initContext/initUIContext/aboutToAppear are
+   * skipped (already done by PreCompose); only messenger/lifecycle/observer setup runs.
    */
   onAppear(
     componentId: string,
@@ -128,7 +132,8 @@ export class ComposeComponentHost {
     lifecycleMode: ComposeLifecycleMode,
     onBackPressed: (() => boolean) | undefined,
     onTextToolbarUpdate: (params: TextToolbarParams) => void,
-    onTextToolbarReset: () => void
+    onTextToolbarReset: () => void,
+    preComposed: boolean = false
   ): void {
     this.lifecycle.prepareForAppear();
     this.controller = ctrl;
@@ -136,14 +141,18 @@ export class ComposeComponentHost {
     this.abilityContext = abilityCtx;
     this.lifecycleMode = lifecycleMode;
     this.ownerPageId = lifecycleMode === ComposeLifecycleMode.RouterPageAuto ? ownerPageId : undefined;
-    const localeAndStringProvider = initLocaleAndStringProviders(getContext() as common.UIAbilityContext)
-    ctrl.init(componentId, this.backRootView, this.foreRootView, this.touchableRootView);
+    const localeAndStringProvider = initLocaleAndStringProviders(abilityCtx, this.msgService.messenger)
+    if (!preComposed) {
+      ctrl.init(componentId, this.backRootView, this.foreRootView, this.touchableRootView);
+    }
     ctrl.registerLocaleAndStringProvider(localeAndStringProvider);
     ControllerManager.setInstance(ctrl);
     this.msgService.init(ctrl, uiCtx, abilityCtx, this.lifecycle, onBackPressed, onTextToolbarUpdate, onTextToolbarReset);
-    ctrl.initContext(abilityCtx);
-    ctrl.initUIContext(uiCtx);
-    ctrl.aboutToAppear();
+    if (!preComposed) {
+      ctrl.initContext(abilityCtx);
+      ctrl.initUIContext(uiCtx);
+      ctrl.aboutToAppear();
+    }
 
     this.registerWindowStageForegroundHint(abilityCtx);
 

@@ -17,11 +17,13 @@
 package androidx.compose.foundation.layout
 
 import androidx.compose.foundation.layout.internal.checkPrecondition
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.layout.AlignmentLine
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.RootColumnOverflowReporter
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.util.fastCoerceAtLeast
 import androidx.compose.ui.util.fastCoerceIn
@@ -74,6 +76,7 @@ internal interface RowColumnMeasurePolicy {
  * @param currentLineIndex The index of the current line if in a multi-row/column setting like
  *   [FlowRow]
  */
+@OptIn(InternalComposeUiApi::class)
 internal fun RowColumnMeasurePolicy.measure(
     mainAxisMin: Int,
     crossAxisMin: Int,
@@ -87,13 +90,17 @@ internal fun RowColumnMeasurePolicy.measure(
     endIndex: Int,
     crossAxisOffset: IntArray? = null,
     currentLineIndex: Int = 0,
+    rootColumnOverflowHandle: Any? = null,
 ): MeasureResult {
     val arrangementSpacingPx = arrangementSpacingInt.toLong()
+    val shouldEstimateRootColumnOverflow =
+        rootColumnOverflowHandle != null && mainAxisMax != Constraints.Infinity
 
     var totalWeight = 0f
     var fixedSpace = 0
     var crossAxisSpace = 0
     var weightChildrenCount = 0
+    var rootColumnOverflowClipped = false
 
     var anyAlignBy = false
     val subSize = endIndex - startIndex
@@ -121,6 +128,15 @@ internal fun RowColumnMeasurePolicy.measure(
                         (it.fillCrossAxisFraction * crossAxisMax).fastRoundToInt()
                     }
             val remaining = mainAxisMax - fixedSpace
+            val constrainedRemaining =
+                if (mainAxisMax == Constraints.Infinity) {
+                    Constraints.Infinity
+                } else {
+                    remaining.fastCoerceAtLeast(0)
+                }
+            if (shouldEstimateRootColumnOverflow && remaining <= 0) {
+                rootColumnOverflowClipped = true
+            }
             val placeable =
                 placeables[i]
                     ?: child.measure(
@@ -132,7 +148,7 @@ internal fun RowColumnMeasurePolicy.measure(
                                 if (mainAxisMax == Constraints.Infinity) {
                                     Constraints.Infinity
                                 } else {
-                                    remaining.fastCoerceAtLeast(0)
+                                    constrainedRemaining
                                 },
                             crossAxisMax = crossAxisDesiredSize ?: crossAxisMax,
                         )
@@ -140,6 +156,12 @@ internal fun RowColumnMeasurePolicy.measure(
             val placeableMainAxisSize = placeable.mainAxisSize()
             val placeableCrossAxisSize = placeable.crossAxisSize()
             childrenMainAxisSize[i - startIndex] = placeableMainAxisSize
+            if (shouldEstimateRootColumnOverflow) {
+                val hasMoreChildren = i < endIndex - 1
+                if (hasMoreChildren && placeableMainAxisSize >= constrainedRemaining) {
+                    rootColumnOverflowClipped = true
+                }
+            }
             spaceAfterLastNoWeight =
                 min(arrangementSpacingInt, (remaining - placeableMainAxisSize).fastCoerceAtLeast(0))
             fixedSpace += placeableMainAxisSize + spaceAfterLastNoWeight
@@ -256,6 +278,20 @@ internal fun RowColumnMeasurePolicy.measure(
             crossAxisMin,
             beforeCrossAxisAlignmentLine + afterCrossAxisAlignmentLine,
         )
+    if (rootColumnOverflowHandle != null) {
+        if (rootColumnOverflowClipped) {
+            reportRootColumnOverflow(
+                rootColumnOverflowHandle,
+                mainAxisMax,
+            )
+        } else {
+            RootColumnOverflowReporter.checkOverflowResolved(
+                rootColumnOverflowHandle,
+                fixedSpace + weightedSpace,
+                mainAxisMax,
+            )
+        }
+    }
     val mainAxisPositions = IntArray(subSize)
     populateMainAxisPositions(
         mainAxisLayoutSize,
@@ -277,3 +313,23 @@ internal fun RowColumnMeasurePolicy.measure(
         endIndex,
     )
 }
+
+@OptIn(InternalComposeUiApi::class)
+private fun reportRootColumnOverflow(
+    rootColumnOverflowHandle: Any,
+    mainAxisMax: Int,
+) {
+    if (mainAxisMax <= 0) {
+        return
+    }
+    val contentMainAxisSize = (mainAxisMax / MinRootColumnOverflowScale).toInt()
+    RootColumnOverflowReporter.reportOverflow(
+        rootColumnOverflowHandle,
+        contentMainAxisSize,
+        mainAxisMax,
+    )
+}
+
+// Sync with RootColumnOverflowReporter.MinScaleFactor, DensityManager.kt.MinDensityScale,
+// and DensityManager.ets.MIN_DPI_SCALE when changing the minimum scale factor.
+private const val MinRootColumnOverflowScale = 0.85f

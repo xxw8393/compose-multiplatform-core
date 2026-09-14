@@ -45,10 +45,12 @@ internal fun <T, V : AnimationVector> reportLtpoAnimationVelocity(
         is IntOffset,
         is IntSize,
         is Rect,
-        -> reportLtpoAnimationPhysicalVelocity(
-            token = token,
-            pxPerSecond = velocityMagnitude,
-        )
+        -> {
+            reportLtpoAnimationPhysicalVelocity(
+                token = token,
+                pxPerSecond = velocityMagnitude,
+            )
+        }
 
         else -> {
             val initialVector = typeConverter.convertToVector(initialValue)

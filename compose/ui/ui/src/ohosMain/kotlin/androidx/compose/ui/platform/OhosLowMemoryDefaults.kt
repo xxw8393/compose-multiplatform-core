@@ -43,8 +43,7 @@ internal object OhosLowMemoryDefaults {
             cache?.clearAll()
         }
         kLog.i(
-            "LowMemory:",
-            "OhosOffscreenSnapshotBudget shrink level=${level.name} from=$current to=$newBudget"
+            "LowMemory: OhosOffscreenSnapshotBudget shrink level=${level.name} from=$current to=$newBudget"
         )
         budget.maxSizeBytes = newBudget
         val prunedCacheEntries = cache?.pruneReleasedEntries() ?: 0
@@ -58,12 +57,9 @@ internal object OhosLowMemoryDefaults {
     }
 
     private val paragraphIntrinsicsCallback = OnLowMemoryCallback { level, _ ->
+        // 当内存紧绷（Low / Critical）时，清除底层 ui-text 与 foundation 段落测量缓存
         if (level == LowMemoryLevel.Low || level == LowMemoryLevel.Critical) {
-            // KOTLIN-VERSION-RISK: 1.12 ui-text no longer exposes the 1.9.2
-            // TextPlatformLayoutCache clearing object. Keep the low-memory hook observable
-            // here and move the actual cache clear behind a ui-text API if this becomes
-            // required for runtime memory pressure validation.
-            kLog.i("LowMemory:", "TextPlatformLayoutCache clear skipped level=${level.name}")
+            androidx.compose.ui.text.platform.TextPlatformLayoutCache.clear()
         }
     }
 
@@ -74,9 +70,11 @@ internal object OhosLowMemoryDefaults {
     }
 
     private val fontCacheCallback = OnLowMemoryCallback { level, _ ->
-        // KOTLIN-VERSION-RISK: 1.12 ui-text keeps font caches internal. Preserve the callback
-        // registration and diagnostics, but avoid depending on removed 1.9.2 cache objects.
-        kLog.i("LowMemory:", "TextPlatformFontCache trim skipped level=${level.name}")
+        androidx.compose.ui.text.platform.TextPlatformFontCache.clearGlobalTypefaceCache()
+        if (level == LowMemoryLevel.Low || level == LowMemoryLevel.Critical) {
+            androidx.compose.ui.text.platform.TextPlatformFontCache.clearFontLoadCaches()
+        }
+        kLog.i("LowMemory: TextPlatformFontCache trim level=${level.name}")
     }
 
     private val surfacePoolCallback = OnLowMemoryCallback { level, _ ->
@@ -86,6 +84,7 @@ internal object OhosLowMemoryDefaults {
             LowMemoryLevel.Critical -> 0f
         }
         LayerSnapshotCacheHolder.surfacePool?.drainPool(retainRatio)
+        LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(retainRatio)
     }
 
     fun register() {
@@ -94,6 +93,6 @@ internal object OhosLowMemoryDefaults {
         LowMemoryMonitor.addCallback(localeCacheCallback)
         LowMemoryMonitor.addCallback(fontCacheCallback)
         LowMemoryMonitor.addCallback(surfacePoolCallback)
-        kLog.i("LowMemory:", "OhosLowMemoryDefaults registered default callbacks")
+        kLog.i("LowMemory: OhosLowMemoryDefaults registered default callbacks")
     }
 }

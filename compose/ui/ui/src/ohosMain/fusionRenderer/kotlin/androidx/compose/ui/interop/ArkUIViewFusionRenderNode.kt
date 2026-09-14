@@ -24,6 +24,8 @@
 
 package androidx.compose.ui.interop
 
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Applier
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -42,6 +44,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.arkui.ArkUIView
 import androidx.compose.ui.arkui.bindExternalRenderNode
 import androidx.compose.ui.arkui.pointerInteropFilterRenderNode
+import androidx.compose.ui.arkui.pointerInteropFilterC2ADriver
+import androidx.compose.ui.arkui.C2AActiveInner
+import androidx.compose.ui.arkui.nestedscroll.C2AInnerMarkerConnection
 import androidx.compose.ui.arkui.trackUIKitInteropRenderNode
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.paint
@@ -49,6 +54,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
+import androidx.compose.ui.platform.isNestedScrollEnabledByApi
 import androidx.compose.ui.platform.nestedScrollSupport
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.MeasurePolicy
@@ -140,13 +146,22 @@ internal fun InternalArkUIViewRenderNode(
     val interopContext = LocalArkUIInteropContext.current
     val nestedScrollSupport = nestedScrollSupport()
     val currentOnCreate = rememberUpdatedState(onCreate)
+    var layoutKey by remember { mutableStateOf(0) }
+    var measuredSize: IntSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastFontScale: Float? by remember { mutableStateOf<Float?>(null) }
     val embeddedInteropComponent = remember {
         EmbeddedArkUIViewRenderNode(
             frameMgr,
             onRelease,
             component = ArkUIView(
                 name, parameter,
-                onMeasured = { width, height -> },
+                onMeasured = { width, height ->
+                    val newSize = IntSize(width, height)
+                    if (newSize != measuredSize) {
+                        measuredSize = newSize
+                        layoutKey++
+                    }
+                },
                 composeParameterUpdater = {
                     // Need more work. JsObject will be invalid when recomposing.
                     update(it)
@@ -163,7 +178,33 @@ internal fun InternalArkUIViewRenderNode(
             nestedScrollSupport.installArkUI(embeddedInteropComponent.component)
         } else null
     }
-    val density = LocalDensity.current.density
+    // C→A same-axis driver mode (opt-in via Modifier.arkUIC2AInner()).
+    // [API17 compat] Gate by device API: below MIN_NESTED_SCROLL_API the outer connection is NoOp, so
+    // the C2A driver filter would never be driven — fall back to the default filter (native behavior).
+    // Mirrors the nestedScrollSupport() NoOp gate.
+    val isC2ADriver = nestedScrollConnection === C2AInnerMarkerConnection && isNestedScrollEnabledByApi()
+    // C→A driver: clear the global active-inner when this inner is disposed/recycled (e.g. an outer
+    // LazyColumn recycles it mid-fling), so the fling's async frames don't call into a freed view ref.
+    if (isC2ADriver) {
+        val c2aComponent = embeddedInteropComponent.component
+        DisposableEffect(c2aComponent) {
+            onDispose { C2AActiveInner.clearIf(c2aComponent) }
+        }
+    }
+    val densityState = LocalDensity.current
+    val density = densityState.density
+    val fontScale = densityState.fontScale
+
+    LaunchedEffect(fontScale) {
+        val previousFontScale = lastFontScale
+        if (previousFontScale == null) {
+            lastFontScale = fontScale
+        } else if (previousFontScale != fontScale) {
+            lastFontScale = fontScale
+            measuredSize = IntSize.Zero
+            layoutKey++
+        }
+    }
 
     val externalRenderNode = remember {
         embeddedInteropComponent.frameMgr.buildArkUIView(embeddedInteropComponent.component)
@@ -204,24 +245,37 @@ internal fun InternalArkUIViewRenderNode(
             .paint(painter)
             .trackUIKitInteropRenderNode(embeddedInteropComponent.component.jsArkUIViewRef!!).let {
                 if (interactive) {
-                    it.pointerInteropFilterRenderNode(embeddedInteropComponent.component, stopPropagation)
+                    // C→A same-axis driver mode (opt-in via Modifier.arkUIC2AInner()): the outer
+                    // Compose scrollable owns drag+fling and drives this inner via onPreScroll
+                    // (see C2AOuterNestedScroll.kt). Identity-matched so only opted-in inners switch;
+                    // plain arkUINestedScroll users (e.g. S12) keep the default filter.
+                    if (isC2ADriver) {
+                        it.pointerInteropFilterC2ADriver(embeddedInteropComponent.component, stopPropagation)
+                    } else {
+                        it.pointerInteropFilterRenderNode(embeddedInteropComponent.component, stopPropagation)
+                    }
                 } else {
                     it
                 }
             }
         ,
         measurePolicy = { _, constraints ->
+            // Snapshot read only: layoutKey changes should remeasure without rebuilding modifier state.
+            @Suppress("UNUSED_VARIABLE")
+            val remeasureKey = layoutKey
+            val contentMinHeight =
+                if (constraints.hasBoundedHeight) constraints.minHeight else 0
             val localConstraints = Constraints(
                 minWidth = constraints.minWidth,
                 maxWidth = constraints.maxWidth,
-                minHeight = constraints.minHeight,
+                minHeight = contentMinHeight,
                 maxHeight = adaptiveParams?.maxHeight?.toPx(density) ?: constraints.maxHeight
             )
             kLog.d(
                 "ArkUIView measure, tag=$tag, id=${embeddedInteropComponent.component.id}" +
                     ", constraints=$constraints, localConstraints=$localConstraints"
             )
-            OhosTrace.traceSync("ArkUIViewMeasure") {
+            OhosTrace.traceSync("ArkUIView:measure") {
                 embeddedInteropComponent.component.measure(localConstraints, density)
             }
 
@@ -234,7 +288,7 @@ internal fun InternalArkUIViewRenderNode(
 
             val width = intrinsicMeasuredWidth?.coerceIn(constraints.minWidth, constraints.maxWidth)
                 ?: constraints.maxWidth
-            val height = intrinsicMeasuredHeight?.coerceIn(constraints.minHeight, constraints.maxHeight)
+            val height = intrinsicMeasuredHeight?.coerceIn(contentMinHeight, constraints.maxHeight)
                 ?: constraints.maxHeight
 
             // Make sure the layout size is bounded.
@@ -275,7 +329,11 @@ internal fun InternalArkUIViewRenderNode(
         }
 
         onDispose {
-            externalRenderNode.closeAndThen {
+            // externalRenderNode.closeAndThen {
+            // TODO 1.12: Restore closeAndThen once Skiko provides a disposal completion callback.
+            // Temporarily queue cleanup after close; native finalization is not guaranteed.
+            externalRenderNode.close()
+            Dispatchers.Main.dispatch(EmptyCoroutineContext) {
                 embeddedInteropComponent.dispose()
             }
         }

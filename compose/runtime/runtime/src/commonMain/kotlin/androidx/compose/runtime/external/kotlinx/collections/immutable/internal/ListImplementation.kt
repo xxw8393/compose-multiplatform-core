@@ -3,6 +3,10 @@
  * Use of this source code is governed by the Apache 2.0 License that can be found in the LICENSE.txt file.
  */
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.compose.runtime.external.kotlinx.collections.immutable.internal
 
 import kotlin.jvm.JvmStatic

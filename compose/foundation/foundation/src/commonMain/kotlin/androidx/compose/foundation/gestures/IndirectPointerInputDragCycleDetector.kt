@@ -392,29 +392,16 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
         if (!hasDownPointers || indirectPointerInputEvent.changes.isEmpty()) {
             moveToAwaitDownState()
         } else if (hasUnconsumedDrag) {
-            // has pointers down with unconsumed events, a chance to pick up this gesture,
-            // move to the touch slop detection phase
-            val initialPositionChange =
-                indirectPointerInputEvent.changes
-                    .first()
-                    .primaryAxisPosition(
-                        node.orientation,
-                        indirectPointerInputEvent.primaryDirectionalMotionAxis,
-                    ) -
-                    state.initialDown!!.primaryAxisPosition(
-                        node.orientation,
-                        indirectPointerInputEvent.primaryDirectionalMotionAxis,
-                    )
+            val pickupChange =
+                indirectPointerInputEvent.changes.fastFirstOrNull { it.id == state.pointerId }
+                    ?: indirectPointerInputEvent.changes.first()
 
-            // await touch slop again, using the initial down as starting point.
-            // For most cases this should return immediately since we probably moved
-            // far enough from the initial down event.
+            // Start a fresh slop window when the gesture becomes available again. Reusing the
+            // displacement from the original DOWN can make an ancestor cross slop immediately
+            // and jump when the active child temporarily stops consuming events.
             moveToAwaitTouchSlopState(
-                requireNotNull(state.initialDown) {
-                    "AwaitGesturePickup.initialDown was not initialized."
-                },
-                state.pointerId,
-                initialPositionChange,
+                pickupChange,
+                pickupChange.id,
             )
         }
     }
@@ -449,30 +436,20 @@ internal class IndirectPointerInputDragCycleDetector(val node: DragGestureNode) 
             if (dragEvent.isConsumed) {
                 sendDragCancelled()
             } else {
+                // Keep zero-delta events consumed after dragging starts. Otherwise, an ancestor
+                // waiting for gesture pickup can incorrectly take over and jump.
+                // See https://issuetracker.google.com/issues/524163413
                 val positionChange =
-                    dragEvent.positionChangeIgnoreConsumed(
+                    dragEvent.positionChange(
                         node.orientation,
                         indirectPointerInputEvent.primaryDirectionalMotionAxis,
                     )
-
-                /**
-                 * During the gesture pickup we can pickup events at any direction so disable the
-                 * orientation lock.
-                 */
-                val motionChange = positionChange.getDistance()
-                if (motionChange != 0.0f) {
-                    val positionChange =
-                        dragEvent.positionChange(
-                            node.orientation,
-                            indirectPointerInputEvent.primaryDirectionalMotionAxis,
-                        )
-                    sendDragEvent(
-                        dragEvent,
-                        indirectPointerInputEvent.primaryDirectionalMotionAxis,
-                        positionChange,
-                    )
-                    dragEvent.consume()
-                }
+                sendDragEvent(
+                    dragEvent,
+                    indirectPointerInputEvent.primaryDirectionalMotionAxis,
+                    positionChange,
+                )
+                dragEvent.consume()
             }
         }
     }

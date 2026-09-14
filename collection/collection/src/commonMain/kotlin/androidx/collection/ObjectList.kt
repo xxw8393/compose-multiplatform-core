@@ -17,7 +17,10 @@
     "NOTHING_TO_INLINE",
     "RedundantVisibilityModifier",
     "UNCHECKED_CAST",
-    "KotlinRedundantDiagnosticSuppress"
+    "KotlinRedundantDiagnosticSuppress",
+    //region ohos
+    "OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE",
+    //endregion
 )
 @file:OptIn(ExperimentalContracts::class)
 

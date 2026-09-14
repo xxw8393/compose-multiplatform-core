@@ -67,35 +67,38 @@ object OhosPerformanceRadarReporter {
     }
 
     /**
-     * IR011 / HiView: `PERFORMANCE` × `OTHER_SCROLL_JANK` with the documented scalar fields.
+     * IR011 / HiView: `PERFORMANCE` × `OTHER_SCROLL_JANK` with the documented scalar fields plus
+     * CMP extension `scrollPhase` (drag vs fling vs semantics).
      *
      * @return hiappevent return code, or -1 when [hiAppEventEnabled] is false.
      */
     fun reportScrollJank(
         frameworkName: String = "CMP",
         versionCode: Int,
-        startTimeMicros: Long,
-        endTimeMicros: Long,
-        maxFrameTimeMicros: Long,
+        startTimeMillis: Long,
+        endTimeMillis: Long,
+        maxFrameTimeMillis: Long,
         maxMissedFrameRate: Int,
         totalMissedFrames: Int,
         totalFrames: Int,
         pageName: String = "",
         recentScrollCount: Int,
+        scrollPhase: String = "scroll_other",
         pid: Int = 0,
     ): Int {
         if (!hiAppEventEnabled) return -1
         return androidx_compose_ui_arkui_utils_hiAppEventReportScrollJank(
             frameworkName = frameworkName,
             versionCode = versionCode,
-            startTimeMicros = startTimeMicros,
-            endTimeMicros = endTimeMicros,
-            maxFrameTimeMicros = maxFrameTimeMicros,
+            startTimeMillis = startTimeMillis,
+            endTimeMillis = endTimeMillis,
+            maxFrameTimeMillis = maxFrameTimeMillis,
             maxMissedFrameRate = maxMissedFrameRate,
             totalMissedFrames = totalMissedFrames,
             totalFrames = totalFrames,
             pageName = pageName,
             recentScrollCount = recentScrollCount,
+            scrollPhase = scrollPhase,
             pid = pid,
         )
     }
@@ -127,3 +130,4 @@ object OhosPerformanceRadarReporter {
         return null
     }
 }
+

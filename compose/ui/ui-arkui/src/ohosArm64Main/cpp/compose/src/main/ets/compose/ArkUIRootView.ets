@@ -23,10 +23,21 @@ export class ArkUIRootView extends NodeController {
   rootNode!: RenderNode
   private context?: UIContext
 
+  constructor(uiContext: UIContext | null = null) {
+    super()
+    if (uiContext != null) {
+      this.context = uiContext
+      this.frameNode = new FrameNode(uiContext)
+      this.frameNode.commonAttribute.width('100%').height('100%').clip(true)
+    }
+  }
+
   makeNode(uiContext: UIContext): FrameNode | null {
-    this.context = uiContext
-    this.frameNode = new FrameNode(uiContext)
-    this.frameNode.commonAttribute.width('100%').height('100%').clip(true)
+    if (this.context == null) {
+      this.context = uiContext
+      this.frameNode = new FrameNode(uiContext)
+      this.frameNode.commonAttribute.width('100%').height('100%').clip(true)
+    }
     return this.frameNode
   }
 

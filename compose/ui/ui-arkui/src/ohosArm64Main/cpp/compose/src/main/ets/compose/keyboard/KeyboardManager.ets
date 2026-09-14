@@ -29,6 +29,8 @@ export class KeyboardManager {
   private disposed: boolean = false
   private registrationGeneration: number = 0
   private registeredWindow: window.Window | null = null
+  // height>0 drives show inset; height=0 drives inset-only reset (Kotlin guards on listenedToken).
+  // Always forward height — physical keyboard does not suppress soft-keyboard inset.
   // keyboardHeightChange is geometry only. Semantic close comes from inputMethod.sendKeyboardStatus.
   private keyboardStatusThrottle = new KeyboardStatusThrottle((keyboardHeight) => {
     if (!this.disposed) {
@@ -50,28 +52,43 @@ export class KeyboardManager {
     }
   }
 
-  constructor(context: common.UIAbilityContext, controller: InternalArkUIViewController) {
+  constructor(
+    context: common.UIAbilityContext,
+    controller: InternalArkUIViewController,
+  ) {
     this.context = context
     this.controller = controller
   }
 
   aboutToAppear() {
+    if (this.disposed) {
+      return
+    }
     const generation = ++this.registrationGeneration
-    this.context.windowStage.getMainWindow().then((mainWindow: window.Window) => {
-      if (this.disposed || generation !== this.registrationGeneration) {
+    try {
+      const ws = this.context?.windowStage
+      if (ws == null) {
+        ComposeLogger.w(TAG, 'windowStage unavailable, skip keyboardHeightChange register')
         return
       }
-      try {
-        mainWindow.on("keyboardHeightChange", this.keyboardHeightChangeCallback)
-        this.registeredWindow = mainWindow
-      } catch (e) {
-        ComposeLogger.w(TAG, `Failed to register keyboardHeightChange: ${e}`)
-      }
-    }).catch((e: Error) => {
-      if (!this.disposed) {
-        ComposeLogger.w(TAG, `Failed to get main window: ${e}`)
-      }
-    })
+      ws.getMainWindow().then((mainWindow: window.Window) => {
+        if (this.disposed || generation !== this.registrationGeneration) {
+          return
+        }
+        try {
+          mainWindow.on("keyboardHeightChange", this.keyboardHeightChangeCallback)
+          this.registeredWindow = mainWindow
+        } catch (e) {
+          ComposeLogger.w(TAG, `Failed to register keyboardHeightChange: ${e}`)
+        }
+      }).catch((e: Error) => {
+        if (!this.disposed) {
+          ComposeLogger.w(TAG, `Failed to get main window: ${e}`)
+        }
+      })
+    } catch (e) {
+      ComposeLogger.w(TAG, `aboutToAppear failed: ${e}`)
+    }
   }
 
   aboutToDisappear() {

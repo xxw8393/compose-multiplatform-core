@@ -19,6 +19,7 @@ package androidx.compose.foundation.gestures
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
@@ -28,6 +29,7 @@ import androidx.compose.ui.input.pointer.PointerEvent
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.layout.RootColumnOverflowReporter
 import androidx.compose.ui.node.SemanticsModifierNode
 import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.node.requireDensity
@@ -40,6 +42,7 @@ import androidx.compose.ui.util.fastAny
 import kotlinx.coroutines.launch
 
 /** Base class for 1-D ([ScrollableNode]) and 2-D ([Scrollable2DNode]) scrollable nodes. */
+@OptIn(InternalComposeUiApi::class)
 internal abstract class AbstractScrollableNode(
     protected var overscrollEffect: OverscrollEffect?,
     protected var flingBehavior: FlingBehavior?,
@@ -88,6 +91,7 @@ internal abstract class AbstractScrollableNode(
         enabled: Boolean,
         overscrollEffect: OverscrollEffect?,
         flingBehavior: FlingBehavior?,
+        orientation: Orientation? = this.orientation,
     ) {
         if (this.enabled != enabled) { // enabled changed
             nestedScrollConnection.enabled = enabled
@@ -97,6 +101,7 @@ internal abstract class AbstractScrollableNode(
 
         this.overscrollEffect = overscrollEffect
         this.flingBehavior = flingBehavior
+        updateVerticalScrollableRegistration(enabled, orientation)
     }
 
     override fun onAttach() {
@@ -105,6 +110,22 @@ internal abstract class AbstractScrollableNode(
         trackpadScrollingLogic?.updateDensity(requireDensity())
 
         updateDefaultFlingBehavior()
+        updateVerticalScrollableRegistration(enabled, orientation)
+    }
+
+    override fun onDetach() {
+        RootColumnOverflowReporter.setVerticalScrollableActive(this, false)
+        super.onDetach()
+    }
+
+    private fun updateVerticalScrollableRegistration(enabled: Boolean, orientation: Orientation?) {
+        if (isAttached) {
+            // A null orientation is the two-dimensional scrollable, which can scroll vertically.
+            RootColumnOverflowReporter.setVerticalScrollableActive(
+                this,
+                enabled && orientation != Orientation.Horizontal,
+            )
+        }
     }
 
     private fun updateDefaultFlingBehavior() {

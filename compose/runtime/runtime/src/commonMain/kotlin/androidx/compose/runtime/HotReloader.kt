@@ -16,6 +16,10 @@
 
 @file:OptIn(InternalComposeApi::class)
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.compose.runtime
 
 import androidx.annotation.RestrictTo

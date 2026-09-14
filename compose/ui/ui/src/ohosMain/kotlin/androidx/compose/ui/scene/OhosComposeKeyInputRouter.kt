@@ -87,7 +87,7 @@ internal class OhosComposeKeyInputRouter(
         if (!focusManager.hasFocus) {
             return false
         }
-        focusManager.accessFocusOwner().clearFocus()
+        focusManager.clearFocus()
         return true
     }
 

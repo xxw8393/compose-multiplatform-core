@@ -66,18 +66,7 @@ def addMavenRepositories(RepositoryHandler handler) {
     }
     */
     if (true /* In JetBrains Fork */) {
-        def composeKotlinLocalRepo =
-                gradle.startParameter.projectProperties.get("compose.kotlin.local.repo") ?:
-                        System.getProperty("compose.kotlin.local.repo") ?:
-                                System.getenv("KOTLIN_LOCAL_REPO")
-        if (composeKotlinLocalRepo != null && !composeKotlinLocalRepo.trim().isEmpty()) {
-            handler.maven {
-                url = new File(composeKotlinLocalRepo).toURI()
-                content {
-                    includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
-                }
-            }
-        }
+        handler.mavenCentral()
         handler.google {
             content {
                 includeGroupByRegex("androidx.*")
@@ -88,11 +77,23 @@ def addMavenRepositories(RepositoryHandler handler) {
         handler.mavenCentral {
             url = "https://cache-redirector.jetbrains.com/maven-central"
         }
+        // These repositories carry the custom Kotlin compiler build. Keep their scope narrow so
+        // normal dependencies (and especially local OHOS Skiko) never wait on the private mirror.
+        //region ohos
         handler.maven {
-            url = "https://packages.jetbrains.team/maven/p/cmp/dev"
+            url = "https://maven.eazytec-cloud.com/nexus/repository/maven-inner/"
+            content {
+                includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
+                includeGroup("org.jetbrains.skiko")
+            }
         }
         handler.maven {
-            url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public"
+            url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public/"
+            content { includeGroupByRegex("org\\.jetbrains\\.kotlin.*") }
+        }
+        //endregion
+        handler.maven {
+            url = "https://packages.jetbrains.team/maven/p/cmp/dev"
         }
         handler.maven {
             url = "https://packages.jetbrains.team/maven/p/kt/dev"

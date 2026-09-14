@@ -20,4 +20,6 @@ import androidx.build.KotlinTarget.KOTLIN_2_3
 import org.gradle.api.JavaVersion.VERSION_11
 
 val JETBRAINS_MINIMAL_JAVA_VERSION = VERSION_11
+//region ohos
 val JETBRAINS_COMPILE_KOTLIN_VERSION = KOTLIN_2_3
+//endregion

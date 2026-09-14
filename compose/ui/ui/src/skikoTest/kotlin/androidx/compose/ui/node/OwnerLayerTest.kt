@@ -122,6 +122,22 @@ class OwnerLayerTest {
         )
     }
 
+    //region ohos
+    @Test
+    fun resize_invalidates_matrix_cache() {
+        // Matrix calculation uses layer size for pivot when pivotOffset is unspecified (center origin).
+        // If matrix cache isn't invalidated on resize, coordinate mapping/hit-testing can become stale.
+        layer.resize(IntSize(100, 80))
+        layer.updateProperties(rotationZ = 30f)
+        val m1 = Matrix(matrix.values.copyOf())
+
+        layer.resize(IntSize(200, 80))
+        val m2 = Matrix(matrix.values.copyOf())
+
+        assertFalse(m1.values.contentEquals(m2.values))
+    }
+
+    //endregion
     @Test
     fun translation_left_top_origin() {
         layer.resize(IntSize(100, 10))

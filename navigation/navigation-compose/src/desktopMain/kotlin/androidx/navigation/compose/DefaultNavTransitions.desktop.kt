@@ -22,9 +22,16 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.runtime.Composable
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
 
 public actual object DefaultNavTransitions {
+    //region ohos
+    @Composable
+    internal actual fun observeCurrentRouteForPageDpi(navController: NavHostController) = Unit
+
+    //endregion
     public actual val enterTransition:
         AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition =
         { EnterTransition.None }

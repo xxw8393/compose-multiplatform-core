@@ -33,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ComposeUiFlags
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.LocalSplitPaneContainerOffset
+import androidx.compose.ui.LocalSplitPaneContainerSize
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.animation.easeOutTimingFunction
@@ -61,6 +63,7 @@ import androidx.compose.ui.scene.Content
 import androidx.compose.ui.scene.rememberComposeSceneLayer
 import androidx.compose.ui.semantics.dialog
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.center
@@ -210,10 +213,15 @@ actual fun Dialog(
     } else {
         null
     }
+    // Capture pane bounds before the dialog layer provides its own window information.
+    val splitPaneContainerSize = LocalSplitPaneContainerSize.current
+    val splitPaneContainerOffset = LocalSplitPaneContainerOffset.current
     DialogLayout(
         modifier = Modifier.semantics { dialog() },
         onOutsidePointerEvent = onOutsidePointerEvent,
         properties = properties,
+        splitPaneContainerSize = splitPaneContainerSize,
+        splitPaneContainerOffset = splitPaneContainerOffset,
         content = content
     )
 }
@@ -221,6 +229,8 @@ actual fun Dialog(
 @Composable
 private fun DialogLayout(
     properties: DialogProperties,
+    splitPaneContainerSize: IntSize = IntSize.Zero,
+    splitPaneContainerOffset: IntOffset = IntOffset.Zero,
     modifier: Modifier = Modifier,
     onOutsidePointerEvent: ((eventType: PointerEventType, button: PointerButton?) -> Unit)? = null,
     content: @Composable () -> Unit
@@ -241,6 +251,8 @@ private fun DialogLayout(
     }
 
     animator.properties = properties
+    animator.splitPaneContainerSize = splitPaneContainerSize
+    animator.splitPaneContainerOffset = splitPaneContainerOffset
     var layerScope: CoroutineScope? = null
 
     layer.Content(parentCompositionContext) {
@@ -249,12 +261,13 @@ private fun DialogLayout(
             animator.onDialogShown()
         }
 
-        val containerSize = LocalWindowInfo.current.containerSize
-        val measurePolicy = rememberDialogMeasurePolicy(
-            layer = layer,
-            properties = properties,
-            containerSize = containerSize
-        )
+        val measurePolicy =
+            rememberDialogMeasurePolicy(
+                layer = layer,
+                properties = properties,
+                splitPaneContainerSize = splitPaneContainerSize,
+                splitPaneContainerOffset = splitPaneContainerOffset,
+            )
 
         // TODO: remove exclude in favor of excludeWindowInsets https://youtrack.jetbrains.com/issue/CMP-9379
         LocalPlatformWindowInsets.current.exclude(
@@ -288,6 +301,8 @@ private class DialogAppearanceController(
 ) {
     private var appearanceProgress by mutableFloatStateOf(0f)
     private val graphicsLayer = graphicsContext.createGraphicsLayer()
+    var splitPaneContainerSize: IntSize = IntSize.Zero
+    var splitPaneContainerOffset: IntOffset = IntOffset.Zero
     var properties: DialogProperties = properties
         set(value) {
             field = value
@@ -321,12 +336,13 @@ private class DialogAppearanceController(
 
     fun hideDialogWithAnimation() {
         layer.setContent(parentCompositionContext) {
-            val containerSize = LocalWindowInfo.current.containerSize
-            val measurePolicy = rememberDialogMeasurePolicy(
-                layer = layer,
-                properties = properties,
-                containerSize = containerSize
-            )
+            val measurePolicy =
+                rememberDialogMeasurePolicy(
+                    layer = layer,
+                    properties = properties,
+                    splitPaneContainerSize = splitPaneContainerSize,
+                    splitPaneContainerOffset = splitPaneContainerOffset,
+                )
 
             Layout(
                 modifier = Modifier.drawBehind {
@@ -401,20 +417,50 @@ private val DialogProperties.platformInsets: PlatformInsets
 private fun rememberDialogMeasurePolicy(
     layer: ComposeSceneLayer,
     properties: DialogProperties,
-    containerSize: IntSize
+    splitPaneContainerSize: IntSize,
+    splitPaneContainerOffset: IntOffset,
 ): MeasurePolicy {
-    val platformInsets = properties.platformInsets
-    return remember(layer, properties, containerSize, platformInsets) {
+    val windowSize = LocalWindowInfo.current.containerSize
+    val paneSize = splitPaneContainerSize.takeIf { it.width > 0 && it.height > 0 }
+    val containerSize = paneSize ?: windowSize
+    val containerOffset = if (paneSize != null) splitPaneContainerOffset else IntOffset.Zero
+    val windowInsets = properties.platformInsets
+    return remember(layer, properties, paneSize, containerOffset, windowSize, windowInsets) {
+        // The layer's insets are in window coordinates; only their overlap with the pane applies.
+        val platformInsets =
+            if (paneSize == null) {
+                windowInsets
+            } else {
+                PlatformInsets(
+                    getLeft = {
+                        (windowInsets.left - containerOffset.x).coerceIn(0, paneSize.width)
+                    },
+                    getTop = {
+                        (windowInsets.top - containerOffset.y).coerceIn(0, paneSize.height)
+                    },
+                    getRight = {
+                        (windowInsets.right -
+                                (windowSize.width - containerOffset.x - paneSize.width))
+                            .coerceIn(0, paneSize.width)
+                    },
+                    getBottom = {
+                        (windowInsets.bottom -
+                                (windowSize.height - containerOffset.y - paneSize.height))
+                            .coerceIn(0, paneSize.height)
+                    },
+                )
+            }
         ComposeSceneLayerMeasurePolicy(
             platformInsets = platformInsets,
-            usePlatformDefaultWidth = properties.usePlatformDefaultWidth
+            usePlatformDefaultWidth = properties.usePlatformDefaultWidth,
+            containerSize = paneSize,
         ) { contentSize ->
-            val positionWithInsets =
+            val position =
                 positionWithInsets(platformInsets, containerSize) { sizeWithoutInsets ->
                     sizeWithoutInsets.center - contentSize.center
-                }
-            layer.boundsInWindow = IntRect(positionWithInsets, contentSize)
-            layer.calculateLocalPosition(positionWithInsets)
+                } + containerOffset
+            layer.boundsInWindow = IntRect(position, contentSize)
+            layer.calculateLocalPosition(position)
         }
     }
 }

@@ -38,20 +38,26 @@ enum class PlatformGroup {
     MAC,
     WINDOWS,
     LINUX,
-    DESKTOP,
+    //region ohos
     OHOS,
+    //endregion
+    DESKTOP,
     ANDROID_NATIVE;
 
     companion object {
         /** Target platform groups which require native compilation (e.g. LLVM). */
-        val native = listOf(MAC, LINUX, WINDOWS, ANDROID_NATIVE, OHOS)
+        //region ohos
+        val native = listOf(MAC, LINUX, WINDOWS, OHOS, ANDROID_NATIVE)
+        //endregion
 
         /**
          * Target platform groups which are enabled by default. We currently enable all platforms by
          * default.
          */
+        //region ohos
         val enabledByDefault =
             listOf(ANDROID_NATIVE, DESKTOP, JS, JVM, LINUX, MAC, OHOS, WASM, WINDOWS)
+        //endregion
     }
 }
 
@@ -79,8 +85,10 @@ enum class PlatformIdentifier(val id: String, val group: PlatformGroup) {
     WATCHOS_DEVICE_ARM_64("watchosdevicearm64", PlatformGroup.MAC),
     TVOS_SIMULATOR_ARM_64("tvossimulatorarm64", PlatformGroup.MAC),
     TVOS_ARM_64("tvosarm64", PlatformGroup.MAC),
-    OHOS_ARM_64("ohosarm64", PlatformGroup.OHOS),
-    OHOS_X_64("ohosx64", PlatformGroup.OHOS),
+    //region ohos
+    OHOS_ARM_64("ohosArm64", PlatformGroup.OHOS),
+    OHOS_X_64("ohosX64", PlatformGroup.OHOS),
+    //endregion
     DESKTOP("desktop", PlatformGroup.JVM);
 
     companion object {
@@ -125,53 +133,10 @@ private val Project.enabledKmpPlatforms: Set<PlatformGroup>
 
 /** Extension used to store parsed KMP configuration information. */
 private open class KmpPlatformsExtension(project: Project) {
-    val enabledKmpPlatforms = parseTargetPlatformsFlag(
-        project.extraPropertyOrNull(ENABLED_KMP_TARGET_PLATFORMS) as? String,
-        project.findProperty("compose.platforms") as? String,
-    )
-}
-
-fun parseTargetPlatformsFlag(flag: String?, composePlatforms: String?): Set<PlatformGroup> =
-    if (!composePlatforms.isNullOrBlank()) {
-        parseComposePlatformsFlag(composePlatforms)
-    } else {
-        parseTargetPlatformsFlag(flag)
-    }
-
-private fun parseComposePlatformsFlag(flag: String): Set<PlatformGroup> {
-    val enabled = mutableSetOf<PlatformGroup>()
-    flag.split(",")
-        .map { it.trim().lowercase(Locale.getDefault()) }
-        .filter { it.isNotEmpty() }
-        .forEach { platform ->
-            when (platform) {
-                "all" -> return PlatformGroup.enabledByDefault.toSortedSet()
-                "common", "metadata", "kotlinmultiplatform" -> Unit
-                "android", "jvm" -> enabled.add(PlatformGroup.JVM)
-                "desktop" -> enabled.add(PlatformGroup.DESKTOP)
-                "js" -> enabled.add(PlatformGroup.JS)
-                "wasm", "wasmjs" -> enabled.add(PlatformGroup.WASM)
-                "web" -> {
-                    enabled.add(PlatformGroup.JS)
-                    enabled.add(PlatformGroup.WASM)
-                }
-                "macos", "macosarm64",
-                "ios", "iosarm64", "iossimulatorarm64",
-                "tvos", "tvosarm64", "tvossimulatorarm64",
-                "watchos", "watchosarm32", "watchosarm64",
-                "watchossimulatorarm64", "watchosdevicearm64",
-                "darwin", "uikit" -> enabled.add(PlatformGroup.MAC)
-                "linux", "linuxx64", "linuxarm64", "linuxx64stubs" -> {
-                    enabled.add(PlatformGroup.LINUX)
-                }
-                "mingw", "mingwx64", "windows" -> enabled.add(PlatformGroup.WINDOWS)
-                "ohos", "ohosarm64", "ohosx64" -> enabled.add(PlatformGroup.OHOS)
-                "androidnative", "androidnativearm32", "androidnativearm64",
-                "androidnativex86", "androidnativex64" -> enabled.add(PlatformGroup.ANDROID_NATIVE)
-                else -> throw RuntimeException("Invalid value $flag for compose.platforms")
-            }
-        }
-    return enabled.toSortedSet()
+    val enabledKmpPlatforms =
+        parseTargetPlatformsFlag(
+            project.extraPropertyOrNull(ENABLED_KMP_TARGET_PLATFORMS) as? String
+        )
 }
 
 fun Project.enableJs(): Boolean = enabledKmpPlatforms.contains(PlatformGroup.JS)
@@ -185,8 +150,10 @@ fun Project.enableWindows(): Boolean = enabledKmpPlatforms.contains(PlatformGrou
 
 fun Project.enableLinux(): Boolean = enabledKmpPlatforms.contains(PlatformGroup.LINUX)
 
+//region ohos
 fun Project.enableOhos(): Boolean = enabledKmpPlatforms.contains(PlatformGroup.OHOS)
 
+//endregion
 fun Project.enableJvm(): Boolean = enabledKmpPlatforms.contains(PlatformGroup.JVM)
 
 fun Project.enableDesktop(): Boolean = enabledKmpPlatforms.contains(PlatformGroup.DESKTOP)

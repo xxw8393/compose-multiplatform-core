@@ -18,9 +18,14 @@ package org.jetbrains.androidx.build
 
 import androidx.build.AndroidXMultiplatformExtension
 import androidx.build.lazyReadFile
+import com.google.gson.GsonBuilder
+import com.google.gson.JsonObject
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.artifacts.VersionCatalogsExtension
 import org.gradle.api.provider.Provider
+import org.gradle.api.publish.PublishingExtension
+import org.gradle.api.publish.maven.MavenPublication
 import org.gradle.api.services.BuildService
 import org.gradle.api.services.BuildServiceParameters
 import org.gradle.api.tasks.compile.JavaCompile
@@ -115,9 +120,8 @@ internal fun Project.registerRedirectVersionsExtension() {
  * `androidx.compose.runtime.runtime`, `androidx.compose.runtime`, `androidx.compose`, `androidx`.
  * Returns null if none is set.
  *
- * Reads the `[versions]` table of `redirectversions.toml`. Consumed by the `redirect { }`
- * parallel-graph back-end ([applyParallelRedirectGraph]) to resolve the version of the `androidx.*`
- * coordinate a redirect target points at.
+ * Reads the `[versions]` table of `redirectversions.toml`. The publication replacement uses it to
+ * resolve the `androidx.*` coordinate a redirect target points at.
  */
 fun Project.findArtifactRedirectionVersion(groupId: String): String? {
     val versions = RedirectVersionsService.registerOrGet(this).get().versions
@@ -127,16 +131,8 @@ fun Project.findArtifactRedirectionVersion(groupId: String): String? {
 }
 
 /**
- * Parallel-graph back-end for artifact redirection.
- *
- * For every target declared inside a `redirect { }` block (recorded in
- * [AndroidXMultiplatformExtension.redirectTargetDecls]), the redirect target is built **empty**: its
- * leaf source-set is re-rooted onto an empty parallel graph (`redirectCommonMain`) that carries only
- * `api(<androidx-coord>)`, instead of compiling the real `commonMain`. The fork then publishes an
- * empty-but-valid per-target klib/jar that depends on the `androidx.*` coordinate, and Gradle metadata
- * (`available-at`) carries the redirect. This is the sole redirection mechanism: the older
- * property-driven `CustomRootComponent` zero-artifact path was removed once every published module
- * had migrated to `redirect { }`.
+ * Builds every redirected target from an empty parallel source graph that depends on its upstream
+ * AndroidX coordinate. Fork-built targets remain attached to the real common source graph.
  */
 internal fun Project.applyParallelRedirectGraph(
     kmp: KotlinMultiplatformExtension,
@@ -146,45 +142,34 @@ internal fun Project.applyParallelRedirectGraph(
         val decls = mpe.redirectTargetDecls
         if (decls.isEmpty()) return@afterEvaluate
 
-        val redirectTargetNames = decls.map { it.targetName }.toSet()
-
-        // --- Resolve the redirect coordinate (one per module). ---
-        // Each redirect target carries its own RedirectCoordinate, but the published module has a
-        // SINGLE shared `metadataApiElements` (commonMain) variant. That variant is the door a
-        // consumer's commonMain resolves through, and it must list the redirect dependency (baseline
-        // does: `androidx.annotation:annotation:1.9.1`) — otherwise common code compiles against the
-        // empty fork metadata and loses every redirected symbol. One variant can carry only one
-        // coordinate, so all redirect targets in a module must resolve to the same group:name:version;
-        // `redirectCommonMain.api(coord)` then populates both that shared variant and every leaf.
-        val coords = decls.map { decl ->
-            val group = decl.redirectCoordinate.group
-            val version = decl.redirectCoordinate.version
-                ?: findArtifactRedirectionVersion(group)
+        val redirectTargetNames = mpe.redirectTargetNames.toSet()
+        val coords =
+            decls.map { decl ->
+                val group = decl.redirectCoordinate.group
+                val version =
+                    decl.redirectCoordinate.version
+                        ?: findArtifactRedirectionVersion(group)
+                        ?: error(
+                            "[artifactRedirection] $path: target '${decl.targetName}' has no " +
+                                "version and no version is registered for '$group'",
+                        )
+                "$group:$name:$version"
+            }.distinct()
+        val redirectCoord =
+            coords.singleOrNull()
                 ?: error(
-                    "[artifactRedirection] $path: target '${decl.targetName}' has no version " +
-                        "argument and no `$group` (or any prefix) is registered in the [versions] " +
-                        "table of redirectversions.toml",
+                    "[artifactRedirection] $path: redirect targets resolve to multiple " +
+                        "coordinates: $coords",
                 )
-            "$group:$name:$version"
-        }.distinct()
-        val redirectCoord = coords.singleOrNull()
-            ?: error(
-                "[artifactRedirection] $path: redirect { } targets resolved to multiple distinct " +
-                    "redirect coordinates $coords. The published commonMain metadata variant is " +
-                    "singular and can carry only one redirect dependency — all redirect targets in a " +
-                    "module must point at the same group:name:version.",
-            )
 
-        // Each source-set gets its OWN empty kotlin dir: KGP rejects the same .kt file appearing in
-        // two fragments ("can be a part of only one module"). One generated tree, per-set subdirs.
         val graphRoot = layout.buildDirectory.dir("generated/redirectGraph").get().asFile
         fun emptyDirFor(name: String, withFile: Boolean): java.io.File {
             val dir = graphRoot.resolve(name).resolve("kotlin")
             dir.mkdirs()
             if (withFile) {
-                val f = dir.resolve("EmptyRedirectRoot.kt")
-                if (!f.exists()) {
-                    f.writeText("// Auto-generated by artifactRedirection redirect { } for '$path'.\n")
+                val file = dir.resolve("EmptyRedirectRoot.kt")
+                if (!file.exists()) {
+                    file.writeText("// Generated redirect root for '$path'.\n")
                 }
             }
             return dir
@@ -192,21 +177,15 @@ internal fun Project.applyParallelRedirectGraph(
 
         val allTargetNames = kmp.targets.map { it.name }.filter { it != "metadata" }.toSet()
         val forkBuiltExists = (allTargetNames - redirectTargetNames).isNotEmpty()
-
-        // Parallel root: the redirect leaves were already wired to `redirectCommonMain` at
-        // target-creation time (in `recordRedirect`), which opts them out of the default-hierarchy
-        // auto-wiring to `commonMain`. Here we only fill it in: one empty .kt + api(coord), which
-        // propagates to every redirect leaf's published variant.
         val redirectCommonMain = kmp.sourceSets.maybeCreate("redirectCommonMain")
-        redirectCommonMain.kotlin.setSrcDirs(listOf(emptyDirFor("redirectCommonMain", withFile = true)))
+        redirectCommonMain.kotlin.setSrcDirs(
+            listOf(emptyDirFor("redirectCommonMain", withFile = true))
+        )
         redirectCommonMain.resources.setSrcDirs(emptyList<Any>())
         dependencies.add("${redirectCommonMain.name}Api", redirectCoord)
 
-        // Mirror commonMain's declared dependencies onto redirectCommonMain so they reach the redirect
-        // targets' published metadata. These are the "keep-deps" (api(project(":lifecycle:...")) etc.)
-        // that pin redirected versions and prevent stale fork-version pulls.
-        // Since redirect targets are excluded from commonMain here, we re-add them explicitly. A
-        // project dep publishes as its fork coordinate, which itself redirects onward to androidx.*.
+        // Preserve the common dependency graph on the redirected platform artifact. Project
+        // dependencies publish their own platform redirects and therefore continue the chain.
         listOf("Api", "Implementation").forEach { kind ->
             configurations.findByName("commonMain$kind")?.dependencies?.toList()?.forEach { dep ->
                 dependencies.add("${redirectCommonMain.name}$kind", dep)
@@ -214,42 +193,143 @@ internal fun Project.applyParallelRedirectGraph(
         }
 
         if (!forkBuiltExists) {
-            // FULL STUB: no fork-built target needs the real `commonMain`. Empty it (and its
-            // intermediates) so the published common-metadata variant carries no real classes. The
-            // redirect leaves don't depend on commonMain (parallel root), so this only affects the
-            // metadata variant.
-            kmp.sourceSets.configureEach { ss ->
-                if (ss.name == redirectCommonMain.name) return@configureEach
-                ss.kotlin.setSrcDirs(listOf(emptyDirFor(ss.name, withFile = false)))
-                ss.resources.setSrcDirs(emptyList<Any>())
+            kmp.sourceSets.configureEach { sourceSet ->
+                if (sourceSet.name == redirectCommonMain.name) return@configureEach
+                sourceSet.kotlin.setSrcDirs(
+                    listOf(emptyDirFor(sourceSet.name, withFile = false))
+                )
+                sourceSet.resources.setSrcDirs(emptyList<Any>())
             }
         } else {
-            // PARTIAL redirect: each redirect leaf is excluded from the common hierarchy, so its only
-            // parent is `redirectCommonMain`. But the leaf may carry per-target real source on disk
-            // (e.g. `androidMain/AndroidTrace.android.kt`). Empty the leaf's own srcDirs so the
-            // redirect artifact (klib/jar/AAR) compiles nothing — only the redirect dependency remains.
-            redirectTargetNames.forEach { tname ->
-                kmp.sourceSets.findByName("${tname}Main")?.let { leaf ->
-                    leaf.kotlin.setSrcDirs(listOf(emptyDirFor("${tname}Main", withFile = false)))
-                    leaf.resources.setSrcDirs(emptyList<Any>())
+            redirectTargetNames.forEach { targetName ->
+                kmp.sourceSets.findByName("${targetName}Main")?.let { sourceSet ->
+                    sourceSet.kotlin.setSrcDirs(
+                        listOf(emptyDirFor("${targetName}Main", withFile = false))
+                    )
+                    sourceSet.resources.setSrcDirs(emptyList<Any>())
                 }
             }
         }
 
-        // Java sources (e.g. src/jvmMain/java/*.java) compile via separate JavaCompile tasks
-        // (compileJvmMainJava), not kotlinc — so the kotlin-srcDir wipe above does not empty them.
-        // Clear JavaCompile sources for redirect targets so the empty artifact carries no .class.
-        // Full stub: clear all; partial: only the redirect targets' `compile<Target>MainJava`.
         val redirectJavaTasks =
-            if (!forkBuiltExists) null
-            else redirectTargetNames.map { "compile${it.replaceFirstChar(Char::uppercase)}MainJava" }.toSet()
-        tasks.withType(JavaCompile::class.java).configureEach { jc ->
-            if (redirectJavaTasks == null || jc.name in redirectJavaTasks) jc.setSource(files())
+            if (!forkBuiltExists) {
+                null
+            } else {
+                redirectTargetNames
+                    .map { "compile${it.replaceFirstChar(Char::uppercase)}MainJava" }
+                    .toSet()
+            }
+        tasks.withType(JavaCompile::class.java).configureEach { task ->
+            if (redirectJavaTasks == null || task.name in redirectJavaTasks) {
+                task.setSource(files())
+            }
         }
+
+        //region ohos
+        // Redirected leaves belong to redirectCommonMain only so they can compile as empty
+        // forwarding artifacts. That build-only graph must not participate in published source-set
+        // intersection: a consumer targeting Android plus a locally built Native platform would
+        // otherwise intersect redirectCommonMain with commonMain and see neither one. A normal
+        // available-at redirect has no source set for the redirected variant (for example,
+        // Foundation's Android variant), so publish the parallel leaves the same way.
+        val redirectVariantNames =
+            redirectTargetNames.flatMapTo(mutableSetOf()) { targetName ->
+                setOf("${targetName}ApiElements", "${targetName}RuntimeElements")
+            }
+        val projectStructureMetadataFile =
+            layout.buildDirectory.file(
+                "kotlinProjectStructureMetadata/kotlin-project-structure-metadata.json"
+            )
+        tasks.matching { it.name == "generateProjectStructureMetadata" }.configureEach { task ->
+            task.doLast {
+                val metadataFile = projectStructureMetadataFile.get().asFile
+                val gson = GsonBuilder().setPrettyPrinting().create()
+                val metadata = gson.fromJson(metadataFile.readText(), JsonObject::class.java)
+                metadata
+                    .getAsJsonObject("projectStructure")
+                    .getAsJsonArray("variants")
+                    .map { it.asJsonObject }
+                    .filter { it.get("name").asString in redirectVariantNames }
+                    .forEach { it.add("sourceSet", gson.toJsonTree(emptyList<String>())) }
+                metadataFile.writeText(gson.toJson(metadata))
+            }
+        }
+        //endregion
 
         logger.lifecycle(
             "[artifactRedirection] {} -> {} (parallel graph: {} redirect target(s), forkBuilt={})",
-            path, redirectCoord, redirectTargetNames.size, forkBuiltExists,
+            path,
+            redirectCoord,
+            redirectTargetNames.size,
+            forkBuiltExists,
         )
     }
 }
+
+//region ohos
+/** Selects the Skiko leaf artifact matching the configured OHOS renderer backend. */
+internal fun Project.configureOhosSkikoDependencyResolution() {
+    val ohosSkikoVersion = versionCatalogVersion("skikoOhos")
+    val rendererBackendMode = OhosRendererBackendMode.from(this)
+    configurations.configureEach { configuration ->
+        if (!configuration.name.startsWith("ohos", ignoreCase = true)) {
+            return@configureEach
+        }
+        configuration.resolutionStrategy.eachDependency { details ->
+            val requested = details.requested
+            if (
+                requested.group == "org.jetbrains.skiko" &&
+                    requested.name in setOf("skiko-ohosarm64", "skiko-ohosx64")
+            ) {
+                when (rendererBackendMode) {
+                    // Shared FQN only from api; fusion overlay is added separately in
+                    // OhosBuildConfig (Maven fusionrenderer does not depend on api).
+                    OhosRendererBackendMode.BOTH,
+                    OhosRendererBackendMode.FUSION_RENDERER -> {
+                        details.useTarget(
+                            "org.jetbrains.skiko:${requested.name}-api:$ohosSkikoVersion"
+                        )
+                        details.because(
+                            "OHOS overlay: api klib is the sole shared-FQN declarer"
+                        )
+                    }
+                    OhosRendererBackendMode.SKIA -> {
+                        details.useVersion(ohosSkikoVersion)
+                        details.because("the OHOS build includes the Skia renderer")
+                    }
+                }
+            } else if (
+                requested.group == "org.jetbrains.skiko" && requested.name == "skiko"
+            ) {
+                details.useVersion(ohosSkikoVersion)
+                details.because("OHOS uses the forked Skiko build")
+            }
+        }
+    }
+
+    // Keep the resolved OHOS Skiko coordinates in published POM dependencies as well.
+    pluginManager.withPlugin("maven-publish") {
+        extensions
+            .getByType(PublishingExtension::class.java)
+            .publications
+            .withType(MavenPublication::class.java)
+            .configureEach { publication ->
+                if (publication.name.startsWith("ohos", ignoreCase = true)) {
+                    publication.versionMapping { mapping ->
+                        mapping.allVariants { variant -> variant.fromResolutionResult() }
+                    }
+                }
+            }
+    }
+}
+
+/** Reads one required version from the root project's `libs` catalog. */
+internal fun Project.versionCatalogVersion(alias: String): String =
+    rootProject.extensions
+        .getByType(VersionCatalogsExtension::class.java)
+        .named("libs")
+        .findVersion(alias)
+        .get()
+        .requiredVersion
+
+//endregion

@@ -17,6 +17,7 @@
 package androidx.compose.ui.uikit
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.InternalComposeUiApi
 import platform.UIKit.*
 
@@ -39,3 +40,7 @@ enum class InterfaceOrientation(private val rawValue: UIInterfaceOrientation) {
         }
     }
 }
+
+/** Composition local containing the current iOS interface orientation. */
+@InternalComposeUiApi
+val LocalInterfaceOrientation = staticCompositionLocalOf { InterfaceOrientation.Portrait }

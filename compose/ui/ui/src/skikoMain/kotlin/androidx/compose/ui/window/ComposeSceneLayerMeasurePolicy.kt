@@ -34,15 +34,26 @@ import kotlin.math.min
 internal fun ComposeSceneLayerMeasurePolicy(
     platformInsets: PlatformInsets,
     usePlatformDefaultWidth: Boolean,
+    containerSize: IntSize? = null,
     calculatePosition: MeasureScope.(contentSize: IntSize) -> IntOffset,
 ) = MeasurePolicy { measurables, constraints ->
-    val platformConstraints = applyPlatformConstraints(
-        constraints, platformInsets, usePlatformDefaultWidth
-    )
+    val contentConstraints =
+        if (containerSize == null) {
+            constraints
+        } else {
+            constraints.copy(
+                minWidth = minOf(constraints.minWidth, containerSize.width),
+                maxWidth = minOf(constraints.maxWidth, containerSize.width),
+                minHeight = minOf(constraints.minHeight, containerSize.height),
+                maxHeight = minOf(constraints.maxHeight, containerSize.height),
+            )
+        }
+    val platformConstraints =
+        applyPlatformConstraints(contentConstraints, platformInsets, usePlatformDefaultWidth)
     val placeables = measurables.fastMap { it.measure(platformConstraints) }
     val contentSize = IntSize(
-        width = placeables.fastMaxOfOrDefault(constraints.minWidth) { it.width },
-        height = placeables.fastMaxOfOrDefault(constraints.minHeight) { it.height }
+        width = placeables.fastMaxOfOrDefault(contentConstraints.minWidth) { it.width },
+        height = placeables.fastMaxOfOrDefault(contentConstraints.minHeight) { it.height },
     )
 
     // When unconstrained, use content size as layout dimensions to allow the content's

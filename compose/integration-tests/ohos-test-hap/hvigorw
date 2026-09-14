@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Copyright 2025-2025 Huawei Device Co., Ltd. and Kotlin Programming Language contributors.
+# Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
+
+# hvigorw wrapper for Compose In-App Test launcher.
+# Auto-detects DevEco Studio / OHOS SDK paths so no manual env setup is needed.
+#
+# Detection order:
+#   1. DEVECO_STUDIO_HOME environment variable
+#   2. /Applications/DevEco-Studio.app (macOS)
+#   3. OHOS_HOME / OpenHarmony SDK path
+#
+# Usage: ./hvigorw <task> [options]
+#   e.g.  ./hvigorw assembleHap --mode module -p module=entry@default -p product=default
+
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+# ── Locate DevEco Studio ──────────────────────────────────────────
+if [ -n "${DEVECO_STUDIO_HOME:-}" ]; then
+    DEVECO_ROOT="$DEVECO_STUDIO_HOME"
+elif [ -d "/Applications/DevEco-Studio.app/Contents" ]; then
+    DEVECO_ROOT="/Applications/DevEco-Studio.app/Contents"
+elif [ -n "${OHOS_HOME:-}" ]; then
+    DEVECO_ROOT="$OHOS_HOME"
+else
+    echo "ERROR: Cannot locate DevEco Studio."
+    echo "  Set DEVECO_STUDIO_HOME to your DevEco installation directory."
+    echo "  macOS default: /Applications/DevEco-Studio.app/Contents"
+    exit 1
+fi
+
+TOOLS_DIR="$DEVECO_ROOT/tools"
+SDK_DIR="$DEVECO_ROOT/sdk"
+
+if [ -z "${DEVECO_SDK_HOME:-}" ] || [ ! -d "${DEVECO_SDK_HOME:-}" ]; then
+    export DEVECO_SDK_HOME="$SDK_DIR"
+fi
+
+# ── Locate Node.js ────────────────────────────────────────────────
+if [ -z "${NODE_HOME:-}" ]; then
+    NODE_CANDIDATE="$TOOLS_DIR/node"
+    if [ -d "$NODE_CANDIDATE" ] && [ -x "$NODE_CANDIDATE/bin/node" ]; then
+        export NODE_HOME="$NODE_CANDIDATE"
+    elif command -v node &>/dev/null; then
+        # Use system node as fallback
+        NODE_HOME="$(dirname "$(dirname "$(command -v node)")")"
+        export NODE_HOME
+    else
+        echo "ERROR: Node.js not found. Install via DevEco Studio or set NODE_HOME."
+        exit 1
+    fi
+fi
+
+# ── Locate ohpm (needed for dependency resolution) ────────────────
+if [ -z "${OHPM_HOME:-}" ]; then
+    OHPM_CANDIDATE="$TOOLS_DIR/ohpm"
+    if [ -d "$OHPM_CANDIDATE" ]; then
+        export OHPM_HOME="$OHPM_CANDIDATE"
+        export PATH="$OHPM_CANDIDATE/bin:$PATH"
+    fi
+fi
+
+# ── Locate hvigor ─────────────────────────────────────────────────
+HVIGOR_BIN="$TOOLS_DIR/hvigor/bin"
+if [ -x "$HVIGOR_BIN/hvigorw" ]; then
+    # Copy hvigorw.js locally (the shell script computes paths relative to itself)
+    if [ ! -f "$SCRIPT_DIR/hvigorw.js" ] || [ "$HVIGOR_BIN/hvigorw.js" -nt "$SCRIPT_DIR/hvigorw.js" ]; then
+        cp "$HVIGOR_BIN/hvigorw.js" "$SCRIPT_DIR/hvigorw.js"
+    fi
+    exec "$HVIGOR_BIN/hvigorw" "$@"
+else
+    echo "ERROR: hvigorw not found at $HVIGOR_BIN/hvigorw"
+    echo "  Ensure DevEco Studio is installed at $DEVECO_ROOT"
+    exit 1
+fi

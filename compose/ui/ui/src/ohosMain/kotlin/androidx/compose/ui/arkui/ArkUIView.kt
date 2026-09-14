@@ -292,7 +292,7 @@ class ArkUIRootView(jsArkUIRootView: napi_value) : InteropContainer<ArkUIViewCon
             view.name.nApiValue(),
             view.parameter.jsValue,
         )
-        OhosTrace.traceSync("ui", "interop_arkui", "bind_js_view") {
+        OhosTrace.traceSync("ArkUIView:bindJsView") {
             view.bindJs(jsArkUIView)
         }
     }

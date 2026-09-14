@@ -1,0 +1,708 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.ui.res
+
+import androidx.compose.ui.graphics.GpuImageBitmapDrawGate
+import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.asSkiaImageOrNull
+import androidx.compose.ui.graphics.colorspace.ColorSpace
+import androidx.compose.ui.graphics.gpuSessionBinding
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.platformLockObject
+import androidx.compose.runtime.synchronized
+import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
+import androidx.compose.ui.platform.MainDispatcherFactory
+import androidx.compose.ui.res.internal.OhosAssetReader
+import kotlinx.atomicfu.atomic
+import kotlin.concurrent.Volatile
+import kotlinx.coroutines.withContext
+import org.jetbrains.skia.DirectContext
+
+/**
+ * Reload recipe kept on session-bound no-copy [ImageBitmap] so stale GPU textures can re-decode
+ * without the caller keying [androidx.compose.ui.platform.LocalOhosSkiaDirectContextGeneration].
+ *
+ * Stale recovery is **async** via [OhosSessionBoundImageReloadScheduler] — never on the draw thread.
+ */
+internal sealed class OhosImageReloadContext {
+    abstract fun reload(directContext: DirectContext, controllerId: String): ImageBitmap?
+
+    /**
+     * Reload from pinned encoded bytes — **last resort** when [RawFile], [File], or [MediaResId]
+     * cannot be built. The full encoded payload stays reachable for the session-bound wrapper
+     * lifetime (significant memory on large assets). Prefer path/id recipes from
+     * [buildOhosImageReloadContext].
+     */
+    class Bytes(
+        val bytes: ByteArray,
+        val sourceKey: String,
+        val targetWidthPx: Int?,
+        val targetHeightPx: Int?,
+        val contentScale: ContentScale?,
+        val enableTargetSizeDecodeOverride: Boolean?,
+        val tryNativeDma: Boolean,
+        val trySkia: Boolean,
+    ) : OhosImageReloadContext() {
+        override fun reload(directContext: DirectContext, controllerId: String): ImageBitmap? =
+            loadImageBitmapInternal(
+                bytes = bytes,
+                directContext = directContext,
+                controllerId = controllerId,
+                targetWidthPx = targetWidthPx,
+                targetHeightPx = targetHeightPx,
+                sourceKey = sourceKey,
+                contentScale = contentScale,
+                enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                tryNativeDma = tryNativeDma,
+                trySkia = trySkia,
+                skipSessionWrap = true,
+            )
+
+        override fun equals(other: Any?): Boolean {
+            if (this === other) return true
+            if (other !is Bytes) return false
+            return bytes.contentEquals(other.bytes) &&
+                sourceKey == other.sourceKey &&
+                targetWidthPx == other.targetWidthPx &&
+                targetHeightPx == other.targetHeightPx &&
+                contentScale == other.contentScale &&
+                enableTargetSizeDecodeOverride == other.enableTargetSizeDecodeOverride &&
+                tryNativeDma == other.tryNativeDma &&
+                trySkia == other.trySkia
+        }
+
+        override fun hashCode(): Int {
+            var result = bytes.contentHashCode()
+            result = 31 * result + sourceKey.hashCode()
+            result = 31 * result + (targetWidthPx ?: 0)
+            result = 31 * result + (targetHeightPx ?: 0)
+            result = 31 * result + (contentScale?.hashCode() ?: 0)
+            result = 31 * result + (enableTargetSizeDecodeOverride?.hashCode() ?: 0)
+            result = 31 * result + tryNativeDma.hashCode()
+            result = 31 * result + trySkia.hashCode()
+            return result
+        }
+    }
+
+    data class RawFile(
+        val rawFilePath: String,
+        val sourceKey: String,
+        val targetWidthPx: Int?,
+        val targetHeightPx: Int?,
+        val contentScale: ContentScale?,
+        val enableTargetSizeDecodeOverride: Boolean?,
+        val tryNativeDma: Boolean,
+        val trySkia: Boolean,
+    ) : OhosImageReloadContext() {
+        override fun reload(directContext: DirectContext, controllerId: String): ImageBitmap? =
+            loadImageBitmapInternal(
+                bytes = ByteArray(0),
+                rawFilePath = rawFilePath,
+                directContext = directContext,
+                controllerId = controllerId,
+                targetWidthPx = targetWidthPx,
+                targetHeightPx = targetHeightPx,
+                sourceKey = sourceKey,
+                contentScale = contentScale,
+                enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                tryNativeDma = tryNativeDma,
+                trySkia = trySkia,
+                skipSessionWrap = true,
+            )
+    }
+
+    data class File(
+        val filePath: String,
+        val sourceKey: String,
+        val targetWidthPx: Int?,
+        val targetHeightPx: Int?,
+        val contentScale: ContentScale?,
+        val enableTargetSizeDecodeOverride: Boolean?,
+        val tryNativeDma: Boolean,
+        val trySkia: Boolean,
+    ) : OhosImageReloadContext() {
+        override fun reload(directContext: DirectContext, controllerId: String): ImageBitmap? =
+            loadImageBitmapFromFileInternal(
+                filePath = filePath,
+                directContext = directContext,
+                controllerId = controllerId,
+                targetWidthPx = targetWidthPx,
+                targetHeightPx = targetHeightPx,
+                sourceKey = sourceKey,
+                contentScale = contentScale,
+                enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                tryNativeDma = tryNativeDma,
+                trySkia = trySkia,
+                skipSessionWrap = true,
+            )
+    }
+
+    /**
+     * [$r] media id reload: re-read via [OhosAssetReader.readMediaContent] on each recovery so the
+     * wrapper does not pin encoded [ByteArray] across `@gen` / EGL drift.
+     */
+    data class MediaResId(
+        val resId: Int,
+        val sourceKey: String,
+        val targetWidthPx: Int?,
+        val targetHeightPx: Int?,
+        val contentScale: ContentScale?,
+        val enableTargetSizeDecodeOverride: Boolean?,
+        val tryNativeDma: Boolean,
+        val trySkia: Boolean,
+    ) : OhosImageReloadContext() {
+        override fun reload(directContext: DirectContext, controllerId: String): ImageBitmap? {
+            val bytes = OhosAssetReader.readMediaContent(resId, controllerId)
+            return loadImageBitmapInternal(
+                bytes = bytes,
+                directContext = directContext,
+                controllerId = controllerId,
+                targetWidthPx = targetWidthPx,
+                targetHeightPx = targetHeightPx,
+                sourceKey = sourceKey,
+                contentScale = contentScale,
+                enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                tryNativeDma = tryNativeDma,
+                trySkia = trySkia,
+                skipSessionWrap = true,
+            )
+        }
+    }
+
+    /**
+     * Async reload for [OhosSessionBoundImageReloadScheduler]: DMA import stays on Main (EGL current);
+     * native decode / Skia fallback use [runOhosImageDecodeLoad] background split when enabled.
+     */
+    internal suspend fun reloadAsync(
+        directContext: DirectContext,
+        controllerId: String,
+    ): ImageBitmap? = when (this) {
+        is Bytes -> runOhosImageDecodeLoad(
+            directContext = directContext,
+            loadDma = {
+                loadImageBitmapDmaPhase(
+                    bytes = bytes,
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    sourceKey = sourceKey,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    contentScale = contentScale,
+                    cacheKey = null,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                )
+            },
+            loadSkia = {
+                if (!trySkia) null
+                else loadImageBitmapInternal(
+                    bytes = bytes,
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    sourceKey = sourceKey,
+                    contentScale = contentScale,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                    tryNativeDma = false,
+                    trySkia = true,
+                    skipSessionWrap = true,
+                )
+            },
+        )
+        is RawFile -> runOhosImageDecodeLoad(
+            directContext = directContext,
+            loadResource = {
+                loadResourceImagePhase(
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    sourceKey = sourceKey,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    contentScale = contentScale,
+                    cacheKey = null,
+                    rawFilePath = rawFilePath,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                )
+            },
+            loadDma = {
+                loadImageBitmapDmaPhase(
+                    bytes = ByteArray(0),
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    sourceKey = sourceKey,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    contentScale = contentScale,
+                    cacheKey = null,
+                    rawFilePath = rawFilePath,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                )
+            },
+            loadSkia = {
+                if (!trySkia) null
+                else loadImageBitmapInternal(
+                    bytes = ByteArray(0),
+                    rawFilePath = rawFilePath,
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    sourceKey = sourceKey,
+                    contentScale = contentScale,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                    tryNativeDma = false,
+                    trySkia = true,
+                    skipSessionWrap = true,
+                )
+            },
+        )
+        is File -> runOhosImageDecodeLoad(
+            directContext = directContext,
+            loadDma = {
+                loadImageBitmapFromFileInternal(
+                    filePath = filePath,
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    sourceKey = sourceKey,
+                    contentScale = contentScale,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                    tryNativeDma = true,
+                    trySkia = false,
+                    skipSessionWrap = true,
+                )
+            },
+            loadSkia = {
+                loadImageBitmapFromFileInternal(
+                    filePath = filePath,
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    sourceKey = sourceKey,
+                    contentScale = contentScale,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                    tryNativeDma = false,
+                    trySkia = true,
+                    skipSessionWrap = true,
+                )
+            },
+        )
+        is MediaResId -> {
+            var cachedFallbackBytes: ByteArray? = null
+            suspend fun fallbackBytes(): ByteArray {
+                cachedFallbackBytes?.let { return it }
+                return withContext(MainDispatcherFactory.getDispatcher()) {
+                    OhosAssetReader.readMediaContent(resId, controllerId)
+                }.also {
+                    cachedFallbackBytes = it
+                }
+            }
+            runOhosImageDecodeLoad(
+                directContext = directContext,
+                loadResource = {
+                    loadResourceImagePhase(
+                        directContext = directContext,
+                        controllerId = controllerId,
+                        sourceKey = sourceKey,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                        contentScale = contentScale,
+                        cacheKey = null,
+                        mediaResId = resId,
+                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                    )
+                },
+                loadDma = {
+                    loadImageBitmapDmaPhase(
+                        bytes = fallbackBytes(),
+                        directContext = directContext,
+                        controllerId = controllerId,
+                        sourceKey = sourceKey,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                        contentScale = contentScale,
+                        cacheKey = null,
+                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                    )
+                },
+                loadSkia = {
+                    if (!trySkia) null
+                    else loadImageBitmapInternal(
+                        bytes = fallbackBytes(),
+                        directContext = directContext,
+                        controllerId = controllerId,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                        sourceKey = sourceKey,
+                        contentScale = contentScale,
+                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                        tryNativeDma = false,
+                        trySkia = true,
+                        skipSessionWrap = true,
+                    )
+                },
+            )
+        }
+    }
+
+    /**
+     * One-time CPU soft-decode fallback after no-copy reload is abandoned for the current `@gen`.
+     * Skips DMA / no-copy paths; may allocate CPU-backed Skia bitmaps.
+     */
+    internal suspend fun reloadAsyncCpuOnly(
+        directContext: DirectContext,
+        controllerId: String,
+    ): ImageBitmap? = when (this) {
+        is Bytes -> {
+            if (!trySkia) null
+            else runOhosImageDecodeLoad(
+                directContext = directContext,
+                loadDma = { null },
+                loadSkia = {
+                    loadImageBitmapInternal(
+                        bytes = bytes,
+                        directContext = directContext,
+                        controllerId = controllerId,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                        sourceKey = sourceKey,
+                        contentScale = contentScale,
+                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                        tryNativeDma = false,
+                        trySkia = true,
+                        skipSessionWrap = true,
+                    )
+                },
+            )
+        }
+        is RawFile -> {
+            if (!trySkia) null
+            else runOhosImageDecodeLoad(
+                directContext = directContext,
+                loadDma = { null },
+                loadSkia = {
+                    loadImageBitmapInternal(
+                        bytes = ByteArray(0),
+                        rawFilePath = rawFilePath,
+                        directContext = directContext,
+                        controllerId = controllerId,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                        sourceKey = sourceKey,
+                        contentScale = contentScale,
+                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                        tryNativeDma = false,
+                        trySkia = true,
+                        skipSessionWrap = true,
+                    )
+                },
+            )
+        }
+        is File -> runOhosImageDecodeLoad(
+            directContext = directContext,
+            loadDma = { null },
+            loadSkia = {
+                loadImageBitmapFromFileInternal(
+                    filePath = filePath,
+                    directContext = directContext,
+                    controllerId = controllerId,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    sourceKey = sourceKey,
+                    contentScale = contentScale,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                    tryNativeDma = false,
+                    trySkia = true,
+                    skipSessionWrap = true,
+                )
+            },
+        )
+        is MediaResId -> {
+            val bytes = withContext(MainDispatcherFactory.getDispatcher()) {
+                OhosAssetReader.readMediaContent(resId, controllerId)
+            }
+            if (!trySkia) null
+            else runOhosImageDecodeLoad(
+                directContext = directContext,
+                loadDma = { null },
+                loadSkia = {
+                    loadImageBitmapInternal(
+                        bytes = bytes,
+                        directContext = directContext,
+                        controllerId = controllerId,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                        sourceKey = sourceKey,
+                        contentScale = contentScale,
+                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                        tryNativeDma = false,
+                        trySkia = true,
+                        skipSessionWrap = true,
+                    )
+                },
+            )
+        }
+    }
+}
+
+/** Prefer [OhosImageReloadContext.RawFile] / [MediaResId] / [File] over [OhosImageReloadContext.Bytes]. */
+internal fun buildOhosImageReloadContext(
+    sourceKey: String,
+    targetWidthPx: Int?,
+    targetHeightPx: Int?,
+    contentScale: ContentScale?,
+    enableTargetSizeDecodeOverride: Boolean?,
+    tryNativeDma: Boolean,
+    trySkia: Boolean,
+    controllerId: String?,
+    rawFilePath: String? = null,
+    mediaResId: Int? = null,
+    filePath: String? = null,
+    bytes: ByteArray? = null,
+): OhosImageReloadContext? {
+    if (!rawFilePath.isNullOrEmpty() && !controllerId.isNullOrBlank()) {
+        return OhosImageReloadContext.RawFile(
+            rawFilePath = rawFilePath,
+            sourceKey = sourceKey,
+            targetWidthPx = targetWidthPx,
+            targetHeightPx = targetHeightPx,
+            contentScale = contentScale,
+            enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+            tryNativeDma = tryNativeDma,
+            trySkia = trySkia,
+        )
+    }
+    if (mediaResId != null && !controllerId.isNullOrBlank()) {
+        return OhosImageReloadContext.MediaResId(
+            resId = mediaResId,
+            sourceKey = sourceKey,
+            targetWidthPx = targetWidthPx,
+            targetHeightPx = targetHeightPx,
+            contentScale = contentScale,
+            enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+            tryNativeDma = tryNativeDma,
+            trySkia = trySkia,
+        )
+    }
+    if (!filePath.isNullOrEmpty() && canUseNativeFileImageSource(filePath)) {
+        return OhosImageReloadContext.File(
+            filePath = filePath,
+            sourceKey = sourceKey,
+            targetWidthPx = targetWidthPx,
+            targetHeightPx = targetHeightPx,
+            contentScale = contentScale,
+            enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+            tryNativeDma = tryNativeDma,
+            trySkia = trySkia,
+        )
+    }
+    if (bytes != null && bytes.isNotEmpty()) {
+        // Last resort: pins encoded bytes on the wrapper until replaced. Callers should pass
+        // rawFilePath / mediaResId / filePath whenever available (see loadImageBitmapInternal).
+        return OhosImageReloadContext.Bytes(
+            bytes = bytes,
+            sourceKey = sourceKey,
+            targetWidthPx = targetWidthPx,
+            targetHeightPx = targetHeightPx,
+            contentScale = contentScale,
+            enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+            tryNativeDma = tryNativeDma,
+            trySkia = trySkia,
+        )
+    }
+    return null
+}
+
+/**
+ * Transparent [ImageBitmap] wrapper: schedules async re-decode when Skia `@gen` or EGL drifted.
+ */
+internal class OhosSessionBoundImageBitmap(
+    initial: ImageBitmap,
+    binding: GpuImageBitmapSessionBinding,
+    private val reloadContext: OhosImageReloadContext,
+) : ImageBitmap {
+    private data class SessionState(
+        val delegate: ImageBitmap,
+        val binding: GpuImageBitmapSessionBinding,
+    )
+
+    private val stateRef = atomic(SessionState(initial, binding))
+    private inline var state: SessionState
+        get() = stateRef.value
+        set(v) { stateRef.value = v }
+
+    internal fun controllerIdForReload(): String? = state.binding.controllerId
+
+    internal fun reloadContextForAsync(): OhosImageReloadContext = reloadContext
+
+    internal fun sourceKeyForLog(): String = when (reloadContext) {
+        is OhosImageReloadContext.Bytes -> reloadContext.sourceKey
+        is OhosImageReloadContext.RawFile -> reloadContext.sourceKey
+        is OhosImageReloadContext.File -> reloadContext.sourceKey
+        is OhosImageReloadContext.MediaResId -> reloadContext.sourceKey
+    }
+
+    internal fun applyReloadResult(reloaded: ImageBitmap) {
+        // CAS loop: two concurrent reloads (unlikely but possible) must not both defer-close the
+        // same previous bitmap — only the winner of the CAS owns the release.
+        while (true) {
+            val current = stateRef.value
+            if (current.delegate === reloaded) return
+            val newState = SessionState(
+                delegate = reloaded,
+                binding = reloaded.gpuSessionBinding() ?: current.binding,
+            )
+            if (!stateRef.compareAndSet(current, newState)) continue
+            val previous = current.delegate
+            // Defer close: reload runs on Main while in-flight draw may still sample [previous].
+            val controllerId = newState.binding.controllerId?.takeIf { it.isNotBlank() }
+            if (controllerId != null) {
+                OhosDeferredNoCopySkiaImageRelease.defer(previous, controllerId)
+            } else {
+                previous.releaseNoCopySkiaImageIfHeld()
+            }
+            return
+        }
+    }
+
+    internal fun isBindingValid(): Boolean = isBindingValid(state)
+
+    /** Unwrap inner no-copy bitmap for Skia draw; stale skip + async reload live in [GpuImageBitmapDrawGate.validateBeforeDraw]. */
+    internal fun unwrapDelegateForDraw(): ImageBitmap = state.delegate
+
+    /**
+     * Single snapshot for no-copy draw: validate [SessionState] and unwrap [SessionState.delegate]
+     * atomically (avoids torn reads between separate [isBindingValid] and [unwrapDelegateForDraw]).
+     */
+    internal fun resolveDelegateForNoCopyDrawOrNull(): ImageBitmap? {
+        val snapshot = state
+        if (!isBindingValid(snapshot)) {
+            OhosSessionBoundImageReloadScheduler.schedule(this)
+            return null
+        }
+        return snapshot.delegate
+    }
+
+    override val width: Int get() = state.delegate.width
+    override val height: Int get() = state.delegate.height
+    override val config: ImageBitmapConfig get() = state.delegate.config
+    override val hasAlpha: Boolean get() = state.delegate.hasAlpha
+    override val colorSpace: ColorSpace get() = state.delegate.colorSpace
+
+    override fun prepareToDraw() {
+        state.delegate.prepareToDraw()
+    }
+
+    override fun readPixels(
+        buffer: IntArray,
+        startX: Int,
+        startY: Int,
+        width: Int,
+        height: Int,
+        bufferOffset: Int,
+        stride: Int,
+    ) {
+        val snapshot = state
+        if (!isBindingValid(snapshot)) {
+            OhosSessionBoundImageReloadScheduler.schedule(this)
+            clearReadPixelsBuffer(buffer, bufferOffset, width, height)
+            return
+        }
+        snapshot.delegate.readPixels(buffer, startX, startY, width, height, bufferOffset, stride)
+    }
+
+    private fun isBindingValid(snapshot: SessionState): Boolean {
+        val controllerId = snapshot.binding.controllerId ?: return true
+        if (controllerId.isBlank()) return true
+        if (!OhosSkiaDirectContextRegistry.isSessionBindingValidForDraw(
+                controllerId,
+                snapshot.binding.generation,
+            )
+        ) {
+            return false
+        }
+        return snapshot.delegate.asSkiaImageOrNull() != null
+    }
+}
+
+private fun clearReadPixelsBuffer(
+    buffer: IntArray,
+    bufferOffset: Int,
+    width: Int,
+    height: Int,
+) {
+    if (width <= 0 || height <= 0 || bufferOffset < 0 || bufferOffset >= buffer.size) return
+    val end = minOf(
+        buffer.size.toLong(),
+        bufferOffset.toLong() + width.toLong() * height.toLong(),
+    ).toInt()
+    for (i in bufferOffset until end) {
+        buffer[i] = 0
+    }
+}
+
+internal fun wrapSessionBoundIfNeeded(
+    bitmap: ImageBitmap,
+    binding: GpuImageBitmapSessionBinding?,
+    reloadContext: OhosImageReloadContext?,
+): ImageBitmap {
+    if (reloadContext == null || binding == null || binding.controllerId.isNullOrBlank()) {
+        return bitmap
+    }
+    if (!ohosSessionBoundWrapEnabled()) return bitmap
+    if (bitmap is OhosSessionBoundImageBitmap) return bitmap
+    if (bitmap.asSkiaImageOrNull() == null) return bitmap
+    return OhosSessionBoundImageBitmap(
+        initial = bitmap,
+        binding = binding,
+        reloadContext = reloadContext,
+    )
+}
+
+private fun ohosSessionBoundWrapEnabled(): Boolean =
+    OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable ||
+        OhosImageLoadConfig.useSkiaEncodedNoCopy
+
+internal fun finishLoadWithSessionWrap(
+    bitmap: ImageBitmap?,
+    binding: GpuImageBitmapSessionBinding?,
+    reloadContext: OhosImageReloadContext?,
+    skipSessionWrap: Boolean,
+): ImageBitmap? {
+    if (bitmap == null || skipSessionWrap) return bitmap
+    return wrapSessionBoundIfNeeded(bitmap, binding, reloadContext)
+}
+
+@Volatile
+private var sessionBoundDrawResolverInstalled = false
+private val sessionBoundDrawResolverInstallLock = platformLockObject()
+
+internal fun installOhosSessionBoundImageBitmapDrawResolver() {
+    synchronized(sessionBoundDrawResolverInstallLock) {
+        if (sessionBoundDrawResolverInstalled) return
+        sessionBoundDrawResolverInstalled = true
+        val previous = GpuImageBitmapDrawGate.resolveForDraw
+        GpuImageBitmapDrawGate.resolveForDraw = { image ->
+            when (image) {
+                is OhosSessionBoundImageBitmap -> image.unwrapDelegateForDraw()
+                else -> previous?.invoke(image) ?: image
+            }
+        }
+    }
+}

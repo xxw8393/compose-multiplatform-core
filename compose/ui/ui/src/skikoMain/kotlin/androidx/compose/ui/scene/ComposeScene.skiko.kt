@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.viewinterop.InteropView
 import androidx.compose.ui.viewinterop.pointerInteropFilter
+import org.jetbrains.skiko.currentNanoTime
 
 /**
  * Represents a static [CompositionLocal] key for a [ComposeScene] in Jetpack Compose.
@@ -138,6 +139,20 @@ sealed interface ComposeScene : AutoCloseable {
      */
     fun measureContent(constraints: Constraints): IntSize
 
+    // region Tencent Code
+    /**
+     * Returns the current content size measured in last draw.
+     */
+    fun getMeasuredContentSize(): IntSize
+    // endregion
+
+//region ohos
+
+    /** Notifies the scene that its embedding container's scroll offset has changed. */
+    fun outerContainerOffsetChange(x: Float, y: Float)
+
+
+//endregion
     /**
      * Invalidates position of [ComposeScene] in the window. It will trigger callbacks like
      * [Modifier.onGloballyPositioned] so they can recalculate actual position in the window.
@@ -296,6 +311,15 @@ sealed interface ComposeScene : AutoCloseable {
      */
     fun hitTestInteropView(position: Offset): InteropView?
 
+    //region ohos
+    /** Compatibility API for embedders that route platform pointer events themselves. */
+    fun hitTestComposeView(position: Offset, event: Any?): Boolean
+
+    /** Compatibility API for embedders that route platform pointer events themselves. */
+    @Deprecated("Use hitTestInteropView(position) instead")
+    fun hitTestInteropView(position: Offset, event: Any?): Boolean
+
+    //endregion
     /**
      * Set the visual debug option that shows bounds for all nodes in the hierarchy.
      */
@@ -320,3 +344,6 @@ fun ComposeScene.hasInvalidations(): Boolean =
 fun ComposeScene.unconstrainedSize(): IntSize {
     return measureContent(Constraints())
 }
+
+private fun currentTimeForEvent(): Long =
+    (currentNanoTime() / 1E6).toLong()

@@ -34,6 +34,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.animation") {
         androidLibrary {
             compileSdk = 35
@@ -42,11 +43,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -54,12 +51,14 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
+            //region ohos
+            implementation(project(":collection:collection"))
+            //endregion
             implementation(project(":compose:runtime:runtime"))
             implementation(project(":compose:ui:ui"))
             implementation(project(":compose:ui:ui-unit"))
             implementation(project(":compose:ui:ui-graphics"))
             implementation(project(":compose:ui:ui-util"))
-            implementation(project(":collection:collection"))
             api(libs.kotlinCoroutinesCore)
         }
 
@@ -117,6 +116,10 @@ androidXMultiplatform {
             dependsOn(jbMain)
             dependencies {
                 implementation(libs.atomicFu)
+                // To comply with Klib resolver until https://youtrack.jetbrains.com/issue/KT-61096 is fixed
+                //region ohos
+                implementation(project(":collection:collection"))
+                //endregion
             }
         }
 
@@ -131,16 +134,6 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(nonJvmTest)
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(nativeTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
     }
 }
 

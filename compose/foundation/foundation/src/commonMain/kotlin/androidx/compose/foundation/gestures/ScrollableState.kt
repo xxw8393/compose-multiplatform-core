@@ -20,10 +20,12 @@ import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.MutatorMutex
 import androidx.compose.foundation.ScrollIndicatorState
 import androidx.compose.foundation.internal.JvmDefaultWithCompatibility
+import androidx.compose.foundation.gestures.extention.scrollingStateListener
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.platform.ScrollGesturePerformanceHook
 import kotlinx.coroutines.coroutineScope
 
 /**
@@ -207,10 +209,29 @@ private class DefaultScrollableState(val onDelta: (Float) -> Float) : Scrollable
     ): Unit = coroutineScope {
         scrollMutex.mutateWith(scrollScope, scrollPriority) {
             isScrollingState.value = true
+            // region Tencent Code
+            scrollingStateListener?.startScrolling(
+                scrollPriority, this@DefaultScrollableState
+            )
+            // endregion
             try {
+                ScrollGesturePerformanceHook.onGestureBlockEntered(
+                    scrollPriority.ordinal,
+                    scrollGestureBlockKindOrdinalForPerformanceHook(),
+                )
                 block()
             } finally {
                 isScrollingState.value = false
+                ScrollGesturePerformanceHook.onGestureBlockExited(
+                    scrollPriority.ordinal,
+                    scrollGestureBlockKindOrdinalForPerformanceHook(),
+                )
+                // region Tencent Code
+                scrollingStateListener?.stopScrolling(
+                    scrollPriority,
+                    this@DefaultScrollableState
+                )
+                // endregion
             }
         }
     }

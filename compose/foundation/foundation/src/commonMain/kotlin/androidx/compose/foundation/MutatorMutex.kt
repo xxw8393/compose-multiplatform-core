@@ -17,6 +17,7 @@
 package androidx.compose.foundation
 
 import androidx.compose.foundation.internal.PlatformOptimizedCancellationException
+import androidx.compose.runtime.ComposeEnableCachedThrowable
 import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -61,6 +62,8 @@ enum class MutatePriority {
 internal class MutationInterruptedException :
     PlatformOptimizedCancellationException("Mutation interrupted")
 
+private val CachedMutationInterruptedException = MutationInterruptedException() //region Tencent
+
 /**
  * Mutual exclusion for UI state mutation over time.
  *
@@ -81,7 +84,11 @@ class MutatorMutex {
     private class Mutator(val priority: MutatePriority, val job: Job) {
         fun canInterrupt(other: Mutator) = priority >= other.priority
 
-        fun cancel() = job.cancel(MutationInterruptedException())
+        fun cancel() =
+            job.cancel(
+                if (ComposeEnableCachedThrowable) CachedMutationInterruptedException
+                else MutationInterruptedException()
+            )
     }
 
     private val currentMutator = AtomicReference<Mutator?>(null)

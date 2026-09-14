@@ -31,6 +31,7 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState.PrefetchR
 import androidx.compose.foundation.text.modifiers.PrefetchTextNode
 import androidx.compose.foundation.text.modifiers.TextPrefetchKey
 import androidx.compose.foundation.text.modifiers.TextPrefetchSupport
+import androidx.compose.foundation.text.modifiers.TextPrefetchSupport.schedulePrefetchLayoutBatch
 import androidx.compose.foundation.text.modifiers.TraversablePrefetchTextNodeKey
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.Modifier
@@ -50,14 +51,14 @@ import androidx.compose.ui.util.trace
 import androidx.compose.ui.util.traceValue
 import kotlin.time.TimeSource.Monotonic.markNow
 
-private const val TEXT_PREFETCH_CHUNK_SIZE = 8
-
 /**
  * State for lazy items prefetching, used by lazy layouts to instruct the prefetcher.
  *
  * @sample androidx.compose.foundation.samples.LazyLayoutPrefetchStateSample
  */
 @Suppress("DEPRECATION") // b/420551535
+private const val TEXT_PREFETCH_CHUNK_SIZE = 8
+
 @Stable
 class LazyLayoutPrefetchState() {
 
@@ -284,6 +285,14 @@ class LazyLayoutPrefetchState() {
     }
 }
 
+internal object LazyLayoutPrefetchFrameState {
+    var textBatchScheduled: Boolean = false
+
+    fun reset() {
+        textBatchScheduled = false
+    }
+}
+
 internal const val UnspecifiedNestedPrefetchCount = -1
 
 /**
@@ -478,6 +487,7 @@ internal class PrefetchHandleProvider(
 
     // cleared during onDisposed.
     private var isStateActive: Boolean = true
+
     // when true we will pause the request with "has more work to do" before doing premeasure
     // if we performed precomposed within the same execution.
     @VisibleForTesting internal var shouldPauseBetweenPrecompositionAndPremeasure = false
@@ -495,12 +505,7 @@ internal class PrefetchHandleProvider(
         if (!ComposeFoundationFlags.isLazyLayoutPrefetchEnabled) {
             DummyHandle
         } else {
-            HandleAndRequestImpl(
-                    index,
-                    prefetchMetrics,
-                    executor as? PriorityPrefetchScheduler,
-                    null,
-                )
+            HandleAndRequestImpl(index, prefetchMetrics, executor as? PriorityPrefetchScheduler, null)
                 .also {
                     executor.executeWithPriority(it, isHighPriority)
                     traceValue("compose:lazy:schedule_prefetch:index", index.toLong())
@@ -743,6 +748,7 @@ internal class PrefetchHandleProvider(
             textPrefetchCandidateCursor = 0
             textPrefetchProcessedNodes = null
             textPrefetchCollectionComplete = false
+            textPrefetchWaitCount = 0
             shouldSkipItemPremeasureForTextPrefetch = false
         }
 
@@ -832,14 +838,9 @@ internal class PrefetchHandleProvider(
             }
 
             val constraints = premeasureConstraints
-            if (
-                ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled &&
-                    constraints != null &&
-                    !textPrefetchCollectionComplete
-            ) {
-                if (
-                    !shouldExecute("text_collect", availableTimeNanos, average.textCollectTimeNanos)
-                ) {
+            if (ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled &&
+                constraints != null && !textPrefetchCollectionComplete) {
+                if (!shouldExecute("text_collect", availableTimeNanos, average.textCollectTimeNanos)) {
                     traceRequestEvent("defer_text_collect_window") {
                         return true
                     }
@@ -897,16 +898,12 @@ internal class PrefetchHandleProvider(
 
             if (!isMeasured && constraints != null) {
                 if (shouldPauseBetweenPrecompositionAndPremeasure && !wasComposedAtStart) {
-                    traceRequestEvent("defer_pause_after_compose") {
-                        return true
-                    }
+                    traceRequestEvent("defer_pause_after_compose") { return true }
                 }
                 if (shouldSkipItemPremeasureForTextPrefetch && !isUrgent) {
                     val keys = textPrefetchKeys
                     if (!keys.isNullOrEmpty() && !TextPrefetchSupport.areReady(keys)) {
-                        traceRequestEvent("defer_text_not_ready") {
-                            return true
-                        }
+                        traceRequestEvent("defer_text_not_ready") { return true }
                     }
                 }
                 if (shouldExecute("measure", availableTimeNanos, average.measureTimeNanos)) {
@@ -915,9 +912,7 @@ internal class PrefetchHandleProvider(
                     average.saveMeasureTimeNanos(elapsedTimeNanos)
                     onItemPremeasured?.invoke(this@HandleAndRequestImpl)
                 } else {
-                    traceRequestEvent("defer_measure") {
-                        return true
-                    }
+                    traceRequestEvent("defer_measure") { return true }
                 }
             }
 
@@ -947,6 +942,7 @@ internal class PrefetchHandleProvider(
         private var textPrefetchCandidateCursor = 0
         private var textPrefetchProcessedNodes: MutableSet<PrefetchTextNode>? = null
         private var textPrefetchCollectionComplete = false
+        private var textPrefetchWaitCount = 0
         private var shouldSkipItemPremeasureForTextPrefetch = false
 
         private fun PrefetchRequestScope.performPausableComposition(
@@ -1081,68 +1077,79 @@ internal class PrefetchHandleProvider(
             textPrefetchCandidateCursor = 0
             textPrefetchProcessedNodes = mutableSetOf()
             textPrefetchCollectionComplete = false
+            textPrefetchWaitCount = 0
             shouldSkipItemPremeasureForTextPrefetch = false
         }
 
-        private fun scheduleNextTextPrefetchChunk(maxBudgetNanos: Long): Boolean =
-            trace("scheduleNextTextPrefetchChunk") {
-                if (textPrefetchCollectionComplete) return@trace false
-                val constraints = premeasureConstraints ?: return@trace false
-                val handle = precomposeHandle ?: return@trace false
-                val processedNodes =
-                    textPrefetchProcessedNodes
-                        ?: mutableSetOf<PrefetchTextNode>().also { textPrefetchProcessedNodes = it }
-                val candidateNodes =
-                    textPrefetchCandidateNodes
-                        ?: mutableListOf<PrefetchTextNode>().also { candidates ->
-                            handle.traverseDescendants(TraversablePrefetchTextNodeKey) {
-                                val node = it as? PrefetchTextNode
-                                if (node != null && node.collectPrefetchCandidateHint() != null) {
-                                    candidates.add(node)
-                                }
-                                TraverseDescendantsAction.ContinueTraversal
-                            }
-                            textPrefetchCandidateNodes = candidates
-                            LazyPrefetchTrace.recordExpectedTextNodes(
-                                traceContextValue,
-                                candidates.size,
-                            )
-                            LazyPrefetchTrace.textPoint("text_nodes_collected") {
-                                "o=${traceOwnerId()}|p=$tracePrecomposeId|count=${candidates.size}"
-                            }
-                        }
-
-                val nodesToSchedule = mutableListOf<PrefetchTextNode>()
-                val collectionStart = markNow()
-                var collectedCount = 0
-                while (
-                    textPrefetchCandidateCursor < candidateNodes.size &&
-                        collectedCount < TEXT_PREFETCH_CHUNK_SIZE &&
-                        (markNow() - collectionStart).inWholeNanoseconds < maxBudgetNanos
-                ) {
-                    val node = candidateNodes[textPrefetchCandidateCursor++]
-                    if (processedNodes.add(node)) {
-                        nodesToSchedule.add(node)
-                        collectedCount++
-                    }
-                }
-                val newKeys =
-                    trace("compose:text:prefetch:collect_after_apply:schedule_batch") {
-                        TextPrefetchSupport.schedulePrefetchLayoutBatch(
-                            nodesToSchedule,
-                            constraints,
-                        )
-                    }
-                val hasMoreCandidates = textPrefetchCandidateCursor < candidateNodes.size
-                val allKeys =
-                    (textPrefetchKeys ?: mutableListOf()).apply {
-                        newKeys.fastForEach { key -> if (!contains(key)) add(key) }
-                    }
-                textPrefetchKeys = allKeys.takeIf { it.isNotEmpty() }?.toMutableList()
-                shouldSkipItemPremeasureForTextPrefetch = !textPrefetchKeys.isNullOrEmpty()
-                textPrefetchCollectionComplete = !hasMoreCandidates
-                hasMoreCandidates
+        private fun scheduleNextTextPrefetchChunk(
+            maxBudgetNanos: Long
+        ): Boolean = trace("scheduleNextTextPrefetchChunk") {
+            if (textPrefetchCollectionComplete) return false
+            if (LazyLayoutPrefetchFrameState.textBatchScheduled) {
+                return true
             }
+            val constraints = premeasureConstraints ?: return false
+            val handle = precomposeHandle ?: return false
+            val processedNodes = textPrefetchProcessedNodes ?: mutableSetOf<PrefetchTextNode>().also {
+                textPrefetchProcessedNodes = it
+            }
+            val candidateNodes =
+                textPrefetchCandidateNodes
+                    ?: mutableListOf<PrefetchTextNode>().also { candidates ->
+                        handle.traverseDescendants(TraversablePrefetchTextNodeKey) {
+                            val node =
+                                it as? PrefetchTextNode
+                                    ?: return@traverseDescendants TraverseDescendantsAction.ContinueTraversal
+                            if (node.collectPrefetchCandidateHint() != null) {
+                                candidates.add(node)
+                            }
+                            TraverseDescendantsAction.ContinueTraversal
+                        }
+                        textPrefetchCandidateNodes = candidates
+                        LazyPrefetchTrace.recordExpectedTextNodes(
+                            traceContextValue,
+                            candidates.size,
+                        )
+                        LazyPrefetchTrace.textPoint("text_nodes_collected") {
+                            "o=${traceOwnerId()}|p=$tracePrecomposeId|count=${candidates.size}"
+                        }
+                    }
+
+            val nodesToSchedule = mutableListOf<PrefetchTextNode>()
+            val collectionStart = markNow()
+            var collectedCount = 0
+            while (
+                textPrefetchCandidateCursor < candidateNodes.size &&
+                    collectedCount < TEXT_PREFETCH_CHUNK_SIZE &&
+                    (markNow() - collectionStart).inWholeNanoseconds < maxBudgetNanos
+            ) {
+                val node = candidateNodes[textPrefetchCandidateCursor]
+                textPrefetchCandidateCursor++
+                if (processedNodes.add(node)) {
+                    nodesToSchedule.add(node)
+                    collectedCount++
+                }
+            }
+            val newKeys =
+                trace("compose:text:prefetch:collect_after_apply:schedule_batch") {
+                    schedulePrefetchLayoutBatch(nodesToSchedule, constraints)
+                }
+            if (nodesToSchedule.isNotEmpty()) {
+                LazyLayoutPrefetchFrameState.textBatchScheduled = true
+            }
+
+            val hasMoreCandidates = textPrefetchCandidateCursor < candidateNodes.size
+            val allKeys = (textPrefetchKeys ?: mutableListOf()).apply {
+                newKeys.fastForEach { key ->
+                    if (!contains(key)) add(key)
+                }
+            }
+            textPrefetchKeys = allKeys.takeIf { it.isNotEmpty() }?.toMutableList()
+            textPrefetchWaitCount = 0
+            shouldSkipItemPremeasureForTextPrefetch = !textPrefetchKeys.isNullOrEmpty()
+            textPrefetchCollectionComplete = !hasMoreCandidates
+            return hasMoreCandidates
+        }
 
         private fun resolveNestedPrefetchStates(): NestedPrefetchController? {
             val precomposedSlotHandle =

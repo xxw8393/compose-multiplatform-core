@@ -35,6 +35,8 @@ import androidx.compose.ui.semantics.CollectionItemInfo
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.scene.MotionFrameOptimizationsConfig
+import androidx.compose.ui.scene.MotionFrameRuntime
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.layout.boundsInRoot
@@ -53,6 +55,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_CLICK
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_COPY
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_CUT
@@ -83,6 +86,7 @@ import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CLOSE
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_SCROLLED
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_TEXT_UPDATE
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ANNOUNCE_FOR_ACCESSIBILITY
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_FOCUS_TYPE_ACCESSIBILITY
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_FOCUS_TYPE_INPUT
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_FOCUS_NODE_UPDATE
@@ -164,6 +168,22 @@ internal class AccessibilityMediator(
     private val accessibilityManager: AccessibilityManager? = null,
 ) {
 
+    private val harmonyApiVersion: Int by lazy { androidx_compose_ui_arkui_utils_getHarmonyApiVersion() }
+
+    /**
+     * API 24+ Slider：rangeInfo 与 accessibilityText 分离、同步 override、原子节点导出；
+     * 调值播报走 TEXT_UPDATE(16)+setRangeInfo，非 ELEMENT_INFO_CHANGE。API ≤23 保持历史行为。
+     */
+    private val useApi24SliderRangeInfoPath: Boolean
+        get() = harmonyApiVersion >= COMPOSE_A11Y_SLIDER_RANGE_INFO_PATH_MIN_API
+
+    /**
+     * API 22 及以下：hide 时仅 focusable=false 不足，探索仍可能命中 level=yes / hitTest=Block。
+     * API 23+ 保持历史 focusable-only，避免与当时混排/穿透等取舍冲突。
+     */
+    private val suppressHideFromAccessibilityExplorationHit: Boolean
+        get() = harmonyApiVersion < COMPOSE_A11Y_HIDE_FROM_A11Y_EXPLORATION_SUPPRESS_MIN_API
+
     private val coroutineScope = CoroutineScope(Dispatchers.Main)
     private var accessibilityJob: Job? = null
     private var currentSemanticsNodesInvalidated = true
@@ -177,7 +197,7 @@ internal class AccessibilityMediator(
         }
     private var needsInitialFocus = true
     private var skipInitialFocusOnNextScan = false
-
+    
     /**
      * TOGGLE SWITCH:
      * - true: Use visual spatial sorting (Top-down, Left-right).
@@ -220,7 +240,7 @@ internal class AccessibilityMediator(
     // Frequency control for navigation refreshes
     private var lastIdentityRefreshTime: Long = 0
     private var lastFocusedIdBeforeNavigation: Int = -1
-
+    
     // Cache for navigation sequences to ensure stability during swipes
     private var sortedNodesPool: List<SemanticsNodeWithAdjustedBounds>? = null
     private var navigationProtectionJob: kotlinx.coroutines.Job? = null
@@ -345,7 +365,7 @@ internal class AccessibilityMediator(
     /** 与 [COMPOSE_A11Y_BOUNDS_DIAG] 配合：连续 findNodeById / createNodeInfo 时对比 setScreenRect 是否变化（RECT_CHANGED_AFTER_PREV）。 */
     private var lastBoundsDiagFocusId: Int = -1
     private var lastBoundsDiagSetScreenRect: androidx.compose.ui.unit.IntRect? = null
-
+    
     /** Whether the last rotation was to landscape mode */
     @Volatile
     private var isCurrentlyLandscape: Boolean = false
@@ -426,7 +446,7 @@ internal class AccessibilityMediator(
         // 坐标仍须随窗口偏移更新，以便再次打开无障碍时 createNodeInfo 映射正确；
         // 会话关闭时不要调度 semantics job / 不要向宿主发 FOCUS_NODE_UPDATE。
         if (!accessibilityEnabled) return
-
+        
         lastLayoutActivityTimeMs = nowMs
         // Trigger a re-sync of bounds to the system.
         // In addition to standard semantics changes, explicitly notify ArkUI to
@@ -452,7 +472,8 @@ internal class AccessibilityMediator(
      * [SemanticsProperties.HideFromAccessibility] **不**参与此处：它只应对读屏/焦点等「服务侧」生效，
      * 若并入 visible=false，会与 [SemanticsProperties.InvisibleToUser] 混淆，导致 DevEco Layout Inspector
      * 等依赖无障碍元素树的工具无法选中、子列表被 [fillChildList] 裁掉。
-     * Hide 的读屏行为见 [SemanticsNode.isFocusableForAccessibility] 与 [populateArkUIAccessibilityElementInfo] 内 [isA11yFocusable]。
+     * Hide 的读屏行为见 [SemanticsNode.isFocusableForAccessibility]、[populateArkUIAccessibilityElementInfo]
+     * 内 focusable（hide 时 false）；API 22 及以下另设 level=no、hitTest=None（[suppressHideFromAccessibilityExplorationHit]）。
      */
     private val SemanticsNode.isVisible: Boolean get() {
         if (config.contains(SemanticsProperties.InvisibleToUser)) return false
@@ -473,13 +494,13 @@ internal class AccessibilityMediator(
         val config = config
         // Priority 1: Editable Text
         config.getOrNull(SemanticsProperties.EditableText)?.text?.let { return it }
-
+        
         // Priority 2: Direct Text or Content Description
-        val directText = config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text } ?:
+        val directText = config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text } ?: 
                         config.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
-
+        
         val stateDescription = config.getOrNull(SemanticsProperties.StateDescription)
-
+        
         val currentTextWithState = when {
             directText != null && stateDescription != null -> "$directText, $stateDescription"
             directText != null -> directText
@@ -493,7 +514,7 @@ internal class AccessibilityMediator(
         // Priority 3: Recursive aggregation for Merged Descendants
         val sb = StringBuilder()
         if (currentTextWithState != null) sb.append(currentTextWithState)
-
+        
         fun collect(node: SemanticsNode) {
             // Avoid double-counting the root of the merge
             if (node == this) {
@@ -506,7 +527,7 @@ internal class AccessibilityMediator(
             val childText = node.unmergedConfig.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text } ?:
                             node.unmergedConfig.getOrNull(SemanticsProperties.ContentDescription)?.firstOrNull()
             val childState = node.unmergedConfig.getOrNull(SemanticsProperties.StateDescription)
-
+            
             val combinedChild = when {
                 childText != null && childState != null -> "$childText, $childState"
                 childText != null -> childText
@@ -520,7 +541,7 @@ internal class AccessibilityMediator(
             }
             node.children.forEach { collect(it) }
         }
-
+        
         collect(this)
         return if (sb.isNotEmpty()) sb.toString() else null
     }
@@ -554,12 +575,36 @@ internal class AccessibilityMediator(
         }
 
     private fun getSemanticsNode(id: Int): SemanticsNodeWithAdjustedBounds? {
+        // O(1) 缓存命中。motion defer（见 onLayoutChange）会丢弃 map，避免陈旧几何；
+        // GAIN/sticky / createNodeInfo 对焦点与 dirty 窗口另用 live 裁剪作双保险。
         _allSemanticsNodes?.get(id)?.let { return it }
         val primary = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = false)
         if (primary != null) return primary
         val soft = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = true)
         if (soft != null) return soft
         return null
+    }
+
+    /**
+     * defer / soft-invalidate 后 map 为空或仅 dirty：在非 motion 路径上受控重建，
+     * 避免长时间依赖 O(N) findSemanticsNode…（Hover/FindById 易拖主线程）。
+     */
+    private fun warmSemanticsMapIfNeeded(reason: String) {
+        if (_allSemanticsNodes != null && !currentSemanticsNodesInvalidated) return
+        val count = semanticsOwner.countSemanticsNodesInHierarchy()
+        if (count > TREE_SIZE_CAP_FOR_INCREMENTAL) {
+            // 超大树不强制落全量 map，保持按需 find；仅清 dirty 标记避免反复 warm。
+            currentSemanticsNodesInvalidated = false
+            if (COMPOSE_A11Y_INTERNAL_DIAG) {
+                kLog.d("ComposeA11y:", "warmSemanticsMap skipFullMap reason=$reason cap=$TREE_SIZE_CAP_FOR_INCREMENTAL actual=$count")
+            }
+            return
+        }
+        _allSemanticsNodes = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap().toMutableMap()
+        currentSemanticsNodesInvalidated = false
+        if (COMPOSE_A11Y_INTERNAL_DIAG) {
+            kLog.d("ComposeA11y:", "warmSemanticsMap rebuilt reason=$reason size=${_allSemanticsNodes?.size}")
+        }
     }
 
     /**
@@ -615,18 +660,18 @@ internal class AccessibilityMediator(
         sortedNodesPool?.let { return it }
         val root = getSemanticsNode(rootId) ?: return emptyList()
         val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
-
+        
         fun traverse(node: SemanticsNodeWithAdjustedBounds) {
             result.add(node)
-
+            
             // Collect children, but flatten non-semantic containers to bring interactive nodes closer to the root
             val rawChildren = node.semanticsNode.replacedChildren
             val resultIds = mutableListOf<Int>()
-
+            
             fun collectEffectiveChildren(n: SemanticsNode) {
                 if (!n.isVisible) return
                 val wrapper = getSemanticsNode(n.id) ?: return
-                if (wrapper.semanticsNode.isFocusableForAccessibility ||
+                if (wrapper.semanticsNode.isFocusableForAccessibility || 
                     wrapper.semanticsNode.config.contains(SemanticsProperties.Text) ||
                     wrapper.semanticsNode.config.contains(SemanticsProperties.ContentDescription)) {
                     resultIds.add(n.id)
@@ -635,14 +680,14 @@ internal class AccessibilityMediator(
                     n.replacedChildren.forEach { collectEffectiveChildren(it) }
                 }
             }
-
+            
             rawChildren.forEach { collectEffectiveChildren(it) }
-
+            
             if (resultIds.isEmpty() && rawChildren.isNotEmpty()) {
                 // Fallback: If flattening results in empty list, keep original children to avoid orphan trees
                 rawChildren.forEach { resultIds.add(it.id) }
             }
-
+            
             val sortedChildren = resultIds.mapNotNull { getSemanticsNode(it) }.sortedWith { a, b ->
                 val indexA = a.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
                 val indexB = b.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
@@ -665,12 +710,12 @@ internal class AccessibilityMediator(
                     }
                 }
             }
-
+            
             for (child in sortedChildren) {
                 traverse(child)
             }
         }
-
+        
         traverse(root)
         return result.also { sortedNodesPool = it }
     }
@@ -678,7 +723,7 @@ internal class AccessibilityMediator(
     private fun getNodesInDfsOrder(rootId: Int): List<SemanticsNodeWithAdjustedBounds> {
         val root = getSemanticsNode(rootId) ?: return emptyList()
         val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
-
+        
         fun getEffectiveChildren(n: SemanticsNode): List<SemanticsNode> {
             val list = mutableListOf<SemanticsNode>()
             fun collect(curr: SemanticsNode) {
@@ -686,7 +731,7 @@ internal class AccessibilityMediator(
                 curr.replacedChildren.forEach { child ->
                     if (!child.isVisible) return@forEach
                     val w = getSemanticsNode(child.id)
-                    if (w != null && (w.semanticsNode.isFocusableForAccessibility ||
+                    if (w != null && (w.semanticsNode.isFocusableForAccessibility || 
                         w.semanticsNode.config.contains(SemanticsProperties.Text) ||
                         w.semanticsNode.config.contains(SemanticsProperties.ContentDescription))) {
                         list.add(child)
@@ -866,11 +911,11 @@ internal class AccessibilityMediator(
         if (lastOverlayDismissRestoredAtMs <= 0L) return false
         if (effectiveElementId != lastOverlayDismissRestoredFocusId) return false
         if (effectiveElementId != accessibilityFocusedId) return false
-
+        
         val dt = nowMs - lastOverlayDismissRestoredAtMs
         if (dt < 0L || dt > COMPOSE_A11Y_OVERLAY_RESTORE_SUPPRESS_HOST_REANCHOR_MS) return false
 
-        // P0 FIX: Even if requested != effective (redirection happened), we should still suppress
+        // P0 FIX: Even if requested != effective (redirection happened), we should still suppress 
         // redundant signals if we just manually performed a full "Anchor Re-sync" in restore().
         return true
     }
@@ -1047,7 +1092,7 @@ internal class AccessibilityMediator(
                 "emitOverlayPageCloseBeforeUnregister: rootId=$overlayRootId (pairs emitMajorPageStructuralSignal PAGE_OPEN)",
             )
         }
-
+        
         // P0 FIX: Only send PAGE_CLOSE for major overlays (Dialogs or those with a PaneTitle).
         // Transient overlays like selection handles should not trigger page-level structural signals
         // as they disrupt the focus context of the underlying main page.
@@ -1187,7 +1232,7 @@ internal class AccessibilityMediator(
     ): Boolean {
         if (!accessibilityEnabled) return false
         // kLog.d("ComposeA11y:", "findNodeById id=$elementId mode=$mode req=$requestId")
-
+        
         return try {
             var found = false
             if (mode == ARKUI_ACCESSIBILITY_NATIVE_SEARCH_MODE_PREFETCH_RECURSIVE_CHILDREN) {
@@ -1237,14 +1282,14 @@ internal class AccessibilityMediator(
             var found = false
             var matches = 0
             val scopeRoot = if (elementId > 0) elementId else semanticsOwner.rootSemanticsNode.id
-
+            
             // Consistent order applied to text search targeting
             val searchScopeNodes = if (useVisualSpatialOrder) {
                 getNodesInVisualOrder(scopeRoot)
             } else {
                 getNodesInDfsOrder(scopeRoot)
             }
-
+            
             for (node in searchScopeNodes) {
                 if (matches >= MAX_TEXT_SEARCH_RESULTS) break
                 val nodeText = node.semanticsNode.allContentText
@@ -1353,17 +1398,17 @@ internal class AccessibilityMediator(
                 node.config.contains(SemanticsProperties.Focused)
             val isCollectionItem = node.config.contains(SemanticsProperties.CollectionItemInfo) ||
                 node.unmergedConfig.contains(SemanticsProperties.CollectionItemInfo)
-
+            
             val isPlacedAndVisible = it.semanticsNode.layoutNode.isPlaced && it.adjustedBounds.width > 0f && it.adjustedBounds.height > 0f
-
-            // P0 Fix: When horizontal auto-scroll skip is enabled, we strictly enforce
-            // physical visibility for ALL navigation candidates. This prevents focus
+            
+            // P0 Fix: When horizontal auto-scroll skip is enabled, we strictly enforce 
+            // physical visibility for ALL navigation candidates. This prevents focus 
             // from jumping to off-screen list items which causes oscillation.
             val canBypassVisibility = !COMPOSE_A11Y_ENSURE_VISIBLE_SKIP_PURE_HORIZONTAL_SCROLL && (isInteractive || isCollectionItem)
 
             it.semanticsNode.isFocusableForAccessibility && (
                 isPlacedAndVisible ||
-                canBypassVisibility ||
+                canBypassVisibility || 
                 node.id == accessibilityFocusedId
             )
         }
@@ -1505,13 +1550,13 @@ internal class AccessibilityMediator(
         val clearedNode = getSemanticsNode(anchorId)?.semanticsNode ?: return requestedElementId
         val requestedNode = getSemanticsNode(requestedElementId)?.semanticsNode
         val clearedScrollableAncestor = collectScrollableAncestorsInnermostFirst(clearedNode).firstOrNull()
-
+        
         // P0 FIX: During layout transients (active typing), relax the scroll-container requirement.
         // We want to pin focus to the TextField even if it's not inside a scrollable container.
         val now = nowMs
         val isLikelyLayoutTransient = now - lastLayoutActivityTimeMs < COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS
         if (clearedScrollableAncestor == null && !isLikelyLayoutTransient) return requestedElementId
-
+        
         val requestedScrollableAncestor =
             requestedNode?.let { collectScrollableAncestorsInnermostFirst(it).firstOrNull() }
         // 若 requested 仍在同内层容器，视为正常切焦点，不介入。
@@ -1657,7 +1702,7 @@ internal class AccessibilityMediator(
         val rightConst = platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_DIRECTION_RIGHT.toInt()
         val leftConst = platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_DIRECTION_LEFT.toInt()
 
-        // Match ArkUI NDK direction enum: 16=Forward, 32=Backward.
+        // Match ArkUI NDK direction enum: 16=Forward, 32=Backward. 
         // Also handle logical mapping for LEFT/RIGHT swipes if reported as direction.
         val isForward = when (direction.toInt()) {
             forwardConst -> true
@@ -1707,9 +1752,9 @@ internal class AccessibilityMediator(
         // sibling views in the parent NodeContainer.
         //
         // Mechanism:
-        // 1. XComponent is registered as an accessibility child tree via
+        // 1. XComponent is registered as an accessibility child tree via 
         //    JsThirdProviderInteractionOperation (see accessibility_child_tree_analysis.md)
-        // 2. Compose root's parentId = HOST_VIEW_PARENT_ID (-2100000) tells ArkUI
+        // 2. Compose root's parentId = HOST_VIEW_PARENT_ID (-2100000) tells ArkUI 
         //    that our parent is the host view
         // 3. When findNext returns false, ArkUI should look for siblings of XComponent
         // 4. We send PAGE_CONTENT_UPDATE with requestFocusId=-1 as an additional hint
@@ -1719,7 +1764,7 @@ internal class AccessibilityMediator(
         // - ArkUI looks for the next focusable sibling of XComponent in NodeContainer
         // - Focus transfers to that sibling (e.g., a Button on the right side)
         // ============================================================================
-
+        
         val rootId = semanticsOwner.rootSemanticsNode.id
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d(
@@ -1729,17 +1774,17 @@ internal class AccessibilityMediator(
                     "Sending PAGE_CONTENT_UPDATE with requestFocusId=-1 to trigger sibling focus search.",
             )
         }
-
+        
         // Send the boundary signal
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d("ComposeA11y:", "BOUNDARY_HANDOFF: clearing internal focus id=$accessibilityFocusedId to allow host handoff.")
         }
         clearFocusedFocusAccessibilityNode()
-        // P0 FIX: Do NOT send requestFocusId = -1 here.
+        // P0 FIX: Do NOT send requestFocusId = -1 here. 
         // Returning 'false' is already the standard signal for ArkUI to find the next sibling.
         // Sending -1 forces a global reset to the "Back" button, breaking sandwich navigation.
         sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE)
-
+        
         // Return false to indicate no more focusable nodes within Compose tree
         // This is the key signal for ArkUI to try its own focus navigation logic
         return false
@@ -2013,14 +2058,14 @@ internal class AccessibilityMediator(
                     val pageShowGuardedRequestedElementId = maybeOverrideGainFocusTargetAfterPageShowRefresh(elementId)
                     val guardedRequestedElementId = maybeOverrideGainFocusTargetAfterOverlayDismiss(pageShowGuardedRequestedElementId)
                     var effectiveElementId = maybeOverrideGainFocusTargetAfterClear(guardedRequestedElementId)
-
-                    // P0 FIX: During active typing or layout churn, if the system tries to GAIN focus
-                    // on a "Reset Target" (like the Back button in the header) while we already have
+                    
+                    // P0 FIX: During active typing or layout churn, if the system tries to GAIN focus 
+                    // on a "Reset Target" (like the Back button in the header) while we already have 
                     // a stable TextField focused, FORCE the focus to stay on the current TextField.
                     // However, if the target is another content node (likely user swipe), ALLOW it.
                     val now = nowMs
                     if (now - lastLayoutActivityTimeMs < COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS &&
-                        accessibilityFocusedId > 0 &&
+                        accessibilityFocusedId > 0 && 
                         effectiveElementId != accessibilityFocusedId
                     ) {
                         val currentNode = getSemanticsNode(accessibilityFocusedId)
@@ -2031,8 +2076,8 @@ internal class AccessibilityMediator(
                             val nodes = linearFocusableNodesForNavigation()
                             val currentIndex = indexOfLinearFocusAnchor(nodes, accessibilityFocusedId)
                             val targetIndex = indexOfLinearFocusAnchor(nodes, effectiveElementId)
-
-                            // Heuristic: If target is at the very beginning of the navigation sequence (index 0 or 1,
+                            
+                            // Heuristic: If target is at the very beginning of the navigation sequence (index 0 or 1, 
                             // typically the Back button or Title) and it's NOT a sequential move from a neighbor,
                             // it's almost certainly a system-initiated focus reset.
                             val isTargetInHeaderSequence = targetIndex >= 0 && targetIndex < 2
@@ -2195,7 +2240,7 @@ internal class AccessibilityMediator(
                     lastAuxiliaryClearedAtMs = clearNowMs
 
                     val isLikelyLayoutTransient = clearNowMs - lastLayoutActivityTimeMs < COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS
-
+                    
                     if (isLikelyLayoutTransient && accessibilityFocusedId == elementId) {
                         return true // Pretend we did it, but keep the focus
                     }
@@ -2509,6 +2554,38 @@ internal class AccessibilityMediator(
         }
     }
 
+    private fun isAdjustableProgressSemantics(
+        config: SemanticsConfiguration,
+        unmergedConfig: SemanticsConfiguration,
+    ): Boolean {
+        val rangeInfo =
+            config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
+                ?: unmergedConfig.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
+                ?: return false
+        if (rangeInfo === ProgressBarRangeInfo.Indeterminate) return false
+        return config.contains(SemanticsActions.SetProgress) ||
+            unmergedConfig.contains(SemanticsActions.SetProgress)
+    }
+
+    /**
+     * SetProgress 成功后由本节点同步发事件：API 24+ 用目标值覆盖 rangeInfo 发 TEXT_UPDATE（对齐原生 Slider
+     * 无 accessibilityText 时仅 event:16 + rangeInfo →「百分之 N」）；API 23 及以下保持历史同步 TEXT_UPDATE。
+     */
+    private fun notifyAdjustableProgressChanged(elementId: Int, progressCurrent: Float) {
+        if (COMPOSE_A11Y_HOTPATH_TRACE) {
+            kLog.d(
+                "ComposeA11y:",
+                "adjustableProgressSync id=$elementId current=$progressCurrent api=$harmonyApiVersion",
+            )
+        }
+        sendEvent(
+            elementId,
+            ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_TEXT_UPDATE,
+            rangeInfoCurrentOverride =
+                if (useApi24SliderRangeInfoPath) progressCurrent else null,
+        )
+    }
+
     private fun executeSetProgressAction(
         elementId: Int,
         actionArguments: ArkUIAccessibilityActionArguments,
@@ -2537,7 +2614,7 @@ internal class AccessibilityMediator(
                 val success = setProgressAction.action?.invoke(clampedProgress.toFloat()) ?: false
                 if (success) {
                     applyUserActionFocusProtection(elementId)
-                    sendEvent(elementId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_TEXT_UPDATE)
+                    notifyAdjustableProgressChanged(elementId, clampedProgress.toFloat())
                 }
                 return success
             }
@@ -2554,7 +2631,7 @@ internal class AccessibilityMediator(
             val success = setProgressAction.action?.invoke(newProgress) ?: false
             if (success) {
                 applyUserActionFocusProtection(elementId)
-                sendEvent(elementId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_TEXT_UPDATE)
+                notifyAdjustableProgressChanged(elementId, newProgress)
             }
             success
         } catch (t: Throwable) {
@@ -2599,11 +2676,12 @@ internal class AccessibilityMediator(
     }
 
     private fun sendEvent(
-        elementId: Int,
+        elementId: Int, 
         eventType: platform.arkui.ArkUI_AccessibilityEventType,
         requestFocusId: Int = -1,
         announceText: String? = null,
-        bypassCooldown: Boolean = false
+        bypassCooldown: Boolean = false,
+        rangeInfoCurrentOverride: Float? = null,
     ) {
         if (!accessibilityEnabled) return
         if (eventType == ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE &&
@@ -2708,7 +2786,7 @@ internal class AccessibilityMediator(
             return
         }
         val node = getSemanticsNode(elementId)
-        if (createNodeInfo(elementId, elementInfo, node)) {
+        if (createNodeInfo(elementId, elementInfo, node, rangeInfoCurrentOverride)) {
             eventInfo.setElementInfo(elementInfo)
             provider.sendEvent(eventInfo, elementInfo)
             if (eventType == ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE &&
@@ -2852,7 +2930,7 @@ internal class AccessibilityMediator(
             // and let the system decide or wait for the next explicit focus acquisition.
             sendEvent(semanticsOwner.rootSemanticsNode.id, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE)
         }
-
+        
         // NOTE: Do NOT call onRequestHostTransparency(true) here.
         // Page-level focus clearing (onPageShow) should not change the hit-test behavior.
         // Transparency is only triggered by onAccessibilityBoundaryExit (explicit exploration exit).
@@ -2861,7 +2939,8 @@ internal class AccessibilityMediator(
     private fun createNodeInfo(
         virtualViewId: Int,
         info: ArkUIAccessibilityElementInfo,
-        node: SemanticsNodeWithAdjustedBounds? = null
+        node: SemanticsNodeWithAdjustedBounds? = null,
+        rangeInfoCurrentOverride: Float? = null,
     ): Boolean {
         val semanticsNodeWithAdjustedBounds = node ?: getSemanticsNode(virtualViewId) ?: run {
             if (virtualViewId != -1) {
@@ -2878,7 +2957,7 @@ internal class AccessibilityMediator(
         // ============================================================================
         // For the root node, we set parentId = HOST_VIEW_PARENT_ID (-2100000)
         // This tells ArkUI that the XComponent's parent is the host view (NodeContainer).
-        // When findNext returns false at boundary, ArkUI should look for siblings of
+        // When findNext returns false at boundary, ArkUI should look for siblings of 
         // XComponent in the NodeContainer based on this parent relationship.
         // ============================================================================
         val parentId =
@@ -2889,7 +2968,7 @@ internal class AccessibilityMediator(
                 // Child nodes: parent is their actual semantics parent or root
                 semanticsNode.parent?.id ?: semanticsOwner.rootSemanticsNode.id
             }
-
+        
         // Log root node parent setup for debugging
         if (semanticsNode.id == semanticsOwner.rootSemanticsNode.id) {
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -2900,13 +2979,15 @@ internal class AccessibilityMediator(
                 )
             }
         }
-
+        
         info.setElementId(virtualViewId)
         info.setParentId(parentId)
 
         // Sticky Bounds: 为焦点节点维护最后一次有效 bounds，避免 LazyGrid/LazyList 竞态导致
         // ArkUI 在 FOCUSED 事件后回查时拿到 0x0 坐标并触发内置焦点恢复（默认落到 Title）。
-        val rawBounds = semanticsNodeWithAdjustedBounds.adjustedBounds
+        // 始终使用 live 裁剪坐标 (semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds)，
+        // 确保双指滑动/滚动屏后，返回给系统的 bounds 永远是当前视口内的最新实时物理坐标，防止绿框/触控点坐标偏移。
+        val rawBounds = semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds
         val effectiveAdjustedBounds: androidx.compose.ui.geometry.Rect = if (virtualViewId == accessibilityFocusedId) {
             val nowMs = nowMs
             if (rawBounds.width > 1f && rawBounds.height > 1f) {
@@ -2940,20 +3021,19 @@ internal class AccessibilityMediator(
                 effectiveAdjustedBounds
             }
         val setScreenRectInt = boundsForArkUi.roundToIntRect()
-
+        
         // ArkUI mounts virtual accessibility nodes below the already-positioned Compose container.
         // Compose now reports window-relative bounds, so convert them back to container-local
         // coordinates before ArkUI applies the container transform.
-        val finalScreenRect =
-            IntRect(
-                left = setScreenRectInt.left - windowOffset.x,
-                top = setScreenRectInt.top - windowOffset.y,
-                right = setScreenRectInt.right - windowOffset.x,
-                bottom = setScreenRectInt.bottom - windowOffset.y,
-            )
+        val finalScreenRect = IntRect(
+            left = setScreenRectInt.left - windowOffset.x,
+            top = setScreenRectInt.top - windowOffset.y,
+            right = setScreenRectInt.right - windowOffset.x,
+            bottom = setScreenRectInt.bottom - windowOffset.y,
+        )
 
         info.setScreenRect(finalScreenRect)
-
+        
         // Ensure root node allows sibling navigation and hit-testing in mixed layouts
         if (semanticsNode.id == semanticsOwner.rootSemanticsNode.id) {
             info.setAccessibilityLevel("auto")
@@ -2961,7 +3041,12 @@ internal class AccessibilityMediator(
         }
 
         logAccessibilityBoundsDiagnostics(virtualViewId, semanticsNode, boundsForArkUi, finalScreenRect)
-        semanticsNode.populateArkUIAccessibilityElementInfo(info, boundsForArkUi, parentId)
+        semanticsNode.populateArkUIAccessibilityElementInfo(
+            info,
+            boundsForArkUi,
+            parentId,
+            rangeInfoCurrentOverride,
+        )
         return true
     }
 
@@ -3026,7 +3111,7 @@ internal class AccessibilityMediator(
         val rootId = semanticsOwner.rootSemanticsNode.id
         while (p != null && p.id != rootId) {
             val w = getSemanticsNode(p.id)
-            if (w != null && (w.semanticsNode.isFocusableForAccessibility ||
+            if (w != null && (w.semanticsNode.isFocusableForAccessibility || 
                 w.semanticsNode.config.contains(SemanticsProperties.Text) ||
                 w.semanticsNode.config.contains(SemanticsProperties.ContentDescription))) {
                 return p.id
@@ -3038,7 +3123,7 @@ internal class AccessibilityMediator(
 
     internal fun notifyNavigationFinished(targetId: Int) {
         if (!accessibilityEnabled) return
-
+        
         // P0 FIX: If we are already handling a navigation, CANCEL IT and start fresh (A-B-C fix).
         // Do not use DEBOUNCE return here.
         navigationProtectionJob?.cancel()
@@ -3047,7 +3132,7 @@ internal class AccessibilityMediator(
         // 现由 setActiveNavigationMediator 动态声明当前实例为“授权发射者”，
         // 避免多个主场景同时发信号导致的播报冲突。
         SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.setActiveNavigationMediator(this)
-
+        
         val rootId = semanticsOwner.rootSemanticsNode.id
         if (targetId != -1) {
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -3059,23 +3144,23 @@ internal class AccessibilityMediator(
             // 随后 findFocused STICKY 又因 0×0 清焦点，形成 10↔103 乱跳。落地前保持用户/系统当前焦点，仅在延迟后同步。
             isNavigationPending = true
             requestId++
-
+            
             navigationProtectionJob = coroutineScope.launch {
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                     kLog.d("ComposeA11y:", "navigation stabilizer window OPEN (targetId=$targetId)")
                 }
-
+                
                 // 单条根级刷新即可让 ArkUI 重查树；勿沿 sendPathUpdate 对链上每个 id 各发一条 PAGE_CONTENT（会触发读屏连扫与焦点拉锯）。
                 sendPathUpdate(targetId)
-
+                
                 // Wait for tree to stabilize and animations (alpha transitions) to reveal content
                 delay(600)
-
+                
                 // Final Landing Sequence Phase 2: Force coordinate refresh right before focus signal
                 currentSemanticsNodesInvalidated = true
                 _allSemanticsNodes = null
                 sendPathUpdate(targetId)
-
+                
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                     kLog.d("ComposeA11y:", "Sending final focus landing signal for id=$targetId")
                 }
@@ -3110,7 +3195,8 @@ internal class AccessibilityMediator(
     private fun SemanticsNode.populateArkUIAccessibilityElementInfo(
         info: ArkUIAccessibilityElementInfo,
         adjustedBounds: androidx.compose.ui.geometry.Rect,
-        parentId: Int
+        parentId: Int,
+        rangeInfoCurrentOverride: Float? = null,
     ) {
         val unmergedConfig = unmergedConfig
         val config = config
@@ -3119,7 +3205,7 @@ internal class AccessibilityMediator(
                 config.contains(SemanticsProperties.HideFromAccessibility)
         // Use local mutable list to avoid race conditions in concurrent calls
         val actions = mutableListOf<Pair<ArkUI_Accessibility_ActionType, String?>>()
-
+        
         fun fillChildList(node: SemanticsNodeWithAdjustedBounds): LongArray {
             val childIds = node.semanticsNode.replacedChildren
                 .filter { it.isVisible }
@@ -3189,7 +3275,7 @@ internal class AccessibilityMediator(
             SemanticsProperties.CollectionItemInfo in config -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_LIST_ITEM
             unmergedConfig.getOrNull(SemanticsProperties.Heading) != null -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_HEADER
             unmergedConfig.getOrNull(SemanticsProperties.PaneTitle) != null -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_DIALOG
-
+            
             // Tier 2: Explicit Functional Roles (Explicitly defined by developer)
             role == Role.Checkbox -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_CHECKBOX
             role == Role.Switch -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_SWITCH
@@ -3197,7 +3283,7 @@ internal class AccessibilityMediator(
             role == Role.Tab -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_TAB
             role == Role.DropdownList -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_SPINNER
             role == Role.Button -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_BUTTON
-
+            
             // Tier 3: Functional Signatures (Specialized components)
             unmergedConfig.contains(SemanticsProperties.EditableText) || unmergedConfig.contains(SemanticsActions.SetText) -> {
                 ARKUI_ACCESSIBILITY_COMPONENT_TYPE_TEXT_INPUT
@@ -3207,16 +3293,16 @@ internal class AccessibilityMediator(
                 else ARKUI_ACCESSIBILITY_COMPONENT_TYPE_PROGRESS
             }
             role == Role.Image -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_IMAGE
-
+            
             // 可点击 + 文本：与鸿蒙「Text」类更一致，且避免仅因 OnClick 落到 Button；显式 Role.Button 已在 Tier 2
             hasOnClick &&
                 (unmergedConfig.contains(SemanticsProperties.Text) || config.contains(SemanticsProperties.Text)) -> {
                 ARKUI_ACCESSIBILITY_COMPONENT_TYPE_TEXT
             }
-
+            
             // Tier 4: Inferred Roles (Interaction-based fallback)
             hasOnClick || hasClickFallbackAction -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_BUTTON
-
+            
             // Tier 5: Atomic Content & Generic Fallback
             unmergedConfig.contains(SemanticsProperties.Text) ||
                 config.contains(SemanticsProperties.Text) ||
@@ -3228,7 +3314,7 @@ internal class AccessibilityMediator(
         val isA11yFocused = id == accessibilityFocusedId //TODO
         info.setComponentType(type)
         info.setAccessibilityOpacity(1f)
-
+        
         // 1. Calculate interactivity and meaningfulness early
         val isClickable = hasOnClick ||
                           hasOnLongClick ||
@@ -3240,8 +3326,8 @@ internal class AccessibilityMediator(
                           config.contains(SemanticsActions.SetSelection) || unmergedConfig.contains(SemanticsActions.SetSelection)
 
         val isScrollable = config.contains(SemanticsActions.ScrollBy) || unmergedConfig.contains(SemanticsActions.ScrollBy)
-
-        val isActionable = isClickable ||
+        
+        val isActionable = isClickable || 
                           isScrollable ||
                           config.contains(SemanticsActions.SetProgress) || unmergedConfig.contains(SemanticsActions.SetProgress) ||
                           config.contains(SemanticsProperties.Focused) ||
@@ -3251,7 +3337,7 @@ internal class AccessibilityMediator(
         val hasChildren = childIds.isNotEmpty()
 
         val isRootNode = id == semanticsOwner.rootSemanticsNode.id
-
+        
         // "Atomic" nodes are those that should act as a single unit for exploration and hit-testing.
         // Structural containers (Columns, Rows, Boxes with no explicit interaction) should be transparent.
         val isAtomic = type != ARKUI_ACCESSIBILITY_COMPONENT_TYPE_CUSTOM ||
@@ -3260,17 +3346,20 @@ internal class AccessibilityMediator(
                       isClickable || // Explicitly clickable nodes should Block
                       !hasChildren   // Leaf nodes are inherently atomic
 
-        val isMeaningful = isActionable ||
+        val isMeaningful = isActionable || 
                           type != ARKUI_ACCESSIBILITY_COMPONENT_TYPE_CUSTOM ||
                           isFocusableForAccessibility ||
                           config.contains(SemanticsProperties.Text) || unmergedConfig.contains(SemanticsProperties.Text) ||
                           config.contains(SemanticsProperties.ContentDescription)
 
         // 2. Accessibility Level & Hit-Test Pass-through (Sandwich Layout support)
-        // Rule: Structural containers and the Root node should be "no" + "Transparent" to allow
+        // Rule: Structural containers and the Root node should be "no" + "Transparent" to allow 
         // accessibility hits to reach native ArkUI components in the background.
         // Atomic interactive nodes (Text, Buttons, etc.) should be "yes" + "Block" to capture focus.
+        // HideFromAccessibility：API 22 及以下除 focusable=false 外须 level=no + hitTest=None，否则仍可能落焦；
+        // API 23+ 保持历史 focusable-only。
         val level = when {
+            hidesFromAccessibility && suppressHideFromAccessibilityExplorationHit -> "no"
             unmergedConfig.contains(SemanticsProperties.Heading) || config.contains(SemanticsProperties.Heading) -> "1"
             isMeaningful && isAtomic && !isRootNode -> "yes"
             else -> "no" // Root and structural containers are hidden from exploration hit-test
@@ -3280,6 +3369,7 @@ internal class AccessibilityMediator(
         // Root node uses "None" to signal the highest level of pass-through for haptic exploration.
         // Structural containers use "Transparent" to pass through to siblings.
         val hitTestBehavior = when {
+            hidesFromAccessibility && suppressHideFromAccessibilityExplorationHit -> "None"
             isRootNode -> "None"
             type == ARKUI_ACCESSIBILITY_COMPONENT_TYPE_CUSTOM -> "None" // Pass-through for mixed native views
             isMeaningful && isAtomic -> "Block"
@@ -3301,6 +3391,19 @@ internal class AccessibilityMediator(
             unmergedConfig.getOrNull(SemanticsProperties.IsContainer) == true ||
                 config.getOrNull(SemanticsProperties.IsContainer) == true
 
+        val isAdjustableProgressNode = isAdjustableProgressSemantics(config, unmergedConfig)
+        // API 24+ Slider：label 进 accessibilityText，数值走 rangeInfo（避免 mergeDescendants 的 allContentText 拼入 stale StateDescription）。
+        val useSliderRangeTextSplit =
+            useApi24SliderRangeInfoPath &&
+                (isAdjustableProgressNode || rangeInfoCurrentOverride != null)
+        val sliderLabelOnly: String? =
+            if (useSliderRangeTextSplit) {
+                config.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(", ") { it }
+                    ?: unmergedConfig.getOrNull(SemanticsProperties.ContentDescription)?.joinToString(", ") { it }
+            } else {
+                null
+            }
+
         val combinedDescription = buildString {
             config.getOrNull(SemanticsProperties.ContentDescription)?.let { descList ->
                 descList.forEach { desc ->
@@ -3308,53 +3411,65 @@ internal class AccessibilityMediator(
                     append(desc)
                 }
             }
-            config.getOrNull(SemanticsProperties.StateDescription)?.let { state ->
-                if (isNotEmpty()) {
-                    // Use a period to create a distinct pause between description and state
-                    if (!this.endsWith(".") && !this.endsWith(",")) append(". ")
-                    else append(" ")
+            if (!useSliderRangeTextSplit) {
+                config.getOrNull(SemanticsProperties.StateDescription)?.let { state ->
+                    if (isNotEmpty()) {
+                        if (!this.endsWith(".") && !this.endsWith(",")) append(". ")
+                        else append(" ")
+                    }
+                    append(state)
                 }
-                append(state)
             }
         }.let {
-            // If the user explicitly provided an empty description list, but the property exists,
+            // If the user explicitly provided an empty description list, but the property exists, 
             // we should treat it as "" instead of null to ensure setAccessibilityText(null) isn't called,
             // which can cause ArkUI to skip the node.
-            if (it.isEmpty() && config.contains(SemanticsProperties.ContentDescription)) ""
+            if (it.isEmpty() && config.contains(SemanticsProperties.ContentDescription)) "" 
             else if (it.isEmpty()) null
             else it
         }
 
-        val textVal = config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }
-            ?: config.getOrNull(SemanticsProperties.EditableText)?.text
-            ?: (if (unmergedConfig.isMergingSemanticsOfDescendants) allContentText else null)
+        val textVal =
+            if (useSliderRangeTextSplit) {
+                sliderLabelOnly
+            } else {
+                config.getOrNull(SemanticsProperties.Text)?.joinToString("\n") { it.text }
+                    ?: config.getOrNull(SemanticsProperties.EditableText)?.text
+                    ?: (if (unmergedConfig.isMergingSemanticsOfDescendants) allContentText else null)
+            }
 
         // Refinement: A node should be an A11yGroup ONLY if it carries meaningful content or interaction.
         // Pure layout containers (like a full-screen Column with 1 button) should NOT be groups,
         // otherwise they become a "solid shield" that blocks ArkTS siblings in mixed "sandwich" layouts.
-        val hasInformativeContent = combinedDescription != null ||
+        val hasInformativeContent = combinedDescription != null || 
                                     textVal != null ||
                                     config.contains(SemanticsProperties.StateDescription)
-
+        
         val isA11yGroup =
             !isRootNode &&
-            (isTraversalGroup || isContainerSemantics || config.contains(SemanticsProperties.Heading) ||
+            (isTraversalGroup || isContainerSemantics || config.contains(SemanticsProperties.Heading) || 
              config.isMergingSemanticsOfDescendants) &&
                 (hasChildren || isFocusableForAccessibility) &&
                 (hasInformativeContent || isActionable || role != null)
-
-        info.setAccessibilityGroup(isA11yGroup)
+        // Material3 Slider 的 progressSemantics(mergeDescendants) 会误标 group；读屏对 group 只播 label 不播 rangeInfo。
+        val exportAsAtomicSlider = isAdjustableProgressNode && useSliderRangeTextSplit
+        val exportChildIds = if (exportAsAtomicSlider) LongArray(0) else childIds
+        info.setAccessibilityGroup(if (exportAsAtomicSlider) false else isA11yGroup)
         info.setAccessibilityFocused(isA11yFocused)
-        info.setChildNodeIds(childIds.size, childIds)
+        info.setChildNodeIds(exportChildIds.size, exportChildIds)
 
-        val finalAccessibilityText = textVal ?: combinedDescription
-
+        val finalAccessibilityText = when {
+            // 原生 Slider 不设 accessibilityText，读屏靠 componentType+rangeInfo 播「百分之 N」；
+            // accessibilityText 优先级更高，设了 label 会压住 rangeInfo（third_guide 朗读优先级）。
+            exportAsAtomicSlider -> null
+            useSliderRangeTextSplit -> sliderLabelOnly ?: combinedDescription
+            else -> textVal ?: combinedDescription
+        }
+        
         info.setAccessibilityText(finalAccessibilityText)
-        // 严格槽位：contents 仅承载字面/值类语义（Text、Editable、合并容器聚合的正文），与 textVal 一致。
-        // combinedDescription（纯 ContentDescription、StateDescription 拼接等）只进 accessibilityText，避免与 contents 同源双读；
-        // 无 textVal 的节点（如图）contents 为空，HiDumper/UI Viewer 需看 accessibilityText 列才能看到图注等。
-        info.setContents(textVal)
-
+        // API 24+ Slider：数值走 rangeInfo；contents 置空。label 进 accessibilityDescription。
+        info.setContents(if (useSliderRangeTextSplit) null else textVal)
+        
         info.setCheckable(isCheckable)
 
         info.setChecked(config.getOrNull(SemanticsProperties.ToggleableState) == ToggleableState.On)
@@ -3366,7 +3481,24 @@ internal class AccessibilityMediator(
             if (isSelectableRole) info.setSelected(it) else info.setChecked(it)
         }
         (config.getOrNull(SemanticsProperties.ProgressBarRangeInfo) ?: unmergedConfig.getOrNull(SemanticsProperties.ProgressBarRangeInfo))?.let {
-            info.setRangeInfo(it.range.start.toDouble(), it.range.endInclusive.toDouble(), it.current.toDouble())
+            val current = rangeInfoCurrentOverride?.toDouble() ?: it.current.toDouble()
+            val rangeSet = info.setRangeInfo(
+                it.range.start.toDouble(),
+                it.range.endInclusive.toDouble(),
+                current,
+            )
+            if (isAdjustableProgressNode && !rangeSet) {
+                kLog.w(
+                    "ComposeA11y:",
+                    "setRangeInfo failed id=$id min=${it.range.start} max=${it.range.endInclusive} current=$current",
+                )
+            } else if (COMPOSE_A11Y_HOTPATH_TRACE && isAdjustableProgressNode) {
+                kLog.d(
+                    "ComposeA11y:",
+                    "sliderRangeInfo id=$id min=${it.range.start} max=${it.range.endInclusive} " +
+                        "current=$current override=${rangeInfoCurrentOverride != null} setOk=$rangeSet",
+                )
+            }
         }
         (config.getOrNull<String>(SemanticsProperties.PaneTitle) ?: unmergedConfig.getOrNull<String>(SemanticsProperties.PaneTitle))?.let {
             // TODO: info.setPageTitle(it) - Pending NDK API availability
@@ -3396,33 +3528,27 @@ internal class AccessibilityMediator(
             info.setSelectedTextStart(it.start)
             info.setSelectedTextEnd(it.end)
         }
-        val adjustableRangeInfo =
-            config.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
-                ?: unmergedConfig.getOrNull(SemanticsProperties.ProgressBarRangeInfo)
-        val isAdjustableSlider =
-            (config.contains(SemanticsActions.SetProgress) || unmergedConfig.contains(SemanticsActions.SetProgress)) &&
-                adjustableRangeInfo != null &&
-                adjustableRangeInfo !== ProgressBarRangeInfo.Indeterminate
         // 与原生可调进度条一致：标为可滚动，便于读屏将单指竖滑映射为 SCROLL_*（不调 description/hint）。
         info.setScrollable(
             config.contains(SemanticsProperties.VerticalScrollAxisRange) ||
                 config.contains(SemanticsProperties.HorizontalScrollAxisRange) ||
                 unmergedConfig.contains(SemanticsProperties.VerticalScrollAxisRange) ||
                 unmergedConfig.contains(SemanticsProperties.HorizontalScrollAxisRange) ||
-                isAdjustableSlider,
+                isAdjustableProgressNode,
         )
 
-        if (!unmergedConfig.isMergingSemanticsOfDescendants || replacedChildren.isEmpty()) {
+        if (!unmergedConfig.isMergingSemanticsOfDescendants || replacedChildren.isEmpty() || exportAsAtomicSlider) {
             // Avoid double-reading: Only set description if it's not already identical to the main text.
             // For images, main text is the description, so we skip this to prevent the OS from reading it twice.
-            // For Progress bars, we force set description even if it matches text, as ArkUI might override text with range info.
+            // Progress/Slider：强制 set description，便于 ArkUI 走 rangeInfo 播报（尤其 mergeDescendants 场景）。
             if (combinedDescription != finalAccessibilityText
-            || type == ARKUI_ACCESSIBILITY_COMPONENT_TYPE_PROGRESS) { //给progress bar 读 description
+            || type == ARKUI_ACCESSIBILITY_COMPONENT_TYPE_PROGRESS
+            || (type == ARKUI_ACCESSIBILITY_COMPONENT_TYPE_SLIDER && exportAsAtomicSlider)) {
                 info.setAccessibilityDescription(combinedDescription)
             }
         }
 
-
+        
         // Error state handling
         config.getOrNull(SemanticsProperties.Error)?.let { errorText ->
             info.setAccessibilityDescription(errorText)
@@ -3510,12 +3636,12 @@ internal class AccessibilityMediator(
         info.setIsPassword(SemanticsProperties.Password in config || SemanticsProperties.Password in unmergedConfig)
         info.setEditable(SemanticsProperties.EditableText in config || SemanticsProperties.EditableText in unmergedConfig)
         info.setEnabled(isEnabled)
-
+        
         // P0 Fix: Explicitly tell ArkUI the node is invisible if its physical bounds are zero.
         // This prevents the system from focusing on recycled/off-screen items in LazyRow/Column.
         val physicallyVisible = adjustedBounds.width > 0f && adjustedBounds.height > 0f
         info.setVisible(physicallyVisible)
-
+        
         // LiveRegion support for dynamic content announcements.
         // NOTE: LiveRegion mode (assertive/polite) should NOT be set via setAccessibilityLevel,
         // as that field only accepts "yes"/"no"/"auto"/numeric level values.
@@ -3523,30 +3649,30 @@ internal class AccessibilityMediator(
         // ANNOUNCE_FOR_ACCESSIBILITY event. No additional metadata needed per-node here.
         // LiveRegion support: announcements are handled proactively in checkForSemanticsChanges
         // via ANNOUNCE_FOR_ACCESSIBILITY event. No per-node metadata needed here.
-        // HideFromAccessibility：仍导出完整元素树（visible/childIds）供 Inspector；仅禁止读屏无障碍焦点。
-        // 若仅用 [isFocusableForAccessibility]，可点击节点仍会因 isActionable 为 true 而获得焦点。
+        // HideFromAccessibility：仍导出完整元素树（visible/childIds）供 Inspector；读屏侧 focusable=false。
+        // API 22 及以下另由 level/hitTest 阻断探索命中；API 23+ 保持历史 focusable-only。
         val isA11yFocusable =
             !hidesFromAccessibility &&
                 (isActionable || isFocusableForAccessibility) &&
                 !isMergedIntoAncestor() &&
                 physicallyVisible
-
+        
         // Diagnostic Log for focus issues
         if(COMPOSE_A11Y_FOCUS_LOOKUP_DIAG){
             if (isA11yFocusable || isFocusableForAccessibility) {
                 kLog.i("ComposeA11y:", "NODE_DIAG id=$id type=$type group=$isA11yGroup actionable=$isActionable text=\"$textVal\" desc=\"$combinedDescription\" focusable=$isA11yFocusable")
             }
         }
-
+        
         // All meaningful nodes must be focusable to receive accessibility focus ring
         info.setFocusable(isA11yFocusable)
         info.setFocused(config.getOrNull(SemanticsProperties.Focused) == true)
-
+        
         if (isA11yFocusable) {
             if (id == accessibilityFocusedId) actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_CLEAR_ACCESSIBILITY_FOCUS to null)
             else actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_GAIN_ACCESSIBILITY_FOCUS to null)
         }
-
+        
         if (hasOnClick || hasClickFallbackAction) {
             // ArkUI has no dedicated Expand/Collapse/Dismiss action constants.
             // Expose CLICK and dispatch to OnClick/Expand/Collapse/Dismiss in executeAccessibilityAction.
@@ -3583,7 +3709,7 @@ internal class AccessibilityMediator(
             }
         }
         // Material Slider 通常只有 SetProgress + range，无 ScrollBy；仍须声明 SCROLL_*，读屏才会把竖滑映射到与 execute 一致的调值。
-        if (isAdjustableSlider && isEnabled) {
+        if (isAdjustableProgressNode && isEnabled) {
             if (actions.none { it.first == ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD }) {
                 actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD to null)
             }
@@ -3632,9 +3758,9 @@ internal class AccessibilityMediator(
 
     internal fun onSemanticsChange() {
         if (!accessibilityEnabled) return
-
+        
         lastLayoutActivityTimeMs = nowMs
-
+        
         currentSemanticsNodesInvalidated = true
         sortedNodesPool = null // CRITICAL: Invalidate navigation cache
         accessibilityJob?.cancel()
@@ -3697,7 +3823,7 @@ internal class AccessibilityMediator(
                     "forceInitialFocus=$forceInitialFocus, previousTreeSize=${_previousSemanticsNodes?.size}",
             )
         }
-
+        
         if (_previousSemanticsNodes == null) {
             val snapshot = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
             _allSemanticsNodes = snapshot.toMutableMap()
@@ -3750,13 +3876,13 @@ internal class AccessibilityMediator(
                 if (isNavigationPending || needsInitialFocus) {
                     emitMajorPageStructuralSignal(rootId)
                 }
-
+                
                 val shouldEmitRoot = SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)
                 // P3 FIX: Root signals (rootId=0) are HEAVY and trigger ArkUI's global DFS focus recovery.
                 // We must ONLY use them during actual navigation transitions.
                 // For all other cases (including rotation), use TARGETED signals to prevent focus jumping to the title.
                 val forceTargeted = !isNavigationPending && keepFocusId > 0
-
+                
                 if (shouldEmitRoot && !forceTargeted) {
                     sendEvent(
                         rootId,
@@ -3792,7 +3918,7 @@ internal class AccessibilityMediator(
                     val savedFocusId = accessibilityFocusedId
                     accessibilityFocusedId = -1
                     sendEvent(
-                        keepFocusId,
+                        keepFocusId, 
                         ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED
                     )
                     accessibilityFocusedId = savedFocusId
@@ -3812,7 +3938,7 @@ internal class AccessibilityMediator(
                 accessibilityFocusedId = -1
                 needsInitialFocus = true
             }
-
+            
             // Focus logic:
             // 1. If forceInitialFocus is true (called by stable scan job), always focus.
             // 2. If needsInitialFocus is true AND keepFocusId==-1 (no existing focus to restore).
@@ -3885,11 +4011,11 @@ internal class AccessibilityMediator(
                     pendingInitialFocusId = candidate.id
                     needsInitialFocus = false
                     skipInitialFocusOnNextScan = false
-
+                    
                     navigationProtectionJob?.cancel()
                     navigationProtectionJob = coroutineScope.launch {
                         delay(1200)
-
+                        
                         if (pendingInitialFocusId != -1 && accessibilityFocusedId != pendingInitialFocusId) {
                             if (COMPOSE_A11Y_INTERNAL_DIAG) {
                                 kLog.d("ComposeA11y:", "[CORRECTION PULSE] Re-forcing focus to id=$pendingInitialFocusId (current drifted to $accessibilityFocusedId)")
@@ -3965,7 +4091,7 @@ internal class AccessibilityMediator(
         val newRouteSigs = routeSurfaceSignatures(newTree)
         val routeNodesChanged =
             oldRouteSigs != newRouteSigs && (oldRouteSigs.isNotEmpty() || newRouteSigs.isNotEmpty())
-
+        
         var pageNavigationDetected = false
         if (routeNodesChanged) {
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -4006,7 +4132,7 @@ internal class AccessibilityMediator(
             } else {
                 val now = nowMs
                 val isLikelyLayoutTransient = (now - lastLayoutActivityTimeMs < COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS)
-
+                
                 for (id in newTree.keys) {
                     val node = newTree[id]?.semanticsNode ?: continue
                     // SnackbarHost 等：PaneTitle + LiveRegion 且非 Dialog，不得触发「整页路由」判定。
@@ -4038,7 +4164,7 @@ internal class AccessibilityMediator(
         if (removedIds.isNotEmpty()) {
             transientSnackBarTrackedSemanticsIds.removeAll(removedIds)
         }
-
+        
         // If page navigation detected, trigger full refresh
         if (pageNavigationDetected) {
             val oldFocusId = accessibilityFocusedId
@@ -4095,15 +4221,15 @@ internal class AccessibilityMediator(
 
             // 页面跳转判定：只发一次 PAGE_STATE_UPDATE
             sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_STATE_UPDATE)
-
-            // OR we just landed a focus (within 1s), SUPPRESS the reset signals
+            
+            // OR we just landed a focus (within 1s), SUPPRESS the reset signals 
             // to avoid wiping the focus ring that was just set up.
             // Use high-precision timing (ms)
             val isInLandingWindow = (nowMs - lastNavigationLandingTime < 1000)
-
+            
             if (!isNavigationPending && !isInLandingWindow) {
                 isNavigationPending = true // Block system-initiated focus immediately
-
+                
                 if (isFocusPreLocked && oldFocusId != -1) {
                     if (COMPOSE_A11Y_INTERNAL_DIAG) {
                         kLog.d("ComposeA11y:", "Preserving pre-locked focusId=$oldFocusId during navigation detected in scan")
@@ -4114,7 +4240,7 @@ internal class AccessibilityMediator(
                     }
                     // forceClearFocus() // SOFT NUKE: Do not clear focus globally, let it ghost-fail in findNodeById
                 }
-
+                
                 if (isNavigationPending) {
                     if (COMPOSE_A11Y_INTERNAL_DIAG) {
                         kLog.d("ComposeA11y:", "Navigation reset signals SUPPRESSED (Soft Nuke for protection window)")
@@ -4123,8 +4249,8 @@ internal class AccessibilityMediator(
                     if (COMPOSE_A11Y_INTERNAL_DIAG) {
                         kLog.d("ComposeA11y:", "NUKE system focus clear - pending navigation with no pre-locked candidate")
                     }
-
-                    // HARD CLEAR: If we have an existing focused ID, explicitly tell the system it's GONE
+                    
+                    // HARD CLEAR: If we have an existing focused ID, explicitly tell the system it's GONE 
                     // before we transition. This prevents the "Ghost Focus" ring from staying at the old position.
                     if (accessibilityFocusedId != -1) {
                         if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -4132,7 +4258,7 @@ internal class AccessibilityMediator(
                         }
                         sendEvent(accessibilityFocusedId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED)
                     }
-
+                    
                     clearFocusedFocusAccessibilityNode()
                 }
             } else {
@@ -4142,15 +4268,15 @@ internal class AccessibilityMediator(
             }
 
             skipInitialFocusOnNextScan = true
-
-            // CRITICAL: Synchronize the snapshots IMMEDIATELY so any subsequent
+            
+            // CRITICAL: Synchronize the snapshots IMMEDIATELY so any subsequent 
             // findNodeById or search calls from NDK hit the new tree.
             _allSemanticsNodes = newTree.toMutableMap()
             _previousSemanticsNodes = newTree
             currentSemanticsNodesInvalidated = false
-
+            
             requestIdentityRefresh(requestFocusId = oldFocusId, emitPageStateUpdate = false)
-
+            
             // Stage 2: Steady Capture Scan
             // Repeatedly scan until tree size stabilizes and a valid focus candidate is found
             stableScanJob?.cancel()
@@ -4165,16 +4291,16 @@ internal class AccessibilityMediator(
                         if (COMPOSE_A11Y_INTERNAL_DIAG) {
                             kLog.d("ComposeA11y:", "Stable scan retry=$retryCount size=$currentSize lastSize=$lastTreeSize")
                         }
-
+                        
                         val isSizeStable = currentSize > 0 && kotlin.math.abs(currentSize - lastTreeSize) < (lastTreeSize * 0.05).toInt().coerceAtLeast(1)
                         val candidate = if (isSizeStable) findInitialFocusCandidate(semanticsOwner.rootSemanticsNode) else null
-
+                        
                         // Persistent Hunting: even if size is stable, if we can't find a candidate, keep hunting
                         if (isSizeStable && (candidate != null || retryCount >= 4)) {
                             if (COMPOSE_A11Y_INTERNAL_DIAG) {
                                 kLog.d("ComposeA11y:", "Tree stabilized (size=$currentSize, candidate=${candidate?.id}). Atomic sync.")
                             }
-
+                            
                             // Stage 3: Atomic Reset & External Signal
                             // P1 Fix: Only call onNavigationStable once after delay
                             delay(A11Y_TIME_SHORT_MS)
@@ -4195,7 +4321,7 @@ internal class AccessibilityMediator(
                                 }
                                 onNavigationStable.invoke(targetFocusId)
                             }
-
+                            
                             // Final push: 只有当前 mediator 被授权为「导航发射者」时，才执行 forceInitialFocus。
                             // 多实例场景中非活跃 mediator 仅做快照同步，不发 FOCUSED 事件，
                             // 从而消除 N 个实例轮流抢焦点的震荡问题。
@@ -4216,7 +4342,7 @@ internal class AccessibilityMediator(
                             }
                             break
                         }
-
+                        
                         lastTreeSize = currentSize
                         checkForSemanticsChanges() // Keep snapshots updated quietly
                         retryCount++
@@ -4225,9 +4351,9 @@ internal class AccessibilityMediator(
                     isStableScanning = false
                 }
             }
-            return
+            return  
         }
-
+        
         val changedRoots = diffSemanticsTrees(previousSemanticsSnapshot, newTree, rootId)
         val transientOnlySnackBarAdd =
             COMPOSE_A11Y_TRANSIENT_PANE_ANNOUNCE_ONLY &&
@@ -4265,7 +4391,7 @@ internal class AccessibilityMediator(
                     }
                     break
                 }
-
+                
                 // P1 Fix: Only assert focus on a "new" title if we are actually navigating (navigation pending)
                 // or if we have no valid focus to restore. This prevents stealing focus during rotation.
                 val isNavigating = isNavigationPending || needsInitialFocus
@@ -4275,7 +4401,7 @@ internal class AccessibilityMediator(
                     // to avoid ArkUI's native host title (e.g. "Compose-Skia") fighting with internal title.
                     sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = id)
                     sendEvent(id, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED)
-
+                    
                     accessibilityFocusedId = id
                     needsInitialFocus = false
                 }
@@ -4350,7 +4476,7 @@ internal class AccessibilityMediator(
                 _allSemanticsNodes = newTree.toMutableMap()
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
-
+                
                 sendEvent(keepFocusId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = keepFocusId)
                 sendEvent(keepFocusId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED)
             } else if (isPureGeometry && keepFocusId > 0) {
@@ -4362,7 +4488,7 @@ internal class AccessibilityMediator(
                 _allSemanticsNodes = newTree.toMutableMap()
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
-
+                
                 sendEvent(keepFocusId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = keepFocusId)
             } else {
                 // Fix: LazyGrid/LazyList two-finger scroll causes the focused item to leave
@@ -4384,7 +4510,7 @@ internal class AccessibilityMediator(
                     _allSemanticsNodes = newTree.toMutableMap()
                     _previousSemanticsNodes = newTree
                     currentSemanticsNodesInvalidated = false
-
+                    
                     val nearestVisible = findNearestVisibleAlternativeInTree(
                         newTree, keepFocusId, previousSemanticsSnapshot
                     )
@@ -4502,7 +4628,7 @@ internal class AccessibilityMediator(
                         val shouldEmitRoot = SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)
                         // P3 FIX: Similar to null branch, incremental updates should be TARGETED unless navigating.
                         val forceTargeted = !isNavigationPending && keepFocusId > 0
-
+                        
                         if (shouldEmitRoot && !forceTargeted) {
                             sendEvent(
                                 rootId,
@@ -4538,7 +4664,7 @@ internal class AccessibilityMediator(
             _previousSemanticsNodes = newTree
             currentSemanticsNodesInvalidated = false
         }
-
+        
         // LiveRegion Monitoring: Check if nodes with LiveRegion have changed their content
         newTree.forEach { (id, wrapper) ->
             val liveRegionMode = wrapper.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.LiveRegion) ?: return@forEach
@@ -4558,6 +4684,11 @@ internal class AccessibilityMediator(
         changedRoots.forEach { id ->
             val newNode = newTree[id]?.semanticsNode ?: return@forEach
             val oldNode = previousSemanticsSnapshot[id]?.semanticsNode ?: return@forEach
+            if (newNode.config.contains(SemanticsProperties.HideFromAccessibility) ||
+                newNode.unmergedConfig.contains(SemanticsProperties.HideFromAccessibility)
+            ) {
+                return@forEach
+            }
 
             val textChanged = newNode.config.getOrNull(SemanticsProperties.Text) != oldNode.config.getOrNull(SemanticsProperties.Text)
             val editableChanged = newNode.config.getOrNull(SemanticsProperties.EditableText) != oldNode.config.getOrNull(SemanticsProperties.EditableText)
@@ -4676,7 +4807,7 @@ internal class AccessibilityMediator(
         while (true) {
             val w = newTree[parent.id]
             // Check both focusability and valid bounds
-            if (w != null &&
+            if (w != null && 
                 w.semanticsNode.isFocusableForAccessibility &&
                 w.adjustedBounds.width > 0f &&
                 w.adjustedBounds.height > 0f) {
@@ -4893,10 +5024,18 @@ internal class AccessibilityMediator(
 
     internal fun onLayoutChange(nodeId: Int) {
         if (!accessibilityEnabled) return
+        if (MotionFrameOptimizationsConfig.ENABLE_MOTION_A11Y_LAYOUT_DEFER &&
+            MotionFrameRuntime.isContinuousMotionFrameForController(hostArkUIViewControllerId)
+        ) {
+            return
+        }
         val now = nowMs
         lastLayoutActivityTimeMs = now
         sortedNodesPool = null // CRITICAL: Invalidate navigation cache
-        val root = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(nodeId) ?: run { onSemanticsChange(); return }
+        // defer 结束后首帧：若 map 仍空/dirty，先受控热起来，再做局部子树刷新。
+        warmSemanticsMapIfNeeded("onLayoutChange_after_defer_or_dirty")
+        val root = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(nodeId, allowUnplaced = true)
+            ?: return
         _allSemanticsNodes?.let { map ->
             map[root.semanticsNode.id] = root
             root.semanticsNode.hierarchicalTraversal { (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake }
@@ -4926,7 +5065,7 @@ internal class AccessibilityMediator(
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d("ComposeA11y:", "AccessibilityMediator.dispose id=$rootId")
         }
-
+        
         // Final cleanup: if we had focus, tell ArkUI to clear its focus box
         if (accessibilityFocusedId != -1) {
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -5073,7 +5212,7 @@ internal class AccessibilityMediator(
                 if (!accessibilityEnabled || accessibilityFocusedId != elementId || isNavigationPending) return@launch
                 sendAccessibilityFocusBoundsRefreshAfterScroll(elementId)
                 // Lazy 惯性/多档 ScrollBy 后 Compose 几何仍可能漂移一帧；再仅推一次 FOCUS_NODE，减轻绿框与像素级绘制差。
-
+                
                     delay(COMPOSE_A11Y_ENSURE_VISIBLE_TRAILING_FOCUS_NODE_MS)
                     if (!accessibilityEnabled || accessibilityFocusedId != elementId || isNavigationPending) return@launch
                     sendFocusNodeUpdateForAccessibilityBounds(elementId)
@@ -5616,7 +5755,7 @@ internal class AccessibilityMediator(
         if (!accessibilityEnabled) return
         val now = nowMs
         val isLikelyLayoutTransient = now - lastLayoutActivityTimeMs < COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS
-
+        
         // 与 [checkForSemanticsChanges] 中整页导航信号一致：[refreshPageShowFocusGlobally] 会遍历所有 Mediator；
         // 非 owner 主场景若仍 requestIdentityRefresh，会与启发式 owner 并发发 PAGE_STATE / FOCUSED，宿主出现双焦点
         if (!isOverlayMediator &&
@@ -5633,7 +5772,7 @@ internal class AccessibilityMediator(
             return
         }
 
-        // P0 FIX: During active typing or IME animation (transient layout churn),
+        // P0 FIX: During active typing or IME animation (transient layout churn), 
         // DO NOT reset identity or clear focus globally. This prevents the "Selection Menu Dismiss -> onPageShow -> Focus Reset" jump.
         if (isLikelyLayoutTransient && accessibilityFocusedId > 0) {
             if (COMPOSE_A11Y_TRACE_FOCUS_RESTORE) {
@@ -5800,7 +5939,7 @@ internal class AccessibilityMediator(
         if (isMajorPageStateChange) {
             emitMajorPageStructuralSignal(rootId)
         }
-
+        
         if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)) {
             sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = requestFocusId)
         } else if (requestFocusId != -1) {
@@ -5832,7 +5971,7 @@ internal class AccessibilityMediator(
             accessibilityFocusedBroadcastCoalesceKey++
             pendingAllowOneFocusedAfterHostClearVirtualId = -1
         }
-
+        
         // 既然已统一时间档位，节流保护始终生效，移除 > 0L 的冗余判断
         throttledAccessibilityFocusedEmit.clear()
         globalSameVirtualIdFocusedCooldown.clear()
@@ -5849,29 +5988,44 @@ internal class AccessibilityMediator(
             accessibilityFocusedId = -1
             sendEvent(oldId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED)
         }
-
-        // Step 2: Invalidate semantics cache to force rebuild
+        
+        // Step 2: Soft-invalidate semantics cache.
+        // Keep existing map for O(1) FindById during page_show Hover storm; mark dirty so
+        // createNodeInfo uses live clip and the next warm/rebuild refreshes geometry.
+        // Dropping the map here forced O(N) finds × Hover depth → AppFreeze.
         currentSemanticsNodesInvalidated = true
-        _allSemanticsNodes = null
+        if (!COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP) {
+            _allSemanticsNodes = null
+        }
         _previousSemanticsNodes = null
         transientSnackBarTrackedSemanticsIds.clear()
 
+        // 异步热 map：不在 FindById/Hover 栈里同步全量重建，下一拍清 dirty。
+        if (COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP) {
+            coroutineScope.launch {
+                yield()
+                if (!accessibilityEnabled) return@launch
+                warmSemanticsMapIfNeeded("identity_refresh_async")
+            }
+        }
+        
         // Step 3: Mark that we need initial focus on next semantics update
         needsInitialFocus = true
-
+        
         // Step 4: Notify ArkUI that page content has changed
         sendFullPageRefreshEvents(requestFocusId = requestFocusId, isMajorPageStateChange = emitPageStateUpdate)
-
+        
         if (requestFocusId != -1) {
             markInternalAccessibilityFocusAssigned()
             accessibilityFocusedId = requestFocusId
             needsInitialFocus = false
         }
-
+        
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d(
                 "ComposeA11y:",
-                "requestIdentityRefresh scheduled (needsInitialFocus=$needsInitialFocus, focusId=$requestFocusId)",
+                "requestIdentityRefresh scheduled (needsInitialFocus=$needsInitialFocus, focusId=$requestFocusId, " +
+                    "keepMap=$COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP)",
             )
         }
     }
@@ -5890,7 +6044,7 @@ internal class AccessibilityMediator(
         _previousSemanticsNodes = null
         transientSnackBarTrackedSemanticsIds.clear()
         sortedNodesPool = null
-
+        
         // 旋转布局比普通增量重，最多等 150ms 再做模快照；
         // 社历 onSemanticsChange 可能取消此 job，那样也没有关系（onSemanticsChange 的 48ms job 会接管）。
         accessibilityJob?.cancel()
@@ -5898,7 +6052,7 @@ internal class AccessibilityMediator(
             delay(A11Y_TIME_SHORT_MS) // 给旋转布局更多时间稳定（更换屏向）
             checkForSemanticsChanges()
         }
-
+        
         // 坐标刷新脏然：旋转后 ArkUI 缓存了旧界面坐标，读屏焦点环位置偶 s 内居旧位置。
         // 不作为 accessibilityJob 的一部分，避免被 onSemanticsChange 干撤。
         val savedFocusId = accessibilityFocusedId
@@ -5929,7 +6083,7 @@ internal class AccessibilityMediator(
      */
     internal fun onOrientationChanged(orientation: androidx.compose.ui.platform.InterfaceOrientation) {
         if (!accessibilityEnabled) return
-
+        
         // 1. 根源级去重拦截：如果横竖屏的物理属性与上一次完全一致，说明这只是一次冗余的系统确认通知，直接拦截！
         if (lastPhysicalOrientation != null && lastPhysicalOrientation == orientation) {
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -5941,15 +6095,15 @@ internal class AccessibilityMediator(
             }
             return
         }
-
+        
         // 2. 记录并更新物理状态，放行第一次真实切屏
         lastPhysicalOrientation = orientation
         isCurrentlyLandscape = orientation == androidx.compose.ui.platform.InterfaceOrientation.LandscapeLeft ||
             orientation == androidx.compose.ui.platform.InterfaceOrientation.LandscapeRight
-
+        
         lastLayoutActivityTimeMs = nowMs // P0 FIX: Update layout timestamp so checkForSemanticsChanges knows it's a massive layout transient
         val savedFocusId = if (accessibilityFocusedId > 0) accessibilityFocusedId else lastKnownValidAccessibilityFocusedId
-
+        
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d("ComposeA11y:", "onOrientationChanged: detected ${if (isCurrentlyLandscape) "LANDSCAPE" else "PORTRAIT"} mode ($orientation)")
             kLog.d(
@@ -5958,7 +6112,7 @@ internal class AccessibilityMediator(
                     "lastKnownValid=$lastKnownValidAccessibilityFocusedId -> savedFocusId=$savedFocusId)"
             )
         }
-
+        
         // Clear sticky bounds cache to force re-query of new coordinates
         if (stickyFocusBoundsId > 0) {
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -5968,14 +6122,14 @@ internal class AccessibilityMediator(
             stickyFocusBoundsId = -1
             stickyFocusBoundsCachedAtMs = 0L
         }
-
+        
         // Cancel any pending coordinate refresh and rotation focus job
         coordinateRefreshJob?.cancel()
         rotationFocusJob?.cancel()
 
         // Snapshot focus ID now, before the coroutine runs, so rapid rotations always use the latest target.
         val rotationSavedFocusId = savedFocusId
-
+        
         // 设置焦点锁：在旋转期间双向守卫目标节点（CLEAR 假成功 + GAIN 阻断），到期后由 Pulse 刷新坐标并重播报。
         // 窗口长度 = 旋转动画(~300ms) + 无障碍重扫(~200ms) + 安全余量(~500ms) ≈ A11Y_TIME_LONG_MS。
         // 时间窗口到期自动失效，无需手动清除。
@@ -5983,7 +6137,7 @@ internal class AccessibilityMediator(
             focusLockTargetId = rotationSavedFocusId
             focusLockUntilMs = nowMs + A11Y_TIME_LONG_MS
         }
-
+        
         // After rotation, invalidate all caches but preserve focus ID.
         rotationFocusJob = coroutineScope.launch {
             // 延迟 300ms：系统旋转布局基本稳定后立刻触发，抢在读屏准备 fallback 朗读 Title 之前把焦点重新锚定并朗读正确节点！
@@ -6002,7 +6156,7 @@ internal class AccessibilityMediator(
             }
         }
     }
-
+    
     /**
      * 通知 ArkUI 语义树自 [elementId] 到根的路径上内容已变。历史上对每个祖先各发一条 [PAGE_CONTENT_UPDATE]，
      * 会导致同一帧内几十条 NDK 与「路径上每个 id 各刷一次」的读屏行为，表现为焦点在 TopBar 与列表项之间乱跳。
@@ -6424,6 +6578,12 @@ internal class AccessibilityMediator(
         private const val MAX_TEXT_SEARCH_RESULTS = 48
         private const val ENABLE_INCREMENTAL_PAGE_CONTENT_UPDATE = true
 
+        /**
+         * identity refresh 时保留旧 map（只标 dirty），避免 page_show 后 FindById 全树 O(N)。
+         * dirty 期间 [createNodeInfo] 对节点用 live 裁剪；随后 onLayoutChange warm 重建。
+         */
+        private const val COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP = true
+
         // ---------------------------------------------------------------------------
         // Lazy / 焦点空间恢复：首项索引推算、等距带宽、STICKY 0×0 宽限窗
         // ---------------------------------------------------------------------------
@@ -6453,6 +6613,10 @@ internal class AccessibilityMediator(
         // 其他固定参数（与无障碍策略弱耦合）
         // ---------------------------------------------------------------------------
         private const val SCROLL_AMOUNT_DP = 50f
+        /** SDK API 24+：Slider rangeInfo 与 text 分离路径门槛（与 ELEMENT_INFO_CHANGE 枚举共存，但 CMP 不发该事件）。 */
+        private const val COMPOSE_A11Y_SLIDER_RANGE_INFO_PATH_MIN_API = 24
+        /** SDK API 23+：HideFromAccessibility 保持历史 focusable-only；更低版本另设 level/hitTest。 */
+        private const val COMPOSE_A11Y_HIDE_FROM_A11Y_EXPLORATION_SUPPRESS_MIN_API = 23
         private const val ACCESSIBILITY_SLIDER_STEPS_COUNT = 20
         private const val SINGLE_SELECTION_MODE = 0
         private const val MULTIPLE_SELECTION_MODE = 1
@@ -6478,3 +6642,5 @@ internal val SemanticsNode.isFocusableForAccessibility: Boolean get() {
         config.contains(SemanticsProperties.CollectionItemInfo) ||
         unmergedConfig.contains(SemanticsProperties.CollectionItemInfo)
 }
+
+

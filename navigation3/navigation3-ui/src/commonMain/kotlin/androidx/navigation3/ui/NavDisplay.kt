@@ -40,6 +40,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.LocalSplitPaneRootInsets
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachReversed
@@ -65,6 +66,8 @@ import androidx.navigation3.scene.SceneState
 import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.scene.rememberSceneState
+import androidx.navigation3.splitmode.LocalNavDisplaySplitModeHook
+import androidx.navigation3.splitmode.usesSplitPaneRootInsets
 import androidx.navigation3.ui.NavDisplay.popTransitionSpec
 import androidx.navigation3.ui.NavDisplay.predictivePopTransitionSpec
 import androidx.navigation3.ui.NavDisplay.transitionSpec
@@ -360,16 +363,24 @@ public fun <T : Any> NavDisplay(
 ) {
     require(backStack.isNotEmpty()) { "NavDisplay backstack cannot be empty" }
 
-    val entries =
-        rememberDecoratedNavEntries(
+    val splitMode =
+        LocalNavDisplaySplitModeHook.current.rememberBackStackHookResult(
             backStack = backStack,
+            sceneStrategies = sceneStrategies,
             entryDecorators = entryDecorators,
             entryProvider = entryProvider,
+            onBack = onBack,
+        )
+    val entries =
+        rememberDecoratedNavEntries(
+            backStack = splitMode.effectiveBackStack,
+            entryDecorators = splitMode.effectiveEntryDecorators,
+            entryProvider = splitMode.effectiveEntryProvider,
         )
 
     NavDisplay(
         entries = entries,
-        sceneStrategies = sceneStrategies,
+        sceneStrategies = splitMode.effectiveSceneStrategies,
         sceneDecoratorStrategies = sceneDecoratorStrategies,
         sharedTransitionScope = sharedTransitionScope,
         modifier = modifier,
@@ -378,7 +389,7 @@ public fun <T : Any> NavDisplay(
         transitionSpec = transitionSpec,
         popTransitionSpec = popTransitionSpec,
         predictivePopTransitionSpec = predictivePopTransitionSpec,
-        onBack = onBack,
+        onBack = splitMode.effectiveOnBack,
     )
 }
 
@@ -618,6 +629,9 @@ public fun <T : Any> NavDisplay(
         ) -> ContentTransform =
         defaultPredictivePopTransitionSpec(),
 ) {
+    LocalNavDisplaySplitModeHook.current.ObserveCurrentEntry(sceneState.entries)
+    ObserveCurrentSceneForPageDpi(sceneState)
+
     // Calculate current Scene and set up transitions
     val scene = sceneState.currentScene
     val transitionState = remember {
@@ -815,39 +829,45 @@ public fun <T : Any> NavDisplay(
     // LocalNavAnimatedContentScope doesn't need to be nullable
     lateinit var animatedContentScope: AnimatedContentScope
 
-    transition.AnimatedContent(
-        contentKey = { scene -> AnimatedSceneKey(scene) },
-        contentAlignment = contentAlignment,
-        modifier = modifier,
-        transitionSpec = {
-            ContentTransform(
-                targetContentEnter = contentTransform(this).targetContentEnter,
-                initialContentExit = contentTransform(this).initialContentExit,
-                // z-index increases during navigate and decreases during pop.
-                targetContentZIndex = targetZIndex,
-                sizeTransform = sizeTransform,
-            )
-        },
-    ) { targetScene ->
-        // If there is a transition in progress, set the maximum state of the scene (and every
-        // entry within the scene) to STARTED - only allow the RESUMED state when the
-        // AnimatedContent has settled into its final state
-        val isSettled = transition.currentState == transition.targetState
-        val sceneLifecycleOwner =
-            rememberLifecycleOwner(
-                maxLifecycle =
-                    if (isSettled && currentOverlayScenes.isEmpty()) Lifecycle.State.RESUMED
-                    else Lifecycle.State.STARTED
-            )
-        animatedContentScope = remember { this }
-        CompositionLocalProvider(
-            LocalLifecycleOwner provides sceneLifecycleOwner,
-            LocalNavAnimatedContentScope provides animatedContentScope,
-            LocalCurrentScene provides targetScene,
-            LocalEntriesToExcludeFromCurrentScene provides
-                sceneToExcludedEntryMap.getValue(AnimatedSceneKey(targetScene)),
-        ) {
-            targetScene.content()
+    CompositionLocalProvider(
+        LocalSplitPaneRootInsets provides
+            (transition.currentState.usesSplitPaneRootInsets ||
+                transition.targetState.usesSplitPaneRootInsets)
+    ) {
+        transition.AnimatedContent(
+            contentKey = { scene -> AnimatedSceneKey(scene) },
+            contentAlignment = contentAlignment,
+            modifier = modifier,
+            transitionSpec = {
+                ContentTransform(
+                    targetContentEnter = contentTransform(this).targetContentEnter,
+                    initialContentExit = contentTransform(this).initialContentExit,
+                    // z-index increases during navigate and decreases during pop.
+                    targetContentZIndex = targetZIndex,
+                    sizeTransform = sizeTransform,
+                )
+            },
+        ) { targetScene ->
+            // If there is a transition in progress, set the maximum state of the scene (and every
+            // entry within the scene) to STARTED - only allow the RESUMED state when the
+            // AnimatedContent has settled into its final state
+            val isSettled = transition.currentState == transition.targetState
+            val sceneLifecycleOwner =
+                rememberLifecycleOwner(
+                    maxLifecycle =
+                        if (isSettled && currentOverlayScenes.isEmpty()) Lifecycle.State.RESUMED
+                        else Lifecycle.State.STARTED
+                )
+            animatedContentScope = remember { this }
+            CompositionLocalProvider(
+                LocalLifecycleOwner provides sceneLifecycleOwner,
+                LocalNavAnimatedContentScope provides animatedContentScope,
+                LocalCurrentScene provides targetScene,
+                LocalEntriesToExcludeFromCurrentScene provides
+                    sceneToExcludedEntryMap.getValue(AnimatedSceneKey(targetScene)),
+            ) {
+                targetScene.content()
+            }
         }
     }
 

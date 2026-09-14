@@ -14,6 +14,7 @@ import androidx.compose.ui.arkui.ArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
+import androidx.compose.ui.napi.asBoolean
 import androidx.compose.ui.napi.asInt
 import androidx.compose.ui.napi.asJsObject
 import androidx.compose.ui.platform.Context
@@ -293,9 +294,9 @@ fun getWindowDecorHeight(context: Context): Int {
             null,
             result.ptr
         )
-        if (status != napi_ok) {
-            val errMsg = clearNapiException()
-            kLog.w("Window: getWindowDecorHeight - not supported on this device: $errMsg")
+        val errMsg = clearNapiException()
+        if (status != napi_ok || errMsg != null) {
+            kLog.w("Window: getWindowDecorHeight - not supported on this device: status=$status err=$errMsg")
             0
         } else {
             JsEnv.getValueInt32(result.value) ?: 0
@@ -420,9 +421,9 @@ fun getWindowDecorVisibleInternal(context: Context): Boolean {
             null,
             result.ptr
         )
-        if (status != napi_ok) {
-            val errMsg = clearNapiException()
-            kLog.w("Window: getWindowDecorVisible - not supported on this device: $errMsg")
+        val errMsg = clearNapiException()
+        if (status != napi_ok || errMsg != null) {
+            kLog.w("Window: getWindowDecorVisible - not supported on this device: status=$status err=$errMsg")
             false
         } else {
             JsEnv.getValueBool(result.value) ?: false
@@ -443,8 +444,8 @@ fun getWindowDecorVisibleInternal(context: Context): Boolean {
 fun isImmersiveLayoutInternal(context: Context): Boolean {
     val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
         .call("getMainWindowSync").asJsObject()
-    val func = win["isImmersiveLayout"]
-    return memScoped {
+    val func = win["getImmersiveModeEnabledState"]
+    val primary: Boolean? = memScoped {
         val result = alloc<napi_valueVar>()
         val status = napi_call_function(
             JsEnv.env(),
@@ -454,12 +455,62 @@ fun isImmersiveLayoutInternal(context: Context): Boolean {
             null,
             result.ptr
         )
-        if (status != napi_ok) {
-            val errMsg = clearNapiException()
-            kLog.w("Window: isImmersiveLayout - NAPI call failed: $errMsg")
-            false
+        val errMsg = clearNapiException()
+        if (status != napi_ok || errMsg != null) {
+            kLog.w("Window: getImmersiveModeEnabledState - NAPI call failed: status=$status err=$errMsg, fallback to isLayoutFullScreen")
+            null
         } else {
-            JsEnv.getValueBool(result.value) ?: false
+            JsEnv.getValueBool(result.value)
+        }
+    }
+    if (primary != null) {
+        return primary
+    }
+    return try {
+        win.call("getWindowProperties").asJsObject()["isLayoutFullScreen"].asBoolean() ?: false
+    } catch (e: Throwable) {
+        kLog.w("Window: isLayoutFullScreen fallback failed: ${e.message}")
+        false
+    }
+}
+
+@InternalComposeApi
+internal object WindowDecorApiSupport {
+    private var supported: Boolean? = null
+
+    fun isSupported(context: Context): Boolean {
+        supported?.let { return it }
+        val errMsg = probeWindowDecorVisible(context)
+        val isSupported = errMsg == null
+        supported = isSupported
+        if (!isSupported) {
+            kLog.d("WindowDecorApiSupport: window decor APIs not supported on this device")
+        }
+        return isSupported
+    }
+
+    /** Returns error message if unsupported, null if supported. */
+    private fun probeWindowDecorVisible(context: Context): String? {
+        val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
+            .call("getMainWindowSync").asJsObject()
+        val func = win["getWindowDecorVisible"]
+        return memScoped {
+            val result = alloc<napi_valueVar>()
+            val status = napi_call_function(
+                JsEnv.env(),
+                win.jsValue,
+                func,
+                0UL,
+                null,
+                result.ptr
+            )
+            clearNapiException().let { pending ->
+                when {
+                    status != napi_ok -> pending ?: "napi_call_function failed: $status"
+                    pending != null -> pending
+                    else -> null
+                }
+            }
         }
     }
 }
@@ -497,21 +548,61 @@ class WindowDecorManager internal constructor(val owner: ArkUIViewController){
             kLog.d("WindowDecorManager: windowStatus=$windowStatus")
         }
         internalOwner.messenger.onReceive("compose.ui:WindowInsets.refreshAll") {
-            isDecorVisible = getWindowDecorVisibleInternal(owner.context)
-            isImmersiveLayout = isImmersiveLayoutInternal(owner.context)
+            if (WindowDecorApiSupport.isSupported(owner.context)) {
+                try {
+                    isDecorVisible = getWindowDecorVisibleInternal(owner.context)
+                } catch (e: Throwable) {
+                    kLog.w("WindowDecorManager: refreshAll isDecorVisible failed: ${e.message}")
+                }
+            }
+            try {
+                isImmersiveLayout = isImmersiveLayoutInternal(owner.context)
+            } catch (e: Throwable) {
+                kLog.w("WindowDecorManager: refreshAll isImmersiveLayout failed: ${e.message}")
+            }
             kLog.d("WindowDecorManager: refreshAll isDecorVisible=$isDecorVisible, isImmersiveLayout=$isImmersiveLayout")
             ""
         }
     }
 
     /** Window decoration (title bar) visibility state, used to trigger Compose recomposition */
-    var isDecorVisible by mutableStateOf(getWindowDecorVisibleInternal(owner.context))
+    var isDecorVisible by mutableStateOf(
+        if (WindowDecorApiSupport.isSupported(owner.context)) {
+            getWindowDecorVisibleInternal(owner.context)
+        } else {
+            false
+        }
+    )
 
     /** Immersive layout state, used to trigger Compose recomposition */
     var isImmersiveLayout by mutableStateOf(isImmersiveLayoutInternal(owner.context))
 
     /** Window status state, used to trigger Compose recomposition */
     var windowStatus by mutableStateOf(getWindowStatus(owner.context))
+
+    internal fun refreshAfterDensityChange() {
+        if (WindowDecorApiSupport.isSupported(owner.context)) {
+            try {
+                isDecorVisible = getWindowDecorVisibleInternal(owner.context)
+            } catch (e: Throwable) {
+                kLog.w("WindowDecorManager: refreshAfterDensityChange isDecorVisible failed: ${e.message}")
+            }
+        }
+        try {
+            isImmersiveLayout = isImmersiveLayoutInternal(owner.context)
+        } catch (e: Throwable) {
+            kLog.w("WindowDecorManager: refreshAfterDensityChange isImmersiveLayout failed: ${e.message}")
+        }
+        kLog.d("WindowDecorManager: refreshAfterDensityChange isDecorVisible=$isDecorVisible, isImmersiveLayout=$isImmersiveLayout")
+    }
+
+    internal fun refreshImmersiveLayout() {
+        try {
+            isImmersiveLayout = isImmersiveLayoutInternal(owner.context)
+        } catch (e: Throwable) {
+            kLog.w("WindowDecorManager: refreshImmersiveLayout failed: ${e.message}")
+        }
+    }
 
 }
 

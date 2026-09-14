@@ -19,6 +19,7 @@ import org.jetbrains.skia.FontStyle as SkFontStyle
 import org.jetbrains.skia.Typeface as SkTypeface
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
@@ -54,3 +55,4 @@ internal actual fun currentPlatform(): Platform = when (hostOs) {
     OS.Windows -> Platform.Windows
     else -> Platform.Unknown
 }
+

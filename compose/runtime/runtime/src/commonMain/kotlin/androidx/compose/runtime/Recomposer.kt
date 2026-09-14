@@ -511,36 +511,31 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                     snapshotInvalidations = MutableScatterSet()
                 }
             }
-        return trace(
-            "Recomposer:recordModifications:" +
-                "registered=${compositions.size}:invalidations=${changes.size}"
-        ) {
-            var complete = false
-            try {
-                run {
-                    compositions.fastForEach { composition ->
-                        composition.recordModificationsOf(changes)
+        var complete = false
+        try {
+            run {
+                compositions.fastForEach { composition ->
+                    composition.recordModificationsOf(changes)
 
-                        // Stop dispatching if the recomposer if we detect the recomposer
-                        // is shutdown.
-                        if (_state.value <= State.ShuttingDown) return@run
-                    }
-                }
-                complete = true
-            } finally {
-                if (!complete) {
-                    // If the previous loop was not complete, we have not sent all of theses
-                    // changes to all the composers so try again after the exception that caused
-                    // the early exit is handled and we can then retry sending the changes.
-                    synchronized(stateLock) { snapshotInvalidations.addAll(changes) }
+                    // Stop dispatching if the recomposer if we detect the recomposer
+                    // is shutdown.
+                    if (_state.value <= State.ShuttingDown) return@run
                 }
             }
-            synchronized(stateLock) {
-                if (deriveStateLocked() != null) {
-                    error("called outside of runRecomposeAndApplyChanges")
-                }
-                hasFrameWorkLocked
+            complete = true
+        } finally {
+            if (!complete) {
+                // If the previous loop was not complete, we have not sent all of theses
+                // changes to all the composers so try again after the exception that caused
+                // the early exit is handled and we can then retry sending the changes.
+                synchronized(stateLock) { snapshotInvalidations.addAll(changes) }
             }
+        }
+        return synchronized(stateLock) {
+            if (deriveStateLocked() != null) {
+                error("called outside of runRecomposeAndApplyChanges")
+            }
+            hasFrameWorkLocked
         }
     }
 
@@ -638,9 +633,7 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                             broadcastFrameClock.sendFrame(frameTime)
 
                             // Ensure any global changes are observed
-                            trace("Recomposer:sendApplyNotifications") {
-                                Snapshot.sendApplyNotifications()
-                            }
+                            Snapshot.sendApplyNotifications()
                         }
                     }
 
@@ -658,15 +651,11 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                         alreadyComposed.clear()
                         while (toRecompose.isNotEmpty() || toInsert.isNotEmpty()) {
                             try {
-                                trace(
-                                    "Recomposer:performRecompose:count=${toRecompose.size}"
-                                ) {
-                                    toRecompose.fastForEach { composition ->
-                                        performRecompose(composition, modifiedValues)?.let {
-                                            toApply += it
-                                        }
-                                        alreadyComposed.add(composition)
+                                toRecompose.fastForEach { composition ->
+                                    performRecompose(composition, modifiedValues)?.let {
+                                        toApply += it
                                     }
+                                    alreadyComposed.add(composition)
                                 }
                             } catch (e: Throwable) {
                                 processCompositionError(e, recoverable = true)
@@ -740,12 +729,8 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                                     toApply.fastForEach { composition ->
                                         toComplete.add(composition)
                                     }
-                                    trace(
-                                        "Recomposer:applyChanges:count=${toApply.size}"
-                                    ) {
-                                        toApply.fastForEach { composition ->
-                                            composition.applyChanges()
-                                        }
+                                    toApply.fastForEach { composition ->
+                                        composition.applyChanges()
                                     }
                                 } catch (e: Throwable) {
                                     processCompositionError(e)
@@ -759,12 +744,8 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                             if (toLateApply.isNotEmpty()) {
                                 try {
                                     toComplete += toLateApply
-                                    trace(
-                                        "Recomposer:applyLateChanges:count=${toLateApply.size}"
-                                    ) {
-                                        toLateApply.forEach { composition ->
-                                            composition.applyLateChanges()
-                                        }
+                                    toLateApply.forEach { composition ->
+                                        composition.applyLateChanges()
                                     }
                                 } catch (e: Throwable) {
                                     processCompositionError(e)
@@ -777,12 +758,8 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
 
                             if (toComplete.isNotEmpty()) {
                                 try {
-                                    trace(
-                                        "Recomposer:changesApplied:count=${toComplete.size}"
-                                    ) {
-                                        toComplete.forEach { composition ->
-                                            composition.changesApplied()
-                                        }
+                                    toComplete.forEach { composition ->
+                                        composition.changesApplied()
                                     }
                                 } catch (e: Throwable) {
                                     processCompositionError(e)
@@ -805,9 +782,7 @@ public class Recomposer(effectCoroutineContext: CoroutineContext) : CompositionC
                         // invalidate anything observing the nodes. Call this method instead of
                         // sendApplyNotifications to ensure that objects that were _created_ in this
                         // snapshot are also considered changed after this point.
-                        trace("Recomposer:notifyObjectsInitialized") {
-                            Snapshot.notifyObjectsInitialized()
-                        }
+                        Snapshot.notifyObjectsInitialized()
                         alreadyComposed.clear()
                         modifiedValues.clear()
                         compositionsRemoved = null

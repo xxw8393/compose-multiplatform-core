@@ -22,7 +22,9 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.napi.asBoolean
+import androidx.compose.ui.napi.asFloat
 import androidx.compose.ui.napi.call
+import androidx.compose.ui.napi.nApiValue
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ref
 import androidx.compose.ui.interop.ArkUIView
 
@@ -79,6 +81,40 @@ internal fun Modifier.pointerInteropFilterRenderNode(arkUIView: ArkUIView, stopP
     ) { _, res -> res }
 
 /**
+ * C→A same-axis driver filter (outer Compose + inner ArkTS). The inner sets
+ * `enableScrollInteraction(false)` so it never claims a pan; combined with this filter the result is:
+ * - **tap**: claim DOWN → Dispatching, so DOWN+UP reach the inner and its click fires;
+ * - **drag**: disallowIntercept stays false (stopPropagation=false), so the outer Compose scrollable
+ *   wins the pan on slop, sends the inner a CANCEL, then drives the inner via its onPreScroll.
+ *
+ * On DOWN it registers this view's `driveInnerScroll(dyVp)` into [C2AActiveInner] (which inner is
+ * under the finger, for multi-inner outers). Cleared on **UP only** (tap end) — NOT on CANCEL, since
+ * CANCEL means the outer just took over the drag and still needs to drive this inner. Disposal
+ * (onDispose) and the outer connection's onPostFling are the other authoritative clears.
+ */
+@ExperimentalComposeUiApi
+internal fun Modifier.pointerInteropFilterC2ADriver(arkUIView: ArkUIView, stopPropagation: Boolean): Modifier =
+    pointerInteropFilterRenderNodeBase(
+        view = arkUIView.jsArkUIViewRef,
+        bindRequestDisallow = { sink -> arkUIView.onRequestDisallowInterceptTouchEvent = sink },
+        stopPropagation = false  // never force disallowIntercept → outer LazyColumn can intercept the drag
+    ) { touchEvent, _ ->
+        when (touchEvent.type) {
+            TouchEvent.ACTION_DOWN -> {
+                val ref = arkUIView.jsArkUIViewRef
+                C2AActiveInner.set(arkUIView) { dyVp ->
+                    ref.call("driveInnerScroll", dyVp.nApiValue()).asFloat() ?: 0f
+                }
+            }
+            TouchEvent.ACTION_UP -> C2AActiveInner.clearIf(arkUIView)  // tap/drag-on-inner ended
+            // ACTION_CANCEL: outer took over the drag — keep active so onPreScroll can drive it.
+        }
+        // Placeholder-dispatcher: claim DOWN → Dispatching (forward UP/MOVE/CANCEL to the inner so
+        // taps complete); the outer still intercepts drags via slop (disallowIntercept=false).
+        touchEvent.type == TouchEvent.ACTION_DOWN
+    }
+
+/**
  * Compose-side claims the stream: DOWN is always treated as consumed so the filter keeps
  * forwarding UP/MOVE/CANCEL to the native view. Needed for CAPI nodes with deferred-resolution
  * gestures (e.g. ArkUI Button's click recognizer) whose postTouchEvent returns false on DOWN
@@ -97,4 +133,38 @@ internal fun Modifier.pointerInteropPlaceholderFilterRenderNode(
 ): Modifier =
     pointerInteropFilterRenderNodeBase(view, bindRequestDisallow, stopPropagation) { touchEvent, _ ->
         PointerInteropPlaceholderDispatcher(touchEvent)
+    }
+
+/**
+ * CAPI C→A same-axis driver filter — the CAPI mirror of [pointerInteropFilterC2ADriver].
+ *
+ * The inner CAPI Scroll node has `enableScrollInteraction(false)`, so it never claims a pan; this
+ * filter registers a native [drive] closure (driving the node via `NODE_SCROLL_BY`, see
+ * `C2ACApiDriver`) into [C2AActiveInner] on DOWN keyed by [owner] (which inner is under the finger,
+ * for multi-inner outers like S15's groups). Semantics match the ArkTS driver filter:
+ * - **tap**: claim DOWN → Dispatching, so DOWN+UP reach the inner and its click fires;
+ * - **drag**: stopPropagation=false keeps disallowIntercept off, so the outer LazyColumn wins the
+ *   pan on slop and then drives the inner via its onPreScroll.
+ *
+ * Cleared on **UP only** (tap end) — NOT on CANCEL (CANCEL = outer took over the drag and still
+ * needs to drive this inner). Disposal and the outer connection's onPostFling are the other clears.
+ */
+@ExperimentalComposeUiApi
+internal fun Modifier.pointerInteropPlaceholderFilterC2ADriverRenderNode(
+    view: napi_ref?,
+    bindRequestDisallow: (RequestDisallowInterceptTouchEvent) -> Unit,
+    owner: Any,
+    drive: (Float) -> Float
+): Modifier =
+    pointerInteropFilterRenderNodeBase(
+        view = view,
+        bindRequestDisallow = bindRequestDisallow,
+        stopPropagation = false  // never force disallowIntercept → outer LazyColumn can intercept the drag
+    ) { touchEvent, _ ->
+        when (touchEvent.type) {
+            TouchEvent.ACTION_DOWN -> C2AActiveInner.set(owner, drive)
+            TouchEvent.ACTION_UP -> C2AActiveInner.clearIf(owner)  // tap/drag-on-inner ended
+            // ACTION_CANCEL: outer took over the drag — keep active so onPreScroll can drive it.
+        }
+        touchEvent.type == TouchEvent.ACTION_DOWN
     }

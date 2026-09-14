@@ -101,6 +101,8 @@ internal fun Pager(
     verticalAlignment: Alignment.Vertical,
     /** The final positioning of [PagerState.currentPage] in this layout */
     snapPosition: SnapPosition,
+    /** disable loading neighbor page when pager is Scrolling */
+    disableScrollLoading: Boolean, //region Tencent
     /** The content of the pager */
     pageContent: @Composable PagerScope.(page: Int) -> Unit,
 ) {
@@ -131,6 +133,7 @@ internal fun Pager(
             snapPosition = snapPosition,
             coroutineScope = coroutineScope,
             pageCount = { state.pageCount },
+            disableScrollLoading = disableScrollLoading //region Tencent
         )
 
     val semanticState = rememberPagerSemanticState(state, orientation == Orientation.Vertical)

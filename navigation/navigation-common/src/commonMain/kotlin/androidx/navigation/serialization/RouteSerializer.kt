@@ -16,6 +16,10 @@
 
 @file:OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.navigation.serialization
 
 import androidx.annotation.RestrictTo

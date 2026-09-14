@@ -25,16 +25,13 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     androidLibrary {
         namespace = "androidx.compose.ui.backhandler"
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -44,7 +41,7 @@ androidXMultiplatform {
         commonMain {
             dependencies {
                 implementation(libs.kotlinCoroutinesCore)
-                implementation(project(":annotation:annotation"))
+                implementation(project(":annotation:annotation")) //region ohos
                 implementation(project(":compose:runtime:runtime"))
                 implementation(project(":compose:ui:ui-util"))
             }
@@ -66,7 +63,10 @@ androidXMultiplatform {
         jbMain {
             dependsOn(commonMain)
             dependencies {
+                //region ohos
+                implementation(project(":navigationevent:navigationevent"))
                 implementation(project(":navigationevent:navigationevent-compose"))
+                //endregion
             }
         }
 
@@ -89,16 +89,6 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(jbTest)
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(nativeTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
 
         webMain {
             dependsOn(jbMain)

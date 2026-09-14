@@ -19,6 +19,8 @@ const TAG = "FoldDisplayHandler"
 export class FoldDisplayHandler {
   private messenger: Messenger
   private foldStatusCallback: (() => void) | null = null
+  private foldDisplayModeCallback: Callback<display.FoldDisplayMode> | null = null
+  private foldDisplayModeTimeoutId: number | undefined = undefined
 
   constructor(messenger: Messenger) {
     this.messenger = messenger
@@ -28,6 +30,23 @@ export class FoldDisplayHandler {
       this.messenger.send("compose.ui:Display.onFoldStatusChange", this.getFoldStatus().toString())
     }
     display.on('foldStatusChange', this.foldStatusCallback)
+
+    this.foldDisplayModeCallback = (mode: display.FoldDisplayMode) => {
+      // Wait for display orientation to settle after the fold display mode changes.
+      // The simulator can report the old orientation immediately from this callback.
+      if (this.foldDisplayModeTimeoutId !== undefined) {
+        clearTimeout(this.foldDisplayModeTimeoutId)
+      }
+      this.foldDisplayModeTimeoutId = setTimeout(() => {
+        this.foldDisplayModeTimeoutId = undefined
+        this.messenger.send("compose.ui:WindowStage.onFoldDisplayModeChange", String(mode))
+      }, 80)
+    }
+    try {
+      display.on('foldDisplayModeChange', this.foldDisplayModeCallback)
+    } catch (err) {
+      ComposeLogger.w(TAG, `foldDisplayModeChange listener unavailable: ${err}`)
+    }
   }
 
   /**
@@ -38,7 +57,19 @@ export class FoldDisplayHandler {
       display.off('foldStatusChange', this.foldStatusCallback)
       this.foldStatusCallback = null
     }
-    ComposeLogger.d(TAG, "destroy: foldStatusChange listener removed")
+    if (this.foldDisplayModeTimeoutId !== undefined) {
+      clearTimeout(this.foldDisplayModeTimeoutId)
+      this.foldDisplayModeTimeoutId = undefined
+    }
+    if (this.foldDisplayModeCallback !== null) {
+      try {
+        display.off('foldDisplayModeChange', this.foldDisplayModeCallback)
+      } catch (err) {
+        ComposeLogger.w(TAG, `failed to remove foldDisplayModeChange listener: ${err}`)
+      }
+      this.foldDisplayModeCallback = null
+    }
+    ComposeLogger.d(TAG, "destroy: fold display listeners removed")
   }
 
   private registerMessageHandlers(): void {
@@ -48,6 +79,14 @@ export class FoldDisplayHandler {
 
     this.messenger.onReceive("compose.ui:Display.getCurrentFoldCreaseRegion", () => {
       return this.getCurrentFoldCreaseRegion()
+    })
+
+    this.messenger.onReceive('compose.ui:Display.isFoldable', () => {
+      return String(this.isFoldable())
+    })
+
+    this.messenger.onReceive("compose.ui:Display.getDisplayOrientation", () => {
+      return String(this.getDisplayOrientation())
     })
   }
 
@@ -65,6 +104,21 @@ export class FoldDisplayHandler {
    * - FOLD_STATUS_HALF_FOLDED_WITH_SECOND_EXPANDED (13): First fold axis half-folded, second fold axis fully open
    * - FOLD_STATUS_HALF_FOLDED_WITH_SECOND_HALF_FOLDED (23): Both fold axes half-folded
    */
+  /**
+   * Whether the device is foldable in the HarmonyOS sense.
+   * Returns false for small-fold devices whose outer screen is auxiliary-only.
+   */
+  private isFoldable(): boolean {
+    try {
+      const foldable: boolean = display.isFoldable()
+      ComposeLogger.d(TAG, `isFoldable: ${foldable}`)
+      return foldable
+    } catch (err) {
+      ComposeLogger.e(TAG, `isFoldable failed: ${err}`)
+      return false
+    }
+  }
+
   private getFoldStatus(): number {
     try {
       const foldStatus: display.FoldStatus = display.getFoldStatus()
@@ -72,6 +126,18 @@ export class FoldDisplayHandler {
       return foldStatus
     } catch (err) {
       ComposeLogger.e(TAG, `getFoldStatus failed: ${err}`)
+      return 0
+    }
+  }
+
+  private getDisplayOrientation(): number {
+    try {
+      const disp = display.getDefaultDisplaySync()
+      const orientation = disp.orientation
+      ComposeLogger.d(TAG, `getDisplayOrientation: ${orientation}`)
+      return orientation
+    } catch (err) {
+      ComposeLogger.e(TAG, `getDisplayOrientation failed: ${err}`)
       return 0
     }
   }
@@ -94,7 +160,7 @@ export class FoldDisplayHandler {
         const rect = creaseRegion.creaseRects[i]
         creaseData += `|${rect.left},${rect.top},${rect.width},${rect.height}`
       }
-
+      
       ComposeLogger.d(TAG, `getCurrentFoldCreaseRegion: ${creaseData}`)
       return creaseData
     } catch (err) {

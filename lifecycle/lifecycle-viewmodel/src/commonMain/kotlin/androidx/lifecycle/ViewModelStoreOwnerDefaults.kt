@@ -15,6 +15,9 @@
  */
 
 @file:JvmName("ViewModelStoreOwnerDefaults")
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
 
 package androidx.lifecycle
 
@@ -29,7 +32,7 @@ import kotlin.jvm.JvmName
  * return its [HasDefaultViewModelProviderFactory.defaultViewModelProviderFactory]. Otherwise, or if
  * [ViewModelStoreOwner] is `null`, it falls back to the standard [DefaultViewModelProviderFactory].
  */
-@get:JvmName("getViewModelProviderFactory")
+// @get:JvmName("getViewModelProviderFactory") //region ohos
 public val ViewModelStoreOwner?.defaultViewModelProviderFactory: ViewModelProvider.Factory
     get() {
         return if (this is HasDefaultViewModelProviderFactory) {
@@ -46,7 +49,7 @@ public val ViewModelStoreOwner?.defaultViewModelProviderFactory: ViewModelProvid
  * return its [HasDefaultViewModelProviderFactory.defaultViewModelCreationExtras]. Otherwise, or if
  * [ViewModelStoreOwner] is `null`, it falls back to [CreationExtras.Empty].
  */
-@get:JvmName("getViewModelCreationExtras")
+// @get:JvmName("getViewModelCreationExtras") //region ohos
 public val ViewModelStoreOwner?.defaultViewModelCreationExtras: CreationExtras
     get() {
         return if (this is HasDefaultViewModelProviderFactory) {

@@ -23,13 +23,11 @@ import kotlin.js.get
 import kotlin.js.toJsReference
 import kotlin.js.unsafeCast
 
-// We can't use Js WeakMap
-// https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap
-// because it uses identity equality for keys, but the usage of WeakKeysCache in SkikoParagraph
-// requires that the
+// We can't use Js WeakMap https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/WeakMap
+// because it uses identity equality for keys, but the usage of WeakKeysCache in SkikoParagraph requires that the
 // keys would have structural equality.
 @OptIn(ExperimentalWasmJsInterop::class)
-internal actual class WeakKeysCache<K : Any, V : Any> {
+internal actual class WeakKeysCache<K : Any, V: Any>  {
 
     private val cache = HashMap<Key<K>, V>()
 
@@ -42,10 +40,8 @@ internal actual class WeakKeysCache<K : Any, V : Any> {
 
     actual fun getOrPut(key: K, loader: (K) -> V): V {
         // Here we don't run a loop over the cache keys to clear the unavailable (after GC) keys.
-        // The loop would be not ignorably cheap, because it would make a js-interop call for deref
-        // on
-        // every iteration - a concern for scrolls with different text items (getOrPut is called
-        // often).
+        // The loop would be not ignorably cheap, because it would make a js-interop call for deref on
+        // every iteration - a concern for scrolls with different text items (getOrPut is called often).
         // Here we rely on FinalizationRegistry to clean the unavailable (after GC) keys.
         val weakKey = Key(key)
 

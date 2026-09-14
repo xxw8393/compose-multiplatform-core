@@ -26,6 +26,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.runtime.remember
+import androidx.compose.ui.ExperimentalTencentComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequesterModifierNode
@@ -59,7 +60,9 @@ import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ObserverModifierNode
 import androidx.compose.ui.node.PointerInputModifierNode
 import androidx.compose.ui.node.SemanticsModifierNode
+import androidx.compose.ui.node.TraversableNode
 import androidx.compose.ui.node.currentValueOf
+import androidx.compose.ui.node.findNearestLocalAncestor
 import androidx.compose.ui.node.invalidateSemantics
 import androidx.compose.ui.node.observeReads
 import androidx.compose.ui.node.requireDensity
@@ -1227,7 +1230,9 @@ private class CombinedClickableNode(
                 longPressJob =
                     coroutineScope.launch {
                         delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
-                        onLongClick?.invoke()
+                        //region ohos
+                        performLongClick()
+                        //endregion
                         if (hapticFeedbackEnabled) {
                             currentValueOf(LocalHapticFeedback)
                                 .performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1268,7 +1273,9 @@ private class CombinedClickableNode(
                 indirectLongPressJob =
                     coroutineScope.launch {
                         delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
-                        onLongClick?.invoke()
+                        //region ohos
+                        performLongClick()
+                        //endregion
                         if (hapticFeedbackEnabled) {
                             currentValueOf(LocalHapticFeedback)
                                 .performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1288,7 +1295,9 @@ private class CombinedClickableNode(
             firstTapUpTime = uptimeMillis // store uptime for double tap check
             if (!longPressTriggered) {
                 if (isSecondTap) {
-                    onDoubleClick?.invoke()
+                    //region ohos
+                    performDoubleClick()
+                    //endregion
                 } else {
                     if (onDoubleClick != null) {
                         // Play the click sound immediately, even if it later becomes a double click
@@ -1297,7 +1306,9 @@ private class CombinedClickableNode(
                             coroutineScope.launch {
                                 delay(currentValueOf(LocalViewConfiguration).doubleTapTimeoutMillis)
                                 // Only call onClick() since we already played the sound
-                                onClick()
+                                //region ohos
+                                invokeClick()
+                                //endregion
                                 tapJob = null
                             }
                     } else {
@@ -1320,7 +1331,9 @@ private class CombinedClickableNode(
             indirectFirstTapUpTime = uptimeMillis // store uptime for double tap check
             if (!indirectLongPressTriggered) {
                 if (indirectIsSecondTap) {
-                    onDoubleClick?.invoke()
+                    //region ohos
+                    performDoubleClick()
+                    //endregion
                 } else {
                     if (onDoubleClick != null) {
                         // Play the click sound immediately, even if it later becomes a double click
@@ -1329,7 +1342,9 @@ private class CombinedClickableNode(
                             coroutineScope.launch {
                                 delay(currentValueOf(LocalViewConfiguration).doubleTapTimeoutMillis)
                                 // Only call onClick() since we already played the sound
-                                onClick()
+                                //region ohos
+                                invokeClick()
+                                //endregion
                                 indirectTapJob = null
                             }
                     } else {
@@ -1374,7 +1389,9 @@ private class CombinedClickableNode(
         if (!longPressTriggered && enabled && onLongClick != null) {
             longPressJob?.cancel()
             longPressJob = null
-            onLongClick?.invoke()
+            //region ohos
+            performLongClick()
+            //endregion
             if (hapticFeedbackEnabled) {
                 currentValueOf(LocalHapticFeedback)
                     .performHapticFeedback(HapticFeedbackType.LongPress)
@@ -1511,7 +1528,9 @@ private class CombinedClickableNode(
         if (onLongClick != null) {
             onLongClick(
                 action = {
-                    onLongClick?.invoke()
+                    //region ohos
+                    performLongClick()
+                    //endregion
                     true
                 },
                 label = onLongClickLabel,
@@ -1527,7 +1546,9 @@ private class CombinedClickableNode(
                 longKeyPressJobs[keyCode] =
                     coroutineScope.launch {
                         delay(currentValueOf(LocalViewConfiguration).longPressTimeoutMillis)
-                        onLongClick?.invoke()
+                        //region ohos
+                        performLongClick()
+                        //endregion
                     }
                 handledByLongClick = true
             }
@@ -1544,7 +1565,9 @@ private class CombinedClickableNode(
                 // that is now counted as a standalone click instead of the first of a double click.
                 if (!doubleClickState.doubleTapMinTimeMillisElapsed) {
                     // Only call onClick() since we already played the sound
-                    onClick()
+                    //region ohos
+                    invokeClick()
+                    //endregion
                     doubleKeyClickStates.remove(keyCode)
                 }
             } else {
@@ -1594,7 +1617,9 @@ private class CombinedClickableNode(
                                     // onClick as normal. Only call onClick() since we already
                                     // played
                                     // the sound
-                                    onClick()
+                                    //region ohos
+                                    invokeClick()
+                                    //endregion
                                 }
                             )
                     }
@@ -1603,7 +1628,9 @@ private class CombinedClickableNode(
                 else -> {
                     // Invoke onDoubleClick if the second click was not a long click
                     if (!longClickInvoked) {
-                        onDoubleClick?.invoke()
+                        //region ohos
+                        performDoubleClick()
+                        //endregion
                     }
                     doubleKeyClickStates.remove(keyCode)
                 }
@@ -1635,7 +1662,42 @@ private class CombinedClickableNode(
             clear()
         }
     }
+
+    private fun performLongClick() {
+        val callback = onLongClick ?: return
+        val awareNode = findClickableAwareNode()
+        awareNode?.beforeLongClick()
+        callback()
+        awareNode?.afterLongClick()
+    }
+
+    private fun performDoubleClick() {
+        val callback = onDoubleClick ?: return
+        val awareNode = findClickableAwareNode()
+        awareNode?.beforeDoubleClick()
+        callback()
+        awareNode?.afterDoubleClick()
+    }
 }
+
+// region Tencent Code
+/**
+ * Allows awareness of click events within the descendant nodes of the current Modifier.Node,
+ * only being aware of click events belonging to the current LayoutNode and not being aware of child LayoutNode events.
+ */
+interface LocalClickableAwareNode : TraversableNode {
+    override val traverseKey: Key
+
+    fun beforeClick() {}
+    fun afterClick() {}
+    fun beforeLongClick() {}
+    fun afterLongClick() {}
+    fun beforeDoubleClick() {}
+    fun afterDoubleClick() {}
+
+    interface Key
+}
+// endregion
 
 internal abstract class AbstractClickableNode(
     private var interactionSource: MutableInteractionSource?,
@@ -1703,8 +1765,23 @@ internal abstract class AbstractClickableNode(
 
     protected fun performClick() {
         playClickSound()
-        onClick()
+        //region ohos
+        invokeClick()
     }
+
+    protected fun invokeClick() {
+        val awareNode = findClickableAwareNode()
+        awareNode?.beforeClick()
+        //endregion
+        onClick()
+        awareNode?.afterClick()
+    }
+
+    // region Tencent Code
+    @OptIn(ExperimentalTencentComposeUiApi::class)
+    protected fun findClickableAwareNode(): LocalClickableAwareNode? =
+        findNearestLocalAncestor { it is LocalClickableAwareNode.Key } as? LocalClickableAwareNode
+    // endregion
 
     open fun SemanticsPropertyReceiver.applyAdditionalSemantics() {}
 
@@ -2216,4 +2293,3 @@ private fun FocusRequesterModifierNode.requestFocusWhenInMouseInputMode() {
         requestFocus()
     }
 }
-

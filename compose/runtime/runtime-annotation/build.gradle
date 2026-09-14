@@ -30,22 +30,26 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        namespace = "androidx.compose.runtime.annotation"
+    //region ohos
+    ohos()
+    redirect("androidx.compose.runtime") {
+        androidLibrary {
+            namespace = "org.jetbrains.compose.runtime.annotation"
+        }
+        ios()
+        jvm()
+        mac()
+        linux()
+        mingwX64()
+        watchos()
+        tvos()
+        js()
+        wasmJs()
     }
-    jvm()
-    mac()
-    linux()
-    mingwX64()
-    ios()
-    ohosArm64()
-    ohosX64()
-    watchos()
-    tvos()
-    js()
-    wasmJs()
-
-    defaultPlatform(PlatformIdentifier.JVM)
+    //endregion
+    //region ohos
+    defaultPlatform(PlatformIdentifier.ANDROID)
+    //endregion
 }
 
 androidx {

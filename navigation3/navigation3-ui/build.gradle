@@ -34,6 +34,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.navigation3") {
         androidLibrary {
             compileSdk = 36
@@ -44,20 +45,19 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
+        findByName("ohosX64Main")?.kotlin?.srcDir("src/ohosArm64Main/kotlin")
+
         def navigation3Version = project.redirectVersions.get('androidx.navigation3')
 
         commonMain.dependencies {
+            //region ohos
             api(project(":navigation3:navigation3-runtime"))
             api(project(":navigationevent:navigationevent-compose"))
             api(project(":compose:animation:animation"))
@@ -70,13 +70,23 @@ androidXMultiplatform {
             implementation(project(":collection:collection"))
             implementation(project(":lifecycle:lifecycle-runtime"))
             implementation(project(":lifecycle:lifecycle-runtime-compose"))
+            implementation(project(":compose:foundation:foundation"))
+            //endregion
+        }
+
+        ohosMain.dependencies {
+            //region ohos
+            implementation(project(":compose:ui:ui-adaptive"))
+            //endregion
         }
 
         commonTest.dependencies {
             implementation(libs.kotlinTest)
             implementation(project(":kruth:kruth"))
             implementation(project(":compose:runtime:runtime-test-utils"))
-            implementation("androidx.navigationevent:navigationevent-testing:1.1.2")
+            //region ohos
+            implementation(project(":navigationevent:navigationevent-testing"))
+            //endregion
         }
 
         androidMain.dependencies {
@@ -113,20 +123,6 @@ androidXMultiplatform {
 
         nativeMain {
             dependsOn(nonAndroidMain)
-        }
-
-        linuxMain {
-            kotlin.srcDir("src/unsupportedNativeMain/kotlin")
-        }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosMain.kotlin.srcDir("src/unsupportedNativeMain/kotlin")
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        tvosMain {
-            kotlin.srcDir("src/unsupportedNativeMain/kotlin")
         }
 
         nativeTest {

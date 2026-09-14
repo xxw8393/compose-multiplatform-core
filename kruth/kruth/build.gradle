@@ -33,6 +33,9 @@ plugins {
 }
 
 androidXMultiplatform {
+    //region ohos
+    ohos()
+    //endregion
     jvm()
     mac()
     linux()

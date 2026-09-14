@@ -27,9 +27,13 @@ import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
 
 plugins {
     id("AndroidXPlugin")
+    //region ohos
+    id("JetBrainsAndroidXPlugin")
+    //endregion
 }
 
 androidXMultiplatform {
+    ohos()
     androidLibrary {
         namespace = "androidx.lifecycle.testing"
     }

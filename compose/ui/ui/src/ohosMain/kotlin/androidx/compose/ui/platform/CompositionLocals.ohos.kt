@@ -43,9 +43,25 @@ val LocalContext = staticCompositionLocalOf<Context> {
 
 /**
  * Skia [DirectContext] for the active OHOS self-render surface, when available.
- * Also mirrored into [OhosSkiaDirectContextRegistry] for non-composable callers.
+ * Provided per-container via [OhosSkiaDirectContextRegistry.sessionFor].
  */
 val LocalOhosSkiaDirectContext = compositionLocalOf<DirectContext?> { null }
+
+/**
+ * DirectContext generation for the active container; bumps on create/dispose so composables
+ * reload GPU-bound no-copy bitmaps after EGL session changes.
+ */
+val LocalOhosSkiaDirectContextGeneration = compositionLocalOf { 0 }
+
+/**
+ * Stable [androidx.compose.ui.arkui.InternalArkUIViewController.id] for the active Compose container.
+ * Used by image decode/cache paths that must scope to one render instance.
+ *
+ * Read from `@Composable` image loaders, or pass the same value to [loadImageBitmap].
+ */
+val LocalOhosComposeControllerId = staticCompositionLocalOf<String> {
+    noLocalProvidedFor("LocalOhosComposeControllerId")
+}
 
 /**
  * The CompositionLocal containing the current [UIContext].
@@ -95,3 +111,4 @@ val LocalApiVersion = staticCompositionLocalOf<Int> {
 private fun noLocalProvidedFor(name: String): Nothing {
     error("CompositionLocal $name not present")
 }
+

@@ -47,7 +47,7 @@ internal class SavedStateHandleImpl(initialState: Map<String, Any?> = emptyMap()
         savedState(initialState = regular)
     }
 
-    @JsName("fun_savedStateProvider")
+    // @JsName("fun_savedStateProvider") //region ohos
     fun savedStateProvider(): SavedStateProvider = savedStateProvider
 
     @MainThread operator fun contains(key: String): Boolean = key in regular

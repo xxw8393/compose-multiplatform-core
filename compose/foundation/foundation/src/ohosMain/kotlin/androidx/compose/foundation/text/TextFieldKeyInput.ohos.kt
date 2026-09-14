@@ -25,12 +25,12 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.utf16CodePoint
 
 private fun isISOControl(codePoint: Int): Boolean =
-    codePoint in 0x00..0x1F || codePoint in 0x7F..0x9F
+    codePoint in 0x00..0x1F ||
+        codePoint in 0x7F..0x9F
 
 internal actual val KeyEvent.isTypedEvent: Boolean
-    get() =
-        type == KeyEventType.KeyDown &&
-            utf16CodePoint != 0 &&
-            !isISOControl(utf16CodePoint) &&
-            !isMetaPressed &&
-            !isCtrlPressed
+    get() = type == KeyEventType.KeyDown &&
+        utf16CodePoint != 0 &&
+        !isISOControl(utf16CodePoint) &&
+        !isMetaPressed &&
+        !isCtrlPressed

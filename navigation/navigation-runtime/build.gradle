@@ -30,66 +30,48 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        namespace = "androidx.navigation"
-        androidResources.enable = true
-        withJava()
+    //region ohos
+    ohos()
+    //endregion
+    redirect("androidx.navigation") {
+        androidLibrary {
+            namespace = "org.jetbrains.androidx.navigation"
+        }
+        desktop()
+        linux()
+        mac()
+        watchos()
+        tvos()
+        js()
+        wasmJs()
     }
-    desktop()
-    linux()
-    mac()
-    watchos()
-    tvos()
     ios()
-    js()
-    wasmJs()
-    ohosArm64()
-    ohosX64()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
+        //region ohos
         commonMain.dependencies {
             api(libs.kotlinCoroutinesCore)
+            api(project(":annotation:annotation"))
             api(project(":navigation:navigation-common"))
             api(project(":lifecycle:lifecycle-common"))
             api(project(":lifecycle:lifecycle-runtime"))
             api(project(":lifecycle:lifecycle-viewmodel"))
-
+            api(project(":lifecycle:lifecycle-viewmodel-savedstate"))
+            api(project(":savedstate:savedstate"))
             implementation(libs.kotlinSerializationCore)
             implementation(project(":collection:collection"))
-        }
-        commonTest.dependencies {
-            implementation(libs.kotlinTest)
-        }
-
-        androidMain {
-            kotlin.srcDirs += "src/androidMain/java"
-            dependencies {
-                api("androidx.lifecycle:lifecycle-runtime-ktx:2.9.4")
-                api("androidx.lifecycle:lifecycle-viewmodel-ktx:2.9.4")
-                api("androidx.activity:activity-ktx:1.7.1")
-                api("androidx.core:core-ktx:1.8.0")
-                api("androidx.annotation:annotation-experimental:1.4.1")
-            }
         }
 
         nonJvmMain.dependencies {
             implementation(libs.atomicFu)
         }
 
-        wasmJsMain.dependencies {
-            implementation(libs.kotlinXw3c)
-        }
-
         create("nonAndroidMain").dependsOn(commonMain)
-        desktopMain.dependsOn(nonAndroidMain)
-        nativeMain.dependsOn(nonAndroidMain)
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-        webMain.dependsOn(nonAndroidMain)
+        // Share non-Android declarations with Native and the JS common-metadata carrier.
+        nonJvmMain.dependsOn(nonAndroidMain)
+//endregion
     }
 }
 

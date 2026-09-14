@@ -21,9 +21,12 @@ import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.JsFunction
 import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.napi.jsFunction
+import androidx.compose.ui.napi.nApiValue
+import androidx.compose.ui.window.clearNapiException
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Runnable
-import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 internal object InputMethodManager {
 
@@ -34,8 +37,8 @@ internal object InputMethodManager {
     private const val EVENT_SEND_KEYBOARD_STATUS = "sendKeyboardStatus"
 
     /**
-     * Session token to guard against out-of-order async callbacks when switching focus quickly. If
-     * a previous session finishes detaching after a new session is attached, we must ignore it.
+     * Session token to guard against out-of-order async callbacks when switching focus quickly.
+     * If a previous session finishes detaching after a new session is attached, we must ignore it.
      */
     private var nextToken: Long = 1
     private var activeToken: Long = 0
@@ -53,7 +56,7 @@ internal object InputMethodManager {
 
     /**
      * @return token representing this show request; pass it to [hideSoftKeyboard] to avoid
-     *   detaching a newer session.
+     *         detaching a newer session.
      */
     fun showSoftKeyboard(textConfig: OhosTextConfig?, inputConnection: InputConnection): Long {
         val token = nextToken++
@@ -70,25 +73,21 @@ internal object InputMethodManager {
 
         // Create callback bound to this token to prevent stale attach callbacks from registering
         // listeners for an old session.
-        val attachCallback =
-            jsFunction(this) { error: JsObject? ->
-                if (token != activeToken) {
-                    return@jsFunction
-                }
-                if (error != null && !JsEnv.isUndefined(error.jsValue)) {
-                    log(TAG, "Failed to show softKeyboard: ${JsEnv.stringify(error.jsValue)}")
-                    return@jsFunction
-                }
-                log(TAG, "Success to show softKeyboard")
-                registerListeners(token)
+        val attachCallback = jsFunction(this) { error: JsObject? ->
+            if (token != activeToken) {
+                return@jsFunction
             }
+            if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                log(TAG, "Failed to show softKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                return@jsFunction
+            }
+            registerListeners(token)
+        }
 
+        // Always request soft-keyboard panel; physical keyboard presence only affects focus policy.
         JsEnv.callFunction(
-            controller,
-            attachFunc,
-            JsEnv.getBoolean(true),
-            jsTextConfig,
-            attachCallback.jsValue,
+            controller, attachFunc, JsEnv.getBoolean(true),
+            jsTextConfig, attachCallback.jsValue
         )
 
         InputMethodManager.inputConnection = inputConnection
@@ -100,14 +99,20 @@ internal object InputMethodManager {
      * the text field is still focused. Reuses the last active text config and input connection.
      */
     fun showCurrentKeyboard(): Long? {
-        val activeInputConnection =
-            inputConnection
-                ?: run {
-                    log(TAG, "showCurrentKeyboard ignored: no active inputConnection")
-                    return null
-                }
+        val activeInputConnection = inputConnection ?: run {
+            log(TAG, "showCurrentKeyboard skipped (no connection)")
+            return null
+        }
         log(TAG, "showCurrentKeyboard activeToken=$activeToken")
         return showSoftKeyboard(activeTextConfig, activeInputConnection)
+    }
+
+    /**
+     * Fold / rotation / display-mode change may dismiss or reshape the soft panel while Compose
+     * still holds focus. Delegates to [OhosImeGeometryReconciler] (reshow + bringIntoView).
+     */
+    fun reshowIfSessionActiveAfterDisplayChange() {
+        OhosImeGeometryReconciler.onDisplayGeometryChanged("foldDisplayMode")
     }
 
     fun hideSoftKeyboard() {
@@ -119,8 +124,7 @@ internal object InputMethodManager {
 
     fun hideSoftKeyboard(token: Long) {
         // Debounce: when switching focus quickly, stop->hide can race with the next start->show.
-        // If we detach immediately, the new session may end up in "not editable / textListener
-        // nullptr".
+        // If we detach immediately, the new session may end up in "not editable / textListener nullptr".
         pendingHideToken = token
         log(
             TAG,
@@ -129,12 +133,10 @@ internal object InputMethodManager {
         )
 
         if (hideFrameCallback == null) {
-            hideFrameCallback =
-                Runnable {
-                        hideFrameCallback = null
-                        performHideIfStillActive()
-                    }
-                    .also(hideExecutor::execute)
+            hideFrameCallback = Runnable {
+                hideFrameCallback = null
+                performHideIfStillActive()
+            }.also(hideExecutor::execute)
         }
     }
 
@@ -143,20 +145,20 @@ internal object InputMethodManager {
     internal fun currentListenedToken(): Long = listenedToken
 
     /**
-     * Called when the system hides the keyboard externally — e.g. the user pressed the back key or
-     * dismissed the IME panel — outside of our own [hideSoftKeyboard] path.
+     * Called when the system hides the keyboard externally — e.g. the user pressed the
+     * back key or dismissed the IME panel — outside of our own [hideSoftKeyboard] path.
      *
-     * In that case our session state (activeToken / inputConnection / pendingHide) still points at
-     * an already-dead session. If we don't reset it:
-     * - any subsequent [hideSoftKeyboard] that slips through (e.g. the blur path fired by Compose
-     *   after we clearFocus) would call `controller.detach()` on the shared singleton controller,
-     *   which at that point may be bound to a different editor (a freshly attached ArkUI CAPI
-     *   TextInput) and detach the new session;
-     * - show path assumes we're starting fresh, so stale token bookkeeping can let an older
-     *   `attach` callback leak past the `token != activeToken` guard.
+     * In that case our session state (activeToken / inputConnection / pendingHide) still
+     * points at an already-dead session. If we don't reset it:
+     *   - any subsequent [hideSoftKeyboard] that slips through (e.g. the blur path fired
+     *     by Compose after we clearFocus) would call `controller.detach()` on the shared
+     *     singleton controller, which at that point may be bound to a different editor
+     *     (a freshly attached ArkUI CAPI TextInput) and detach the new session;
+     *   - show path assumes we're starting fresh, so stale token bookkeeping can let
+     *     an older `attach` callback leak past the `token != activeToken` guard.
      *
-     * We intentionally do NOT call `controller.detach()` here — the system has already torn the
-     * keyboard down.
+     * We intentionally do NOT call `controller.detach()` here — the system has already
+     * torn the keyboard down.
      */
     fun invalidateExternalSession() {
         if (activeToken == 0L && inputConnection == null && pendingHideToken == 0L) {
@@ -168,11 +170,17 @@ internal object InputMethodManager {
         inputConnection = null
     }
 
-    /** End a leftover IME attach after Compose has already lost text-input focus. */
+    /**
+     * Tear down a leftover IME attach after Compose already lost text-input focus.
+     *
+     * Used on [inputDevice] hotplug when unfocused: system may still hold a client and
+     * re-show the soft keyboard; end the idle session here.
+     */
     fun endIdleImeSession(reason: String) {
         val listened = listenedToken
-        if (listened == 0L && activeToken == 0L && inputConnection == null) return
-
+        if (listened == 0L && activeToken == 0L && inputConnection == null) {
+            return
+        }
         log(
             TAG,
             "endIdleImeSession reason=$reason listenedToken=$listened activeToken=$activeToken",
@@ -188,29 +196,24 @@ internal object InputMethodManager {
         }
 
         runCatching {
-                val controller = getController()
-                val hideFunc =
-                    JsEnv.getProperty(controller, JsEnv.createStringUtf8("hideSoftKeyboard"))
-                val detachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("detach"))
-                val hideCallback =
-                    jsFunction(this) { error: JsObject? ->
-                        if (error != null && !JsEnv.isUndefined(error.jsValue)) {
-                            log(
-                                TAG,
-                                "endIdleImeSession hideSoftKeyboard: ${JsEnv.stringify(error.jsValue)}",
-                            )
-                        }
-                    }
-                val detachCallback =
-                    jsFunction(this) { error: JsObject? ->
-                        if (error != null && !JsEnv.isUndefined(error.jsValue)) {
-                            log(TAG, "endIdleImeSession detach: ${JsEnv.stringify(error.jsValue)}")
-                        }
-                    }
-                JsEnv.callFunction(controller, hideFunc, hideCallback.jsValue)
-                JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
+            val controller = getController()
+            val hideFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("hideSoftKeyboard"))
+            val detachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("detach"))
+            val hideCallback = jsFunction(this) { error: JsObject? ->
+                if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                    log(TAG, "endIdleImeSession hideSoftKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                }
             }
-            .onFailure { log(TAG, "endIdleImeSession hide/detach failed: $it") }
+            val detachCallback = jsFunction(this) { error: JsObject? ->
+                if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                    log(TAG, "endIdleImeSession detach: ${JsEnv.stringify(error.jsValue)}")
+                }
+            }
+            JsEnv.callFunction(controller, hideFunc, hideCallback.jsValue)
+            JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
+        }.onFailure {
+            log(TAG, "endIdleImeSession hide/detach failed: $it")
+        }
     }
 
     private fun performHideIfStillActive() {
@@ -228,18 +231,16 @@ internal object InputMethodManager {
         // controller.detach()
         val controller = getController()
         val detachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("detach"))
-        val detachCallback =
-            jsFunction(this) { error: JsObject? ->
-                if (token == listenedToken) {
-                    // Only unregister if this token is still the listened one.
-                    if (error != null && !JsEnv.isUndefined(error.jsValue)) {
-                        log(TAG, "Failed to hide softKeyboard: ${JsEnv.stringify(error.jsValue)}")
-                        return@jsFunction
-                    }
-                    log(TAG, "Success to hide softKeyboard")
-                    unregisterListeners(token, notifySessionEnd = true)
+        val detachCallback = jsFunction(this) { error: JsObject? ->
+            if (token == listenedToken) {
+                // Only unregister if this token is still the listened one.
+                if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                    log(TAG, "Failed to hide softKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                    return@jsFunction
                 }
+                unregisterListeners(token, notifySessionEnd = true)
             }
+        }
         JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
 
         activeTextConfig = null
@@ -251,12 +252,10 @@ internal object InputMethodManager {
 
         // const inputMethod = global.requireNapi('inputMethod')
         val requireNapiFunc = JsEnv.getProperty(global, JsEnv.createStringUtf8("requireNapi"))
-        val inputMethod =
-            JsEnv.callFunction(global, requireNapiFunc, JsEnv.createStringUtf8("inputMethod"))
+        val inputMethod = JsEnv.callFunction(global, requireNapiFunc, JsEnv.createStringUtf8("inputMethod"))
 
         // const controller = inputMethod.getController
-        val getControllerFunc =
-            JsEnv.getProperty(inputMethod, JsEnv.createStringUtf8("getController"))
+        val getControllerFunc = JsEnv.getProperty(inputMethod, JsEnv.createStringUtf8("getController"))
         val controller = JsEnv.callFunction(inputMethod, getControllerFunc)
 
         return controller
@@ -266,16 +265,23 @@ internal object InputMethodManager {
         // controller.on(event, callback)
         val onFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("on"))
         JsEnv.callFunction(controller, onFunc, JsEnv.createStringUtf8(event), callback)
+        val errMsg = clearNapiException()
+        if (errMsg != null) {
+            log(TAG, "bindListener($event) napi exception: $errMsg")
+        }
     }
 
     private fun unbindListener(controller: napi_value?, event: String, callback: napi_value?) {
         // controller.off(event, callback)
         val offFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("off"))
-        // Try to unregister with callback first to satisfy system checks; then fallback to
-        // off(event)
+        // Try to unregister with callback first to satisfy system checks; then fallback to off(event)
         // because some runtimes have reference identity issues.
         JsEnv.callFunction(controller, offFunc, JsEnv.createStringUtf8(event), callback)
         JsEnv.callFunction(controller, offFunc, JsEnv.createStringUtf8(event))
+        val errMsg = clearNapiException()
+        if (errMsg != null) {
+            log(TAG, "unbindListener($event) napi exception: $errMsg")
+        }
     }
 
     private fun registerListeners(token: Long) {
@@ -284,56 +290,50 @@ internal object InputMethodManager {
         }
         // Always re-register for the active token.
         if (listenedToken != 0L && listenedToken != token) {
-            // Best-effort cleanup of previous token's listeners.
+            // Best-effort cleanup of previous token's listeners (not a user session end).
             unregisterListeners(listenedToken, notifySessionEnd = false)
         }
         listenedToken = token
 
         OhosImeVisibilityCoordinator.onImeSessionSubscribed(token)
-        log(TAG, "registerListeners")
         val controller = getController()
 
         // controller.on('insertText', callback)
-        onInsertTextCallback =
-            jsFunction<InputMethodManager, String, Unit?>(this) { text: String? ->
-                    if (token != listenedToken) return@jsFunction
-                    log(TAG, "insertText, text: $text")
-                    text?.let { inputConnection?.insertText(it) }
-                    null
-                }
-                .apply { bindListener(controller, EVENT_INSERT_TEXT, jsValue) }
+        onInsertTextCallback = jsFunction<InputMethodManager, String, Unit?>(this) { text: String? ->
+            if (token != listenedToken) return@jsFunction
+            text?.let { inputConnection?.insertText(it) }
+            null
+        }.apply {
+            bindListener(controller, EVENT_INSERT_TEXT, jsValue)
+        }
 
         // controller.on('deleteLeft', callback)
-        onDeleteLeftCallback =
-            jsFunction<InputMethodManager, Int, Unit?>(this) { _: Int? ->
-                    if (token != listenedToken) return@jsFunction
-                    log(TAG, "deleteLeft")
-                    inputConnection?.deleteBackward()
-                    null
-                }
-                .apply { bindListener(controller, EVENT_DELETE_LEFT, jsValue) }
+        onDeleteLeftCallback = jsFunction<InputMethodManager, Int, Unit?>(this) { _: Int? ->
+            if (token != listenedToken) return@jsFunction
+            inputConnection?.deleteBackward()
+            null
+        }.apply {
+            bindListener(controller, EVENT_DELETE_LEFT, jsValue)
+        }
 
         // controller.on('sendFunctionKey', callback)
-        onSendFunctionKeyCallback =
-            jsFunction(this) { functionKey: JsObject? ->
-                    val enterKeyType =
-                        JsEnv.getValueInt32(functionKey?.get("enterKeyType"))
-                            ?: return@jsFunction false
-                    if (token != listenedToken) return@jsFunction false
-                    log(TAG, "sendFunctionKey, enterKeyType: $enterKeyType")
-                    inputConnection?.performEditorAction(enterKeyType)
-                }
-                .apply { bindListener(controller, EVENT_SEND_FUNCTION_KEY, jsValue) }
+        onSendFunctionKeyCallback = jsFunction(this) { functionKey: JsObject? ->
+            val enterKeyType = JsEnv.getValueInt32(functionKey?.get("enterKeyType"))
+                ?: return@jsFunction false
+            if (token != listenedToken) return@jsFunction false
+            inputConnection?.performEditorAction(enterKeyType)
+        }.apply {
+            bindListener(controller, EVENT_SEND_FUNCTION_KEY, jsValue)
+        }
 
-        // Semantic IME visibility. Unlike keyboardHeightChange, HIDE here means the input method
-        // reports a real panel/session transition and may drive focus cleanup.
-        onSendKeyboardStatusCallback =
-            jsFunction<InputMethodManager, Int, Unit?>(this) { status: Int? ->
-                    if (token != listenedToken) return@jsFunction
-                    OhosImeVisibilityCoordinator.onSendKeyboardStatus(status ?: -1, token)
-                    null
-                }
-                .apply { bindListener(controller, EVENT_SEND_KEYBOARD_STATUS, jsValue) }
+        // controller.on('sendKeyboardStatus', callback) — semantic IME hide (inset + focus).
+        onSendKeyboardStatusCallback = jsFunction<InputMethodManager, Int, Unit?>(this) { status: Int? ->
+            if (token != listenedToken) return@jsFunction
+            OhosImeVisibilityCoordinator.onSendKeyboardStatus(status ?: -1, token)
+            null
+        }.apply {
+            bindListener(controller, EVENT_SEND_KEYBOARD_STATUS, jsValue)
+        }
     }
 
     private fun unregisterListeners(token: Long, notifySessionEnd: Boolean) {
@@ -342,7 +342,6 @@ internal object InputMethodManager {
         }
         listenedToken = 0L
         OhosImeVisibilityCoordinator.onImeSessionUnsubscribed(token, notifySessionEnd)
-        log(TAG, "unregisterListeners")
         val controller = getController()
         onInsertTextCallback?.apply {
             unbindListener(controller, EVENT_INSERT_TEXT, jsValue)

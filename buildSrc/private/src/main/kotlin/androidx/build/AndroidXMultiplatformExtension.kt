@@ -133,14 +133,8 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
 
     /**
      * Artifact-redirection (parallel-graph back-end): one entry per concrete target declared inside a
-     * `redirect { }` block. Each entry names a target that the fork builds *empty* (an empty,
-     * but valid, klib/jar/aar depending on the `androidx.*` coordinate) by re-rooting its
-     * source-sets onto an empty parallel graph (`redirectCommonMain`) instead of the real
-     * `commonMain`. The JetBrains plugin reads this registry in `afterEvaluate`.
-     *
-     * `redirectCoordinate` carries the `androidx.*` group from the `redirect("group") { }` argument
-     * (required) and the optional version override; when its version is null the back-end resolves it
-     * from the `[versions]` table of `redirectversions.toml`.
+     * `redirect { }` block. Redirect targets are built from an empty graph that depends on the
+     * corresponding upstream AndroidX module; fork-built targets keep the real common source graph.
      */
     internal data class RedirectTargetDecl(
         val targetName: String,
@@ -150,15 +144,10 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     /** Targets registered for redirect via `redirect { }`. Consumed by the JetBrains plugin. */
     internal val redirectTargetDecls: MutableList<RedirectTargetDecl> = mutableListOf()
 
-    /**
-     * Names of redirect targets, registered **before** the target is created (see `expectRedirect`).
-     * The hierarchy-template `excludeCompilations` predicate reads this to keep redirect targets out
-     * of the `commonMain` tree. Must be populated before the target's compilation is created, because
-     * the template evaluates the predicate at compilation-creation time.
-     */
+    /** Target names excluded from the real common source-set hierarchy. */
     internal val redirectTargetNames: MutableSet<String> = mutableSetOf()
 
-    /** Pre-register expected redirect target names so the hierarchy predicate excludes them. */
+    /** Registers a redirect before target creation, when the hierarchy template is evaluated. */
     private fun expectRedirect(vararg names: String) { redirectTargetNames += names }
 
     /** The `androidx.*` coordinate a `redirect("group", version) { }` block points its targets at. */
@@ -170,28 +159,21 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     // of fork-building.
     private var redirectCoordinate: RedirectCoordinate? = null
 
-    /**
-     * Empty parallel root for redirect targets. Created lazily on the first redirect target (declared
-     * inside `redirect { }`) so that redirect leaves can be wired to it **at target-creation time** —
-     * this is what keeps them off the real `commonMain`. KGP applies the default hierarchy template
-     * only when a source-set
-     * has no manual `dependsOn` edge; adding one here (synchronously, during configuration) opts the
-     * redirect leaf out of the auto-wiring to `commonMain`. Doing this in `afterEvaluate` is too late
-     * (the dependsOn closure is computed reactively on edge add and is not recomputed on removal).
-     */
+    /** Empty source-set root shared by redirected target leaves. */
     private val redirectCommonMain: org.jetbrains.kotlin.gradle.plugin.KotlinSourceSet by lazy {
         kotlinExtension.sourceSets.maybeCreate("redirectCommonMain")
     }
 
-    private fun recordRedirect(target: KotlinTarget, targetName: String, redirectCoordinate: RedirectCoordinate) {
-        // Invariant: the name `potentiallyRedirecting` pre-registered must match the created target,
-        // otherwise the hierarchy predicate excluded the wrong name from `commonMain`.
+    private fun recordRedirect(
+        target: KotlinTarget,
+        targetName: String,
+        redirectCoordinate: RedirectCoordinate,
+    ) {
         assert(target.name == targetName) {
             "redirect target name mismatch: expected '$targetName' but created target is '${target.name}'"
         }
         redirectTargetNames += target.name
         redirectTargetDecls += RedirectTargetDecl(target.name, redirectCoordinate)
-        // Wire the target's main compilation source-set to the parallel root up-front.
         target.compilations.findByName("main")?.defaultSourceSet?.dependsOn(redirectCommonMain)
     }
 
@@ -228,25 +210,22 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
      * identifier for that platform.
      */
     var defaultPlatform: String? = null
-        get() {
-            if (field != null) return field
-            val singlePlatform = supportedPlatforms.singleOrNull()?.id
-            return singlePlatform?.takeIf { platform ->
-                targetPlatforms.any { it.equals(platform, ignoreCase = true) }
-            }
-        }
+        get() = field ?: supportedPlatforms.singleOrNull()?.id
         set(value) {
             if (value != null) {
                 if (supportedPlatforms.none { it.id == value }) {
                     throw GradleException(
                         "Platform $value has not been requested as a target. " +
-                        "Available platforms are: " +
-                        supportedPlatforms.joinToString(", ") { it.id }
+                            "Available platforms are: " +
+                            supportedPlatforms.joinToString(", ") { it.id }
                     )
                 }
                 if (targetPlatforms.none { it == value }) {
-                    field = null
-                    return
+                    throw GradleException(
+                        "Platform $value is not available in this build " +
+                            "environment. Available platforms are: " +
+                            targetPlatforms.joinToString(", ")
+                    )
                 }
             }
             field = value
@@ -707,6 +686,36 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
             }
         }
 
+    //region ohos
+    /** Configures all OpenHarmony targets supported by the fork. */
+    @JvmOverloads
+    fun ohos(block: Action<KotlinNativeTarget>? = null): List<KotlinNativeTarget> {
+        return listOfNotNull(ohosArm64(block), ohosX64(block))
+    }
+
+    @JvmOverloads
+    fun ohosArm64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? =
+        potentiallyRedirecting("ohosArm64") {
+            supportedPlatforms.add(PlatformIdentifier.OHOS_ARM_64)
+            if (project.enableOhos()) {
+                kotlinExtension.ohosArm64 { block?.execute(this) }
+            } else {
+                null
+            }
+        }
+
+    @JvmOverloads
+    fun ohosX64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? =
+        potentiallyRedirecting("ohosX64") {
+            supportedPlatforms.add(PlatformIdentifier.OHOS_X_64)
+            if (project.enableOhos()) {
+                kotlinExtension.ohosX64 { block?.execute(this) }
+            } else {
+                null
+            }
+        }
+
+    //endregion
     @JvmOverloads
     fun linux(block: Action<KotlinNativeTarget>? = null): List<KotlinNativeTarget> {
         return listOfNotNull(linuxArm64(block), linuxX64(block))
@@ -733,32 +742,6 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
                 null
             }
         }
-
-    /** Configures all OHOS targets supported by the OHOS-adapted Kotlin distribution. */
-    @JvmOverloads
-    fun ohos(block: Action<KotlinNativeTarget>? = null): List<KotlinNativeTarget> {
-        return listOfNotNull(ohosArm64(block), ohosX64(block))
-    }
-
-    @JvmOverloads
-    fun ohosArm64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
-        supportedPlatforms.add(PlatformIdentifier.OHOS_ARM_64)
-        return if (project.enableOhos()) {
-            kotlinExtension.ohosArm64().also { block?.execute(it) }
-        } else {
-            null
-        }
-    }
-
-    @JvmOverloads
-    fun ohosX64(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
-        supportedPlatforms.add(PlatformIdentifier.OHOS_X_64)
-        return if (project.enableOhos()) {
-            kotlinExtension.ohosX64().also { block?.execute(it) }
-        } else {
-            null
-        }
-    }
 
     @JvmOverloads
     fun linuxX64Stubs(block: Action<KotlinNativeTarget>? = null): KotlinNativeTarget? {
@@ -803,10 +786,9 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
 
     /**
      * Redirect scope: inside `redirect("androidx.foo") { … }` the plain target functions
-     * (`androidLibrary {}`, `ios()`, `jvm()`, …) build their target **empty** and redirect it to the
-     * `androidx.*` artifact instead of compiling the real `commonMain` — the parallel-graph back-end
-     * publishes an empty klib/jar/aar that depends on the androidx coordinate. Mix freely with plain
-     * (fork-built) targets declared outside the block for partial redirects (e.g.
+     * (`androidLibrary {}`, `ios()`, `jvm()`, …) build from an empty parallel source graph and publish
+     * a platform artifact that depends on the `androidx.*` artifact. Mix freely with plain
+     * (fork-built) targets declared outside the block (e.g.
      * `redirect("androidx.foo") { androidLibrary {} }` then plain `desktop(); ios()`).
      *
      * [group] is the target `androidx.*` group and is **required** — every redirect declares it
@@ -831,11 +813,9 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     }
 
     /**
-     * Wraps a plain target function's creation. When called inside [redirect] { } the target's name
-     * is registered **before** the target (and its compilations) are created — so the
-     * default-hierarchy `excludeCompilations` predicate keeps the redirect leaf off the real
-     * `commonMain` — and the created target is recorded so the back-end re-roots it onto the empty
-     * `redirectCommonMain`. A no-op outside a redirect scope: the target is fork-built as usual.
+     * Wraps a plain target function's creation. Inside [redirect] { }, the target is registered before
+     * creation so the hierarchy template keeps it off `commonMain`, then its main source set is rooted
+     * at `redirectCommonMain`. Outside a redirect scope this is a no-op.
      *
      * Every leaf target function (`jvm`, `androidLibrary`, `iosArm64`, …) routes its body through
      * this helper, so any of them redirects automatically when invoked inside `redirect { }` —
@@ -855,12 +835,7 @@ abstract class AndroidXMultiplatformExtension(val project: Project) {
     private fun KotlinMultiplatformExtension.applyAndroidXDefaultHierarchyTemplate() =
         applyDefaultHierarchyTemplate {
             common {
-                // Artifact redirection: keep redirect targets (declared inside `redirect { }`) OUT of
-                // the common hierarchy entirely, so the template never wires them to `commonMain`. Their
-                // leaf source-sets are instead wired to the empty `redirectCommonMain` at
-                // target-creation time (see recordRedirect). This predicate is evaluated lazily per
-                // compilation, so the redirect set — populated by `potentiallyRedirecting` before the
-                // target is created — is already visible here. No-op for modules that declare no redirects.
+                // Redirect leaves use redirectCommonMain instead of the real commonMain graph.
                 excludeCompilations { it.target.name in redirectTargetNames }
                 group("jvmAndAndroid") {
                     // TODO(b/442950553): Switch to withAndroidTarget when bug is fixed
@@ -1072,21 +1047,12 @@ private fun Project.configureKotlinJsTests() {
 fun Project.validatePublishedMultiplatformHasDefault() {
     val extension = project.extensions.getByType(AndroidXMultiplatformExtension::class.java)
     if (extension.defaultPlatform == null && extension.supportedPlatforms.isNotEmpty()) {
-        if (extension.hasOnlyOhosTargets()) return
         throw GradleException(
             "Project is published and multiple platforms are requested. You " +
                 "must explicitly specify androidXMultiplatform.defaultPlatform as one of: " +
                 extension.targetPlatforms.joinToString(", ") {
-                    PlatformIdentifier.fromId(it)?.let { platform ->
-                        "PlatformIdentifier.${platform.name}"
-                    } ?: it
+                    "PlatformIdentifier.${PlatformIdentifier.fromId(it)!!.name}"
                 }
         )
     }
 }
-
-private fun AndroidXMultiplatformExtension.hasOnlyOhosTargets(): Boolean =
-    targetPlatforms.isNotEmpty() &&
-        targetPlatforms.all { target ->
-            target.filter(Char::isLetterOrDigit).lowercase() in setOf("ohosarm64", "ohosx64")
-        }

@@ -100,6 +100,13 @@ internal interface NestedScrollSupport {
     ): NestedScrollConnection
 
     /**
+     * C→A same-axis driver connection for the outer Compose scrollable. Fusion impl: real driver
+     * (drives the active inner ArkTS scroller via onPreScroll). Skia impl: empty connection.
+     */
+    @Composable
+    fun rememberC2AOuterNestedScrollConnection(): NestedScrollConnection
+
+    /**
      * Reverse bridge: outer ArkUI scrollable -> inner Compose (symmetric with
      * [rememberParentNestedScrollConnection]). Registers [dispatchRawDelta] on the child-scroll
      * bridge during composition and unregisters on dispose; outer ETS calls via
@@ -156,8 +163,16 @@ internal data class CApiNestedScrollHook(
  * shape may change without notice.
  */
 class CApiOuterNestedScrollHook internal constructor(
+    // Single-inner (original signature): the tracked item is driven via the install-time
+    // controller's child-scroll bridge. Kept 1-arg for backward compatibility with pre-multi-inner
+    // callers; for multiple same-axis inners use [trackComposeItemForInner] instead.
     val trackComposeItem: (ArkUI_NodeHandle) -> Unit,
+    // Multi-inner: each inner item passes its OWN controller (for childScrollBridge); DOWN switches
+    // active to that inner. Additive to [trackComposeItem], which stays single-inner.
+    val trackComposeItemForInner: (ArkUI_NodeHandle, ArkUIViewController) -> Unit,
     val trackOuterItem: (ArkUI_NodeHandle) -> Unit,
+    // Unregister + release a single item's binding; call from the item's aboutToDisappear on recyclable outer lists.
+    val untrackItem: (ArkUI_NodeHandle) -> Unit,
     val dispose: () -> Unit,
 )
 
@@ -198,6 +213,10 @@ internal object NoOpNestedScrollSupport : NestedScrollSupport {
     override fun rememberParentNestedScrollConnection(
         controller: ArkUIViewController
     ): NestedScrollConnection = object : NestedScrollConnection {}
+
+    @Composable
+    override fun rememberC2AOuterNestedScrollConnection(): NestedScrollConnection =
+        object : NestedScrollConnection {}
 
     @Composable
     override fun ChildScrollSinkEffect(

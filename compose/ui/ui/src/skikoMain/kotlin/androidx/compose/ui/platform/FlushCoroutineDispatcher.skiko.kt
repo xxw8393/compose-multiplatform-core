@@ -16,8 +16,6 @@
 
 package androidx.compose.ui.platform
 
-import androidx.compose.ui.util.trace
-import androidx.compose.ui.util.traceValue
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
@@ -95,45 +93,31 @@ internal class FlushCoroutineDispatcher(
      * Perform all scheduled tasks and wait for the tasks which are already
      * performing in the [scope].
      */
-    fun flush() = trace("FlushCoroutineDispatcher:$traceLabel:flush") {
-        var taskCount = 0
-        var batchCount = 0
-        try {
-            performRun {
-                // Drain work added by the current batch before returning to the host loop.
-                while (true) {
-                    synchronized(immediateTasksLock) {
-                        if (immediateTasks.isEmpty()) return@performRun
+    fun flush() = performRun {
+        // Run tasks until they're empty in order to executed even ones that are added by the tasks
+        // pending at the start
+        while (true) {
+            synchronized(immediateTasksLock) {
+                if (immediateTasks.isEmpty())
+                    return@performRun
 
-                        val tmp = immediateTasksSwap
-                        immediateTasksSwap = immediateTasks
-                        immediateTasks = tmp
-                    }
+                val tmp = immediateTasksSwap
+                immediateTasksSwap = immediateTasks
+                immediateTasks = tmp
+            }
 
-                    val batchSize = immediateTasksSwap.size
-                    batchCount++
-                    taskCount += batchSize
-                    trace(
-                        "FlushCoroutineDispatcher:$traceLabel:batch=$batchCount:tasks=$batchSize"
-                    ) {
-                        try {
-                            while (immediateTasksSwap.isNotEmpty()) {
-                                immediateTasksSwap.removeFirst().run()
-                            }
-                        } finally {
-                            synchronized(immediateTasksLock) {
-                                // These tasks predate work enqueued while the batch was running.
-                                while (immediateTasksSwap.isNotEmpty()) {
-                                    immediateTasks.addFirst(immediateTasksSwap.removeLast())
-                                }
-                            }
-                        }
+            try {
+                while (immediateTasksSwap.isNotEmpty()) {
+                    immediateTasksSwap.removeFirst().run()
+                }
+            } finally {
+                synchronized(immediateTasksLock) {
+                    // These tasks predate work enqueued while the batch was running.
+                    while (immediateTasksSwap.isNotEmpty()) {
+                        immediateTasks.addFirst(immediateTasksSwap.removeLast())
                     }
                 }
             }
-        } finally {
-            traceValue("CMP:ui:dispatcher:${traceLabel}_task_count", taskCount.toLong())
-            traceValue("CMP:ui:dispatcher:${traceLabel}_batch_count", batchCount.toLong())
         }
     }
 

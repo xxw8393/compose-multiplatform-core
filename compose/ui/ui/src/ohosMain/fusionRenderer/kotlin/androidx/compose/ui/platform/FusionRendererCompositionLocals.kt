@@ -8,8 +8,11 @@ package androidx.compose.ui.platform
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.arkui.ArkUIView
 import androidx.compose.ui.window.ComposeArkUIViewContainer
+import org.jetbrains.skia.OhosImageInteropSession
+import org.jetbrains.skiko.ExperimentalSkikoApi
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 /**
@@ -43,6 +46,7 @@ internal val LocalEnableCApi = staticCompositionLocalOf<Boolean> { false }
 
 internal val LocalRootNodeId = staticCompositionLocalOf<Int> { -1 }
 
+@OptIn(ExperimentalComposeUiApi::class, ExperimentalSkikoApi::class)
 @Composable
 internal fun ProvideFusionRendererLocals(
     container: ComposeArkUIViewContainer,
@@ -59,6 +63,7 @@ internal fun ProvideFusionRendererLocals(
                 "renderNodeId is not initialized in FusionRendererContext"
             },
             LocalEnableCApi provides fusionState.enableCApi,
+            LocalOhosImageInteropSession provides OhosImageInteropSession.Unsupported,
         ) {
             content()
         }

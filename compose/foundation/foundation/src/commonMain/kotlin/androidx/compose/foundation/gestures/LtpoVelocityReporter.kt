@@ -15,18 +15,9 @@
 package androidx.compose.foundation.gestures
 
 import androidx.compose.ui.ExperimentalTencentComposeUiApi
-import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.reportTranslateVelocity
-
-private const val LTPO_DIAGNOSTICS_ENABLED = false
 
 @OptIn(ExperimentalTencentComposeUiApi::class)
 internal fun reportLtpoTranslateVelocity(pxPerSecond: Float, densityScale: Float? = null) {
-    if (LTPO_DIAGNOSTICS_ENABLED) {
-        kLog.i(
-            "CMP_LTPO reportLtpoTranslateVelocity pxPerSecond=$pxPerSecond",
-            "densityScale=$densityScale"
-        )
-    }
     reportTranslateVelocity(pxPerSecond, densityScale)
 }

@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 /*
  * Copyright 2026 Eazytec
  *
@@ -64,7 +66,7 @@ interface LayerSnapshotCache {
  * (the [GraphicsLayer] instance used as cache key) and draw time in microseconds (for demo/observability).
  * Invoked on the same thread as [GraphicsLayer.draw]. Demos can map layer identity to per-panel display.
  */
-@InternalComposeUiApi
+// @InternalComposeUiApi
 object LayerSnapshotCacheHolder {
     var cache: LayerSnapshotCache? = null
 
@@ -75,4 +77,7 @@ object LayerSnapshotCacheHolder {
     var surfacePool: OffscreenSurfacePool? = null
 
     var onHitDrawTimeUs: ((layerKey: Any, timeUs: Long) -> Unit)? = null
+
+    /** Drains idle GfxLayer pools across live [SkiaGraphicsContext] instances; wired from ui-graphics. */
+    var drainGraphicsLayerPools: ((retainRatio: Float) -> Unit)? = null
 }

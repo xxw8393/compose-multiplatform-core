@@ -16,6 +16,8 @@
 package androidx.compose.ui.graphics.layer
 
 import androidx.compose.ui.InternalComposeUiApi
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import org.jetbrains.skia.Surface
 
 /**
@@ -35,14 +37,15 @@ interface OffscreenSurfacePool {
     fun borrowSurface(width: Int, height: Int): Surface?
 
     /**
-     * Returns [surface] to the pool for reuse. When full, entries with the largest pixel count are
-     * evicted first to make room. If eviction cannot free enough space, the surface is closed.
-     */
+ * Returns [surface] to the pool for reuse. When full, entries with the largest pixel count are evicted first to make room.
+ * If eviction cannot free enough space (e.g. maxTotalPixels), the surface is closed.
+ */
     fun returnSurface(surface: Surface)
 
     /**
-     * Drain the pool on low-memory signal. Evicts largest-by-pixels entries until at most
-     * [retainRatio] of current count remains. 0f = drain all, 0.5f = keep approximately half.
+     * Drain the pool on low-memory signal. Evicts largest-by-pixels entries until at most [retainRatio] of current
+     * count remains. 0f = drain all, 0.5f = keep ~half (by count).
+     * Called by platform (e.g. OHOS LowMemoryMonitor callback).
      */
     fun drainPool(retainRatio: Float)
 }
@@ -52,10 +55,11 @@ private data class PoolEntry(val width: Int, val height: Int, val surface: Surfa
 }
 
 /**
- * Default implementation of [OffscreenSurfacePool] with exact width/height matching.
+ * Default implementation of [OffscreenSurfacePool] with exact (width, height) matching,
+ * [maxEntries] and optional [maxTotalPixels] limits. When full, evicts the largest-by-pixels entry first to favor keeping small textures (better hit rate for typical CMP offscreen layers).
  *
  * @param maxEntries Maximum number of surfaces in the pool.
- * @param maxTotalPixels Maximum total pixels across pooled surfaces; 0 = unlimited.
+ * @param maxTotalPixels Maximum total pixels (sum of width*height) across pooled surfaces; 0 = unlimited.
  */
 @InternalComposeUiApi
 class DefaultOffscreenSurfacePool(
@@ -64,21 +68,27 @@ class DefaultOffscreenSurfacePool(
 ) : OffscreenSurfacePool {
 
     companion object Defaults {
+        /** Default max entries; single source for [ComposeArkUIViewControllerConfiguration] and pool. */
         const val maxEntries: Int = 64
+        /** Default max total pixels (e.g. 16M ≈ 8×1080p). */
         val maxTotalPixels: Long = 16L * 1024 * 1024
     }
 
+    private val lock = SynchronizedObject()
+
+    // Pool storage; eviction picks largest-by-pixels first (not LRU)
     private val entries = ArrayDeque<PoolEntry>()
     private var totalPixels: Long = 0
 
+    /** Removes and closes the entry with the largest pixel count; updates [totalPixels]. */
     private fun evictLargest() {
         if (entries.isEmpty()) return
         var maxIdx = 0
         var maxPixels = entries[0].pixels
         for (i in 1 until entries.size) {
-            val pixels = entries[i].pixels
-            if (pixels > maxPixels) {
-                maxPixels = pixels
+            val p = entries[i].pixels
+            if (p > maxPixels) {
+                maxPixels = p
                 maxIdx = i
             }
         }
@@ -87,52 +97,60 @@ class DefaultOffscreenSurfacePool(
         totalPixels -= evicted.pixels
     }
 
-    override fun borrowSurface(width: Int, height: Int): Surface? {
-        if (width <= 0 || height <= 0) return null
-        val idx = entries.indexOfFirst { it.width == width && it.height == height }
-        if (idx < 0) return null
-        val entry = entries.removeAt(idx)
-        totalPixels -= entry.pixels
-        return entry.surface
-    }
-
-    override fun returnSurface(surface: Surface) {
-        val width = surface.width
-        val height = surface.height
-        if (width <= 0 || height <= 0) {
-            surface.close()
-            return
-        }
-        val pixels = width.toLong() * height
-        val overEntries = entries.size >= maxEntries
-        val overPixels = maxTotalPixels > 0 && totalPixels + pixels > maxTotalPixels
-
-        if (!overEntries && !overPixels) {
-            entries.addLast(PoolEntry(width, height, surface))
-            totalPixels += pixels
-            return
+    override fun borrowSurface(width: Int, height: Int): Surface? =
+        synchronized(lock) {
+            if (width <= 0 || height <= 0) return@synchronized null
+            val idx = entries.indexOfFirst { it.width == width && it.height == height }
+            if (idx < 0) return@synchronized null
+            val entry = entries.removeAt(idx)
+            totalPixels -= entry.pixels
+            return@synchronized entry.surface
         }
 
-        while (
-            entries.isNotEmpty() &&
-                (entries.size >= maxEntries || (maxTotalPixels > 0 && totalPixels + pixels > maxTotalPixels))
-        ) {
-            evictLargest()
+    override fun returnSurface(surface: Surface) =
+        synchronized(lock) {
+            val w = surface.width
+            val h = surface.height
+            if (w <= 0 || h <= 0) {
+                surface.close()
+                return@synchronized
+            }
+            val pixels = w.toLong() * h
+            val overEntries = entries.size >= maxEntries
+            val overPixels = maxTotalPixels > 0 && totalPixels + pixels > maxTotalPixels
+
+            if (!overEntries && !overPixels) {
+                entries.addLast(PoolEntry(w, h, surface))
+                totalPixels += pixels
+                return@synchronized
+            }
+
+            // Evict largest-by-pixels until we can accept
+            while (
+                entries.isNotEmpty() &&
+                    (entries.size >= maxEntries ||
+                        (maxTotalPixels > 0 && totalPixels + pixels > maxTotalPixels))
+            ) {
+                evictLargest()
+            }
+
+            if (
+                entries.size < maxEntries &&
+                    (maxTotalPixels == 0L || totalPixels + pixels <= maxTotalPixels)
+            ) {
+                entries.addLast(PoolEntry(w, h, surface))
+                totalPixels += pixels
+            } else {
+                surface.close()
+            }
         }
 
-        if (entries.size < maxEntries && (maxTotalPixels == 0L || totalPixels + pixels <= maxTotalPixels)) {
-            entries.addLast(PoolEntry(width, height, surface))
-            totalPixels += pixels
-        } else {
-            surface.close()
+    override fun drainPool(retainRatio: Float) =
+        synchronized(lock) {
+            if (retainRatio >= 1f || entries.isEmpty()) return@synchronized
+            val targetCount = (entries.size * retainRatio).toInt().coerceAtLeast(0)
+            while (entries.size > targetCount) {
+                evictLargest()
+            }
         }
-    }
-
-    override fun drainPool(retainRatio: Float) {
-        if (retainRatio >= 1f || entries.isEmpty()) return
-        val targetCount = (entries.size * retainRatio).toInt().coerceAtLeast(0)
-        while (entries.size > targetCount) {
-            evictLargest()
-        }
-    }
 }

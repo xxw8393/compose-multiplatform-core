@@ -1263,10 +1263,11 @@ private class DatePickerStateImpl(
             selectableDates: SelectableDates,
             locale: CalendarLocale,
         ): Saver<DatePickerStateImpl, Any> =
-            listSaver(
+            //region ohos
+            listSaver<DatePickerStateImpl, Any>(
                 save = {
                     listOf(
-                        it.selectedDateMillis,
+                        it.selectedDateMillis ?: false,
                         it.displayedMonthMillis,
                         it.yearRange.first,
                         it.yearRange.last,
@@ -1275,7 +1276,7 @@ private class DatePickerStateImpl(
                 },
                 restore = { value ->
                     DatePickerStateImpl(
-                        initialSelectedDateMillis = value[0] as Long?,
+                        initialSelectedDateMillis = value[0] as? Long,
                         initialDisplayedMonthMillis = value[1] as Long?,
                         yearRange = IntRange(value[2] as Int, value[3] as Int),
                         initialDisplayMode = DisplayMode(value[4] as Int),
@@ -1284,6 +1285,7 @@ private class DatePickerStateImpl(
                     )
                 },
             )
+            //endregion
     }
 }
 

@@ -34,6 +34,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.material") {
         androidLibrary {
             compileSdk = 35
@@ -44,11 +45,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -73,8 +70,10 @@ androidXMultiplatform {
         commonTest.dependencies {
             implementation(libs.kotlinTest)
             implementation(project(":compose:ui:ui-test"))
-            implementation("androidx.navigationevent:navigationevent-testing:$navigationEventVersion")
-            implementation("androidx.navigationevent:navigationevent-compose:$navigationEventVersion")
+            //region ohos
+            implementation(project(":navigationevent:navigationevent-testing"))
+            implementation(project(":navigationevent:navigationevent-compose"))
+            //endregion
         }
 
         androidMain.dependencies {
@@ -153,16 +152,6 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(nonJvmTest)
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(nativeTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
 
         // TODO: Align it with AOSP or make explicit
         configureEach {

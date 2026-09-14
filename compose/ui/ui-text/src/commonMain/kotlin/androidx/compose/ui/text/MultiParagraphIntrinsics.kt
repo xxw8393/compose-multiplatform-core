@@ -46,9 +46,9 @@ import androidx.compose.ui.util.fastMaxBy
  */
 class MultiParagraphIntrinsics(
     val annotatedString: AnnotatedString,
-    style: TextStyle,
+    val style: TextStyle,
     val placeholders: List<AnnotatedString.Range<Placeholder>>,
-    density: Density,
+    val density: Density,
     fontFamilyResolver: FontFamily.Resolver,
     softWrap: Boolean,
 ) : ParagraphIntrinsics {

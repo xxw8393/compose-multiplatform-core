@@ -14,6 +14,9 @@
  * limitations under the License.
  */
 @file:JvmName("InitializerViewModelFactoryKt")
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
 
 package androidx.lifecycle.viewmodel
 

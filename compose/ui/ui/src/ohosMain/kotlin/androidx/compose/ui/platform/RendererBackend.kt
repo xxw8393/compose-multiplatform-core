@@ -12,13 +12,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.arkui.ArkUIView
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.interop.AdaptiveParams
+import androidx.compose.ui.interop.ArkUIInteropTransaction
 import androidx.compose.ui.interop.InteropContainer
 import androidx.compose.ui.interop.arkc.ArkUINativeView
 import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.platform.accessibility.OHNativeXComponent
 import androidx.compose.ui.scene.ComposeSceneFocusManager
 import androidx.compose.ui.scene.ComposeSceneMediator
+import androidx.compose.ui.unit.IntSize
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skia.DirectContext
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 // Render Backend Strategy Contracts
@@ -34,17 +37,31 @@ internal interface FrameDispatcher {
     /** Page hidden or app background; Skia suspends XComponent registration. Fusion: default no-op. */
     fun onPageInactive() = Unit
 
-    /** Whether the controller should run a background VSync heartbeat when inactive. */
-    fun shouldRunBackgroundHeartbeat(): Boolean = true
-
     /** Whether the draw pipeline requires an EGL flush (finishDraw) after onDraw completes. */
     fun requiresPostDrawFlush(): Boolean = true
+
+    /** Skia: sync refresh after ETS rotationChange; Fusion: default no-op. */
+    fun onInterfaceOrientationChanged() = Unit
 }
 
 internal interface SurfaceLifecycleHandler {
     fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int)
     fun onSurfaceChanged(width: Int, height: Int)
     fun onSurfaceDestroyed()
+
+    /** Apply a surface resize that was deferred while the page was inactive (e.g. density change in background). */
+    fun applyPendingSurfaceChangeIfNeeded() = Unit
+
+    /**
+     * Backend-specific native sync after display density / configuration changes.
+     *
+     * @return cached surface size in px when [androidx.compose.ui.scene.ComposeSceneMediator.setSize]
+     * should run with that size; `null` when only Compose density / remasure is needed.
+     */
+    fun syncAfterDensityConfigurationChange(): IntSize? = null
+
+    /** Re-apply a previously cached surface size (e.g. after page show) without a new OS resize event. */
+    fun reapplyCachedSurfaceSizeIfNeeded() = Unit
 }
 
 internal interface DrawPipeline {
@@ -61,6 +78,7 @@ internal interface InputStrategy {
 internal interface ContentBindingStrategy {
     fun onMediatorCreated(mediator: ComposeSceneMediator, content: @Composable () -> Unit)
     fun onFirstSurfaceChanged(mediator: ComposeSceneMediator, content: @Composable () -> Unit)
+    fun onMediatorDisposed() = Unit
 }
 
 internal interface InteropContentWrappingDelegate {
@@ -134,7 +152,26 @@ internal interface MediatorRenderDelegate {
     fun dispose()
     fun resetSurface()
     fun close()
+
+    fun ensureSurface()
+
+    /** Skia-only: early DirectContext for DMA decode before first draw frame. */
+    fun ensureGpuSessionReadyForDma(prepareGl: () -> Boolean): DirectContext? = null
+
+    /**
+     * Skia (XComponent/EGL): remeasure when px surface size changes.
+     * Fusion (RenderNode): density-only remeasure (default).
+     */
+    fun shouldInvalidateLayoutOnSurfaceResize(): Boolean = false
 }
 
-// Nested-scroll contracts (NestedScrollSupport, CApiNestedScrollHook, CApiOuterNestedScrollHook,
-// NoOpNestedScrollSupport) live in NestedScrollSupport.kt — same package, separate file.
+/** Optional capability implemented only by render delegates that take ownership of interop work. */
+internal interface InteropTransactionRenderDelegate {
+    fun drawWithInteropTransaction(
+        canvas: Canvas?,
+        id: String,
+        timestamp: Long,
+        targetTimestamp: Long,
+        retrieveInteropTransaction: () -> ArkUIInteropTransaction,
+    ): Boolean
+}

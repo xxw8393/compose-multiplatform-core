@@ -16,6 +16,8 @@
 
 package androidx.compose.ui
 
+// region Tencent Code
 @RequiresOptIn("This API is experimental and is likely to change in the future, added by Tencent.")
 @Retention(AnnotationRetention.BINARY)
 annotation class ExperimentalTencentComposeUiApi
+// endregion

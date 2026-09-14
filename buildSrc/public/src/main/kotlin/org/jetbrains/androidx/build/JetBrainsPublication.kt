@@ -31,97 +31,55 @@ object JetBrainsPublication {
 
     val libraryToComponents = mapOf(
         "COMPOSE" to listOf(
+            ComposeComponent(":compose:animation:animation"),
+            ComposeComponent(":compose:animation:animation-core"),
+            ComposeComponent(":compose:animation:animation-graphics"),
+            //region ohos
             ComposeComponent(
-                ":annotation:annotation",
-                supportedPlatforms =
-                    ComposePlatforms.ALL - ComposePlatforms.ANDROID + ComposePlatforms.OHOS
+                ":compose:export:export",
+                supportedPlatforms = ComposePlatforms.IOS + ComposePlatforms.OHOS,
             ),
-            ComposeComponent(
-                ":collection:collection",
-                supportedPlatforms =
-                    ComposePlatforms.ALL - ComposePlatforms.ANDROID + ComposePlatforms.OHOS
-            ),
-
-            ComposeComponent(
-                ":compose:animation:animation",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:animation:animation-core",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:animation:animation-graphics",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:foundation:foundation",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:foundation:foundation-layout",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:material:material",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:material:material-navigation",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:material:material-ripple",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:runtime:runtime-annotation",
-                supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.ANDROID + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:runtime:runtime",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:runtime:runtime-saveable",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
+            //endregion
+            ComposeComponent(":compose:foundation:foundation"),
+            ComposeComponent(":compose:foundation:foundation-layout"),
+            ComposeComponent(":compose:material:material"),
+            ComposeComponent(":compose:material:material-navigation"),
+            ComposeComponent(":compose:material:material-ripple"),
+            ComposeComponent(":compose:runtime:runtime", supportedPlatforms = ComposePlatforms.ALL),
+            //region ohos
             ComposeComponent(
                 ":compose:runtime:runtime-retain",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
+                supportedPlatforms = ComposePlatforms.ALL,
             ),
+            //endregion
+            ComposeComponent(":compose:runtime:runtime-saveable", supportedPlatforms = ComposePlatforms.ALL),
+            ComposeComponent(":compose:ui:ui"),
+            //region ohos
             ComposeComponent(
-                ":compose:ui:ui",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
+                ":compose:ui:ui-adaptive",
+                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT,
             ),
             ComposeComponent(
                 ":compose:ui:ui-arkui",
-                supportedPlatforms = ComposePlatforms.OHOS
+                supportedPlatforms = ComposePlatforms.OHOS,
             ),
-            ComposeComponent(
-                ":compose:ui:ui-geometry",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
+            //endregion
+            ComposeComponent(":compose:ui:ui-geometry"),
             ComposeComponent(
                 path = ":compose:ui:ui-backhandler",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS,
+                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT,
             ),
-            ComposeComponent(
-                ":compose:ui:ui-graphics",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:ui:ui-test",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:ui:ui-test-junit4",
-                supportedPlatforms = ComposePlatforms.JVM_BASED
-            ),
-            ComposeComponent(
-                ":compose:ui:ui-text",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":compose:ui:ui-graphics"),
+            ComposeComponent(":compose:ui:ui-test"),
+            //region ohos
+            // Keep the OHOS distribution focused on runtime artifacts. This Android-only testing
+            // library was also excluded from the previous OHOS aggregate publication.
+            // ComposeComponent(
+            //     ":compose:ui:ui-test-junit4",
+            //     supportedPlatforms = ComposePlatforms.JVM_BASED
+            // ),
+            //endregion
+            ComposeComponent(":compose:ui:ui-text"),
             ComposeComponent(":compose:ui:ui-tooling", supportedPlatforms = ComposePlatforms.JVM_BASED),
             ComposeComponent(
                 ":compose:ui:ui-tooling-data",
@@ -132,38 +90,15 @@ object JetBrainsPublication {
                 ":compose:ui:ui-uikit",
                 supportedPlatforms = ComposePlatforms.IOS
             ),
-            ComposeComponent(
-                ":compose:ui:ui-unit",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:ui:ui-util",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":compose:desktop:desktop",
-                supportedPlatforms = setOf(ComposePlatforms.Desktop),
-                customTasks = listOf(
-                    "KotlinMultiplatform",
-                    "Jvm",
-                    "Jvmlinux-x64",
-                    "Jvmlinux-arm64",
-                    "Jvmmacos-x64",
-                    "Jvmmacos-arm64",
-                    "Jvmwindows-x64",
-                    "Jvmwindows-arm64",
-                )
-            ),
-            ComposeComponent(
-                ":compose:export:export",
-                supportedPlatforms = ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":compose:ui:ui-unit"),
+            ComposeComponent(":compose:ui:ui-util"),
+            //region ohos
+            // The OHOS fork publishes only Android, iOS, and OHOS artifacts.
+            // ComposeComponent(":compose:desktop:desktop", ...),
+            //endregion
         ),
         "COMPOSE_MATERIAL3" to listOf(
-            ComposeComponent(
-                ":compose:material3:material3",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":compose:material3:material3"),
             ComposeComponent(":compose:material3:material3-window-size-class"),
             ComposeComponent(":compose:material3:material3-adaptive-navigation-suite"),
         ),
@@ -177,101 +112,66 @@ object JetBrainsPublication {
             ComposeComponent(
                 path = ":lifecycle:lifecycle-common",
                 // No android target here - jvm artefact will be used for android apps as well
-                supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.ANDROID + ComposePlatforms.OHOS
+                supportedPlatforms = ComposePlatforms.ALL
             ),
             ComposeComponent(
                 path = ":lifecycle:lifecycle-runtime",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
+                supportedPlatforms = ComposePlatforms.ALL
             ),
             ComposeComponent(
                 path = ":lifecycle:lifecycle-viewmodel",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
+                supportedPlatforms = ComposePlatforms.ALL
             ),
-            ComposeComponent(
-                ":lifecycle:lifecycle-viewmodel-savedstate",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":lifecycle:lifecycle-runtime-compose",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":lifecycle:lifecycle-viewmodel-compose",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":lifecycle:lifecycle-viewmodel-navigation3",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":lifecycle:lifecycle-viewmodel-savedstate", supportedPlatforms = ComposePlatforms.ALL),
+            ComposeComponent(":lifecycle:lifecycle-runtime-compose", supportedPlatforms = ComposePlatforms.ALL),
+            ComposeComponent(":lifecycle:lifecycle-viewmodel-compose", supportedPlatforms = ComposePlatforms.ALL),
+            ComposeComponent(":lifecycle:lifecycle-viewmodel-navigation3", supportedPlatforms = ComposePlatforms.ALL),
         ),
         "NAVIGATION" to listOf(
-            ComposeComponent(
-                ":navigation:navigation-compose",
-                supportedPlatforms =
-                    ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":navigation:navigation-common",
-                supportedPlatforms =
-                    ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":navigation:navigation-runtime",
-                supportedPlatforms =
-                    ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":navigation:navigation-compose"),
+            ComposeComponent(":navigation:navigation-common", supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE),
+            ComposeComponent(":navigation:navigation-runtime", supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE),
         ),
         "NAVIGATION_3" to listOf(
-            ComposeComponent(
-                ":navigation3:navigation3-runtime",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":navigation3:navigation3-ui",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT + ComposePlatforms.OHOS
-            ),
-        ),
-        "GRAPHICS_SHAPES" to listOf(
-            ComposeComponent(
-                ":graphics:graphics-shapes",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":navigation3:navigation3-ui"),
+            //region ohos
+            ComposeComponent(":navigation3:navigation3-runtime", supportedPlatforms = ComposePlatforms.ALL),
+            //endregion
         ),
         "NAVIGATION_EVENT" to listOf(
-            ComposeComponent(
-                ":navigationevent:navigationevent",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":navigationevent:navigationevent-compose",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":navigationevent:navigationevent-testing",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":navigationevent:navigationevent-compose", supportedPlatforms = ComposePlatforms.ALL),
+            //region ohos
+            ComposeComponent(":navigationevent:navigationevent", supportedPlatforms = ComposePlatforms.ALL),
+            //endregion
         ),
         "SAVEDSTATE" to listOf(
-            ComposeComponent(
-                ":savedstate:savedstate",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
-            ComposeComponent(
-                ":savedstate:savedstate-compose",
-                supportedPlatforms = ComposePlatforms.ALL + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":savedstate:savedstate", supportedPlatforms = ComposePlatforms.ALL),
+            ComposeComponent(":savedstate:savedstate-compose", supportedPlatforms = ComposePlatforms.ALL),
+        ),
+        //region ohos
+        "ANNOTATION" to listOf(
+            ComposeComponent(":annotation:annotation", supportedPlatforms = ComposePlatforms.ALL),
+        ),
+        "COLLECTION" to listOf(
+            ComposeComponent(":collection:collection", supportedPlatforms = ComposePlatforms.ALL),
+        ),
+        "RUNTIME_ANNOTATION" to listOf(
+            ComposeComponent(":compose:runtime:runtime-annotation", supportedPlatforms = ComposePlatforms.ALL),
+        ),
+        "GRAPHICS" to listOf(
+            ComposeComponent(":graphics:graphics-shapes", supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE),
         ),
         "WINDOW" to listOf(
-            ComposeComponent(
-                ":window:window-core",
-                supportedPlatforms =
-                    ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE + ComposePlatforms.OHOS
-            ),
+            ComposeComponent(":window:window-core", supportedPlatforms = ComposePlatforms.ALL - ComposePlatforms.WINDOWS_NATIVE),
         ),
+        //endregion
     )
 
     private val jetBrainsProjectsWithAndroidTarget = setOf(
         ":compose:ui:ui-backhandler",
+        //region ohos
+        ":compose:ui:ui-adaptive",
+        //endregion
     )
 
     init {
@@ -283,7 +183,12 @@ object JetBrainsPublication {
     }
 
     fun mavenGroupFor(projectPath: String): String = when {
-        projectPath == ":graphics:graphics-shapes" -> "androidx.graphics"
+        //region ohos
+        projectPath == ":annotation:annotation" ->
+            "org.jetbrains.compose.annotation-internal"
+        projectPath == ":collection:collection" ->
+            "org.jetbrains.compose.collection-internal"
+        //endregion
         projectPath.startsWith(":compose:") ->
             JETBRAINS_COMPOSE_GROUP_PREFIX + projectPath
                 .removePrefix(":compose:")
@@ -341,13 +246,18 @@ class JetBrainsVersions(val libraryToVersion: Map<String, String>) : Serializabl
         require(nonRegisteredLibraries.isEmpty()) {
             "Libraries $nonRegisteredLibraries are not registered in the JetBrainsPublication class"
         }
+        //region ohos
+        val missingLibraries = JetBrainsPublication.libraryToComponents.keys - libraryToVersion.keys
+        require(missingLibraries.isEmpty()) {
+            "Missing publication versions for $missingLibraries. Define " +
+                "jetbrains.publication.version.<LIBRARY> for every registered library."
+        }
+        //endregion
     }
 
-    fun versionOf(libraryName: String): String {
-        return requireNotNull(libraryToVersion[libraryName]) {
-            "Missing -Pjetbrains.publication.version.$libraryName for published library $libraryName"
-        }
-    }
+    //region ohos
+    fun versionOf(libraryName: String): String = libraryToVersion.getValue(libraryName)
+    //endregion
 }
 
 fun ComposeComponent.library() = requireNotNull(projectPathToLibrary[path]) {

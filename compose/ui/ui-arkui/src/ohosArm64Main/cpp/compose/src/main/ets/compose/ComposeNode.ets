@@ -21,12 +21,16 @@ import { RenderNode, FrameNode, NodeController, DrawContext, ShapeClip, Matrix4,
 import { hilog, hiTraceMeter } from '@kit.PerformanceAnalysisKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { ControllerManager } from './ControllerManager';
-import { InternalArkUIViewController } from 'libcompose_arkui_utils.so';
+import { ArkUIViewController, InternalArkUIViewController } from 'libcompose_arkui_utils.so';
+import { ArkUIRootView } from './ArkUIRootView';
 
 interface ComposeRenderNode {
   dispose(): void
 
   reSize(size: SizeResult): void
+
+  /** Optional draw invalidate; default no-op for CAPI / non-Js nodes. */
+  invalidateDraw(): void
 }
 
 class RenderFrameCallback extends FrameCallback {
@@ -166,11 +170,11 @@ export class RenderFrameManager {
   private static readonly TOUCH_UP_HOLD_MS = 100
   private static readonly TOUCH_IDLE_FALLBACK_MS = 3000
 
-	private frameCallback = new RenderFrameCallback()
-	private context: UIContext
-	private sync: displaySync.DisplaySync
-	private nodeIdSet = new Set<number>()
-	private isSyncStart = false
+ 	private frameCallback = new RenderFrameCallback()
+ 	private context: UIContext
+ 	private sync: displaySync.DisplaySync
+ 	private nodeIdSet = new Set<number>()
+ 	private isSyncStart = false
   private isDisposed = false
   private ltpoVoteManager = new LtpoVoteManager()
   private lastAppliedExpected = -1
@@ -184,22 +188,22 @@ export class RenderFrameManager {
     this.sync = sync
     this.applyFrameRateRangeIfNeeded()
   }
-
-	setCallbackController(UIView :InternalArkUIViewController) {
-	  this.frameCallback.renderNodeUIView = UIView
-	  // First-frame kick (postFrameCallback) is fusion-specific behavior — see
-	  // FusionRenderFrameManager.setCallbackController override in fusionRenderer/ComposeNode.ets.
-	  // Skia self-rendering does not use this code path (skiarender/Compose.ets has its own pump).
-	}
-
-	postFrameCallback() {
+ 
+ 	setCallbackController(UIView :InternalArkUIViewController) {
+ 	  this.frameCallback.renderNodeUIView = UIView
+ 	  // First-frame kick (postFrameCallback) is fusion-specific behavior — see
+ 	  // FusionRenderFrameManager.setCallbackController override in fusionRenderer/ComposeNode.ets.
+ 	  // Skia self-rendering does not use this code path (skiarender/Compose.ets has its own pump).
+ 	}
+ 	 
+ 	postFrameCallback() {
     if (this.isDisposed) {
-	    return
-	  }
+ 	    return
+ 	  }
     this.applyFrameRateRangeIfNeeded()
-	  this.context.postFrameCallback(this.frameCallback)
-	}
-
+ 	  this.context.postFrameCallback(this.frameCallback)
+ 	}
+ 	 
 	enableFrameCallback(id: number) {
 	  if (this.isDisposed) {
 	    return
@@ -217,7 +221,7 @@ export class RenderFrameManager {
 	    this.isSyncStart = true
 	  }
 	}
-
+ 
 	disableFrameCallback(id: number) {
 	  if (this.isDisposed) {
 	    return
@@ -340,21 +344,21 @@ export class RenderFrameManager {
       this.scheduleAnimateVoteReset()
       this.applyFrameRateRangeIfNeeded()
   }
-
-	onDispose() {
-	  if (this.isDisposed) {
-	    return
-	  }
-	  this.isDisposed = true
-	  this.frameCallback.renderNodeUIView = null
-	  if (this.isSyncStart) {
-	    this.sync.stop()
-	    this.isSyncStart = false
-	  }
+ 
+ 	onDispose() {
+ 	  if (this.isDisposed) {
+ 	    return
+ 	  }
+ 	  this.isDisposed = true
+ 	  this.frameCallback.renderNodeUIView = null
+ 	  if (this.isSyncStart) {
+ 	    this.sync.stop()
+ 	    this.isSyncStart = false
+ 	  }
     this.clearTranslateVoteReset()
     this.clearAnimateVoteReset()
     this.clearTouchTimeouts()
-	  this.nodeIdSet.clear()
+ 	  this.nodeIdSet.clear()
   }
 
   private applyFrameRateRangeIfNeeded() {
@@ -543,17 +547,29 @@ export function ContentBuilder(rootSlot: NodeContent) {
 }
 
 export class ComposeNodeController extends NodeController {
-	private controller: InternalArkUIViewController | null = null
-	private rootNode: FrameNode | null = null;
-	private composeNode: ComposeRenderNode | null = null;
+ 	private controller: InternalArkUIViewController | null = null
+ 	private rootNode: FrameNode | null = null;
+ 	private composeNode: ComposeRenderNode | null = null;
   private enableCApi: boolean = false
   private rootContent: NodeContent | null = null
   private nodeBuilder: BuilderNode<[NodeContent]> | null = null
+  private frameMgr: RenderFrameManager | null = null
+  hasUsed: boolean = false
+  touchableRootView: ArkUIRootView | null = null
+  foreRootView: ArkUIRootView | null = null
+  backRootView: ArkUIRootView | null = null
 
-  constructor(enableCApi: boolean, rootContent: NodeContent | null) {
+  constructor(
+    frameMgr: RenderFrameManager | null = null,
+    enableCApi: boolean = false,
+    rootContent: NodeContent | null = null,
+    controller: InternalArkUIViewController | null = null
+  ) {
     super();
+    this.frameMgr = frameMgr
     this.enableCApi = enableCApi
     this.rootContent = rootContent
+    this.controller = controller
   }
 
   makeNode(uiContext: UIContext): FrameNode | null {
@@ -579,35 +595,52 @@ export class ComposeNodeController extends NodeController {
   }
 
   setController(controller: InternalArkUIViewController) {
-	  this.controller = controller
-	}
+ 	  this.controller = controller
+ 	}
+ 
+ 	reSize(size: SizeResult) {
+ 	  this.composeNode?.reSize(size)
+ 	}
 
-	reSize(size: SizeResult) {
-	  this.composeNode?.reSize(size)
-	}
+ 	invalidateDraw() {
+ 	  this.composeNode?.invalidateDraw()
+ 	}
 
-	aboutToDisappear() {
-	  // NodeContainer may detach and reattach without calling makeNode again. Final cleanup is
-	  // owned by FusionRendererCompose.aboutToDisappear(), which invokes onDestroy explicitly.
-	}
+  aboutToDisappear() {
+    // NodeContainer may detach and reattach without calling makeNode again. Final cleanup is
+    // owned by FusionRendererCompose.aboutToDisappear() or DisposePreCompose().
+  }
 
-	onDestroy() {
-	  if (this.composeNode) {
+  getFrameMgr(): RenderFrameManager | null {
+    return this.frameMgr
+  }
+
+  getController(): ArkUIViewController | null {
+    return this.controller
+  }
+
+  getRootContent(): NodeContent | null {
+    return this.rootContent
+  }
+
+ 	onDestroy() {
+ 	  if (this.composeNode) {
       if (this.composeNode instanceof  ComposeJsRenderNode) {
         this.composeNode.clearChildren()
         this.rootNode?.getRenderNode()?.clearChildren()
         this.rootNode?.clearChildren()
       }
-	    this.composeNode.dispose()
-	    this.composeNode = null
-	  }
+ 	    this.composeNode.dispose()
+ 	    this.composeNode = null
+ 	  }
 	  this.nodeBuilder?.dispose()
 	  this.nodeBuilder = null
 	  this.rootNode = null
 	  // NodeContent may be supplied by the host. Drop the reference without disposing external ownership.
 	  this.rootContent = null
 	  this.controller = null
-	}
+	  this.frameMgr = null
+ 	}
 }
 
 export class ComposeCRenderNode implements ComposeRenderNode {
@@ -625,15 +658,16 @@ export class ComposeCRenderNode implements ComposeRenderNode {
     this.renderNodeUIView?.onSurfaceChanged(size.width, size.height)
   }
 
+  invalidateDraw(): void {}
 }
 
 export class ComposeJsRenderNode extends RenderNode implements ComposeRenderNode {
-	private renderNodeUIView: InternalArkUIViewController | null
-	private child: ComposeChildRenderNode
-
-	constructor(renderNodeUIView: InternalArkUIViewController) {
-	  super()
-	  this.renderNodeUIView = renderNodeUIView
+ 	private renderNodeUIView: InternalArkUIViewController | null
+ 	private child: ComposeChildRenderNode
+ 
+ 	constructor(renderNodeUIView: InternalArkUIViewController) {
+ 	  super()
+ 	  this.renderNodeUIView = renderNodeUIView
     const jsNode = this.renderNodeUIView?.getJsNode() as ComposeChildRenderNode | null | undefined
 
     if (!jsNode) {
@@ -645,32 +679,41 @@ export class ComposeJsRenderNode extends RenderNode implements ComposeRenderNode
     this.child = jsNode
     this.child.renderNodeUIView = this.renderNodeUIView
     this.appendChild(this.child)
-	}
+ 	}
+ 
+ 	reSize(size: SizeResult) {
+ 	  if (this.renderNodeUIView == null) {
+ 	    return
+ 	  }
+ 	  // Kotlin layout / OHRender draw in px; ArkUI RenderNode.size is in vp (see SkiaRenderCompose).
+ 	  this.renderNodeUIView?.onSurfaceChanged(size.width, size.height)
+ 	  this.resetSize({
+ 	    width: px2vp(size.width),
+ 	    height: px2vp(size.height),
+ 	  })
+ 	}
 
-	reSize(size: SizeResult) {
-	  if (this.renderNodeUIView == null) {
-	    return
-	  }
-	  this.renderNodeUIView?.onSurfaceChanged(size.width, size.height)
-	  this.resetSize(size)
-	}
-
-	resetSize(size: SizeResult) {
-	  this.size = size
-	  this.child.size = size
-	}
-
-	dispose() {
-	  super.dispose()
-	  if (this.renderNodeUIView) {
-	    this.child.renderNodeUIView = null
-	    this.renderNodeUIView = null
-	  }
-	}
+ 	invalidateDraw() {
+ 	  this.invalidate()
+ 	  this.child.invalidate()
+ 	}
+ 
+ 	resetSize(size: SizeResult) {
+ 	  this.size = size
+ 	  this.child.size = size
+ 	}
+ 
+ 	dispose() {
+ 	  super.dispose()
+ 	  if (this.renderNodeUIView) {
+ 	    this.child.renderNodeUIView = null
+ 	    this.renderNodeUIView = null
+ 	  }
+ 	}
 }
 
 export class ComposeChildRenderNode extends RenderNode {
-	renderNodeUIView: InternalArkUIViewController | null  = null
+ 	renderNodeUIView: InternalArkUIViewController | null  = null
 
   draw(context: DrawContext) {
    if (this.renderNodeUIView != null) {
@@ -679,6 +722,16 @@ export class ComposeChildRenderNode extends RenderNode {
       ControllerManager.getInstance().JsNodeDraw(context, this)
 	  }
  }
+}
+
+// Native RenderNode blur config for the fusion ArkTS path. content/background/foreground
+// blur all take a { radius } value. These properties are @since API 26 and absent from the
+// compile SDK, so they are set dynamically via Reflect (see doModify cases 15/16/17).
+class BlurConfig {
+  radius: number;
+  constructor(radius: number) {
+    this.radius = radius;
+  }
 }
 
 export class NodeStatusModify {
@@ -800,6 +853,17 @@ export class NodeStatusModify {
     return this.svgStrArray[this.svgStrIndex++];
   }
 
+  // Sets a native RenderNode blur property (content/background/foreground); radius <= 0 clears it.
+  // The property is @since API 26 and absent from the compile SDK, so it is set via Reflect.
+  setNativeBlur(node: ComposeChildRenderNode, propName: string, radius: number): void {
+    try {
+      Reflect.set(node as Object, propName, radius > 0 ? new BlurConfig(radius) : undefined);
+      hilog.info(0x0000, 'ComposeBlur', `ArkTS ${propName} set radius=${radius}`);
+    } catch (e) {
+      hilog.error(0x0000, 'ComposeBlur', `ArkTS ${propName} failed: ${e}`);
+    }
+  }
+
   doModify() {
     this.opIndex = 0;
     this.numberIndex = 0;
@@ -869,6 +933,18 @@ export class NodeStatusModify {
             break;
           case 14:
             node.backgroundColor = this.getNextFloat() * 65536 + this.getNextFloat();
+            break;
+          // Native RenderNode blur (fusion ArkTS path). Each MUST consume exactly one float
+          // (paired with RenderNodeImplTS CONTENT_BLUR/BACKGROUND_BLUR/FOREGROUND_BLUR) to keep
+          // numberIndex aligned. Op values match the NodeOp enum: content=15/background=16/foreground=17.
+          case 15:
+            this.setNativeBlur(node, 'contentBlur', this.getNextFloat());
+            break;
+          case 16:
+            this.setNativeBlur(node, 'backgroundBlur', this.getNextFloat());
+            break;
+          case 17:
+            this.setNativeBlur(node, 'foregroundBlur', this.getNextFloat());
             break;
           default:
             hilog.info(0x0000, 'CanvasPage', `invaild op: ${op}`);

@@ -38,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
@@ -132,7 +133,14 @@ fun BasicText(
 
     val finalModifier =
         if (selectionController != null || onTextLayout != null || autoSize != null) {
-            modifier.textModifier(
+            modifier
+                // region Tencent Code Modify
+                /*
+                modifier.graphicsLayer()
+                */
+                .optimizedGraphicsLayer()
+                // end region
+                .textModifier(
                 AnnotatedString(text = text),
                 style = style,
                 onTextLayout = onTextLayout,
@@ -149,8 +157,12 @@ fun BasicText(
                 autoSize = autoSize,
             )
         } else {
-            modifier then
-                TextStringSimpleElement(
+            modifier
+                // region Tencent Code Modify
+                /*
+                modifier.graphicsLayer()
+                */
+                .optimizedGraphicsLayer() then TextStringSimpleElement(
                     text = text,
                     style = style,
                     fontFamilyResolver = fontFamilyResolver,
@@ -160,6 +172,7 @@ fun BasicText(
                     minLines = minLines,
                     color = color,
                 )
+                // endregion
         }
     Layout(finalModifier, EmptyMeasurePolicy)
 }
@@ -293,6 +306,10 @@ fun BasicText(
         )
     }
 }
+
+// region Tencent Code
+private fun Modifier.optimizedGraphicsLayer(): Modifier = graphicsLayer()
+// endregion
 
 /**
  * Basic element that displays text and provides semantics / accessibility information. Typically

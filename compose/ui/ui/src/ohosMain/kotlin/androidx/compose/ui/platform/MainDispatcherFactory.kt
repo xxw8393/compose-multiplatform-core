@@ -17,12 +17,21 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.scene.MotionFrameRuntime
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 
 object MainDispatcherFactory {
 
     private const val useOhosDispatcher = true
+
+    init {
+        if (useOhosDispatcher) {
+            MotionFrameRuntime.platformFrameClockActivityProbe = {
+                ChoreographerManager.hasFrameClockActivity()
+            }
+        }
+    }
 
     fun getDispatcher(): CoroutineDispatcher {
         return if (useOhosDispatcher) {

@@ -20,7 +20,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.AnnotatedString.Range
+import androidx.compose.ui.text.TextLayoutCacheConfig
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.platform.makeSynchronizedObject
+import androidx.compose.ui.text.platform.synchronized
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.intl.isRtl
@@ -28,6 +31,95 @@ import androidx.compose.ui.text.style.ResolvedTextDirection
 import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.Density
 import kotlin.math.ceil
+
+internal data class ParagraphIntrinsicsKey(
+    val text: String,
+    val style: TextStyle,
+    val annotations: List<AnnotatedString.Range<out AnnotatedString.Annotation>>,
+    val placeholders: List<AnnotatedString.Range<Placeholder>>,
+    val densityDpi: Float,
+    val densityFontScale: Float,
+    val fontFamilyResolver: FontFamily.Resolver,
+)
+
+internal object SkiaParagraphIntrinsicsCache {
+    private val lock = makeSynchronizedObject()
+    private val cache = LinkedHashMap<ParagraphIntrinsicsKey, SkiaParagraphIntrinsics>(16, 0.75f)
+
+    fun get(key: ParagraphIntrinsicsKey): SkiaParagraphIntrinsics? = synchronized(lock) {
+        val value = cache.remove(key) ?: return@synchronized null
+        cache[key] = value
+        value
+    }
+
+    fun put(key: ParagraphIntrinsicsKey, value: SkiaParagraphIntrinsics) = synchronized(lock) {
+        if (TextLayoutCacheConfig.intrinsicsMaxEntries <= 0) return@synchronized
+        cache.remove(key)
+        cache[key] = value
+        while (cache.size > TextLayoutCacheConfig.intrinsicsMaxEntries) {
+            val iterator = cache.iterator()
+            if (!iterator.hasNext()) break
+            iterator.next()
+            iterator.remove()
+        }
+    }
+
+    fun clear() = synchronized(lock) {
+        cache.clear()
+    }
+}
+
+public object TextPlatformLayoutCache {
+    /** Optional foundation cache trim hook, registered without introducing a ui-text dependency cycle. */
+    public var onHarmonyLowMemoryTrimExtra: (() -> Unit)? = null
+
+    public fun clear() {
+        SkiaParagraphIntrinsicsCache.clear()
+        onHarmonyLowMemoryTrimExtra?.invoke()
+    }
+}
+
+internal fun createSkiaParagraphIntrinsics(
+    text: String,
+    style: TextStyle,
+    annotations: List<AnnotatedString.Range<out AnnotatedString.Annotation>>,
+    placeholders: List<AnnotatedString.Range<Placeholder>>,
+    density: Density,
+    fontFamilyResolver: FontFamily.Resolver,
+): SkiaParagraphIntrinsics {
+    val isOhosPlatform = currentPlatform() == Platform.OHOS
+    TextLayoutCacheConfig.updateIsOhosPlatform(isOhosPlatform)
+    if (!isOhosPlatform) {
+        return SkiaParagraphIntrinsics(
+            text,
+            style,
+            annotations,
+            placeholders,
+            density,
+            fontFamilyResolver,
+        )
+    }
+    val key =
+        ParagraphIntrinsicsKey(
+            text,
+            style,
+            annotations,
+            placeholders,
+            density.density,
+            density.fontScale,
+            fontFamilyResolver,
+        )
+    SkiaParagraphIntrinsicsCache.get(key)?.let { return it }
+    return SkiaParagraphIntrinsics(
+            text,
+            style,
+            annotations,
+            placeholders,
+            density,
+            fontFamilyResolver,
+        )
+        .also { SkiaParagraphIntrinsicsCache.put(key, it) }
+}
 
 internal class SkiaParagraphIntrinsics(
     val text: String,
@@ -43,12 +135,15 @@ internal class SkiaParagraphIntrinsics(
     override var hasStaleResolvedFonts: Boolean by mutableStateOf(false)
         private set
 
+    private val layouterLock = makeSynchronizedObject()
     private var layouter: ParagraphLayouter? = newLayouter()
 
     fun layouter(): ParagraphLayouter {
-        val layouter = this.layouter ?: newLayouter()
-        this.layouter = null
-        return layouter
+        synchronized(layouterLock) {
+            val layouter = this.layouter ?: newLayouter()
+            this.layouter = null
+            return layouter
+        }
     }
 
     private fun newLayouter() = ParagraphLayouter(

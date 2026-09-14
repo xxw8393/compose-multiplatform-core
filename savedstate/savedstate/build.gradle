@@ -15,29 +15,35 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        namespace = "androidx.savedstate"
-        optimization {
-            it.consumerKeepRules.publish = true
-            it.consumerKeepRules.files.add(new File("proguard-rules.pro"))
+    //region ohos
+    ohos()
+    //endregion
+    redirect("androidx.savedstate") {
+        androidLibrary {
+            namespace = "org.jetbrains.savedstate"
+            optimization {
+                it.consumerKeepRules.publish = true
+                it.consumerKeepRules.files.add(new File("proguard-rules.pro"))
+            }
+            androidResources.enable = true
         }
-        androidResources.enable = true
+        //region ohos
+        desktop()
+        mac()
+        linux()
+        watchos()
+        tvos()
+        mingwX64()
+        js()
+        wasmJs()
+        //endregion
     }
-    desktop()
-    mac()
-    linux()
     ios()
-    watchos()
-    tvos()
-    mingwX64()
-    js()
-    wasmJs()
-    ohosArm64()
-    ohosX64()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
+        //region ohos
         commonMain.dependencies {
             api(project(":annotation:annotation"))
             implementation(project(":lifecycle:lifecycle-common"))
@@ -46,67 +52,20 @@ androidXMultiplatform {
             api(libs.kotlinSerializationCore)
         }
 
-        commonTest.dependencies {
-            implementation(project(":lifecycle:lifecycle-runtime"))
-            implementation(project(":kruth:kruth"))
-            implementation(libs.kotlinTest)
-            implementation(libs.kotlinCoroutinesTest)
-            implementation(libs.kotlinSerializationJson)
-        }
-
-        androidMain.dependencies {
-            api("androidx.annotation:annotation:1.8.1")
-            implementation("androidx.core:core-ktx:1.13.1")
-            implementation("androidx.core:core-viewtree:1.0.0")
-        }
-
-        androidDeviceTest.dependencies {
-            implementation("androidx.lifecycle:lifecycle-runtime:2.9.2")
-            implementation(libs.testExtJunit)
-            implementation(libs.testCore)
-            implementation(libs.testRunner)
-            implementation(libs.testRules)
-            implementation(libs.truth)
-        }
-
         create("nonAndroidMain").dependsOn(commonMain)
-        create("nonAndroidTest").dependsOn(commonTest)
-
         nonJvmMain.dependsOn(nonAndroidMain)
-        nonJvmTest.dependsOn(nonAndroidTest)
-
-        desktopMain.dependsOn(nonAndroidMain)
-        desktopTest.dependsOn(nonAndroidTest)
 
         nativeMain.dependencies {
             implementation(libs.atomicFu)
         }
 
-        webTest.dependencies {
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-        }
-    }
-}
-
-dependencies {
-    constraints {
-        // Prevents symbols duplication with old versions of JetBrains' fork.
-        // Starting with version 1.3.5, this module is published as empty artifact with dependency
-        // to this androidx module.
-        commonMainImplementation("org.jetbrains.androidx.savedstate:savedstate:1.3.5") {
-            because "prevents symbols duplication"
-        }
+        //endregion
     }
 }
 
 androidx {
     name = "Saved State"
     type = SoftwareType.PUBLISHED_LIBRARY
-    def savedstateSamples = findProject(":savedstate:savedstate-samples")
-    if (savedstateSamples != null) {
-        samples(savedstateSamples)
-    }
     inceptionYear = "2018"
     description = "Android Lifecycle Saved State"
 }

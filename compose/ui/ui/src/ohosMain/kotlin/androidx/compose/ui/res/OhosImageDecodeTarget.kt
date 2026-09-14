@@ -22,18 +22,26 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.unit.IntSize
 
-/** Layout-derived image decode target in physical pixels. */
+/**
+ * Layout-derived decode target in **pixels**.
+ *
+ * Layout size via [Modifier.ohosImageDecodeLayout] / bundled [OhosPainterResource.modifier].
+ * [OhosAutoTargetPainter] falls back to draw size when layout was not reported.
+ */
 class OhosImageDecodeTarget internal constructor(
     internal val requireVisibleForDecode: Boolean = false,
 ) {
     var widthPx: Int? by mutableStateOf(null)
     var heightPx: Int? by mutableStateOf(null)
+    /** When [requireVisibleForDecode], decode runs only while this is true. */
     var visibleForDecode by mutableStateOf(!requireVisibleForDecode)
+    /** Set when [updateDecodeTargetSize] received a layout-time size. */
     internal var layoutReported: Boolean = false
 }
 
@@ -53,30 +61,49 @@ internal fun bucketDecodeTargetPx(
     return ((value + safeStep - 1) / safeStep) * safeStep
 }
 
+internal fun bucketDecodeTargetSize(widthPx: Int, heightPx: Int): Pair<Int, Int> =
+    bucketDecodeTargetPx(widthPx) to bucketDecodeTargetPx(heightPx)
+
+/** Caps encoded intrinsic hint so Lazy measure does not expand to full image pixels. */
+internal fun capEncodedIntrinsicHint(srcWidth: Int, srcHeight: Int, capPx: Int): Size {
+    if (srcWidth <= 0 || srcHeight <= 0) return Size.Unspecified
+    if (capPx <= 0) return Size(srcWidth.toFloat(), srcHeight.toFloat())
+    val longEdge = maxOf(srcWidth, srcHeight)
+    if (longEdge <= capPx) return Size(srcWidth.toFloat(), srcHeight.toFloat())
+    val scale = capPx.toFloat() / longEdge.toFloat()
+    return Size(srcWidth * scale, srcHeight * scale)
+}
+
 internal fun OhosImageDecodeTarget.updateDecodeTargetSize(
     widthPx: Int,
     heightPx: Int,
     fromLayout: Boolean,
 ) {
     if (widthPx <= 0 || heightPx <= 0) return
-    val bucketWidth = bucketDecodeTargetPx(widthPx)
-    val bucketHeight = bucketDecodeTargetPx(heightPx)
-    if (this.widthPx == bucketWidth && this.heightPx == bucketHeight) return
-    this.widthPx = bucketWidth
-    this.heightPx = bucketHeight
+    val (bucketW, bucketH) = bucketDecodeTargetSize(widthPx, heightPx)
+    if (this.widthPx == bucketW && this.heightPx == bucketH) return
+    this.widthPx = bucketW
+    this.heightPx = bucketH
     if (fromLayout) layoutReported = true
 }
 
 internal fun OhosImageDecodeTarget.shouldStartDecode(targetReady: Boolean): Boolean {
     if (!targetReady) return false
-    return !requireVisibleForDecode || visibleForDecode
+    if (!requireVisibleForDecode) return true
+    return visibleForDecode
 }
 
+/**
+ * Reports laid-out size to [target] (bucketed). Use with explicit [rememberOhosImageDecodeTarget].
+ */
 fun Modifier.ohosImageDecodeTarget(target: OhosImageDecodeTarget): Modifier =
     onSizeChanged { size: IntSize ->
         target.updateDecodeTargetSize(size.width, size.height, fromLayout = true)
     }
 
+/**
+ * Gates decode until the node intersects the viewport (Lazy: layout may prefetch, decode waits).
+ */
 fun Modifier.ohosDecodeWhenVisible(target: OhosImageDecodeTarget): Modifier =
     onVisibilityChanged(minFractionVisible = 0.01f) { visible ->
         target.visibleForDecode = visible
@@ -94,6 +121,11 @@ internal fun buildOhosAutoDecodeModifier(
     return modifier
 }
 
+/**
+ * Layout-time target reporting for legacy [painterResource] auto mode.
+ *
+ * Prefer [rememberOhosPainterResource] which bundles the same modifier.
+ */
 fun Modifier.ohosImageDecodeLayout(
     painter: Painter,
     decodeOnlyWhenVisible: Boolean = false,

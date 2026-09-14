@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright (c) 2026-2026 Huawei Device Co., Ltd.
+
+     Licensed under the Apache License, Version 2.0 (the "License");
+     you may not use this file except in compliance with the License.
+     You may obtain a copy of the License at
+
+          http://www.apache.org/licenses/LICENSE-2.0
+
+     Unless required by applicable law or agreed to in writing, software
+     distributed under the License is distributed on an "AS IS" BASIS,
+     WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+     See the License for the specific language governing permissions and
+     limitations under the License.
+
+     Notes:
+     This is project config file for OpenHarmony OSS Audit Tool, if you have any questions or concerns, please email chenyaxun.
+-->
+
+<configuration>
+    <oatconfig>
+        <licensefile></licensefile>
+        <policylist>
+            <policy name="projectPolicy" desc="">
+                <!--policyitem type="compatibility" name="GPL-2.0+" path="abc/.*" desc="Process that runs independently, invoked by the X process."/-->
+                <!--policyitem type="license" name="LGPL" path="abc/.*" desc="Dynamically linked by module X"/-->
+                <policyitem type="copyright" name="Copyright (c) 2026 Eazytec Co., Ltd." path=".*" rule="may" group="defaultGroup" filefilter="copyrightPolicyFilter" desc="Developed by Eazytec Co., Ltd."/>
+                <policyitem type="copyright" name="Eazytec Co., Ltd." path=".*" rule="may" group="defaultGroup" filefilter="copyrightPolicyFilter" desc="Developed by Eazytec Co., Ltd."/>
+            </policy>
+        </policylist>
+        <filefilterlist>
+            <filefilter name="copyrightPolicyFilter" desc="Filters for compatibility，license header policies">
+                <filteritem type="filepath" name="navigation3/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/samples/.*" desc="sample files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/lint-baseline.xml" desc="lint baseline file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-runtime/samples/.*" desc="runtime sample files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-runtime/bcv/.*" desc="runtime bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/bcv/.*" desc="ui bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-benchmark/src/main/AndroidManifest.xml" desc="manifest file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-benchmark/src/androidTest/.*" desc="benchmark test files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-benchmark/.*" desc="benchmark files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-compose-compatibility-stub/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-compose/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-testing/api/.*" desc="testing API files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-testing/bcv/.*" desc="testing bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent/src/androidMain/res/.*" desc="resource files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent/bcv/.*" desc="binary compatibility validator files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
+                <filteritem type="filepath" name="compose/.*" desc="compose directory from JetBrains migration"/>
+            </filefilter>
+            <filefilter name="defaultPolicyFilter" desc="Filters for compatibility，license header policies">
+                <filteritem type="filepath" name="navigation3/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/samples/.*" desc="sample files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/lint-baseline.xml" desc="lint baseline file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-runtime/samples/.*" desc="runtime sample files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-runtime/bcv/.*" desc="runtime bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/bcv/.*" desc="ui bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-benchmark/src/main/AndroidManifest.xml" desc="manifest file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-benchmark/src/androidTest/.*" desc="benchmark test files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-benchmark/.*" desc="benchmark files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-compose-compatibility-stub/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-compose/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-testing/api/.*" desc="testing API files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-testing/bcv/.*" desc="testing bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent/src/androidMain/res/.*" desc="resource files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent/bcv/.*" desc="binary compatibility validator files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
+                <filteritem type="filepath" name="compose/.*" desc="compose directory from JetBrains migration"/>
+            </filefilter>
+            <filefilter name="binaryFileTypePolicyFilter" desc="Filters for resources files policies">
+                <filteritem type="filepath" name="navigation3/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/samples/.*" desc="sample files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/lint-baseline.xml" desc="lint baseline file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-runtime/samples/.*" desc="runtime sample files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-runtime/bcv/.*" desc="runtime bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-ui/bcv/.*" desc="ui bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-benchmark/src/main/AndroidManifest.xml" desc="manifest file from JetBrains migration"/>
+                <filteritem type="filepath" name="navigation3/navigation3-benchmark/src/androidTest/.*" desc="benchmark test files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-benchmark/.*" desc="benchmark files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-compose-compatibility-stub/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-compose/api/.*" desc="API signature files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-testing/api/.*" desc="testing API files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent-testing/bcv/.*" desc="testing bcv files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent/src/androidMain/res/.*" desc="resource files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/navigationevent/bcv/.*" desc="binary compatibility validator files from JetBrains migration"/>
+                <filteritem type="filepath" name="navigationevent/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
+                <filteritem type="filepath" name="compose/.*" desc="compose directory from JetBrains migration"/>
+            </filefilter>
+        </filefilterlist>
+    </oatconfig>
+</configuration>

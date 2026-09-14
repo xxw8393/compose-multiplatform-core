@@ -19,6 +19,7 @@ package androidx.compose.ui.arkui.density
 
 import androidx.compose.ui.arkui.messenger.MessengerOwner
 import androidx.compose.ui.arkui.messenger.send
+import kotlin.math.abs
 
 /**
  * Density Manager
@@ -35,6 +36,26 @@ internal class DensityManager(
     private var cachedFontWeightScale: Float? = null
     private var cachedBoldTextEnabled: Boolean? = null
     private var cachedColorMode: Int? = null
+    private var densityScale: Float = MaxDensityScale
+
+    var isSplitModeEnabled: Boolean = false
+        private set
+
+    fun setSplitModeEnabledAndReturnDensityChanged(value: Boolean): Boolean {
+        if (isSplitModeEnabled == value) return false
+        isSplitModeEnabled = value
+        if (value && densityScale != MaxDensityScale) {
+            val result = messenger.send(SEND_UPDATE_DPI_SCALE, MaxDensityScale.toString())
+            if (result != null) {
+                densityScale = result.toFloatOrNull()?.coerceIn(MinDensityScale, MaxDensityScale) ?: MaxDensityScale
+            } else {
+                densityScale = MaxDensityScale
+            }
+            resetCache()
+            return true
+        }
+        return false
+    }
 
     fun getDensity(): Float {
         cachedDensity?.let { return it }
@@ -51,6 +72,8 @@ internal class DensityManager(
         cachedDensity = density
         return density
     }
+
+    fun getRawDensity(): Float = getDensity() / densityScale
 
     fun getFontScale(): Float {
         cachedFontScale?.let { return it }
@@ -76,18 +99,6 @@ internal class DensityManager(
         return fontWeightScale
     }
 
-    fun getBoldTextEnabled(): Boolean {
-        cachedBoldTextEnabled?.let { return it }
-        val result = messenger.send(SEND_GET_BOLD_TEXT_ENABLED)
-        if (result == null) {
-            return false
-        }
-        val boldTextEnabled = result.toBooleanStrictOrNull() ?: false
-        androidx.compose.ui.graphics.kLog.d("FONT DensityManager:getBoldTextEnabled result=$result, boldTextEnabled=$boldTextEnabled")
-        cachedBoldTextEnabled = boldTextEnabled
-        return boldTextEnabled
-    }
-
     fun getColorMode(): Int {
         cachedColorMode?.let { return it }
         val result = messenger.send(SEND_GET_COLOR_MODE)
@@ -102,6 +113,24 @@ internal class DensityManager(
 
     fun invalidateColorModeCache() {
         cachedColorMode = null
+    }
+
+    fun updateDpiScale(scaleFactor: Float): Boolean {
+        if (isSplitModeEnabled) {
+            return false
+        }
+        val targetScale = scaleFactor.coerceIn(MinDensityScale, MaxDensityScale)
+        if (abs(targetScale - densityScale) < DensityScaleEpsilon) {
+            return false
+        }
+        val result = messenger.send(SEND_UPDATE_DPI_SCALE, targetScale.toString())
+        if (result == null) {
+            androidx.compose.ui.graphics.kLog.e("DensityManager:updateDpiScale failed to invoke updateDpiScale().")
+            return false
+        }
+        densityScale = result.toFloatOrNull()?.coerceIn(MinDensityScale, MaxDensityScale) ?: targetScale
+        resetCache()
+        return true
     }
 
     fun resetCache() {
@@ -120,7 +149,12 @@ internal class DensityManager(
         private const val SEND_GET_DENSITY = "compose.ui:Density.getDensity"
         private const val SEND_GET_FONT_SCALE = "compose.ui:Density.getFontScale"
         private const val SEND_GET_FONT_WEIGHT_SCALE = "compose.ui:Density.getFontWeightScale"
-        private const val SEND_GET_BOLD_TEXT_ENABLED = "compose.ui:Density.getBoldTextEnabled"
         private const val SEND_GET_COLOR_MODE = "compose.ui:Density.getColorMode"
+        private const val SEND_UPDATE_DPI_SCALE = "compose.ui:Density.updateDpiScale"
+        // Sync with RootColumnOverflowReporter.MinScaleFactor,
+        // RowColumnMeasurePolicy.MinRootColumnOverflowScale, and DensityManager.ets.MIN_DPI_SCALE.
+        private const val MinDensityScale = 0.85f
+        private const val MaxDensityScale = 1f
+        private const val DensityScaleEpsilon = 0.001f
     }
 }

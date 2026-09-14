@@ -162,6 +162,22 @@ private class CanvasLayersComposeSceneImpl(
     override val rootDragAndDropNode = ComposeSceneDragAndDropNode { focusedOwner.dragAndDropOwner }
 
     private val layers = mutableListOf<AttachedComposeSceneLayer>()
+
+    //region Ohos
+    // Per-scene draw strategy from SceneDrawStrategyRegistry (null → single-pass); resolved lazily so
+    // it works whether registration ran before or after scene creation.
+    private var sceneDrawStrategy: SceneDrawStrategy? = null
+    private var sceneDrawStrategyResolved = false
+
+    private fun resolveSceneDrawStrategy(): SceneDrawStrategy? {
+        if (!sceneDrawStrategyResolved && SceneDrawStrategyRegistry.isRegistered) {
+            sceneDrawStrategy = SceneDrawStrategyRegistry.create()
+            sceneDrawStrategyResolved = true
+        }
+        return sceneDrawStrategy
+    }
+    //endregion
+
     private val _layersCopyCache = CopiedList {
         it.addAll(layers)
     }
@@ -202,6 +218,7 @@ private class CanvasLayersComposeSceneImpl(
         onOwnerRemoved(mainOwner)
         mainOwner.dispose()
         forEachLayer { it.close() }
+        sceneDrawStrategy?.dispose() //region ohos
         super.close()
     }
 
@@ -218,7 +235,26 @@ private class CanvasLayersComposeSceneImpl(
         }
         return IntSize(width, height)
     }
-
+//region Ohos Code
+    override fun outerContainerOffsetChange(x: Float, y: Float): Unit {
+        mainOwner.outerContainerOffsetChange(x, y)
+    }
+    override fun getMeasuredContentSize(): IntSize {
+        check(!isClosed) { "ComposeScene is closed" }
+        // Don't use mainOwner.root.width here, as it strictly coerced by [constraints]
+        val children = mainOwner.owner.root.children
+        return IntSize(
+            width = children.maxOfOrNull { it.outerCoordinator.measuredWidth } ?: 0,
+            height = children.maxOfOrNull { it.outerCoordinator.measuredHeight } ?: 0,
+        )
+    }
+    override fun hitTestComposeView(position: Offset, event: Any?): Boolean {
+        return hitTestInteropView(position) == null
+    }
+    override fun hitTestInteropView(position: Offset, event: Any?): Boolean {
+        return hitTestInteropView(position) != null
+    }
+//endregion
     override fun invalidatePositionInWindow() {
         check(!isClosed) { "invalidatePositionInWindow called after ComposeScene is closed" }
         forEachOwner { it.invalidatePositionInWindow() }
@@ -303,7 +339,14 @@ private class CanvasLayersComposeSceneImpl(
     }
 
     override fun doDraw(canvas: Canvas) {
-        forEachOwner { it.draw(canvas) }
+        _ownersCopyCache.withCopy { owners ->
+            val strategy = resolveSceneDrawStrategy()
+            if (strategy == null) {
+                owners.fastForEach { it.draw(canvas) }
+            } else {
+                strategy.draw(owners, canvas) { owners.fastForEach { it.draw(canvas) } }
+            }
+        }
     }
 
     override var showLayoutBounds: Boolean = false

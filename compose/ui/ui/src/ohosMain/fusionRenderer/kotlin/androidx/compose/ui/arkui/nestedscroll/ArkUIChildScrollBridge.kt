@@ -67,15 +67,10 @@ class ArkUIChildScrollBridge internal constructor(
     val density: Float
         get() = densityProvider()
 
-    /**
-     * Re-entrancy guard: while [dispatchPreScroll] is calling dispatchRawDelta, the inner
-     * LazyColumn's scroll may trigger [ArkUIParentScrollBridge.scrollByVp] -> outer ArkUI
-     * scroller.scrollBy (NAPI), which synchronously fires outer List's onScrollFrameBegin ->
-     * consumeOuterScroll -> re-enters [dispatchPreScroll], causing infinite recursion (SIGSEGV).
-     *
-     * Set at dispatchPreScroll entry, cleared at exit; recursive calls return 0 immediately.
-     */
-    private var inFlight: Boolean = false
+    // Parent-unified-dispatch model: no inFlight guard needed: the inner is command-driven by the outer
+    // via dispatchRawDelta (raw path, bypasses nested-scroll dispatch), and the inner sets
+    // userScrollEnabled=false, so there is no inner gesture / onPostScroll -> scrollByVp -> onScrollFrameBegin
+    // reentry to guard against. Edge-hit handoff is done by offsetRemain (the outer self-scrolls the leftover).
 
     /**
      * @param dispatchRawDelta typically `ScrollableState::dispatchRawDelta`.
@@ -92,31 +87,26 @@ class ArkUIChildScrollBridge internal constructor(
     }
 
     /**
-     * Synchronous query: the outer wants to scroll [offsetPx] px this frame — how much can
-     * the inner Compose consume?
+     * Outer's per-frame query: the outer ArkUI scrollable wants to scroll [offsetPx] this frame —
+     * how much does the inner Compose consume?
      *
-     * Sign convention: [offsetPx] matches ArkUI offset sign (positive = content pushed up /
-     * viewport moves down, i.e. finger swipes up). Compose `ScrollableState.dispatchRawDelta`
-     * uses the same sign, so we pass through directly without negation. The returned
-     * consumedPx has the same sign; outer ETS computes offsetRemain = offsetVp - consumedPx/density.
+     * Parent-unified-dispatch model: the outer is the **sole driver**: it command-drives the inner via
+     * [dispatchRawDelta] and returns the **real consumed** amount. The outer ETS computes
+     * offsetRemain = offset - consumed, so at the inner's top/bottom edge the inner consumes 0 ->
+     * offsetRemain = offset -> the outer takes over (follows the finger). Mid-content the inner consumes
+     * the full offset -> offsetRemain = 0 -> the outer stays. This mirrors HarmonyOS Web nested scrolling
+     * (scroll offset uniformly dispatched by the scrolling parent).
      *
-     * Fling uses the same code path as drag — ETS maps ScrollState to [NestedScrollSource]
-     * and passes it through. The fling physics curve is driven by the outer ArkUI engine;
-     * the inner only does per-frame consumption.
+     * Pairs with the inner setting `userScrollEnabled = false`: raw touch no longer self-drives the inner
+     * (no #5 double-drive) and the inner has no own fling (#6). [dispatchRawDelta] is the raw path
+     * (bypasses nested-scroll dispatch), so it never triggers scrollByVp -> onScrollFrameBegin reentry.
      *
-     * Re-entrancy guard: see [inFlight]. When parent + child bridges are both wired,
-     * dispatchRawDelta hitting the edge triggers a NAPI callback back to outer, which
-     * re-enters this function. The guard breaks the recursion.
+     * Sign: [offsetPx] matches the ArkUI offset sign; the returned consumed has the same sign.
+     * No sink registered (no inner) -> returns 0 -> offsetRemain=offset -> the outer scrolls independently.
      */
     fun dispatchPreScroll(offsetPx: Float, source: NestedScrollSource): Float {
-        if (inFlight) return 0f
         val fn = dispatchRawDelta ?: return 0f
-        inFlight = true
-        try {
-            return fn(offsetPx)
-        } finally {
-            inFlight = false
-        }
+        return fn(offsetPx)
     }
 }
 

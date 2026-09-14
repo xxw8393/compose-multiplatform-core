@@ -191,7 +191,10 @@ object SemanticsProperties {
     /** @see SemanticsPropertyReceiver.accessibilityRoute */
     val IsRouteNode = AccessibilityKey<Unit>("IsRouteNode")
 
-    /** Stable route owner id used by platform accessibility bridges across semantics id reuse. */
+    /**
+     * [androidx.navigation.NavBackStackEntry.id] for the composable surface that owns this route node.
+     * Lets accessibility bridges detect navigation when semantics [SemanticsNode.id] is reused.
+     */
     val NavigationBackStackEntryId = AccessibilityKey<String>("NavigationBackStackEntryId")
 
     /**
@@ -1156,7 +1159,14 @@ fun SemanticsPropertyReceiver.dialog() {
     this[SemanticsProperties.IsDialog] = Unit
 }
 
-/** Marks a navigation boundary and optionally associates it with a stable route owner id. */
+/**
+ * Custom semantic marker to identify a navigation boundary / physical page route.
+ * This is incredibly useful for accessibility bridging layers to deterministically
+ * detect page navigations (e.g. issuing PAGE_OPEN events to screen readers).
+ *
+ * @param backStackEntryId pass [androidx.navigation.NavBackStackEntry.id] from [NavHost] so the
+ * bridge can detect route changes even when the route [SemanticsNode] keeps the same id.
+ */
 fun SemanticsPropertyReceiver.accessibilityRoute(backStackEntryId: String? = null) {
     this[SemanticsProperties.IsRouteNode] = Unit
     if (backStackEntryId != null) {

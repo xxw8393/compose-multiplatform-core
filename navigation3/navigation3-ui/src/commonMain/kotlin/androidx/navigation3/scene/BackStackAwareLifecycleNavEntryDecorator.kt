@@ -18,6 +18,8 @@ package androidx.navigation3.scene
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.Lifecycle
@@ -42,8 +44,28 @@ internal fun <T : Any> rememberBackStackAwareLifecycleNavEntryDecorator(
     val updatedEntries by rememberUpdatedState(entries)
     return NavEntryDecorator { entry ->
         val isInBackStack = updatedEntries.fastAnyOrAny { it.contentKey == entry.contentKey }
-        val maxLifecycle = if (isInBackStack) Lifecycle.State.RESUMED else Lifecycle.State.CREATED
+        val backStackMaxLifecycle =
+            if (isInBackStack) Lifecycle.State.RESUMED else Lifecycle.State.CREATED
+        val maxLifecycle =
+            minLifecycleState(
+                backStackMaxLifecycle,
+                LocalNavEntryMaxLifecycleOverrides.current[entry.contentKey],
+            )
         val owner = rememberLifecycleOwner(maxLifecycle = maxLifecycle)
         CompositionLocalProvider(LocalLifecycleOwner provides owner) { entry.Content() }
     }
 }
+
+
+//region ohos
+/** Lifecycle caps for scenes that keep a hidden entry composed to retain its state. */
+internal val LocalNavEntryMaxLifecycleOverrides:
+    ProvidableCompositionLocal<Map<Any, Lifecycle.State>> = compositionLocalOf { emptyMap() }
+
+private fun minLifecycleState(
+    first: Lifecycle.State,
+    second: Lifecycle.State?,
+): Lifecycle.State =
+    if (second == null || first.ordinal <= second.ordinal) first else second
+
+//endregion

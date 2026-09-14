@@ -118,6 +118,19 @@ object WindowOrientationManager {
         return manager.getPreferredOrientation()
     }
 
+    /**
+     * Gets current physical display orientation from display.getDefaultDisplaySync().
+     *
+     * Display orientation values:
+     * 0 = PORTRAIT, 1 = LANDSCAPE, 2 = PORTRAIT_INVERTED, 3 = LANDSCAPE_INVERTED
+     *
+     * @return display orientation value, or 0 (PORTRAIT) on failure
+     */
+    fun getDisplayOrientation(): Int {
+        val manager = WindowStageManager.activeManagerOrNull() ?: return 0
+        return manager.getDisplayOrientation()
+    }
+
     internal fun consumePendingPreferredOrientation(): WindowOrientation? {
         val pending = pendingPreferredOrientation
         pendingPreferredOrientation = null

@@ -7,6 +7,7 @@ package androidx.compose.ui.platform
 
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_setUiDvsyncSwitch
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlinx.cinterop.COpaquePointerVar
@@ -24,7 +25,9 @@ import platform.arkui.OH_ArkUI_GetContextFromNapiValue
 
 /** ArkUI UI DVSync is scoped by context, which can be shared by multiple CMP controllers. */
 @OptIn(ExperimentalForeignApi::class)
-private object UiDvsyncContextRegistry {
+internal class UiDvsyncContextRegistry(
+    private val setUiDvsyncSwitch: (ArkUI_ContextHandle, Boolean) -> Int,
+) {
     private data class State(
         var ownerCount: Int = 0,
         var requestCount: Int = 0,
@@ -38,90 +41,149 @@ private object UiDvsyncContextRegistry {
         val state = states.getOrPut(handle) { State() }
         state.ownerCount++
         state.requestCount += pendingRequests
-        reconcile(handle, state)
+        reconcile(handle, state, "context_bind")
     }
 
-    fun unbind(handle: ArkUI_ContextHandle, ownedRequests: Int) {
-        val state = states[handle] ?: return
+    fun unbind(handle: ArkUI_ContextHandle, ownedRequests: Int, reason: String) {
+        val state = states[handle]
+        if (state == null) {
+            kLog.w("UiDvsync.ContextRegistry unbind skipped reason=missingContext source=$reason")
+            return
+        }
+        if (ownedRequests > state.requestCount) {
+            kLog.w(
+                "UiDvsync.ContextRegistry request mismatch source=$reason " +
+                    "ownedRequests=$ownedRequests contextRequests=${state.requestCount}"
+            )
+        }
         state.requestCount = (state.requestCount - ownedRequests).coerceAtLeast(0)
         state.ownerCount = (state.ownerCount - 1).coerceAtLeast(0)
-        reconcile(handle, state)
+        reconcile(handle, state, reason)
         if (state.ownerCount == 0 && state.requestCount == 0 && !state.applied) {
             states.remove(handle)
         }
     }
 
     fun acquire(handle: ArkUI_ContextHandle) {
-        val state = states[handle] ?: return
+        val state = states[handle]
+        if (state == null) {
+            kLog.w("UiDvsync.ContextRegistry acquire skipped reason=contextNotBound")
+            return
+        }
         state.requestCount++
-        reconcile(handle, state)
+        reconcile(handle, state, "fling_acquire")
     }
 
     fun release(handle: ArkUI_ContextHandle) {
-        val state = states[handle] ?: return
-        if (state.requestCount <= 0) return
+        val state = states[handle]
+        if (state == null || state.requestCount <= 0) {
+            kLog.w("UiDvsync.ContextRegistry release skipped reason=noActiveRequest")
+            return
+        }
         state.requestCount--
-        reconcile(handle, state)
+        reconcile(handle, state, "fling_release")
     }
 
-    private fun reconcile(handle: ArkUI_ContextHandle, state: State) {
+    private fun reconcile(handle: ArkUI_ContextHandle, state: State, reason: String) {
         val enable = state.requestCount > 0
         if (state.applied == enable) return
 
-        val result = androidx_compose_ui_arkui_utils_setUiDvsyncSwitch(handle, enable)
+        val result = setUiDvsyncSwitch(handle, enable)
         if (result == 0) {
             state.applied = enable
+            kLog.i(
+                "UiDvsync.SystemApi stateChanged source=$reason enable=$enable " +
+                    "requestCount=${state.requestCount} ownerCount=${state.ownerCount} result=0"
+            )
+        } else {
+            kLog.w(
+                "UiDvsync.SystemApi failed source=$reason enable=$enable " +
+                    "requestCount=${state.requestCount} ownerCount=${state.ownerCount} result=$result"
+            )
         }
     }
 }
 
 @OptIn(ExperimentalForeignApi::class)
-internal class FusionRendererUiDvsyncLease {
+private val uiDvsyncContextRegistry = UiDvsyncContextRegistry(
+    setUiDvsyncSwitch = ::androidx_compose_ui_arkui_utils_setUiDvsyncSwitch,
+)
+
+@OptIn(ExperimentalForeignApi::class)
+internal class FusionRendererUiDvsyncLease(
+    private val controllerId: Int,
+    private val contextRegistry: UiDvsyncContextRegistry = uiDvsyncContextRegistry,
+) {
     private var contextHandle: ArkUI_ContextHandle? = null
     private var requestCount = 0
 
     fun bindContext(uiContext: napi_value) {
-        val newHandle = resolveArkUIContextHandle(uiContext)
+        val result = resolveArkUIContextHandle(uiContext)
+        val newHandle = result.handle
         if (newHandle == null) {
-            updateContextHandle(null)
+            bindContextHandle(null, "context_resolve_failed")
+            kLog.w(
+                "Scrollable.Fling.RootNodeBridge resolveContextFailed " +
+                    "errorCode=${result.errorCode} controllerId=$controllerId"
+            )
             return
         }
-        updateContextHandle(newHandle)
+        bindContextHandle(newHandle, "context_rebind")
     }
 
     fun acquire() {
         requestCount++
-        contextHandle?.let(UiDvsyncContextRegistry::acquire)
+        contextHandle?.let(contextRegistry::acquire)
     }
 
     fun release() {
-        if (requestCount <= 0) return
+        if (requestCount <= 0) {
+            kLog.w("UiDvsync lease release skipped reason=noActiveRequest")
+            return
+        }
         requestCount--
-        contextHandle?.let(UiDvsyncContextRegistry::release)
+        contextHandle?.let(contextRegistry::release)
     }
 
     fun dispose() {
-        updateContextHandle(null)
+        bindContextHandle(null, "surface_destroyed")
         requestCount = 0
     }
 
-    private fun updateContextHandle(newHandle: ArkUI_ContextHandle?) {
+    internal fun bindContextHandle(
+        newHandle: ArkUI_ContextHandle?,
+        reason: String = "context_rebind",
+    ) {
         val oldHandle = contextHandle
         if (oldHandle == newHandle) return
 
         if (oldHandle != null) {
-            UiDvsyncContextRegistry.unbind(oldHandle, requestCount)
+            contextRegistry.unbind(oldHandle, requestCount, reason)
         }
         contextHandle = newHandle
         if (newHandle != null) {
-            UiDvsyncContextRegistry.bind(newHandle, requestCount)
+            contextRegistry.bind(newHandle, requestCount)
+        }
+        if (oldHandle != null && newHandle != null) {
+            kLog.i(
+                "UiDvsync context rebound requestCount=$requestCount controllerId=$controllerId"
+            )
         }
     }
 }
 
 internal object FusionRendererUiDvsyncStrategy : UiDvsyncStrategy {
     override fun acquireForFling(container: ComposeArkUIViewContainer): (() -> Unit)? {
-        val fusionContext = container.rendererBackendContext as? FusionRendererContext ?: return null
+        val backendContext = container.rendererBackendContext
+        val fusionContext = backendContext as? FusionRendererContext
+        if (fusionContext == null) {
+            kLog.w(
+                "Scrollable.Fling.FusionDispatcher skipped reason=noFusionContext " +
+                    "controllerId=${container.hashCode()} " +
+                    "backendContextPresent=${backendContext != null}"
+            )
+            return null
+        }
 
         fusionContext.setUiDvsyncSwitchForFling(true)
         var released = false
@@ -140,12 +202,22 @@ internal fun fusionRendererSetRootFrameNode(
     uiContext: napi_value,
 ) {
     val container = controller as? ComposeArkUIViewContainer
-    val context = container?.rendererBackendContext as? FusionRendererContext ?: return
+    val context = container?.rendererBackendContext as? FusionRendererContext
+    if (context == null) {
+        kLog.w("Scrollable.Fling.RootNodeBridge skipped reason=noFusionContext")
+        return
+    }
     context.bindUiDvsyncContext(uiContext)
 }
 
 @OptIn(ExperimentalForeignApi::class)
-private fun resolveArkUIContextHandle(uiContext: napi_value): ArkUI_ContextHandle? {
+private data class ArkUIContextHandleResult(
+    val handle: ArkUI_ContextHandle?,
+    val errorCode: Int,
+)
+
+@OptIn(ExperimentalForeignApi::class)
+private fun resolveArkUIContextHandle(uiContext: napi_value): ArkUIContextHandleResult {
     return memScoped {
         val handleVar = alloc<COpaquePointerVar>()
         val result = OH_ArkUI_GetContextFromNapiValue(
@@ -153,10 +225,13 @@ private fun resolveArkUIContextHandle(uiContext: napi_value): ArkUI_ContextHandl
             uiContext,
             handleVar.ptr.reinterpret<CPointerVarOf<CPointer<cnames.structs.ArkUI_Context>>>(),
         )
-        if (result == 0) {
-            handleVar.ptr[0]?.reinterpret<cnames.structs.ArkUI_Context>()
-        } else {
-            null
-        }
+        ArkUIContextHandleResult(
+            handle = if (result == 0) {
+                handleVar.ptr[0]?.reinterpret<cnames.structs.ArkUI_Context>()
+            } else {
+                null
+            },
+            errorCode = result,
+        )
     }
 }

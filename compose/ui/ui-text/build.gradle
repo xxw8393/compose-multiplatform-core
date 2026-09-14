@@ -35,6 +35,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.ui") {
         androidLibrary {
             compileSdk = 35
@@ -44,11 +45,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -69,7 +66,7 @@ androidXMultiplatform {
 
             // TODO: Pin androidx.collection when SieveCache is available
             // implementation("androidx.collection:collection:1.4.2")
-            implementation(project(":collection:collection"))
+            implementation(project(":collection:collection")) //region ohos
         }
 
         commonTest.dependencies {
@@ -154,7 +151,9 @@ androidXMultiplatform {
             dependsOn(skikoMain)
             dependencies {
                 // To comply with Klib resolver until https://youtrack.jetbrains.com/issue/KT-61096 is fixed
+                //region ohos
                 implementation(project(":collection:collection"))
+                //endregion
             }
         }
 
@@ -165,11 +164,6 @@ androidXMultiplatform {
         nativeMain {
             dependsOn(nonJvmMain)
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
 
         nativeTest {
             dependsOn(nonJvmTest)

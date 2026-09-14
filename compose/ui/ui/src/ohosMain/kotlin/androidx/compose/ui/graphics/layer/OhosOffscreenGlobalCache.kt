@@ -25,6 +25,37 @@ import androidx.compose.ui.graphics.kLog
  */
 @OptIn(InternalComposeUiApi::class, InternalComposeApi::class)
 internal object OhosOffscreenGlobalCache {
+    private const val DEFAULT_SNAPSHOT_BUDGET_BYTES = 8L * 1024 * 1024
+
+    /**
+     * Installs process-wide offscreen snapshot cache when [offscreenCacheEnabled] and not already present.
+     * [budgetBytes] 0 means keep existing budget or apply [DEFAULT_SNAPSHOT_BUDGET_BYTES] on first install.
+     */
+    fun installIfNeeded(offscreenCacheEnabled: Boolean, budgetBytes: Long) {
+        if (budgetBytes > 0L) {
+            OhosOffscreenSnapshotBudget.maxSizeBytes = budgetBytes
+        }
+        if (!offscreenCacheEnabled || LayerSnapshotCacheHolder.cache != null) return
+        LayerSnapshotCacheHolder.cache = OhosLayerSnapshotCache()
+        if (LayerSnapshotCacheHolder.surfacePool == null) {
+            LayerSnapshotCacheHolder.surfacePool = DefaultOffscreenSurfacePool()
+        }
+        if (OhosOffscreenSnapshotBudget.maxSizeBytes == 0L) {
+            OhosOffscreenSnapshotBudget.maxSizeBytes = DEFAULT_SNAPSHOT_BUDGET_BYTES
+        }
+        LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
+        kLog.i(
+            "LayerSnapshotCache:",
+            "installed OhosLayerSnapshotCache, budget=${OhosOffscreenSnapshotBudget.maxSizeBytes / (1024 * 1024)}MB"
+        )
+    }
+
+    /** Drops stale GPU snapshots after Skia session generation changes; keeps cache installed. */
+    fun clearSnapshotEntriesIfInstalled() {
+        (LayerSnapshotCacheHolder.cache as? OhosLayerSnapshotCache)?.clearAll()
+        LayerSnapshotCacheHolder.surfacePool?.drainPool(0f)
+    }
+
     fun releaseIfInstalled() {
         val cache = LayerSnapshotCacheHolder.cache
         if (cache == null && LayerSnapshotCacheHolder.surfacePool == null &&

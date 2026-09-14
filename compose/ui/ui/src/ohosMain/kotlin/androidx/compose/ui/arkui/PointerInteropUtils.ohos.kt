@@ -89,7 +89,7 @@ private fun PointerEvent.toTouchEventScope(
     requireNotNull(touchEvent) {
         "The PointerEvent receiver cannot have a null TouchEvent."
     }
-    // Axis fallback payloads do not carry touch points and must not enter ArkUI touch interop.
+    // Axis/scroll fallback payloads only carry scrollDelta* and position; skip interop dispatch.
     if (!touchEvent.hasInteropTouchPoints()) {
         return
     }

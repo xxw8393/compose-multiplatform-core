@@ -21,6 +21,7 @@ import androidx.compose.foundation.OverscrollEffect
 import androidx.compose.foundation.checkScrollableContainerConstraints
 import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.foundation.internal.requirePreconditionNotNull
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,6 +36,7 @@ import androidx.compose.foundation.lazy.layout.lazyLayoutBeyondBoundsModifier
 import androidx.compose.foundation.lazy.layout.lazyLayoutItemAnimator
 import androidx.compose.foundation.lazy.layout.lazyLayoutSemantics
 import androidx.compose.foundation.lazy.layout.rememberLazyLayoutBringIntoViewSpec
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.scrollableArea
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -109,7 +111,15 @@ internal fun LazyList(
             graphicsContext,
             if (stickyHeadersEnabled) StickyItemsPlacement.StickToTopPlacement else null,
         )
-
+    // region Tencent Code
+    // Preserve the original var name to make less changes
+    @Suppress("NAME_SHADOWING")
+    val overscrollEffect = if (overscrollEffect == null) {
+        rememberOverscrollEffect()
+    } else {
+        remember { overscrollEffect }
+    }
+    // endregion
     val orientation = if (isVertical) Orientation.Vertical else Orientation.Horizontal
 
     val beyondBoundsModifier =

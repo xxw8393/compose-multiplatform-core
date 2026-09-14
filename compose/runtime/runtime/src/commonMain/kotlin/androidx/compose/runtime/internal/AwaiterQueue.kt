@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.compose.runtime.internal
 
 import androidx.collection.mutableObjectListOf
@@ -44,9 +48,6 @@ internal class AwaiterQueue<A : Awaiter> {
      */
     val hasAwaiters: Boolean
         get() = pendingAwaitersCountUnlocked.hasAwaiters()
-
-    val awaiterCount: Int
-        get() = pendingAwaitersCountUnlocked.count()
 
     fun addAwaiter(awaiter: A, onFirstAwaiter: (() -> Unit)?): CancellationHandle {
         var awaitersVersion = -1
@@ -95,6 +96,18 @@ internal class AwaiterQueue<A : Awaiter> {
         }
     }
 
+    //region ohos
+    /** Inspects at most [limit] pending awaiters while holding the queue lock. Returns the count. */
+    fun inspectAwaiters(limit: Int, inspect: (A) -> Unit): Int =
+        synchronized(lock) {
+            val count = awaiters.size
+            for (index in 0 until minOf(limit.coerceAtLeast(0), count)) {
+                inspect(awaiters[index])
+            }
+            count
+        }
+
+    //endregion
     fun fail(cause: Throwable) {
         synchronized(lock) {
             if (failureCause != null) return
@@ -135,8 +148,6 @@ private value class AtomicAwaitersCount private constructor(private val value: A
     constructor() : this(AtomicInt(0))
 
     inline fun hasAwaiters(): Boolean = value.get().count > 0
-
-    inline fun count(): Int = value.get().count
 
     inline fun incrementVersionAndResetCount() {
         update { pack(version = it.version + 1, count = 0) }

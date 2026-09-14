@@ -33,6 +33,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.material3.adaptive") {
         androidLibrary {
             compileSdk = 35
@@ -43,11 +44,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -55,8 +52,11 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            api(project(":collection:collection")) // TODO: keep it fork until we bump the foundation version which brings the collections transitively
+            //region ohos
+            api(project(":collection:collection"))
+            //endregion
             api(project(":compose:material3:adaptive:adaptive"))
+            //region ohos
             api(project(":compose:animation:animation-core"))
             api(project(":compose:ui:ui"))
             implementation(project(":compose:animation:animation"))
@@ -64,6 +64,7 @@ androidXMultiplatform {
             implementation(project(":compose:foundation:foundation-layout"))
             implementation(project(":compose:ui:ui-geometry"))
             implementation(project(":window:window-core"))
+            //endregion
         }
 
         commonTest.dependencies {
@@ -126,16 +127,6 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(skikoTest)
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(nativeTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
 
         webMain {
             dependsOn(skikoMain)

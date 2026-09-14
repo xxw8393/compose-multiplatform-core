@@ -28,8 +28,10 @@ androidXMultiplatform {
     androidLibrary {
         namespace = "androidx.compose.export"
     }
-    ohosArm64()
-    ohosX64()
+    //region ohos
+    ohos()
+    //endregion
+    ios()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
@@ -38,16 +40,22 @@ androidXMultiplatform {
             implementation(project(":compose:ui:ui"))
         }
 
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(commonMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
+        // These files use target-only ArkTS/N-API and ArkUI CInterop symbols. Kotlin 2.4 also
+        // compiles ohosMain as an intermediate metadata source set, where those symbols are not
+        // available. Therefore, exclude src/ohosMain from that metadata compilation and attach
+        // the same directory directly to both concrete OHOS target compilations below. The source
+        // files are still compiled and published for ohosArm64 and ohosX64; they are not discarded.
+        // Unlike latest-forked, do not make ohosX64Main depend on ohosArm64Main: the two
+        // architectures are sibling targets and must not inherit each other's target metadata.
+        ohosMain.kotlin.setSrcDirs([])
+        ohosArm64Main.kotlin.srcDir("src/ohosMain/kotlin")
+        ohosX64Main.kotlin.srcDir("src/ohosMain/kotlin")
 
-        [ohosMain, ohosArm64Main, ohosX64Main].each { sourceSet ->
-            sourceSet.languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
-            sourceSet.languageSettings.optIn("kotlin.experimental.ExperimentalNativeApi")
-            sourceSet.languageSettings.optIn("androidx.compose.ui.InternalComposeUiApi")
-            sourceSet.languageSettings.optIn("androidx.compose.ui.annotation.InternalComposeApi")
+        configureEach {
+            languageSettings.optIn("kotlinx.cinterop.ExperimentalForeignApi")
+            languageSettings.optIn("kotlin.experimental.ExperimentalNativeApi")
+            languageSettings.optIn("androidx.compose.ui.InternalComposeUiApi")
+            languageSettings.optIn("androidx.compose.ui.annotation.InternalComposeApi")
         }
     }
 }

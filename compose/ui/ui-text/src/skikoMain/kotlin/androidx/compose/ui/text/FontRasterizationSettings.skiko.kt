@@ -106,6 +106,13 @@ class FontRasterizationSettings(
                     hinting = FontHinting.Normal, // Completely ignored on macOS
                     autoHintingForced = false, // Completely ignored on macOS
                 )
+
+                Platform.OHOS -> FontRasterizationSettings(
+                    subpixelPositioning = true,
+                    smoothing = FontSmoothing.AntiAlias,
+                    hinting = FontHinting.Slight,
+                    autoHintingForced = false,
+                )
             }
         }
     }

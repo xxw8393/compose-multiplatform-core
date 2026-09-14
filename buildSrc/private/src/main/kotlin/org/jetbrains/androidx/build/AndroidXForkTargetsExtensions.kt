@@ -171,13 +171,15 @@ fun configureDarwinFlags(project: Project) {
              it.freeCompilerArgs += flags
         }
     }
-    val darwinTargets =
-        setOf(KonanTarget.MACOS_ARM64, KonanTarget.IOS_ARM64, KonanTarget.IOS_SIMULATOR_ARM64)
-    project.multiplatformExtension!!.targets
-        .withType(KotlinNativeTarget::class.java)
-        .configureEach { target ->
-            if (target.konanTarget in darwinTargets) target.configureFreeCompilerArgs()
-        }
+    project.multiplatformExtension!!.run {
+        //region ohos
+        // The OHOS fork publishes only Android, iOS, and OHOS. Do not create a macOS target merely
+        // to configure Darwin linker flags; configure only the two iOS targets declared by ios().
+        // macosArm64 { configureFreeCompilerArgs() }
+        //endregion
+        iosArm64 { configureFreeCompilerArgs() }
+        iosSimulatorArm64 { configureFreeCompilerArgs() }
+    }
 }
 
 /**

@@ -43,7 +43,9 @@ public actual open class NavGraphBuilder : NavDestinationBuilder<NavGraph> {
         provider: NavigatorProvider,
         startDestination: KClass<*>,
         route: KClass<*>?,
-        typeMap: Map<KType, @JvmSuppressWildcards NavType<*>>,
+        //region ohos
+        typeMap: Map<KType, /* @JvmSuppressWildcards */ NavType<*>>,
+        //endregion
     ) : super(provider[NavGraphNavigator::class], route, typeMap) {
         this.provider = provider
         this.startDestinationClass = startDestination
@@ -53,7 +55,9 @@ public actual open class NavGraphBuilder : NavDestinationBuilder<NavGraph> {
         provider: NavigatorProvider,
         startDestination: Any,
         route: KClass<*>?,
-        typeMap: Map<KType, @JvmSuppressWildcards NavType<*>>,
+        //region ohos
+        typeMap: Map<KType, /* @JvmSuppressWildcards */ NavType<*>>,
+        //endregion
     ) : super(provider[NavGraphNavigator::class], route, typeMap) {
         this.provider = provider
         this.startDestinationObject = startDestination

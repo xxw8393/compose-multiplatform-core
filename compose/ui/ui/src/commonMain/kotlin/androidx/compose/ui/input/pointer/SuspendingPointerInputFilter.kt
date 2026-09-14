@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.input.pointer
 
+import androidx.compose.runtime.ComposeEnableCachedThrowable
 import androidx.compose.runtime.collection.mutableVectorOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
@@ -405,6 +406,10 @@ fun SuspendingPointerInputModifierNode(
     return SuspendingPointerInputModifierNodeImpl(null, null, null, pointerInputHandler)
 }
 
+// region Tencent Code
+private val CachedPointerInputResetException = PointerInputResetException()
+// end region
+
 /**
  * Supports suspending pointer event handling. This is used by [pointerInput], so in most cases you
  * should just use [pointerInput] for suspending pointer input. Creating a
@@ -448,8 +453,8 @@ sealed interface SuspendingPointerInputModifierNode : PointerInputModifierNode {
     // NOTE: If you implement this interface, replace the default implementation. For more
     // technical details, see aosp/3070509
     var pointerInputEventHandler: PointerInputEventHandler
-        get() = TODO("pointerInputEventHandler must be implemented (get()).")
-        set(value) = TODO("pointerInputEventHandler must be implemented (set($value)).")
+        get() = throw NotImplementedError("pointerInputEventHandler must be implemented (get()).")
+        set(value) = throw NotImplementedError("pointerInputEventHandler must be implemented (set($value)).")
 
     /**
      * Resets the underlying coroutine used to run the handler for input pointer events. This should
@@ -611,7 +616,10 @@ internal class SuspendingPointerInputModifierNodeImpl(
     override fun resetPointerInputHandler() {
         val localJob = pointerInputJob
         if (localJob != null) {
-            localJob.cancel(PointerInputResetException())
+            localJob.cancel(
+                if (ComposeEnableCachedThrowable) CachedPointerInputResetException
+                else PointerInputResetException()
+            )
             pointerInputJob = null
         }
     }
@@ -906,7 +914,7 @@ expect class PointerEventTimeoutCancellationException(time: Long) : Cancellation
  * lookups to build the exception message and stack trace collection. Remove if these are changed in
  * kotlinx.coroutines.
  */
-internal class PointerInputResetException() :
+internal class PointerInputResetException :
     PlatformOptimizedCancellationException("Pointer input was reset")
 
 /**
