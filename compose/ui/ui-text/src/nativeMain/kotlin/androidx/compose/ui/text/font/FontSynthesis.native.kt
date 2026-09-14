@@ -17,7 +17,9 @@ package androidx.compose.ui.text.font
  */
 
 /**
- * Do not do font synthesis on native
+ * Do not do font synthesis on native (JetBrains / Compose Multiplatform).
+ * Weight/style come from real faces + FontMgr StyleSet (CSS3) + Paragraph fontStyle.
+ * Paint stroke fake-bold is forbidden on the commercial Skia path.
  */
 internal actual fun FontSynthesis.synthesizeTypeface(
     typeface: Any,

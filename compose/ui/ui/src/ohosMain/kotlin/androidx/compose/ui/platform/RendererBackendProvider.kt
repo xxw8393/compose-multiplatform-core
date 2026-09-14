@@ -6,10 +6,11 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.arkui.InternalArkUIViewController
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.scene.ComposeScene
-import androidx.compose.ui.scene.SingleComposeSceneRenderingScope
+import androidx.compose.ui.scene.SceneDrawStrategy
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlin.concurrent.Volatile
 
@@ -19,32 +20,31 @@ internal data class StrategyFactories(
     val drawPipeline: (ComposeArkUIViewContainer) -> DrawPipeline,
     val inputStrategy: (ComposeArkUIViewContainer) -> InputStrategy,
     val contentBinding: () -> ContentBindingStrategy,
-    val mediatorDelegate: (InternalArkUIViewController) -> ((() -> ComposeScene, FrameRecomposer, SingleComposeSceneRenderingScope) -> MediatorRenderDelegate),
+    val mediatorDelegate: (ComposeArkUIViewContainer) -> ((() -> ComposeScene) -> MediatorRenderDelegate),
     val provideRendererLocals: @Composable (ComposeArkUIViewContainer, @Composable () -> Unit) -> Unit =
         { _, content -> content() },
     val interopWrapping: (ComposeArkUIViewContainer) -> InteropContentWrappingDelegate,
     val interopViewStrategy: () -> InteropViewStrategy,
     val uiDvsyncStrategy: UiDvsyncStrategy = NoOpUiDvsyncStrategy,
+    val sceneDrawStrategy: (() -> SceneDrawStrategy)? = null,
     /**
      * Nested-scroll support is fusion-only. The default [NoOpNestedScrollSupport] lets backends
      * that don't support nested scroll (e.g. skia self-rendering) omit this field entirely;
      * fusion overrides it explicitly in its registration.
      */
     val nestedScrollSupport: () -> NestedScrollSupport = { NoOpNestedScrollSupport },
+    val onActivated: () -> Unit = {},
 )
-
-private const val SKIA_BACKEND_ID = 0
-private const val FUSION_RENDERER_BACKEND_ID = 1
 
 // ──────────────────────────────────────────────────────────────────────────────
 // Initialization contract (MUST be respected by all callers):
 //
 //   1. [framework, ArkTS thread] At app startup, before any Compose view is created:
 //          setRendererBackendId(backendId)   ← sets the runtime backend choice
-//          (internally calls bootstrapStrategyRegistration → ensureInitialized)
+//          (internally calls bootstrapStrategyRegistration)
 //
-//   2. [framework, ArkTS thread] Strategy registration happens inside ensureInitialized(),
-//      triggered by bootstrapStrategyRegistration(). registerFusionRendererFactories /
+//   2. [framework, ArkTS thread] Strategy registration is triggered by
+//      bootstrapStrategyRegistration(). registerFusionRendererFactories /
 //      registerSkiaRenderFactories are called synchronously, on the same thread as step 1.
 //
 //   3. [framework, any thread] activeFactories() / create*() may only be called AFTER
@@ -58,7 +58,7 @@ private const val FUSION_RENDERER_BACKEND_ID = 1
 // ──────────────────────────────────────────────────────────────────────────────
 
 @Volatile
-private var rendererBackendId: Int = defaultConfiguredBackendId()
+private var rendererBackendId: Int = CONFIGURED_BACKEND_IDS.first()
 
 private var fusionRendererFactories: StrategyFactories? = null
 private var skiaRendererFactories: StrategyFactories? = null
@@ -71,7 +71,7 @@ private var skiaRendererFactories: StrategyFactories? = null
 // so when onPageShow calls into the rendering pipeline first, no strategies are registered
 // yet and resolveActiveBackendId() throws "No strategies registered".
 //
-// Fix: trigger ensureStrategiesInitialized() as a top-level property initializer.
+// Fix: trigger strategy registration as a top-level property initializer.
 // Kotlin/Native runs all top-level property initializers (in declaration order) before
 // executing any function in this file. So the first call to resolveActiveBackendId() —
 // regardless of which lifecycle callback caused it — will find strategies already registered.
@@ -80,16 +80,21 @@ private var skiaRendererFactories: StrategyFactories? = null
 // registerXxxStrategies() writes to those vars; if this init ran first, the subsequent
 // `= null` initializers would overwrite the registered factories.
 @Suppress("unused")
-private val strategiesBootstrap: Unit = ensureStrategiesInitialized()
+private val strategiesBootstrap: Unit = bootstrapStrategyRegistration()
 
 internal fun setRendererBackendId(id: Int) {
     bootstrapStrategyRegistration()
     validateRequestedBackendId(id)
     rendererBackendId = id
+    factoriesFor(id)?.onActivated?.invoke()
     kLog.d("RendererBackendProvider rendererBackendId=$id")
 }
 
 internal fun isFusionRenderer(): Boolean = resolveActiveBackendId() == FUSION_RENDERER_BACKEND_ID
+
+/** Returns the renderer selected by the CMP strategy registry for the native export bridge. */
+@InternalComposeUiApi
+public fun resolveActiveRendererBackendId(): Int = resolveActiveBackendId()
 
 internal fun registerFusionRendererFactories(factories: StrategyFactories) {
     fusionRendererFactories = factories
@@ -117,13 +122,12 @@ private fun factoriesFor(backendId: Int): StrategyFactories? = when (backendId) 
 }
 
 private fun validateRequestedBackendId(requestedBackendId: Int) {
-    val allowedBackendIds = configuredBackendIds()
-    if (requestedBackendId in allowedBackendIds) return
+    if (requestedBackendId in CONFIGURED_BACKEND_IDS) return
 
     error(
         "Renderer backend mismatch: requested=${backendName(requestedBackendId)} (id=$requestedBackendId), " +
-            "configured=${configuredBackendMode()}, allowed=${allowedBackendIds.map(::backendName)}, " +
-            "coreSupported=${coreSupportedBackendIds().map(::backendName)}."
+            "configured=$CONFIGURED_BACKEND_MODE, " +
+            "allowed=${CONFIGURED_BACKEND_IDS.map(::backendName)}."
     )
 }
 
@@ -140,7 +144,8 @@ private fun resolveActiveBackendId(): Int {
     if (rendererBackendId !in registered) {
         error(
             "Configured renderer backend is not registered: requested=${backendName(rendererBackendId)} " +
-                "(id=$rendererBackendId), registered=${registered.map(::backendName)}, configured=${configuredBackendMode()}."
+                "(id=$rendererBackendId), registered=${registered.map(::backendName)}, " +
+                "configured=$CONFIGURED_BACKEND_MODE."
         )
     }
 
@@ -162,6 +167,9 @@ internal fun createFrameDispatcher(container: ComposeArkUIViewContainer): FrameD
 internal fun createDrawPipeline(container: ComposeArkUIViewContainer): DrawPipeline =
     activeFactories().drawPipeline(container)
 
+internal fun createSceneDrawStrategy(): SceneDrawStrategy? =
+    activeFactories().sceneDrawStrategy?.invoke()
+
 internal fun acquireRendererUiDvsyncForFling(
     container: ComposeArkUIViewContainer
 ): (() -> Unit)? = activeFactories().uiDvsyncStrategy.acquireForFling(container)
@@ -172,10 +180,8 @@ internal fun createInputStrategy(container: ComposeArkUIViewContainer): InputStr
 internal fun createContentBindingStrategy(): ContentBindingStrategy =
     activeFactories().contentBinding()
 
-internal fun createMediatorRenderDelegateFactory(
-    controller: InternalArkUIViewController
-): (() -> ComposeScene, FrameRecomposer, SingleComposeSceneRenderingScope) -> MediatorRenderDelegate =
-    activeFactories().mediatorDelegate(controller)
+internal fun createMediatorRenderDelegateFactory(container: ComposeArkUIViewContainer): (() -> ComposeScene) -> MediatorRenderDelegate =
+    activeFactories().mediatorDelegate(container)
 
 internal fun createInteropContentWrappingDelegate(container: ComposeArkUIViewContainer): InteropContentWrappingDelegate =
     activeFactories().interopWrapping(container)
@@ -190,7 +196,28 @@ private val cachedNestedScrollSupport: NestedScrollSupport by lazy {
     activeFactories().nestedScrollSupport()
 }
 
-internal fun nestedScrollSupport(): NestedScrollSupport = cachedNestedScrollSupport
+// [API17 compat] Nested scroll relies on Scroller.contentSize() (@since 22; some early API 22 SDKs
+// ship without it). Below API 23 turn the whole feature off — every entry point routes through
+// nestedScrollSupport(), so returning the NoOp backend degrades ChildScrollSinkEffect / parent
+// connection / installOuterCApi / the @CName consume·stop shims to native scrolling. Mirrors the
+// ETS-side gate in fusionRenderer/ArkUIView.ets (keep MIN in sync). Cached: device API is fixed.
+private const val MIN_NESTED_SCROLL_API: Int = 23
+
+private val nestedScrollEnabledByApi: Boolean by lazy {
+    androidx_compose_ui_arkui_utils_getHarmonyApiVersion() >= MIN_NESTED_SCROLL_API
+}
+
+/**
+ * [API17 compat] Whether the nested-scroll feature is enabled on this device (>= [MIN_NESTED_SCROLL_API]).
+ * The strategy entry points self-gate via [nestedScrollSupport] returning NoOp, but the C→A inner
+ * driver paths are marker-based (not routed through it), so the interop render nodes must consult this
+ * directly to avoid disabling the inner's native scroll (`enableScrollInteraction(false)`) on a device
+ * where nothing drives it → frozen inner.
+ */
+internal fun isNestedScrollEnabledByApi(): Boolean = nestedScrollEnabledByApi
+
+internal fun nestedScrollSupport(): NestedScrollSupport =
+    if (nestedScrollEnabledByApi) cachedNestedScrollSupport else NoOpNestedScrollSupport
 
 @Composable
 internal fun ProvideRendererLocals(container: ComposeArkUIViewContainer, content: @Composable () -> Unit) {

@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.platform.ScrollGesturePerformanceHook
 import kotlinx.coroutines.coroutineScope
 
 interface Scrollable2DState {
@@ -146,9 +147,17 @@ private class DefaultScrollable2DState(val onDelta: (Offset) -> Offset) : Scroll
         scrollMutex.mutateWith(scrollScope, scrollPriority) {
             isScrollingState.value = true
             try {
+                ScrollGesturePerformanceHook.onGestureBlockEntered(
+                    scrollPriority.ordinal,
+                    scrollGestureBlockKindOrdinalForPerformanceHook(),
+                )
                 block()
             } finally {
                 isScrollingState.value = false
+                ScrollGesturePerformanceHook.onGestureBlockExited(
+                    scrollPriority.ordinal,
+                    scrollGestureBlockKindOrdinalForPerformanceHook(),
+                )
             }
         }
     }

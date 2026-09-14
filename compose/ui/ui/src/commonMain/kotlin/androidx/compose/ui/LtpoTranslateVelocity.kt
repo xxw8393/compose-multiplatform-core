@@ -19,10 +19,14 @@ import kotlin.math.abs
 
 @ExperimentalTencentComposeUiApi
 fun reportTranslateVelocity(pxPerSecond: Float, densityScale: Float? = null) {
-    if (!pxPerSecond.isFinite()) return
+    if (!pxPerSecond.isFinite()) {
+        return
+    }
 
     val sanitizedVelocity = abs(pxPerSecond)
-    if (sanitizedVelocity <= 0f) return
+    if (sanitizedVelocity <= 0f) {
+        return
+    }
 
     OhosLtpoVelocityReporter.reportTranslateVelocity(sanitizedVelocity, densityScale)
 }
@@ -33,7 +37,9 @@ fun reportTranslateProgressVelocity(
     referenceDistancePx: Float,
     densityScale: Float? = null,
 ) {
-    if (!progressPerSecond.isFinite() || !referenceDistancePx.isFinite()) return
+    if (!progressPerSecond.isFinite() || !referenceDistancePx.isFinite()) {
+        return
+    }
 
     val physicalVelocity = abs(progressPerSecond) * abs(referenceDistancePx)
     reportTranslateVelocity(pxPerSecond = physicalVelocity, densityScale = densityScale)

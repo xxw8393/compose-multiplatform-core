@@ -18,82 +18,84 @@
 package androidx.compose.ui.text.intl
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 
-public data class OhosPlatformLocale(
-    val languageTag: String,
-    val language: String,
-    val script: String,
-    val region: String,
-    val isRtl: Boolean,
-) {
-    fun getLanguageTag(): String = languageTag
-    fun getLanguage(): String = language
-    fun getScript(): String = script
-    fun getRegion(): String = region
-    fun isRtl(): Boolean = isRtl
-}
-
-@Deprecated(
-    message = "Use OhosPlatformLocale directly instead",
-    replaceWith = ReplaceWith("OhosPlatformLocale"),
-)
+ public data class OhosPlatformLocale(
+     val languageTag: String,
+     val language: String,
+     val script: String,
+     val region: String,
+     val isRtl: Boolean,
+ ) {
+     fun getLanguageTag(): String = languageTag
+     fun getLanguage(): String = language
+     fun getScript(): String = script
+     fun getRegion(): String = region
+     fun isRtl(): Boolean = isRtl
+ }
+ 
+@Deprecated("Use OhosPlatformLocale directly")
 public typealias PlatformLocale = OhosPlatformLocale
+ 
+ internal fun buildOhosPlatformLocale(languageTag: String): OhosPlatformLocale {
+     return try {
+         val provider = OhosTextPlatformProviderRegistry.getTextPlatformProvider()
+         if (provider != null) {
+             val parsed = provider.parseLanguageTag(languageTag)
+             OhosPlatformLocale(parsed.languageTag, parsed.language, parsed.script, parsed.region, parsed.isRtl)
+         } else {
+             kLog.d("NativePlatformLocale.createOhosPlatformLocale: provider not found,fallback")
+             OhosPlatformLocale(languageTag, "zh", "", "CN", false)
+         }
+     } catch (e: Exception) {
+         kLog.d("NativePlatformLocale.createOhosPlatformLocale: error, ${e.message}, fallback")
+         OhosPlatformLocale(languageTag, "zh", "", "CN", false)
+     }
+ }
+ 
+ 
+ internal actual fun createPlatformLocaleDelegate(): PlatformLocaleDelegate =
+     object : PlatformLocaleDelegate {
+         override val current: LocaleList
+             get() =
+                 LocaleList(
+                     OhosTextPlatformProviderRegistry.getTextPlatformProvider()
+                         ?.getPreferredLanguages()
+                         ?.map(::Locale)
+                         ?: listOf(Locale("zh-CN"))
+                 )
+     }
 
 @Immutable
-actual class Locale internal constructor(internal val platformLocale: OhosPlatformLocale) {
-    actual companion object {
-        actual val current: Locale
+public actual class Locale internal constructor(
+    internal val platformLocale: OhosPlatformLocale,
+) {
+    public actual val language: String
+        get() = platformLocale.language.ifEmpty { "zh" }
+
+    public actual val script: String
+        get() = platformLocale.script
+
+    public actual val region: String
+        get() = platformLocale.region.ifEmpty { "CN" }
+
+    public actual fun toLanguageTag(): String =
+        platformLocale.languageTag.ifEmpty { "zh-CN" }
+
+    public actual override fun equals(other: Any?): Boolean =
+        other is Locale && toLanguageTag() == other.toLanguageTag()
+
+    public actual override fun hashCode(): Int = toLanguageTag().hashCode()
+
+    public actual override fun toString(): String = toLanguageTag()
+
+    public actual companion object {
+        public actual val current: Locale
             get() = platformLocaleDelegate.current[0]
     }
 
-    actual constructor(languageTag: String) : this(buildOhosPlatformLocale(languageTag))
-
-    actual val language: String
-        get() = platformLocale.language.ifEmpty { "zh" }
-
-    actual val script: String
-        get() = platformLocale.script
-
-    actual val region: String
-        get() = platformLocale.region.ifEmpty { "CN" }
-
-    actual fun toLanguageTag(): String = platformLocale.languageTag.ifEmpty { "zh-CN" }
-
-    actual override operator fun equals(other: Any?): Boolean {
-        if (other == null) return false
-        if (other !is Locale) return false
-        if (this === other) return true
-        return toLanguageTag() == other.toLanguageTag()
-    }
-
-    actual override fun hashCode(): Int = toLanguageTag().hashCode()
-
-    actual override fun toString(): String = toLanguageTag()
+    public actual constructor(languageTag: String) : this(buildOhosPlatformLocale(languageTag))
 }
-
-internal actual fun createPlatformLocaleDelegate(): PlatformLocaleDelegate =
-    object : PlatformLocaleDelegate {
-        override val current: LocaleList
-            get() = LocaleList(
-                OhosTextPlatformProviderRegistry.getTextPlatformProvider()
-                    ?.getPreferredLanguages()
-                    ?.map { Locale(it) }
-                    ?: listOf(Locale("zh-CN"))
-            )
-    }
 
 internal actual fun Locale.isRtl(): Boolean = platformLocale.isRtl
-
-internal fun buildOhosPlatformLocale(languageTag: String): OhosPlatformLocale {
-    return try {
-        val provider = OhosTextPlatformProviderRegistry.getTextPlatformProvider()
-        if (provider != null) {
-            provider.parseLanguageTag(languageTag)
-        } else {
-            OhosPlatformLocale(languageTag, "zh", "", "CN", false)
-        }
-    } catch (_: Exception) {
-        OhosPlatformLocale(languageTag, "zh", "", "CN", false)
-    }
-}

@@ -230,7 +230,10 @@ internal class LayoutNode(
     internal val parent: LayoutNode?
         get() {
             var parent = _foldedParent
-            while (parent?.isVirtual == true) {
+            // region Tencent Code: Avoid boxing.
+            // while (parent?.isVirtual == true) {
+            while (parent != null && parent.isVirtual) {
+            // endregion
                 parent = parent._foldedParent
             }
             return parent
@@ -515,7 +518,7 @@ internal class LayoutNode(
 
         // Use the inner coordinator of first non-virtual parent
         outerCoordinator.wrappedBy = parent?.innerCoordinator
-
+        
         this.owner = owner
         this.depth = (parent?.depth ?: -1) + 1
 

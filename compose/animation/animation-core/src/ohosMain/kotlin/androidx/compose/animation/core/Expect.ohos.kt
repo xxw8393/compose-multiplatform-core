@@ -15,8 +15,6 @@
 
 package androidx.compose.animation.core
 
-private val thread = Unit
+private val ohosAnimationThreadIdentity: Any = Unit
 
-internal actual fun getCurrentThread(): Any {
-    return thread
-}
+internal actual fun getCurrentThread(): Any = ohosAnimationThreadIdentity

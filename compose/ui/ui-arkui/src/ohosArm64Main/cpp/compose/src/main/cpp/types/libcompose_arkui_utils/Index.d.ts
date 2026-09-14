@@ -51,6 +51,9 @@ export declare interface LifecycleLimitHandle {
 }
 
 export declare interface InternalArkUIViewController extends ArkUIViewController {
+  /** Returns the process-unique id assigned when the Kotlin controller is created. */
+  getId(): string
+
   init(id: string, backRootView: any /*ArkUIRootView*/, foreRootView: any /*ArkUIRootView*/, touchableRootView: any /*ArkUIRootView*/): void
 
   initContext(context: any /*Context*/): void
@@ -83,10 +86,17 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
 
   dispatchTouchEvent(touchEvent: any /*TouchEvent*/, ignoreInteropView: boolean): boolean;
 
+  /**  [onMouse] payload (see `MouseEventBridge.ets` → Kotlin `dispatchComposeMouseEvent`). */
   dispatchComposeMouseEvent(mouseEvent: object): boolean;
 
+  /**  [onAxisEvent] pinch payload (see `PinchEventBridge.ets` → Kotlin `dispatchComposePinchEvent`). */
   dispatchComposePinchEvent(pinchEvent: object): boolean;
 
+  /**
+   * Dispatches a normalized hardware key event to Compose.
+   * nativeAction: 0=down, 1=up, others=unknown.
+   * modifierKeyStates bitmask follows ArkUI_ModifierKeyName (ctrl=1, shift=2, alt=4).
+   */
   dispatchComposeKeyEvent(keyCode: number, nativeAction: number, modifierKeyStates: number): boolean;
 
   onKeyboardShow(keyboardHeight: number): void
@@ -125,7 +135,7 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
    */
   initRenderNodeContext(nodeConstructor: any, statusModifyConstructor: any, ratio: number, fixed: boolean): void
 
-  initFusionRendererNode(enableCApi: boolean, rootContent: any, frameMgr: any): void
+  initFusionRendererNode(enableCApi: boolean, rootContent: any, frameMgr: any, isPreCompose?: boolean): void
 
   setFusionRendererRootNode(rootFrameNode: any, uiContext: any): void
 

@@ -232,6 +232,9 @@ internal class PointerInteropFilter : PointerInputModifier {
                 pass: PointerEventPass,
                 bounds: IntSize
             ) {
+                if (pointerEvent.type == PointerEventType.Scroll) {
+                    return
+                }
                 val changes = pointerEvent.changes
 
                 // If we were told to disallow intercept, or if the event was a down or up event,
@@ -304,9 +307,6 @@ internal class PointerInteropFilter : PointerInputModifier {
              * @return The resulting changes (fully consumed or untouched).
              */
             private fun dispatchToView(pointerEvent: PointerEvent) {
-                if (pointerEvent.type == PointerEventType.Scroll) {
-                    return
-                }
                 var consumeChanges = false
                 val changes = pointerEvent.changes
 

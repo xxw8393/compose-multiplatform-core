@@ -16,6 +16,10 @@
 
 @file:JvmName("LocalSavedStateRegistryOwnerKt")
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.savedstate.compose
 
 import androidx.compose.runtime.ProvidableCompositionLocal

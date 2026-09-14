@@ -19,6 +19,7 @@
 #include "libkn_api.h"
 #include "xcomponent_log.h"
 #include "xcomponent_render.h"
+#include <hilog/log.h>
 
 namespace androidx::compose::ui::arkui::utils {
 void ArkUIViewController_setId(ArkUIViewController *controller, const std::string &id) {
@@ -268,13 +269,13 @@ void ArkUIViewController_onKeyEvent(ArkUIViewController *controller) {
 }
 
 bool ArkUIViewController_dispatchComposeKeyEvent(ArkUIViewController *controller, int64_t keyCode,
-                                                 int32_t nativeAction, uint64_t modifierKeyStates) {
+                                                   int32_t nativeAction, uint64_t modifierKeyStates) {
     if (controller == nullptr) {
         LOGE("ArkUIViewController_dispatchComposeKeyEvent: controller is null");
         return false;
     }
     return static_cast<bool>(androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeKeyEvent(
-        controller, keyCode, nativeAction, static_cast<int64_t>(modifierKeyStates)));
+        controller, keyCode, nativeAction, static_cast<KLong>(static_cast<long long>(modifierKeyStates))));
 }
 
 void ArkUIViewController_dispatchTouchEvent(ArkUIViewController *controller, void *nativeTouchEvent,
@@ -286,13 +287,21 @@ void ArkUIViewController_dispatchTouchEvent(ArkUIViewController *controller, voi
     androidx_compose_ui_arkui_ArkUIViewController_dispatchTouchEvent(controller, nativeTouchEvent, ignoreInteropView);
 }
 
+void ArkUIViewController_dispatchMouseEvent(ArkUIViewController *controller) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_dispatchMouseEvent: controller is null");
+        return;
+    }
+    androidx_compose_ui_arkui_ArkUIViewController_dispatchMouseEvent(controller);
+}
+
 bool ArkUIViewController_dispatchComposeMouseEvent(ArkUIViewController *controller, void *nativeMouseEvent) {
     if (controller == nullptr) {
         LOGE("ArkUIViewController_dispatchComposeMouseEvent: controller is null");
         return false;
     }
-    return static_cast<bool>(
-        androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeMouseEvent(controller, nativeMouseEvent));
+    return static_cast<bool>(androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeMouseEvent(
+        controller, nativeMouseEvent));
 }
 
 bool ArkUIViewController_dispatchComposePinchEvent(ArkUIViewController *controller, void *nativePinchEvent) {
@@ -300,16 +309,8 @@ bool ArkUIViewController_dispatchComposePinchEvent(ArkUIViewController *controll
         LOGE("ArkUIViewController_dispatchComposePinchEvent: controller is null");
         return false;
     }
-    return static_cast<bool>(
-        androidx_compose_ui_arkui_ArkUIViewController_dispatchComposePinchEvent(controller, nativePinchEvent));
-}
-
-void ArkUIViewController_dispatchMouseEvent(ArkUIViewController *controller) {
-    if (controller == nullptr) {
-        LOGE("ArkUIViewController_dispatchMouseEvent: controller is null");
-        return;
-    }
-    androidx_compose_ui_arkui_ArkUIViewController_dispatchMouseEvent(controller);
+    return static_cast<bool>(androidx_compose_ui_arkui_ArkUIViewController_dispatchComposePinchEvent(
+        controller, nativePinchEvent));
 }
 
 void ArkUIViewController_dispatchHoverEvent(ArkUIViewController *controller) {
@@ -411,29 +412,26 @@ void ArkUIViewController_initRenderNodeContext(napi_env env, napi_value nodeCons
     InitJsRenderNodeContext(env, nodeConstructor, statusModifyConstructor, ratio, (KBoolean)fixed);
 }
 
-void ArkUIViewController_initFusionRendererNode(ArkUIViewController *controller,
-                                                napi_env env,
-                                                bool enableCApi,
-                                                napi_value rootContent,
-                                                napi_value frameMgr) {
+void ArkUIViewController_initFusionRendererNode(
+    ArkUIViewController *controller, napi_env env, bool enableCApi,
+    napi_value rootContent, napi_value frameMgr, bool isPreCompose) {
     if (controller == nullptr || env == nullptr) {
         LOGE("ArkUIViewController_initFusionRendererNode: controller or env is null");
         return;
     }
-    androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNode(controller,
-                                                                         (KBoolean) enableCApi,
-                                                                         rootContent,
-                                                                         frameMgr);
+    androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNodePreComposed(
+        controller, (KBoolean)enableCApi, rootContent, frameMgr, (KBoolean)isPreCompose);
 }
 
-void ArkUIViewController_initLtpoFrameRateController(ArkUIViewController *controller,
-                                                     napi_env env,
+void ArkUIViewController_initLtpoFrameRateController(ArkUIViewController *controller, 
+                                                     napi_env env, 
                                                      napi_value frameMgr) {
     if (controller == nullptr || env == nullptr) {
         LOGE("ArkUIViewController_initLtpoFrameRateController: controller or env is null");
         return;
     }
-    androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNode(controller, false, nullptr, frameMgr);
+    androidx_compose_ui_arkui_ArkUIViewController_initFusionRendererNode(
+        controller, false, nullptr, frameMgr);
 }
 
 void ArkUIViewController_setFusionRendererRootNode(

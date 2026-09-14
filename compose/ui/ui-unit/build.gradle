@@ -33,6 +33,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.ui") {
         androidLibrary {
             namespace = "org.jetbrains.androidx.compose.ui.unit"
@@ -40,11 +41,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -52,9 +49,9 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            api(project(":annotation:annotation"))
+            api(project(":annotation:annotation")) //region ohos
             api(project(":compose:ui:ui-geometry"))
-            implementation(project(":collection:collection"))
+            implementation(project(":collection:collection")) //region ohos
             implementation(project(":compose:runtime:runtime"))
             implementation(project(":compose:ui:ui-util"))
         }
@@ -108,8 +105,10 @@ androidXMultiplatform {
             dependencies {
                 implementation(libs.atomicFu)
                 // To comply with Klib resolver until https://youtrack.jetbrains.com/issue/KT-61096 is fixed
+                //region ohos
                 implementation(project(":annotation:annotation"))
                 implementation(project(":collection:collection"))
+                //endregion
             }
         }
 

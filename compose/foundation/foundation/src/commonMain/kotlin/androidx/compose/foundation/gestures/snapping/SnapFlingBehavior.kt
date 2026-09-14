@@ -32,9 +32,9 @@ import androidx.compose.animation.rememberSplineBasedDecay
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.DefaultScrollMotionDurationScale
 import androidx.compose.foundation.gestures.FlingBehavior
+import androidx.compose.foundation.gestures.reportLtpoTranslateVelocity
 import androidx.compose.foundation.gestures.ScrollScope
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
-import androidx.compose.foundation.gestures.reportLtpoTranslateVelocity
 import androidx.compose.foundation.internal.checkPrecondition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -80,7 +80,10 @@ internal class SnapFlingBehavior(
     private val snapAnimationSpec: AnimationSpec<Float>,
     private val densityScale: Float = 0f,
 ) : TargetedFlingBehavior {
-
+    // region Tencent Code
+    // fix : Variable 'MinFlingVelocityDp' must be initialized.
+    private val MinFlingVelocityDp = 400.dp
+    // endregion
     internal var motionScaleDuration = DefaultScrollMotionDurationScale
 
     /**

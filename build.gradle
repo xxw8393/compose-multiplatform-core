@@ -36,17 +36,34 @@ buildscript {
 apply plugin: AndroidXRootPlugin
 apply plugin: JetBrainsAndroidXRootPlugin
 
-def ohosSkikoVersion = providers.gradleProperty("ohosSkikoVersion")
-        .orElse(libs.versions.ohosSkiko)
-        .get()
+// 1.9.2 disabled the OHOS test cache with kotlin.native.cacheKind. Kotlin 2.3.20 removed that
+// property, so use the supported binary API for the equivalent test-only configuration.
+subprojects { sub ->
+    sub.pluginManager.withPlugin("org.jetbrains.kotlin.multiplatform") {
+        Class<?> testExecutableClass = null
+        Object disableCacheReason = null
+        try {
+            testExecutableClass = Class.forName(
+                    "org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable"
+            )
+            disableCacheReason = Class.forName(
+                    'org.jetbrains.kotlin.gradle.plugin.mpp.DisableCacheInKotlinVersion$2_4_0'
+            ).getField("INSTANCE").get(null)
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            // The project does not expose Kotlin/Native test APIs.
+        }
 
-subprojects { subproject ->
-    subproject.configurations.configureEach { configuration ->
-        if (configuration.name.toLowerCase(Locale.ROOT).contains("ohos")) {
-            configuration.resolutionStrategy.eachDependency { details ->
-                if (details.requested.group == "org.jetbrains.skiko" && details.requested.name.startsWith("skiko")) {
-                    details.useVersion(ohosSkikoVersion)
-                    details.because("OHOS targets require the fusion-renderer Skiko snapshot.")
+        if (testExecutableClass != null && disableCacheReason != null) {
+            def kotlinExtension = sub.extensions.findByName("kotlin")
+            kotlinExtension?.targets?.matching { it.name == "ohosArm64" }?.all { target ->
+                target.binaries?.all { binary ->
+                    if (testExecutableClass.isInstance(binary)) {
+                        binary.disableNativeCache(
+                                disableCacheReason,
+                                "OHOS Kotlin/Native tests require a non-cached test executable.",
+                                null,
+                        )
+                    }
                 }
             }
         }

@@ -16,15 +16,19 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
-import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
-import androidx.compose.ui.graphics.kLog
 import kotlinx.cinterop.ExperimentalForeignApi
-import platform.posix.time
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import platform.posix.gettimeofday
+import platform.posix.timeval
 
 /**
  * IR011-style scroll jank: while a [androidx.compose.foundation.gestures.ScrollableState.scroll] block
  * is active, counts VSync gaps strictly greater than 50ms; on the outermost block end, reports
- * `PERFORMANCE` / `OTHER_SCROLL_JANK` when any such gap occurred.
+ * `PERFORMANCE` / `OTHER_SCROLL_JANK` when any such gap occurred. Each report includes
+ * [resolveScrollJankPhase] (`user_input` vs `velocity_fling`, etc.) from the outermost block's
+ * [ScrollGesturePerformanceHook] ordinals captured at session start.
  */
 @OptIn(ExperimentalForeignApi::class)
 object OhosScrollJankSession {
@@ -40,33 +44,45 @@ object OhosScrollJankSession {
     private var totalFramesInGesture = 0L
     private var missedOver50ms = 0
     private var maxIntervalNs = 0L
-    private var gestureStartEpochMicros = 0L
+    private var gestureStartEpochMillis = 0L
+    private var gestureBlockKindOrdinal = ScrollGesturePerformanceHook.BLOCK_KIND_UNSPECIFIED
+    private var gestureScrollPriorityOrdinal = 0
 
     /** Scroll sessions ended since the last successful jank HiAppEvent (including the current one when reporting). */
     private var scrollEndedSinceLastJankReport = 0
 
-    @Suppress("UNUSED_PARAMETER")
     fun onScrollGestureBlockEntered(scrollPriorityOrdinal: Int, scrollBlockKindOrdinal: Int) {
         synchronized(lock) {
             if (gestureDepth == 0) {
+                gestureBlockKindOrdinal = scrollBlockKindOrdinal
+                gestureScrollPriorityOrdinal = scrollPriorityOrdinal
                 beginGestureLocked()
             }
             gestureDepth++
         }
     }
 
-    @Suppress("UNUSED_PARAMETER")
-    fun onScrollGestureBlockExited(scrollPriorityOrdinal: Int, scrollBlockKindOrdinal: Int) {
-        synchronized(lock) {
+    fun onScrollGestureBlockExited(
+        @Suppress("UNUSED_PARAMETER") scrollPriorityOrdinal: Int,
+        @Suppress("UNUSED_PARAMETER") scrollBlockKindOrdinal: Int,
+    ) {
+        val report = synchronized(lock) {
             if (gestureDepth <= 0) return
             gestureDepth--
             if (gestureDepth == 0) {
-                endGestureLocked()
+                endGestureLockedAndPrepareReport()
+            } else {
+                null
             }
         }
+        report?.let(OhosScrollJankReporter::enqueue)
     }
 
-    private fun epochMicrosWall(): Long = time(null).toLong() * 1_000_000L
+    private fun epochMillisWall(): Long = memScoped {
+        val tv = alloc<timeval>()
+        gettimeofday(tv.ptr, null)
+        tv.tv_sec * 1000L + tv.tv_usec / 1000L
+    }
 
     /**
      * [ScrollJankPageNameRegistry.userPageName] when set (via [TrackOhosScrollJankPageName] / [RememberOhosScrollJankPageName]);
@@ -80,7 +96,7 @@ object OhosScrollJankSession {
     }
 
     private fun beginGestureLocked() {
-        gestureStartEpochMicros = epochMicrosWall()
+        gestureStartEpochMillis = epochMillisWall()
         lastVsyncNs = 0L
         totalFramesInGesture = 0L
         missedOver50ms = 0
@@ -108,53 +124,68 @@ object OhosScrollJankSession {
         ChoreographerManager.addVsyncObserver(obs)
     }
 
-    private fun endGestureLocked() {
+    /**
+     * Tear down gesture observers and snapshot metrics. Must run under [lock]; does not call native code.
+     */
+    private fun endGestureLockedAndPrepareReport(): ScrollJankReport? {
         scrollEndedSinceLastJankReport++
         val obs = vsyncObserver
         if (obs != null) {
             ChoreographerManager.removeVsyncObserver(obs)
             vsyncObserver = null
         }
-        val endMicros = epochMicrosWall()
+        val endMillis = epochMillisWall()
         val missed = missedOver50ms
         val totalFrames = totalFramesInGesture.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
         val recentCount = scrollEndedSinceLastJankReport
         val maxNs = maxIntervalNs
 
         if (missed <= 0) {
-            return
+            return null
         }
         if (!OhosPerformanceRadarReporter.hiAppEventEnabled) {
-            return
+            return null
         }
 
         scrollEndedSinceLastJankReport = 0
 
-        val maxFrameTimeMicros = maxNs / 1000L
+        val maxFrameTimeMillis = maxNs / 1_000_000L
         val maxMissedFrameRate =
             if (maxNs > 0L) {
                 (1_000_000_000L / maxNs).toInt().coerceIn(1, 240)
             } else {
                 0
             }
-        val versionCode = androidx_compose_ui_arkui_utils_getHarmonyApiVersion()
-        val pageName = resolvedPageNameForHiAppEvent()
-        val rc = OhosPerformanceRadarReporter.reportScrollJank(
-            frameworkName = "CMP",
-            versionCode = versionCode,
-            startTimeMicros = gestureStartEpochMicros,
-            endTimeMicros = endMicros,
-            maxFrameTimeMicros = maxFrameTimeMicros,
+        return ScrollJankReport(
+            startTimeMillis = gestureStartEpochMillis,
+            endTimeMillis = endMillis,
+            maxFrameTimeMillis = maxFrameTimeMillis,
             maxMissedFrameRate = maxMissedFrameRate,
             totalMissedFrames = missed,
             totalFrames = totalFrames,
-            pageName = pageName,
+            pageName = resolvedPageNameForHiAppEvent(),
             recentScrollCount = recentCount,
-            pid = 0,
-        )
-        kLog.d(
-            "OhosScrollJankSession",
-            "OTHER_SCROLL_JANK rc=$rc pageName=$pageName missed=$missed totalFrames=$totalFrames recentScrollCount=$recentCount"
+            scrollPhase = resolveScrollJankPhase(gestureBlockKindOrdinal, gestureScrollPriorityOrdinal),
         )
     }
 }
+
+/** [androidx.compose.foundation.MutatePriority.UserInput.ordinal] — finger-drag scroll blocks. */
+private const val SCROLL_PRIORITY_USER_INPUT = 1
+
+/**
+ * Human-readable scroll phase for Performance Radar (`OTHER_SCROLL_JANK` → `scrollPhase`).
+ * [scrollBlockKindOrdinal] from [ScrollGesturePerformanceHook]; [scrollPriorityOrdinal] from
+ * [androidx.compose.foundation.MutatePriority.ordinal] when block kind is unspecified.
+ */
+internal fun resolveScrollJankPhase(scrollBlockKindOrdinal: Int, scrollPriorityOrdinal: Int): String =
+    when (scrollBlockKindOrdinal) {
+        ScrollGesturePerformanceHook.BLOCK_KIND_VELOCITY_FLING -> "velocity_fling"
+        ScrollGesturePerformanceHook.BLOCK_KIND_SEMANTICS_ANIMATED -> "semantics_animated"
+        else ->
+            if (scrollPriorityOrdinal == SCROLL_PRIORITY_USER_INPUT) {
+                "user_input"
+            } else {
+                "scroll_other"
+            }
+    }

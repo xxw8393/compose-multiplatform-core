@@ -27,7 +27,6 @@
 @file:OptIn(
     androidx.compose.ui.annotation.InternalComposeApi::class,
     kotlinx.cinterop.ExperimentalForeignApi::class,
-    kotlin.experimental.ExperimentalNativeApi::class,
 )
 
 package androidx.compose.ui.arkui
@@ -38,7 +37,6 @@ import androidx.compose.ui.arkui.extra.key
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.nestedScrollSupport
 import kotlinx.cinterop.COpaquePointer
-import kotlin.native.CName
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 /**
@@ -82,7 +80,6 @@ internal val ParentScrollBridgeDisposerKey: Key<() -> Unit> by key()
  * retained — preserves skia's zero-allocation contract on this NAPI path.
  */
 @InternalComposeApi
-@CName("androidx_compose_ui_arkui_ArkUIViewController_setParentScrollBridge")
 fun _ArkUIViewController_setParentScrollBridge(controllerRef: COpaquePointer, scroller: napi_value) {
     val controller = controllerRef.getController() ?: return
     nestedScrollSupport().ensureParentScrollBridgeRegistered(controller)
@@ -115,7 +112,6 @@ fun _ArkUIViewController_setNestedScrollInterop(controllerRef: COpaquePointer, i
  * the symbol always defined for the cpp wrapper, mirroring [_ArkUIViewController_setParentScrollBridge].
  */
 @InternalComposeApi
-@CName("androidx_compose_ui_arkui_ArkUIViewController_consumeOuterScroll")
 fun _ArkUIViewController_consumeOuterScroll(
     controllerRef: COpaquePointer,
     offsetVp: Float,

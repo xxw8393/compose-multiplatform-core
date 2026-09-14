@@ -26,7 +26,9 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.unveilIn
 import androidx.compose.animation.veilOut
+import androidx.compose.runtime.Composable
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
 import androidx.navigationevent.NavigationEvent.Companion.EDGE_LEFT
 
 private const val DEFAULT_TRANSITION_DURATION_MILLISECOND = 500
@@ -34,6 +36,11 @@ private val IosTransitionEasing = CubicBezierEasing(0.2833f, 0.99f, 0.31833f, 0.
 
 @OptIn(ExperimentalAnimationApi::class)
 public actual object DefaultNavTransitions {
+    //region ohos
+    @Composable
+    internal actual fun observeCurrentRouteForPageDpi(navController: NavHostController) = Unit
+
+    //endregion
     public actual val enterTransition:
         AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition = {
         slideIntoContainer(

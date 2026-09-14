@@ -32,7 +32,11 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.layout.EmptyLayout
@@ -58,6 +62,32 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.round
 import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 
+
+// region Tencent Code
+/**
+ * Legacy popup placement options retained for compatibility.
+ * All values currently use the standard [Popup] implementation.
+ */
+enum class PopupStyle {
+    InWindow,
+    InView,
+    InViewController,
+}
+
+internal var LocalPopupStyle = PopupStyle.InWindow
+
+fun resetLocalPopupStyle() {
+    LocalPopupStyle = PopupStyle.InWindow
+}
+// endregion
+
+
+//region ohos
+private fun KeyEvent.isDismissRequest(): Boolean =
+    type == KeyEventType.KeyDown && key == Key.Escape
+
+
+//endregion
 /**
  * Properties used to customize the behavior of a [Popup].
  *
@@ -476,6 +506,71 @@ fun Popup(
         content = content,
     )
 }
+
+// region Tencent Code
+
+@Composable
+fun Popup(
+    alignment: Alignment = Alignment.TopStart,
+    offset: IntOffset = IntOffset(0, 0),
+    onDismissRequest: (() -> Unit)? = null,
+    properties: PopupProperties = PopupProperties(),
+    onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null,
+    onKeyEvent: ((KeyEvent) -> Boolean)? = null,
+    content: @Composable () -> Unit,
+    popupStyle: PopupStyle = PopupStyle.InWindow
+) {
+    val popupPositioner = remember(alignment, offset) {
+        AlignmentOffsetPositionProvider(alignment, offset)
+    }
+    Popup(
+        popupPositionProvider = popupPositioner,
+        onDismissRequest = onDismissRequest,
+        properties = properties,
+        onPreviewKeyEvent = onPreviewKeyEvent,
+        onKeyEvent = onKeyEvent,
+        content = content,
+        popupStyle = popupStyle
+    )
+}
+
+@Composable
+fun Popup(
+    popupPositionProvider: PopupPositionProvider,
+    onDismissRequest: (() -> Unit)? = null,
+    properties: PopupProperties = PopupProperties(),
+    onPreviewKeyEvent: ((KeyEvent) -> Boolean)? = null,
+    onKeyEvent: ((KeyEvent) -> Boolean)? = null,
+    content: @Composable () -> Unit,
+    popupStyle: PopupStyle = PopupStyle.InWindow
+) {
+    LocalPopupStyle = popupStyle
+    val overriddenOnKeyEvent = if (properties.dismissOnBackPress && onDismissRequest != null) {
+        { event: KeyEvent ->
+            val consumed = onKeyEvent?.invoke(event) ?: false
+            if (!consumed && event.isDismissRequest()) {
+                onDismissRequest()
+                true
+            } else {
+                consumed
+            }
+        }
+    } else {
+        onKeyEvent
+    }
+
+    Popup(
+        popupPositionProvider = popupPositionProvider,
+        onDismissRequest = onDismissRequest,
+        properties = properties,
+        onPreviewKeyEvent = onPreviewKeyEvent,
+        onKeyEvent = overriddenOnKeyEvent,
+        content = content,
+    )
+
+    resetLocalPopupStyle()
+}
+//endregion
 
 @Composable
 private fun PopupLayout(

@@ -26,8 +26,10 @@ import androidx.compose.foundation.lazy.layout.LazyLayout
 import androidx.compose.foundation.lazy.layout.lazyLayoutBeyondBoundsModifier
 import androidx.compose.foundation.lazy.layout.lazyLayoutItemAnimator
 import androidx.compose.foundation.lazy.layout.lazyLayoutSemantics
+import androidx.compose.foundation.rememberOverscrollEffect
 import androidx.compose.foundation.scrollableArea
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalGraphicsContext
@@ -62,6 +64,15 @@ internal fun LazyStaggeredGrid(
     /** The content of the grid */
     content: LazyStaggeredGridScope.() -> Unit,
 ) {
+    // region Tencent Code
+    // Preserve the original var name to make less changes
+    @Suppress("NAME_SHADOWING")
+    val overscrollEffect = if (overscrollEffect == null) {
+        rememberOverscrollEffect()
+    } else {
+        remember { overscrollEffect }
+    }
+    // endregion
     val itemProviderLambda = rememberStaggeredGridItemProviderLambda(state, content)
     val coroutineScope = rememberCoroutineScope()
     val graphicsContext = LocalGraphicsContext.current

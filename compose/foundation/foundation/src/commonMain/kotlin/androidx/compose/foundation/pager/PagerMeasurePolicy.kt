@@ -33,6 +33,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.MeasureResult // region Tencent
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -58,6 +59,7 @@ internal fun rememberPagerMeasurePolicy(
     snapPosition: SnapPosition,
     coroutineScope: CoroutineScope,
     pageCount: () -> Int,
+    disableScrollLoading: Boolean, //region Tencent
 ) =
     remember(
         state,
@@ -72,6 +74,7 @@ internal fun rememberPagerMeasurePolicy(
         pageCount,
         beyondViewportPageCount,
         coroutineScope,
+        disableScrollLoading //region Tencent
     ) {
         LazyLayoutMeasurePolicy { containerConstraints ->
             state.measurementScopeInvalidator.attachToScope()
@@ -223,6 +226,7 @@ internal fun rememberPagerMeasurePolicy(
                             placement,
                         )
                     },
+                    disableScrollLoading = disableScrollLoading //region Tencent
                 )
             state.applyMeasureResult(measureResult, isLookingAhead = isLookingAhead)
             // apply keep around after updating the strategy with measure result.

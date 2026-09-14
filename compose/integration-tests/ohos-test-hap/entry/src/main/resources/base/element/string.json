@@ -1,0 +1,7 @@
+{
+  "string": [
+    { "name": "module_desc", "value": "Compose In-App Test Entry Module" },
+    { "name": "EntryAbility_desc", "value": "Compose In-App Test" },
+    { "name": "EntryAbility_label", "value": "ComposeTestApp" }
+  ]
+}

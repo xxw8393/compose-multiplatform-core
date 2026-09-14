@@ -1,0 +1,53 @@
+/*
+ * Copyright 2025-2025 Huawei Device Co., Ltd. and Kotlin Programming Language contributors.
+ * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
+ */
+
+import androidx.build.PlatformIdentifier
+import androidx.build.SoftwareType
+
+plugins {
+    id("AndroidXPlugin")
+    id("AndroidXComposePlugin")
+    id("JetBrainsAndroidXPlugin")
+}
+
+androidXMultiplatform {
+    androidLibrary {
+        namespace = "androidx.compose.ui.adaptive"
+    }
+    ios()
+    ohos()
+
+    defaultPlatform(PlatformIdentifier.ANDROID)
+
+    sourceSets {
+        findByName("ohosX64Main")?.kotlin?.srcDir("src/ohosArm64Main/kotlin")
+
+        commonMain.dependencies {
+            implementation(libs.kotlinStdlib)
+            implementation(libs.kotlinCoroutinesCore)
+            api(project(":compose:runtime:runtime"))
+            api(project(":compose:runtime:runtime-annotation"))
+            api(project(":compose:ui:ui"))
+            implementation(project(":compose:foundation:foundation"))
+            api(project(":compose:foundation:foundation-layout"))
+            implementation(project(":compose:animation:animation-core"))
+            api(project(":compose:animation:animation"))
+            implementation(project(":lifecycle:lifecycle-runtime-compose"))
+        }
+
+        iosMain {
+            kotlin.srcDir("src/uikitMain/kotlin")
+            resources.srcDir("src/uikitMain/resources")
+        }
+    }
+}
+
+androidx {
+    name = "Compose UI Adaptive"
+    type = SoftwareType.PUBLISHED_LIBRARY_ONLY_USED_BY_KOTLIN_CONSUMERS
+    inceptionYear = "2026"
+    description = "Multi-device adaptive components for Compose Multiplatform"
+    legacyDisableKotlinStrictApiMode = true
+}

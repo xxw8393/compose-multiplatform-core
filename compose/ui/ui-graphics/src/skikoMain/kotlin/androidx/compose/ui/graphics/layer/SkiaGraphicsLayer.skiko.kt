@@ -1,3 +1,5 @@
+@file:OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+
 /*
  * Copyright 2024 The Android Open Source Project
  *
@@ -28,6 +30,7 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.DmaCompatProbeHook
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
@@ -38,10 +41,10 @@ import androidx.compose.ui.graphics.asSkiaColorFilter
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.draw
-import androidx.compose.ui.graphics.skiaCanvas
-import androidx.compose.ui.graphics.skiaImageFilter
 import androidx.compose.ui.graphics.materializeSkiaPath
 import androidx.compose.ui.graphics.requirePrecondition
+import androidx.compose.ui.graphics.skiaCanvas
+import androidx.compose.ui.graphics.skiaImageFilter
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toSkia
 import androidx.compose.ui.unit.Density
@@ -52,13 +55,25 @@ import androidx.compose.ui.unit.toSize
 import org.jetbrains.skia.Paint as SkPaint
 import org.jetbrains.skia.Point
 import org.jetbrains.skia.Rect as SkRect
+import org.jetbrains.skia.Surface
 import org.jetbrains.skiko.node.RenderNode
 
 actual class GraphicsLayer internal constructor(
     renderNode: RenderNode,
+    private val layerSnapshotCache: LayerSnapshotCache? = null,
 ) {
     private var renderNode: RenderNode? = renderNode
     private val pictureDrawScope = CanvasDrawScope()
+
+    /** Creation-time ref may be null if cache installs later; fall back to live holder. */
+    private val effectiveLayerSnapshotCache: LayerSnapshotCache?
+        get() = layerSnapshotCache ?: LayerSnapshotCacheHolder.cache
+
+    /** Cached snapshot entry when [compositingStrategy] is Offscreen and cache is used; cleared on [record]. */
+    private var cachedEntry: LayerSnapshotCacheEntry? = null
+
+    private var cachedEntryCache: LayerSnapshotCache? = null
+    private var hasChildLayers = false
 
     private var outlineDirty = true
     private var roundRectOutlineTopLeft: Offset = Offset.Zero
@@ -80,6 +95,7 @@ actual class GraphicsLayer internal constructor(
     actual var compositingStrategy: CompositingStrategy = CompositingStrategy.Auto
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 updateLayerProperties()
             }
@@ -88,6 +104,7 @@ actual class GraphicsLayer internal constructor(
     actual var topLeft: IntOffset = IntOffset.Zero
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.bounds = SkRect.makeXYWH(
                     value.x.toFloat(),
@@ -101,6 +118,7 @@ actual class GraphicsLayer internal constructor(
     actual var size: IntSize = IntSize.Zero
         private set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.bounds = SkRect.makeXYWH(
                     topLeft.x.toFloat(),
@@ -118,6 +136,7 @@ actual class GraphicsLayer internal constructor(
     actual var pivotOffset: Offset = Offset.Unspecified
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.pivot = Point(value.x, value.y)
             }
@@ -126,6 +145,7 @@ actual class GraphicsLayer internal constructor(
     actual var alpha: Float = 1f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.alpha = value
                 updateLayerProperties()
@@ -135,6 +155,7 @@ actual class GraphicsLayer internal constructor(
     actual var scaleX: Float = 1f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.scaleX = value
             }
@@ -143,6 +164,7 @@ actual class GraphicsLayer internal constructor(
     actual var scaleY: Float = 1f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.scaleY = value
             }
@@ -151,6 +173,7 @@ actual class GraphicsLayer internal constructor(
     actual var translationX: Float = 0f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.translationX = value
             }
@@ -158,6 +181,7 @@ actual class GraphicsLayer internal constructor(
     actual var translationY: Float = 0f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.translationY = value
             }
@@ -166,6 +190,7 @@ actual class GraphicsLayer internal constructor(
     actual var shadowElevation: Float = 0f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.shadowElevation = value
                 outlineDirty = true
@@ -176,6 +201,7 @@ actual class GraphicsLayer internal constructor(
     actual var ambientShadowColor: Color = Color.Black
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.ambientShadowColor = value.toArgb()
             }
@@ -184,6 +210,7 @@ actual class GraphicsLayer internal constructor(
     actual var spotShadowColor: Color = Color.Black
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.spotShadowColor = value.toArgb()
             }
@@ -192,6 +219,7 @@ actual class GraphicsLayer internal constructor(
     actual var blendMode: BlendMode = BlendMode.SrcOver
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 updateLayerProperties()
             }
@@ -200,6 +228,7 @@ actual class GraphicsLayer internal constructor(
     actual var colorFilter: ColorFilter? = null
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 updateLayerProperties()
             }
@@ -232,6 +261,7 @@ actual class GraphicsLayer internal constructor(
         }
 
     private fun resetOutlineParams() {
+        invalidateCachedSnapshot()
         internalOutline = null
         outlinePath = null
         roundRectOutlineSize = Size.Unspecified
@@ -267,6 +297,7 @@ actual class GraphicsLayer internal constructor(
     actual var rotationX: Float = 0f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.rotationX = value
             }
@@ -275,6 +306,7 @@ actual class GraphicsLayer internal constructor(
     actual var rotationY: Float = 0f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.rotationY = value
             }
@@ -283,6 +315,7 @@ actual class GraphicsLayer internal constructor(
     actual var rotationZ: Float = 0f
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.rotationZ = value
             }
@@ -291,6 +324,7 @@ actual class GraphicsLayer internal constructor(
     actual var cameraDistance: Float = DefaultCameraDistance
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 renderNode?.cameraDistance = value
             }
@@ -299,6 +333,7 @@ actual class GraphicsLayer internal constructor(
     actual var clip: Boolean = false
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 outlineDirty = true
                 configureOutlineAndClip()
@@ -308,6 +343,7 @@ actual class GraphicsLayer internal constructor(
     actual var renderEffect: RenderEffect? = null
         set(value) {
             if (field != value) {
+                invalidateCachedSnapshot()
                 field = value
                 updateLayerProperties()
             }
@@ -322,6 +358,7 @@ actual class GraphicsLayer internal constructor(
         size: IntSize,
         block: DrawScope.() -> Unit
     ) {
+        invalidateCachedSnapshot()
         this.size = size
         recordWithTracking { canvas ->
             canvas.alphaMultiplier = if (compositingStrategy == CompositingStrategy.ModulateAlpha) {
@@ -345,6 +382,7 @@ actual class GraphicsLayer internal constructor(
         val recordingCanvas = renderNode.beginRecording()
         try {
             val composeCanvas = recordingCanvas.asComposeCanvas() as SkiaBackedCanvas
+            hasChildLayers = false
             childDependenciesTracker.withTracking(
                 onDependencyRemoved = { it.onRemovedFromParentLayer() },
             ) { block(composeCanvas) }
@@ -354,6 +392,7 @@ actual class GraphicsLayer internal constructor(
     }
 
     private fun addSubLayer(graphicsLayer: GraphicsLayer) {
+        hasChildLayers = true
         if (childDependenciesTracker.onDependencyAdded(graphicsLayer)) {
             graphicsLayer.onAddedToParentLayer()
         }
@@ -363,21 +402,133 @@ actual class GraphicsLayer internal constructor(
         if (isReleased) return
         configureOutlineAndClip()
         parentLayer?.addSubLayer(this)
-        val paint = cachedLayerPaint
-        if (hasOutsets() && paint != null) {
-            val skCanvas = canvas.skiaCanvas
-            skCanvas.saveLayer(
-                left = topLeft.x - outsetLeft.toFloat(),
-                top = topLeft.y - outsetTop.toFloat(),
-                right = topLeft.x + size.width + outsetRight.toFloat(),
-                bottom = topLeft.y + size.height + outsetBottom.toFloat(),
-                paint = paint,
-            )
-            renderNode?.drawInto(skCanvas)
-            skCanvas.restore()
-        } else {
-            renderNode?.drawInto(canvas.skiaCanvas)
+        val cache = effectiveLayerSnapshotCache
+        if (cache != null && canCacheSnapshot(parentLayer) && drawCachedSnapshot(canvas, cache)) {
+            return
         }
+        invalidateCachedSnapshot()
+        drawRenderNodeContent(canvas.skiaCanvas)
+    }
+
+    private fun canCacheSnapshot(parentLayer: GraphicsLayer?): Boolean {
+        // Keep nested RenderNodes live in their parent's display list. Only flatten independent
+        // leaf layers whose bounds and SrcOver composition are preserved by a raster snapshot.
+        return compositingStrategy == CompositingStrategy.Offscreen &&
+            parentLayer == null &&
+            parentLayerUsages == 0 &&
+            !hasChildLayers &&
+            size.width > 0 &&
+            size.height > 0 &&
+            scaleX == 1f &&
+            scaleY == 1f &&
+            translationX == 0f &&
+            translationY == 0f &&
+            rotationX == 0f &&
+            rotationY == 0f &&
+            rotationZ == 0f &&
+            shadowElevation == 0f &&
+            renderEffect == null &&
+            blendMode == BlendMode.SrcOver
+    }
+
+    private fun drawCachedSnapshot(canvas: Canvas, cache: LayerSnapshotCache): Boolean {
+        if (cachedEntryCache !== cache) invalidateCachedSnapshot()
+        val left = topLeft.x.toFloat() - outsetLeft
+        val top = topLeft.y.toFloat() - outsetTop
+        cache.get(this)?.let { entry ->
+            cachedEntry = entry
+            cachedEntryCache = cache
+            if (
+                cache.use(entry) { image ->
+                    val duration =
+                        kotlin.time.measureTime { canvas.skiaCanvas.drawImage(image, left, top) }
+                    LayerSnapshotCacheHolder.onHitDrawTimeUs?.invoke(
+                        this,
+                        duration.inWholeMicroseconds,
+                    )
+                }
+            ) {
+                return true
+            }
+        }
+        invalidateCachedSnapshot()
+
+        val width = size.width.toLong() + outsetLeft + outsetRight
+        val height = size.height.toLong() + outsetTop + outsetBottom
+        if (width > Int.MAX_VALUE || height > Int.MAX_VALUE) return false
+        val pool = LayerSnapshotCacheHolder.surfacePool
+        val surface =
+            pool?.borrowSurface(width.toInt(), height.toInt())
+                ?: Surface.makeRasterN32Premul(width.toInt(), height.toInt())
+        try {
+            val offscreenCanvas = surface.canvas
+            offscreenCanvas.clear(0)
+            offscreenCanvas.save()
+            try {
+                offscreenCanvas.translate(-left, -top)
+                // Includes the outline, alpha/color filter and expanded outsets exactly once.
+                drawRenderNodeContent(offscreenCanvas)
+            } finally {
+                offscreenCanvas.restore()
+            }
+            val snapshot = surface.makeImageSnapshot()
+            val entry =
+                try {
+                    cache.put(this, snapshot, width.toInt(), height.toInt())
+                } catch (error: Throwable) {
+                    snapshot.close()
+                    throw error
+                }
+            cachedEntry = entry
+            cachedEntryCache = cache
+            // The budget may evict a new entry immediately. Fall back to normal drawing then.
+            return cache.use(entry) { image -> canvas.skiaCanvas.drawImage(image, left, top) }
+        } finally {
+            if (pool != null) {
+                pool.returnSurface(surface)
+            } else {
+                surface.close()
+            }
+        }
+    }
+
+    private fun drawRenderNodeContent(skCanvas: org.jetbrains.skia.Canvas) {
+        val layered = requiresLayer()
+        if (layered) DmaCompatProbeHook.beginEffectLayerDrawScope()
+        try {
+            val paint = cachedLayerPaint
+            if (hasOutsets() && paint != null) {
+                skCanvas.saveLayer(
+                    left = topLeft.x - outsetLeft.toFloat(),
+                    top = topLeft.y - outsetTop.toFloat(),
+                    right = topLeft.x + size.width + outsetRight.toFloat(),
+                    bottom = topLeft.y + size.height + outsetBottom.toFloat(),
+                    paint = paint,
+                )
+                try {
+                    renderNode?.drawInto(skCanvas)
+                } finally {
+                    skCanvas.restore()
+                }
+            } else {
+                renderNode?.drawInto(skCanvas)
+            }
+        } finally {
+            if (layered) {
+                DmaCompatProbeHook.endEffectLayerDrawScope(
+                    hasRenderEffect = renderEffect != null,
+                    usesOffscreenSnapshot = compositingStrategy == CompositingStrategy.Offscreen,
+                )
+            }
+        }
+    }
+
+    private fun invalidateCachedSnapshot() {
+        val entry = cachedEntry
+        val cache = cachedEntryCache
+        cachedEntry = null
+        cachedEntryCache = null
+        if (entry != null) cache?.release(entry)
     }
 
     private fun onAddedToParentLayer() {
@@ -444,8 +595,46 @@ actual class GraphicsLayer internal constructor(
         return block(rRectTopLeft, outlineSize)
     }
 
+    /**
+     * Reset layer state and retain [RenderNode] for pool reuse. Returns false when the layer still
+     * has parent usages or is already released.
+     */
+    internal fun recycleForPool(): Boolean {
+        if (isReleased || parentLayerUsages != 0 || renderNode == null) return false
+        invalidateCachedSnapshot()
+        childDependenciesTracker.removeDependencies { it.onRemovedFromParentLayer() }
+        hasChildLayers = false
+        setOutsets(0, 0, 0, 0)
+        compositingStrategy = CompositingStrategy.Auto
+        topLeft = IntOffset.Zero
+        pivotOffset = Offset.Unspecified
+        alpha = 1f
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
+        translationY = 0f
+        rotationX = 0f
+        rotationY = 0f
+        rotationZ = 0f
+        cameraDistance = DefaultCameraDistance
+        shadowElevation = 0f
+        ambientShadowColor = Color.Black
+        spotShadowColor = Color.Black
+        blendMode = BlendMode.SrcOver
+        colorFilter = null
+        renderEffect = null
+        clip = false
+        internalOutline = null
+        outlinePath = null
+        outlineDirty = true
+        configureOutlineAndClip()
+        updateLayerProperties()
+        return true
+    }
+
     internal fun release() {
         if (!isReleased) {
+            invalidateCachedSnapshot()
             isReleased = true
             discardContentIfReleasedAndHaveNoParentLayerUsages()
         }
@@ -503,6 +692,7 @@ actual class GraphicsLayer internal constructor(
             "Outsets cannot be negative! Left: $left, Top: $top, Right: $right, Bottom: $bottom"
         }
         if (left != outsetLeft || top != outsetTop || right != outsetRight || bottom != outsetBottom) {
+            invalidateCachedSnapshot()
             outsetLeft = left
             outsetTop = top
             outsetRight = right

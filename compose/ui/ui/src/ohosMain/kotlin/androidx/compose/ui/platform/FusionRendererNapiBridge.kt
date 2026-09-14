@@ -6,6 +6,7 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.ui.arkui.BasicArkUIViewController
+import androidx.compose.ui.graphics.kLog
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 /**
@@ -13,6 +14,10 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
  *
  * When fusion renderer is excluded (`compose.ohos.rendererbackend=skia`), the handlers stay null
  * and all operations become no-ops.
+ *
+ * Density / surface sync must NOT go through this bridge from shared OHOS paths — use
+ * [SurfaceLifecycleHandler.syncAfterDensityConfigurationChange] instead so backends own the
+ * mode-specific behavior.
  */
 internal object FusionRendererNapiBridge {
     private var drawFn: ((BasicArkUIViewController, napi_value) -> Unit)? = null
@@ -49,7 +54,12 @@ internal object FusionRendererNapiBridge {
 
     fun setRootFrameNode(controller: BasicArkUIViewController, rootFrameNode: napi_value, uiContext: napi_value) {
         if (setRootFrameNodeFn == null) ensureStrategiesInitialized()
-        setRootFrameNodeFn?.invoke(controller, rootFrameNode, uiContext)
+        val handler = setRootFrameNodeFn
+        if (handler == null) {
+            kLog.w("Scrollable.Fling.RootNodeBridge skipped reason=handlerNotRegistered")
+            return
+        }
+        handler(controller, rootFrameNode, uiContext)
     }
 
 }

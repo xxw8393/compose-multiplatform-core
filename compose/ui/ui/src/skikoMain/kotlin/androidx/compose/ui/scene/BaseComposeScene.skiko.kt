@@ -106,6 +106,13 @@ internal abstract class BaseComposeScene(
         }
     }
 
+    //region ohos
+    /** Forces a remeasure after a platform density or surface-geometry change. */
+    internal fun invalidateLayoutAfterDensityChange() {
+        invokeInvalidationCallbacks(forceLayout = true, forceDraw = true)
+    }
+
+    //endregion
     override var compositionLocalContext: CompositionLocalContext? by mutableStateOf(null)
 
     /**
@@ -167,7 +174,27 @@ internal abstract class BaseComposeScene(
         }
     }
 
+    // region OHOS
+    /** Whether continuous motion can safely skip the public pre-draw layout pass. */
+    internal fun canSkipInitialMeasureAndLayout(isContinuousMotionFrame: Boolean): Boolean {
+        if (!MotionFrameOptimizationsConfig.ENABLE_SKIP_REDUNDANT_ML1) return false
+        if (!isContinuousMotionFrame) return false
+        if (hasForcedLayout) return false
+        if (inputHandler.needUpdatePointerPosition) return false
+        return true
+    }
+
+    /** Settles snapshot writes from layout when the initial layout pass was skipped. */
+    internal fun drawWithContinuousMotionOptimization(canvas: Canvas) {
+        draw(canvas, settleSnapshotWritesFromFirstLayout = true)
+    }
+    // endregion
+
     override fun draw(canvas: Canvas) {
+        draw(canvas, settleSnapshotWritesFromFirstLayout = false)
+    }
+
+    private fun draw(canvas: Canvas, settleSnapshotWritesFromFirstLayout: Boolean) {
         if (isClosed) return
         hasForcedDraw = false
 
@@ -183,6 +210,20 @@ internal abstract class BaseComposeScene(
             // discovered after the host layout traversal are still settled before drawing. Keep
             // that trailing layout pass here even though measureAndLayout() is also a public phase.
             doMeasureAndLayout()
+
+            // region OHOS
+            if (settleSnapshotWritesFromFirstLayout) {
+                Snapshot.sendApplyNotifications()
+                if (hasPendingMeasureOrLayout) {
+                    doMeasureAndLayout()
+                }
+                if (inputHandler.needUpdatePointerPosition) {
+                    frameRecomposer.dispatch {
+                        inputHandler.updatePointerPosition()
+                    }
+                }
+            }
+            // endregion
 
             // Advance the global snapshot before drawing so writes made since the last pass
             // including state objects created during a prior draw are recorded as modified and

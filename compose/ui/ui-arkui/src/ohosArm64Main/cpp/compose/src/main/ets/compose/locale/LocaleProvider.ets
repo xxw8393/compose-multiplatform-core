@@ -1,9 +1,30 @@
 import { i18n } from '@kit.LocalizationKit';
-import { common, Want, ConfigurationConstant, abilityAccessCtrl, Permissions } from '@kit.AbilityKit';
+import {
+  common,
+  Want,
+  ConfigurationConstant,
+  abilityAccessCtrl,
+  bundleManager,
+  Permissions,
+  PermissionRequestResult,
+} from '@kit.AbilityKit';
 import pasteboard from '@ohos.pasteboard';
 import ComposeLogger from '../logger/ComposeLogger';
+import { Messenger } from '../messenger/Messenger';
 
 const TAG = "LocaleProvider";
+
+/** ArkTS → Kotlin: clear focus before READ_PASTEBOARD permission dialog (Huawei IME workaround). */
+const MSG_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION =
+  'compose.ui:Ime.proactiveClearFocusBeforePasteboardPermission';
+
+const READ_PASTEBOARD_PERMISSION: Permissions = 'ohos.permission.READ_PASTEBOARD' as Permissions;
+
+let pasteboardPermissionDeclaredCache: boolean | undefined = undefined;
+/** Session flag: user denied READ_PASTEBOARD; skip clear-focus and re-request until app restart. */
+let pasteboardPermissionUserDenied = false;
+/** Fallback when READ_PASTEBOARD is not declared: same-app copy→paste. */
+let inProcessClipboardCache: string = '';
 
 /**
  * Interface for parsed language tag result
@@ -28,16 +49,86 @@ const convertLocaleIdentifierToLanguageTag = (localeIdentifier: string): string 
   return localeIdentifier.replace('_', '-')
 }
 
-/** Request READ_PASTEBOARD when needed (fire-and-forget). Call before clipboard read so permission is requested on first use. */
-function requestPasteboardPermissionIfNeeded(ctx: common.UIAbilityContext | undefined): void {
+function isPasteboardReadPermissionDeclared(): boolean {
+  if (pasteboardPermissionDeclaredCache !== undefined) {
+    return pasteboardPermissionDeclaredCache;
+  }
+  try {
+    const flags = bundleManager.BundleFlag.GET_BUNDLE_INFO_WITH_REQUESTED_PERMISSION;
+    const bundleInfo = bundleManager.getBundleInfoForSelfSync(flags);
+    const details = bundleInfo.reqPermissionDetails ?? [];
+    pasteboardPermissionDeclaredCache = details.some(
+      (detail) => detail.name === READ_PASTEBOARD_PERMISSION,
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    ComposeLogger.w(TAG, `isPasteboardReadPermissionDeclared: ${msg}`);
+    pasteboardPermissionDeclaredCache = false;
+  }
+  return pasteboardPermissionDeclaredCache;
+}
+
+function isPasteboardReadPermissionGranted(ctx: common.UIAbilityContext): boolean {
+  try {
+    const atManager = abilityAccessCtrl.createAtManager();
+    const tokenId = ctx.applicationInfo.accessTokenId;
+    const status = atManager.checkAccessTokenSync(tokenId, READ_PASTEBOARD_PERMISSION);
+    return status === abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED;
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    ComposeLogger.w(TAG, `isPasteboardReadPermissionGranted: ${msg}`);
+    return false;
+  }
+}
+
+function needsPasteboardPermissionFromUser(ctx: common.UIAbilityContext | undefined): boolean {
+  if (!ctx) {
+    return false;
+  }
+  return !isPasteboardReadPermissionGranted(ctx);
+}
+
+/**
+ * Request READ_PASTEBOARD when needed (fire-and-forget). Clears focus only on the first request
+ * while permission is declared and not yet granted. After user denies, skips clear-focus and
+ * re-request for the rest of the session. Skips entirely when undeclared.
+ */
+function requestPasteboardPermissionIfNeeded(
+  ctx: common.UIAbilityContext | undefined,
+  messenger?: Messenger | null,
+): void {
   if (!ctx) {
     return;
   }
+  if (!isPasteboardReadPermissionDeclared()) {
+    return;
+  }
+  if (!needsPasteboardPermissionFromUser(ctx)) {
+    ComposeLogger.d(TAG, 'requestPasteboardPermissionIfNeeded: already granted, skip');
+    return;
+  }
+  if (pasteboardPermissionUserDenied) {
+    ComposeLogger.d(TAG, 'requestPasteboardPermissionIfNeeded: user denied earlier, skip');
+    return;
+  }
+  try {
+    messenger?.send(MSG_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION, '');
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    ComposeLogger.w(TAG, `requestPasteboardPermissionIfNeeded: proactiveClearFocus send failed: ${msg}`);
+  }
   try {
     const atManager = abilityAccessCtrl.createAtManager();
-    const permissions: Permissions[] = ['ohos.permission.READ_PASTEBOARD'] as Permissions[];
-    atManager.requestPermissionsFromUser(ctx, permissions).then(() => {
-      ComposeLogger.d(TAG, 'requestPasteboardPermissionIfNeeded: permission request completed');
+    const permissions: Permissions[] = [READ_PASTEBOARD_PERMISSION];
+    atManager.requestPermissionsFromUser(ctx, permissions).then((result: PermissionRequestResult) => {
+      const authResults: number[] = result.authResults ?? [];
+      if (authResults.length > 0 &&
+        authResults.some((value) => value !== abilityAccessCtrl.GrantStatus.PERMISSION_GRANTED)) {
+        pasteboardPermissionUserDenied = true;
+        ComposeLogger.d(TAG, 'requestPasteboardPermissionIfNeeded: user denied, suppress further requests');
+      } else {
+        ComposeLogger.d(TAG, 'requestPasteboardPermissionIfNeeded: permission request completed');
+      }
     }).catch((e: Object) => {
       const msg = e instanceof Error ? e.message : String(e);
       ComposeLogger.w(TAG, `requestPasteboardPermissionIfNeeded: request failed: ${msg}`);
@@ -46,6 +137,49 @@ function requestPasteboardPermissionIfNeeded(ctx: common.UIAbilityContext | unde
     const msg = e instanceof Error ? e.message : String(e);
     ComposeLogger.w(TAG, `requestPasteboardPermissionIfNeeded: ${msg}`);
   }
+}
+
+function readSystemPasteboardPlainText(): string | null {
+  try {
+    const systemPasteboard = pasteboard.getSystemPasteboard();
+    if (!systemPasteboard.hasDataSync()) {
+      return null;
+    }
+    const pasteData = systemPasteboard.getDataSync();
+    if (pasteData && pasteData.hasMimeType(pasteboard.MIMETYPE_TEXT_PLAIN)) {
+      const text = pasteData.getPrimaryText();
+      return text ? text.toString() : null;
+    }
+    if (pasteData && pasteData.getRecordCount() > 0) {
+      const record = pasteData.getRecord(0);
+      const text = record.toPlainText();
+      return text ? text.toString() : null;
+    }
+    return null;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    ComposeLogger.e(TAG, `readSystemPasteboardPlainText: ${errMsg}`);
+    return null;
+  }
+}
+
+/**
+ * Read clipboard text: request permission only when declared; always try system pasteboard
+ * (Hypium/automation writes externally), then fall back to in-process cache.
+ */
+function getClipboardPlainTextWithFallback(
+  ctx: common.UIAbilityContext | undefined,
+  messenger?: Messenger | null,
+): string | null {
+  if (isPasteboardReadPermissionDeclared()) {
+    requestPasteboardPermissionIfNeeded(ctx, messenger);
+  }
+  const systemText = readSystemPasteboardPlainText();
+  if (systemText !== null && systemText.length > 0) {
+    inProcessClipboardCache = systemText;
+    return systemText;
+  }
+  return inProcessClipboardCache.length > 0 ? inProcessClipboardCache : null;
 }
 
 /**
@@ -57,6 +191,7 @@ export interface LocaleAndStringProvider {
   __locale_getScript: () => string;
   __locale_getRegion: () => string;
   __locale_getLanguageTag: () => string;
+  __locale_refreshSystemLocale: () => void;
   __locale_getPreferredLanguages: () => ParsedLocaleInfo[];
   __locale_isRtl: () => boolean;
   __locale_parseLanguageTag: (languageTag: string) => ParsedLocaleInfo;
@@ -98,7 +233,10 @@ export interface WeekdayNamesResult {
  * Does not use globalThis (ArkTS compliant). Caller must pass the returned
  * object to controller.registerLocaleAndStringProvider(provider) after init().
  */
-export function initLocaleAndStringProviders(context?: common.UIAbilityContext): LocaleAndStringProvider {
+export function initLocaleAndStringProviders(
+  context?: common.UIAbilityContext,
+  messenger?: Messenger | null,
+): LocaleAndStringProvider {
   // Get system locale information
   let systemLocale: Intl.Locale | null = null
   try {
@@ -165,6 +303,14 @@ export function initLocaleAndStringProviders(context?: common.UIAbilityContext):
       } catch (e) {
         ComposeLogger.w(TAG, '__locale_getLanguageTag failed, using default value')
         return 'zh-CN'
+      }
+    },
+
+    __locale_refreshSystemLocale: (): void => {
+      try {
+        systemLocale = i18n.System.getSystemLocaleInstance()
+      } catch (e) {
+        ComposeLogger.w(TAG, '__locale_refreshSystemLocale failed, keeping cached locale')
       }
     },
 
@@ -341,6 +487,7 @@ export function initLocaleAndStringProviders(context?: common.UIAbilityContext):
     },
 
     __global_clipboard_setText: (text: string): void => {
+      inProcessClipboardCache = text;
       try {
         const systemPasteboard = pasteboard.getSystemPasteboard();
         const pasteData = pasteboard.createData(pasteboard.MIMETYPE_TEXT_PLAIN, text);
@@ -352,44 +499,12 @@ export function initLocaleAndStringProviders(context?: common.UIAbilityContext):
     },
 
     __global_clipboard_getText: (): string | null => {
-      requestPasteboardPermissionIfNeeded(context);
-      try {
-        const systemPasteboard = pasteboard.getSystemPasteboard();
-        if (!systemPasteboard.hasDataSync()) {
-          return null;
-        }
-        const pasteData = systemPasteboard.getDataSync();
-        if (pasteData && pasteData.hasMimeType(pasteboard.MIMETYPE_TEXT_PLAIN)) {
-          const text = pasteData.getPrimaryText();
-          return text ? text.toString() : null;
-        }
-        if (pasteData && pasteData.getRecordCount() > 0) {
-          const record = pasteData.getRecord(0);
-          const text = record.toPlainText();
-          return text ? text.toString() : null;
-        }
-        return null;
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        ComposeLogger.e(TAG, `__global_clipboard_getText: Error getting clipboard text: ${errMsg}`);
-        return null;
-      }
+      return getClipboardPlainTextWithFallback(context, messenger);
     },
 
     __global_clipboard_hasText: (): boolean => {
-      requestPasteboardPermissionIfNeeded(context);
-      try {
-        const systemPasteboard = pasteboard.getSystemPasteboard();
-        if (!systemPasteboard.hasDataSync()) {
-          return false;
-        }
-        const pasteData = systemPasteboard.getDataSync();
-        return pasteData?.hasMimeType(pasteboard.MIMETYPE_TEXT_PLAIN) ?? false;
-      } catch (err) {
-        const errMsg = err instanceof Error ? err.message : String(err);
-        ComposeLogger.e(TAG, `__global_clipboard_hasText: Error checking clipboard text: ${errMsg}`);
-        return false;
-      }
+      const text = getClipboardPlainTextWithFallback(context, messenger);
+      return text !== null && text.length > 0;
     },
 
     __global_openUri: (uri: string): void => {

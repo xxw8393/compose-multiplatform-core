@@ -21,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.node.LayoutModifierNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.invalidatePlacement
@@ -190,7 +191,9 @@ private class OffsetNode(var x: Dp, var y: Dp, var rtlAware: Boolean) :
     override val shouldAutoInvalidate: Boolean = false
 
     fun update(x: Dp, y: Dp, rtlAware: Boolean) {
-        if (this.x != x || this.y != y || this.rtlAware != rtlAware) invalidatePlacement()
+        if (this.x != x || this.y != y || this.rtlAware != rtlAware) {
+            invalidatePlacement()
+        }
         this.x = x
         this.y = y
         this.rtlAware = rtlAware
@@ -202,10 +205,18 @@ private class OffsetNode(var x: Dp, var y: Dp, var rtlAware: Boolean) :
     ): MeasureResult {
         val placeable = measurable.measure(constraints)
         return layout(placeable.width, placeable.height) {
-            if (rtlAware) {
-                placeable.placeRelative(x.roundToPx(), y.roundToPx())
+            val offsetX = x.roundToPx()
+            val offsetY = y.roundToPx()
+            if (OffsetLayoutOptimizations.enableDpOffsetPlaceWithLayer) {
+                if (rtlAware) {
+                    placeable.placeRelativeWithLayer(offsetX, offsetY)
+                } else {
+                    placeable.placeWithLayer(offsetX, offsetY)
+                }
+            } else if (rtlAware) {
+                placeable.placeRelative(offsetX, offsetY)
             } else {
-                placeable.place(x.roundToPx(), y.roundToPx())
+                placeable.place(offsetX, offsetY)
             }
         }
     }

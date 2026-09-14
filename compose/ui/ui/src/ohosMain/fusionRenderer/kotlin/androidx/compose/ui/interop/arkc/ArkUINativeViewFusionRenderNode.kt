@@ -23,13 +23,18 @@
 )
 package androidx.compose.ui.interop.arkc
 
+import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.arkui.C2AActiveInner
 import androidx.compose.ui.arkui.RequestDisallowInterceptTouchEvent
+import androidx.compose.ui.arkui.nestedscroll.C2AInnerMarkerConnection
+import androidx.compose.ui.arkui.pointerInteropPlaceholderFilterC2ADriverRenderNode
 import androidx.compose.ui.arkui.pointerInteropPlaceholderFilterRenderNode
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.paint
@@ -54,6 +59,7 @@ import androidx.compose.ui.napi.set
 import androidx.compose.ui.platform.CApiNestedScrollHook
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalEnableCApi
+import androidx.compose.ui.platform.isNestedScrollEnabledByApi
 import androidx.compose.ui.platform.nestedScrollSupport
 import androidx.compose.ui.platform.LocalFrameManager
 import androidx.compose.ui.platform.LocalRootNodeId
@@ -153,13 +159,35 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
     // WILL_SCROLL receiver via installCApiNestedScroll; skia impl returns null. Installed
     // after embeddedInteropComponent construction and before Layout modifier is applied —
     // the dispatcher must be ready before Modifier.nestedScroll consumes it.
+    // C→A same-axis driver mode (opt-in via Modifier.arkUIC2AInner()): the outer Compose LazyColumn
+    // owns the gesture+fling and drives this inner CAPI Scroll via NODE_SCROLL_BY (see C2ACApiDriver).
+    // The inner gets enableScrollInteraction(false) and is NOT a Compose nested-scroll participant —
+    // it installs neither the FRAME_BEGIN/WILL_SCROLL bridge nor a Modifier.nestedScroll dispatcher.
+    // [API17 compat] Gate by device API: below MIN_NESTED_SCROLL_API the outer connection is NoOp (it
+    // won't drive), so we must NOT disableInteraction here or the inner freezes — fall back to the
+    // inner's native CAPI scrolling. Mirrors the nestedScrollSupport() NoOp gate.
+    val isC2ADriver = nestedScrollConnection === C2AInnerMarkerConnection && isNestedScrollEnabledByApi()
+    val c2aDriver: C2ACApiDriver? = remember(embeddedInteropComponent, isC2ADriver, density) {
+        val handle = embeddedInteropComponent.component.handle
+        if (isC2ADriver && handle != null) {
+            C2ACApiDriver(handle, density).also { it.disableInteraction() }
+        } else null
+    }
     val nestedScrollHook: CApiNestedScrollHook? = remember(embeddedInteropComponent, nestedScrollConnection, density) {
         val handle = embeddedInteropComponent.component.handle
-        if (handle != null && nestedScrollConnection != null) {
+        if (handle != null && nestedScrollConnection != null && !isC2ADriver) {
             nestedScrollSupport.installCApi(handle, density)
         } else null
     }
     val nestedScrollDispatcher: NestedScrollDispatcher? = nestedScrollHook?.dispatcher
+    // Clear the global active-inner when this inner is disposed/recycled (e.g. an outer LazyColumn
+    // recycles it mid-fling), so the fling's async frames don't drive a freed CAPI handle.
+    val c2aComponent = embeddedInteropComponent.component
+    if (isC2ADriver) {
+        DisposableEffect(c2aComponent) {
+            onDispose { C2AActiveInner.clearIf(c2aComponent) }
+        }
+    }
     val nativeViewRef = remember { requireNotNull(JsEnv.createReference(frameMgr.buildNativeView())) }
     val extNodeId = remember { nextExtNodeId() }
     remember(nativeViewRef, enableCApi, rootNodeId, extNodeId) {
@@ -217,11 +245,22 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
         .paint(painter)
         .trackArkUINativeInteropRenderNode(view = nativeViewRef).let {
             if (interactive) {
-                it.pointerInteropPlaceholderFilterRenderNode(
-                    view = nativeViewRef,
-                    bindRequestDisallow = { sink -> disallowSink.value = sink },
-                    stopPropagation = stopPropagation
-                )
+                if (isC2ADriver && c2aDriver != null) {
+                    // C→A driver: register the native NODE_SCROLL_BY drive into C2AActiveInner on DOWN;
+                    // outer LazyColumn intercepts the drag on slop and drives this inner via onPreScroll.
+                    it.pointerInteropPlaceholderFilterC2ADriverRenderNode(
+                        view = nativeViewRef,
+                        bindRequestDisallow = { sink -> disallowSink.value = sink },
+                        owner = c2aComponent,
+                        drive = c2aDriver::drive
+                    )
+                } else {
+                    it.pointerInteropPlaceholderFilterRenderNode(
+                        view = nativeViewRef,
+                        bindRequestDisallow = { sink -> disallowSink.value = sink },
+                        stopPropagation = stopPropagation
+                    )
+                }
             } else {
                 it
             }
@@ -251,7 +290,11 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
             jsMapFrameNodePos.dispose()
             nativeViewRef["onRequestDisallowInterceptTouchEvent"] = null
             jsOnRequestDisallow.dispose()
-            externalRenderNode.closeAndThen {
+            // externalRenderNode.closeAndThen {
+            // TODO 1.12: Restore closeAndThen once Skiko provides a disposal completion callback.
+            // Temporarily queue cleanup after close; native finalization is not guaranteed.
+            externalRenderNode.close()
+            Dispatchers.Main.dispatch(EmptyCoroutineContext) {
                 try {
                     nativeViewRef.call("dispose")
                 } finally {

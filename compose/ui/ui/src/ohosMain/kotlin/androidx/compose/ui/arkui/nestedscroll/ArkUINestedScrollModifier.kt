@@ -52,3 +52,19 @@ internal fun Modifier.findArkUINestedScrollConnection(): NestedScrollConnection?
     foldIn<NestedScrollConnection?>(null) { acc, element ->
         if (element is ArkUINestedScrollElement) element.connection else acc
     }
+
+/**
+ * Identity sentinel marking an inner ArkUIView2 as a **C→A same-axis driver** inner: the outer
+ * Compose scrollable owns the gesture+fling and drives this inner via onPreScroll (the inner sets
+ * `enableScrollInteraction(false)` and registers its Scroller). Distinct from a plain
+ * [arkUINestedScroll] connection so only opted-in inners switch to the driver pointer filter
+ * (see ArkUIViewFusionRenderNode); other arkUINestedScroll users keep the default filter.
+ */
+internal val C2AInnerMarkerConnection: NestedScrollConnection = object : NestedScrollConnection {}
+
+/**
+ * Opt an inner ArkUIView2 into C→A same-axis driver mode. Pair with
+ * `rememberC2AOuterNestedScrollConnection()` on the outer Compose scrollable and
+ * `enableScrollInteraction(false)` + scroller registration on the inner ArkTS List.
+ */
+fun Modifier.arkUIC2AInner(): Modifier = arkUINestedScroll(C2AInnerMarkerConnection)

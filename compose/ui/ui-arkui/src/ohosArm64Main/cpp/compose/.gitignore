@@ -1,4 +1,7 @@
-/.cxx/default/default/
+/node_modules
+/oh_modules
+/.preview
+/build
+/.cxx
+/.test
 /.hvigor/outputs/build-logs/
-/build/default/
-/oh_modules/

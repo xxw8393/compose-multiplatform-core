@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.navigation
 
 import androidx.annotation.RestrictTo
@@ -43,7 +47,9 @@ internal constructor(
     public actual constructor(
         navigator: Navigator<out D>,
         @Suppress("OptionalBuilderConstructorArgument") route: KClass<*>?,
-        typeMap: Map<KType, @JvmSuppressWildcards NavType<*>>,
+        //region ohos
+        typeMap: Map<KType, /* @JvmSuppressWildcards */ NavType<*>>,
+        //endregion
     ) : this(
         navigator,
         route?.serializer()?.generateHashCode() ?: -1,

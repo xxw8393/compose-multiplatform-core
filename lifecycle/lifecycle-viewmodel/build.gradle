@@ -30,25 +30,30 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        namespace = "androidx.lifecycle.viewmodel"
-        androidResources.enable = true
+    //region ohos
+    ohos()
+    //endregion
+    redirect("androidx.lifecycle") {
+        androidLibrary {
+            namespace = "org.jetbrains.lifecycle.viewmodel"
+            androidResources.enable = true
+        }
+        //region ohos
+        desktop()
+        mac()
+        linux()
+        watchos()
+        tvos()
+        mingwX64()
+        js()
+        wasmJs()
+        //endregion
     }
-    desktop()
-    mac()
-    linux()
     ios()
-    watchos()
-    tvos()
-    mingwX64()
-    js()
-    wasmJs()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
-    ohosArm64()
-    ohosX64()
-
+    //region ohos
     sourceSets {
         configureEach {
             languageSettings.optIn("kotlin.contracts.ExperimentalContracts")
@@ -60,68 +65,14 @@ androidXMultiplatform {
             implementation(project(":collection:collection"))
         }
 
-        commonTest.dependencies {
-            implementation(project(":kruth:kruth"))
-            implementation(libs.kotlinTest)
-            implementation(libs.kotlinCoroutinesTest)
-        }
-
-        jvmAndAndroidTest.dependencies {
-            implementation(libs.junit)
-        }
-
-        androidMain.dependencies {
-            api(libs.kotlinCoroutinesAndroid)
-            implementation("androidx.core:core-viewtree:1.0.0")
-        }
-
-        androidHostTest.dependencies {
-            implementation(libs.mockitoCore4)
-        }
-
-        androidDeviceTest.dependencies {
-            implementation("androidx.core:core-ktx:1.2.0")
-            implementation(libs.testExtJunit)
-            implementation(libs.testCore)
-            implementation(libs.testRunner)
-        }
-
         nativeMain.dependencies {
             implementation(libs.atomicFu)
         }
 
-        webTest.dependencies {
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")
-            implementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
-        }
-
         unixMain { dependsOn(nativeMain) }
-        unixTest { dependsOn(nativeTest) }
-
-        linuxMain { dependsOn(unixMain) }
-        linuxTest { dependsOn(unixTest) }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(unixMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(unixTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
+        ohosMain { dependsOn(unixMain) }
     }
-}
-
-dependencies {
-    constraints {
-        // Prevents symbols duplication with old versions of JetBrains' fork.
-        // Starting with version 2.9.5, this module is published as empty artifact with dependency
-        // to this androidx module.
-        commonMainImplementation("org.jetbrains.androidx.lifecycle:lifecycle-viewmodel:2.9.5") {
-            because "prevents symbols duplication"
-        }
-    }
+    //endregion
 }
 
 androidx {

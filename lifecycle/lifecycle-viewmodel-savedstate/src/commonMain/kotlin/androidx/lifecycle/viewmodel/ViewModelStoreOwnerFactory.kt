@@ -16,6 +16,10 @@
 
 @file:JvmName("ViewModelStoreOwnerFactory")
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.lifecycle.viewmodel
 
 import androidx.lifecycle.DEFAULT_ARGS_KEY

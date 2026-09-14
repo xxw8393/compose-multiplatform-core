@@ -14,11 +14,18 @@
  * limitations under the License.
  */
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.collection
 
 import androidx.collection.internal.EMPTY_INTS
 import androidx.collection.internal.EMPTY_OBJECTS
 import androidx.collection.internal.idealIntArraySize
+import kotlin.jvm.JvmField
+import kotlin.jvm.JvmOverloads
+import kotlin.jvm.JvmSynthetic
 
 /**
  * SparseArrays map integers to Objects. Unlike a normal array of Objects, there can be gaps in the
@@ -54,13 +61,21 @@ import androidx.collection.internal.idealIntArraySize
  */
 public actual open class SparseArrayCompat<E>
 // JvmOverloads is required on constructor to match expect declaration
-public actual constructor(initialCapacity: Int) {
+@JvmOverloads public actual constructor(initialCapacity: Int) {
+    @JvmSynthetic // Hide from Java callers.
+    @JvmField
     internal actual var garbage = false
 
+    @JvmSynthetic // Hide from Java callers.
+    @JvmField
     internal actual var keys: IntArray
 
+    @JvmSynthetic // Hide from Java callers.
+    @JvmField
     internal actual var values: Array<Any?>
 
+    @JvmSynthetic // Hide from Java callers.
+    @JvmField
     internal actual var size = 0
 
     init {

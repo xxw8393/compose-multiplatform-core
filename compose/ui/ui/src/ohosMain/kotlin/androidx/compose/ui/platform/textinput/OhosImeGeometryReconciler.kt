@@ -13,16 +13,27 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package androidx.compose.ui.platform.textinput
 
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Runnable
 
-/** Reconciles a focused text field after rotation, fold, or foreground geometry changes. */
+/**
+ * Reconciles soft-keyboard + focused-field visibility after display geometry changes
+ * (rotation, fold display mode, window foreground).
+ *
+ * System often dismisses or resizes the IME while Compose keeps text focus; [ContentInViewNode]
+ * also ignores viewport growth (landscape → portrait). After a short settle we:
+ * 1. re-attach the soft keyboard if a session is still active
+ * 2. request [androidx.compose.ui.relocation.bringIntoView] on the active focus target
+ */
 internal object OhosImeGeometryReconciler {
+    private const val TAG = "OhosImeGeometryReconciler"
+
     private val settleExecutor = DelayExecutor(120.milliseconds)
-    private var generation = 0
+    private var generation: Int = 0
+
+    /** Injected by [androidx.compose.ui.scene.ComposeSceneMediator]; runs on Compose frame clock. */
     private val bringFocusedIntoViewActions = OwnedCallbackRegistry<() -> Unit>()
 
     fun bindBringFocusedIntoView(owner: Any, action: () -> Unit) {
@@ -38,17 +49,17 @@ internal object OhosImeGeometryReconciler {
 
     fun onDisplayGeometryChanged(reason: String) {
         if (bringFocusedIntoViewActions.current == null) return
-        val expectedGeneration = ++generation
-        settleExecutor.execute(
-            Runnable {
-                if (expectedGeneration != generation) return@Runnable
-                if (!InputMethodManager.hasActiveSession()) return@Runnable
-                log(TAG, "reconcile reason=$reason")
-                InputMethodManager.showCurrentKeyboard()
-                bringFocusedIntoViewActions.current?.invoke()
-            }
-        )
+        val gen = ++generation
+        settleExecutor.execute(Runnable {
+            if (gen != generation) return@Runnable
+            reconcileNow(reason)
+        })
     }
 
-    private const val TAG = "OhosImeGeometryReconciler"
+    private fun reconcileNow(reason: String) {
+        if (!InputMethodManager.hasActiveSession()) return
+        log(TAG, "reconcile reason=$reason")
+        InputMethodManager.showCurrentKeyboard()
+        bringFocusedIntoViewActions.current?.invoke()
+    }
 }

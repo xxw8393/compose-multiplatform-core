@@ -17,4 +17,21 @@
 
 package androidx.compose.foundation.lazy.layout
 
-// Compose 1.12 owns lazy prefetch policy in common code and PlatformContext.
+import androidx.collection.mutableObjectLongMapOf
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.RememberObserver
+import androidx.compose.runtime.collection.mutableVectorOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.interop.OhosTrace
+import androidx.compose.ui.layout.SubcomposeLayoutState
+import androidx.compose.ui.platform.ChoreographerManager
+import androidx.compose.ui.platform.FrameCallback
+import androidx.compose.ui.platform.LocalArkUIViewController
+import androidx.compose.ui.unit.Constraints
+import kotlinx.coroutines.Runnable
+
+val LocalOpenPrefetch = staticCompositionLocalOf {
+    true  // 默认开启，保持与未引入该 Local 前的行为一致
+}

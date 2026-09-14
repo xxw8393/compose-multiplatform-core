@@ -13,18 +13,32 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package androidx.compose.ui.platform.textinput
 
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Runnable
 
+/**
+ * Global physical keyboard presence, synced from ArkTS [inputDevice] via Messenger.
+ *
+ * Used for:
+ * - IME **focus policy** ([sendKeyboardStatus] HIDE clear-focus vs panel-only)
+ * - Unfocused hotplug: end stale IME session on any [inputDevice] change
+ *
+ * Does not force hide/show soft keyboard on alphabetic-keyboard connect/disconnect.
+ */
 internal object PhysicalKeyboardState {
-    @Volatile private var connected: Boolean = false
+    private const val TAG = "PhysicalKeyboardState"
+
+    @Volatile
+    private var connected: Boolean = false
+
+    /** Injected by [androidx.compose.ui.scene.ComposeSceneMediator]; null = treat as unfocused. */
     private val textInputFocusedChecks = OwnedCallbackRegistry<() -> Boolean>()
+
     private val endIdleDebounce = DelayExecutor(120.milliseconds)
-    private var endIdleScheduled = false
+    private var endIdleScheduled: Boolean = false
 
     fun isConnected(): Boolean = connected
 
@@ -42,21 +56,28 @@ internal object PhysicalKeyboardState {
         log(TAG, "physicalKeyboard connected=$value")
     }
 
+    /**
+     * Called on every ArkTS [inputDevice] `change` (keyboard, mouse, …).
+     * Ends a leftover IME attach when Compose has no text-input focus.
+     */
     fun onInputDeviceChanged() {
-        if (endIdleScheduled) return
+        if (endIdleScheduled) {
+            return
+        }
         endIdleScheduled = true
-        endIdleDebounce.execute(
-            Runnable {
-                endIdleScheduled = false
-                if (!isTextInputFocused()) {
-                    InputMethodManager.endIdleImeSession("input_device_change")
-                }
-            }
-        )
+        endIdleDebounce.execute(Runnable {
+            endIdleScheduled = false
+            maybeEndIdleImeSession()
+        })
+    }
+
+    private fun maybeEndIdleImeSession() {
+        if (isTextInputFocused()) {
+            return
+        }
+        InputMethodManager.endIdleImeSession("input_device_change")
     }
 
     private fun isTextInputFocused(): Boolean =
         runCatching { textInputFocusedChecks.current?.invoke() == true }.getOrDefault(false)
-
-    private const val TAG = "PhysicalKeyboardState"
 }

@@ -146,6 +146,14 @@ internal constructor(
     public var lastFrameTimeNanos: Long = lastFrameTimeNanos
         internal set
 
+    // region Tencent Code
+    /**
+     *  stop animation flag
+     */
+    public var isForceStop: Boolean = false
+        internal set
+    // endregion
+
     /**
      * The time when the animation finished successfully in the [System.nanoTime] timebase.
      *
@@ -171,8 +179,18 @@ internal constructor(
      */
     public fun cancelAnimation() {
         isRunning = false
+        isForceStop = false
         onCancel()
     }
+
+    // region Tencent Code
+    /**
+     * Force stop animation
+     */
+    public fun forceStopAnimation() {
+        isForceStop = true
+    }
+    // endregion
 
     /**
      * Creates an [AnimationState] that populates all the fields in [AnimationState] from

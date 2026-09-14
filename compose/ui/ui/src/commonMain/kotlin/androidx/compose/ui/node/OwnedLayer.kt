@@ -31,6 +31,11 @@ internal interface OwnedLayer {
     /** Applies the new layer properties, causing this layer to be redrawn. */
     fun updateLayerProperties(scope: ReusableGraphicsLayerScope)
 
+    //region Ohos
+    fun setDrawn(drawn: Boolean) {}
+    fun setTopLayer(isTop: Boolean) {}
+    //endregion
+
     /**
      * Returns `false` if [position] is outside the clipped region or `true` if clipping is disabled
      * or it is within the clipped region.
@@ -105,4 +110,10 @@ internal interface OwnedLayer {
      * transform.
      */
     fun inverseTransform(matrix: Matrix)
+
+    //region tencent iOS Binding
+    fun setPlaced(isPlaced: Boolean) = Unit
+
+    fun updateParentLayer(parentLayer: OwnedLayer?) = Unit
+    //endregion
 }

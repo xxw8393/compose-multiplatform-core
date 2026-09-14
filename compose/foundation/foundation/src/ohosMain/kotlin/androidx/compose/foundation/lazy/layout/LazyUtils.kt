@@ -17,4 +17,27 @@
 
 package androidx.compose.foundation.lazy.layout
 
-// Compose 1.12 delegates OHOS prefetch dispatch to OhosPlatformPrefetchScheduler.
+import androidx.compose.ui.platform.DefaultException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.Runnable
+import kotlinx.coroutines.launch
+
+internal object LazyUtils {
+
+    private val coroutineScope = CoroutineScope(Dispatchers.Main)
+
+    private val jobs = mutableMapOf<Runnable, Job>()
+
+    fun post(action: Runnable) {
+        jobs[action] = coroutineScope.launch {
+            action.run()
+            jobs.remove(action)
+        }
+    }
+
+    fun remove(action: Runnable) {
+        jobs.remove(action)?.cancel(DefaultException.exception)
+    }
+}

@@ -143,8 +143,10 @@ object JsEnv {
     /**
      * Get the registered locale/string provider object, or null if not yet registered.
      */
-    fun getLocaleProvider(): napi_value? =
-        localeProviderRef?.let { getReferenceValue(it) }
+    fun getLocaleProvider(): napi_value? {
+        if (!isOnNapiOwnerThread()) return null
+        return localeProviderRef?.let { getReferenceValue(it) }
+    }
 
     fun env(): napi_env = globalNApiEnv ?: error("napi_env is not initialized. Call JsEnv.init(env) first.")
 
@@ -234,6 +236,10 @@ object JsEnv {
 
     fun getReferenceValue(ref: napi_ref?): napi_value? {
         ref ?: return null
+        if (!isOnNapiOwnerThread()) {
+            kLog.d("JsEnv::getReferenceValue: skipped on non-NAPI-owner thread")
+            return null
+        }
 
         return memScoped {
             val result = alloc<napi_valueVar>()

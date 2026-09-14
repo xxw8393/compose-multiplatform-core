@@ -1,3 +1,10 @@
 package = androidx.compose.ui.arkui.utils
 headers = arkui_utils_export.h
-linkerOpts = -lEGL -lGLESv3
+
+# OHOS system libs propagated to libkn.so (skia + fusion-renderer).
+# ui-arkui is ohos-only; consumed via :compose:ui:ui → :compose:export.
+# - image_source / pixelmap / native_buffer: compose_arkui_utils.a DMA decode
+# - deviceinfo_ndk.z / hiappevent_ndk.z: compose_arkui_utils.a (SDK version, trace)
+# - native_drawing: arkui NDK ↔ OH_Drawing (StyledString / typography; skia & fusion text)
+# - native_window: skiko makeFromOhosSurfaceBuffer / EGL surface import (skia & fusion)
+linkerOpts = -limage_source -lpixelmap -lpixelmap_ndk.z -lnative_buffer -ldeviceinfo_ndk.z -lhiappevent_ndk.z -lnative_drawing -lnative_window -lEGL -lGLESv3

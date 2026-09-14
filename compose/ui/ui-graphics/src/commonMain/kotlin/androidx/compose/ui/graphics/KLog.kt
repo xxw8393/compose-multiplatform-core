@@ -17,38 +17,36 @@
 
 package androidx.compose.ui.graphics
 
-public object KLogConfig {
-    public const val MIN_LOG_LEVEL: Int = 3
-}
+// KLogConfig：由 generateLoggingConfig 生成（buildSrc AndroidXComposeMultiplatformExtensionImpl），勿在此文件重复声明。
 
-public enum class KLogLevel(public val value: Int) {
+enum class KLogLevel(val value: Int) {
     DEBUG(2), INFO(3), WARN(4), ERROR(5), NONE(100)
 }
 
-public object kLog {
+object kLog {
     @Suppress("NOTHING_TO_INLINE")
-    public inline fun d(vararg values: Any?) {
+    inline fun d(vararg values: Any?) {
         if (KLogConfig.MIN_LOG_LEVEL <= 2) {
             log(KLogLevel.DEBUG, null, *values)
         }
     }
 
     @Suppress("NOTHING_TO_INLINE")
-    public inline fun i(vararg values: Any?) {
+    inline fun i(vararg values: Any?) {
         if (KLogConfig.MIN_LOG_LEVEL <= 3) {
             log(KLogLevel.INFO, null, *values)
         }
     }
 
     @Suppress("NOTHING_TO_INLINE")
-    public inline fun w(vararg values: Any?) {
+    inline fun w(vararg values: Any?) {
         if (KLogConfig.MIN_LOG_LEVEL <= 4) {
             log(KLogLevel.WARN, null, *values)
         }
     }
 
     @Suppress("NOTHING_TO_INLINE")
-    public inline fun e(vararg values: Any?) {
+    inline fun e(vararg values: Any?) {
         if (KLogConfig.MIN_LOG_LEVEL <= 5) {
             log(KLogLevel.ERROR, null, *values)
         }

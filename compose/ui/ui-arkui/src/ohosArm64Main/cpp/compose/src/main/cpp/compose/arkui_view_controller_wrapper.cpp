@@ -605,15 +605,15 @@ static napi_value SendMessage(napi_env env, napi_callback_info info) {
     napi_value thisArg = nullptr;
     napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr);
 
-    char typeString[OH_XCOMPONENT_ID_BUFFER_LEN_MAX] = {0};
     size_t typeSize = 0;
-    napi_get_value_string_utf8(env, args[0], typeString, OH_XCOMPONENT_ID_BUFFER_LEN_MAX, &typeSize);
-    std::string type(typeString);
+    napi_get_value_string_utf8(env, args[0], nullptr, 0, &typeSize);
+    std::string type(typeSize, '\0');
+    napi_get_value_string_utf8(env, args[0], type.data(), typeSize + 1, &typeSize);
 
-    char messageString[OH_XCOMPONENT_ID_BUFFER_LEN_MAX] = {0};
     size_t messageSize = 0;
-    napi_get_value_string_utf8(env, args[1], messageString, OH_XCOMPONENT_ID_BUFFER_LEN_MAX, &messageSize);
-    std::string message(messageString);
+    napi_get_value_string_utf8(env, args[1], nullptr, 0, &messageSize);
+    std::string message(messageSize, '\0');
+    napi_get_value_string_utf8(env, args[1], message.data(), messageSize + 1, &messageSize);
 
     void *controller = nullptr;
     if (napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
@@ -917,24 +917,39 @@ static napi_value InitRenderNodeContext(napi_env env, napi_callback_info info) {
 }
 
 static napi_value InitFusionRendererNode(napi_env env, napi_callback_info info) {
-    size_t argc = 3;
-    napi_value argv[3];
+    constexpr int argIndexEnableCApi = 0;
+    constexpr int argIndexRootContent = 1;
+    constexpr int argIndexFrameMgr = 2;
+    constexpr int argIndexIsPreCompose = 3;
+    constexpr int minArgc = 3;
+    constexpr int argcWithPreCompose = 4;
+
+    size_t argc = argcWithPreCompose;
+    napi_value argv[argcWithPreCompose];
     napi_value thisArg;
     napi_status status;
 
     status = napi_get_cb_info(env, info, &argc, argv, &thisArg, nullptr);
-    if (status != napi_ok || argc < 3) {
-        napi_throw_type_error(env, nullptr, "initFusionRendererNode: Expected 3 arguments (enableCApi, rootContent, frameMgr)");
+    if (status != napi_ok || argc < minArgc) {
+        napi_throw_type_error(env, nullptr,
+            "initFusionRendererNode: expected (enableCApi, rootContent, frameMgr)"
+            " and optional 4th (isPreCompose)");
         return nullptr;
     }
     bool enableCApi = false;
-    napi_get_value_bool(env, argv[0], &enableCApi);
+    napi_get_value_bool(env, argv[argIndexEnableCApi], &enableCApi);
+    bool isPreCompose = false;
+    if (argc >= argcWithPreCompose) {
+        napi_get_value_bool(env, argv[argIndexIsPreCompose], &isPreCompose);
+    }
 
     void *controller;
     if (napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
         return nullptr;
     }
-    ArkUIViewController_initFusionRendererNode(reinterpret_cast<ArkUIViewController *>(controller), env, enableCApi, argv[1], argv[2]);
+    ArkUIViewController_initFusionRendererNode(
+        reinterpret_cast<ArkUIViewController *>(controller), env, enableCApi,
+        argv[argIndexRootContent], argv[argIndexFrameMgr], isPreCompose);
     return nullptr;
 }
 

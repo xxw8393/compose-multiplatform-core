@@ -27,11 +27,18 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleOut
+import androidx.compose.runtime.Composable
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
 
 /** Default nav transitions to be used by [NavHost]. */
 public actual object DefaultNavTransitions {
 
+    //region ohos
+    @Composable
+    internal actual fun observeCurrentRouteForPageDpi(navController: NavHostController) = Unit
+
+    //endregion
     /** Default [enterTransition] for forward navigation to be used by [NavHost]. */
     public actual val enterTransition:
         AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition =

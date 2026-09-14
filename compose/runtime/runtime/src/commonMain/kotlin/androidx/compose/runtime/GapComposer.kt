@@ -591,10 +591,9 @@ internal class GapComposer(
     /**
      * Returns the hash of the composite key calculated as a combination of the keys of all the
      * currently started groups via [startGroup].
-    */
+     */
     @InternalComposeApi
-    // KOTLIN-VERSION-RISK: Keep the expect type explicit for the local 2.3.255 compiler.
-    override var compositeKeyHashCode: CompositeKeyHashCode = CompositeKeyHashCode(0)
+    override var compositeKeyHashCode: CompositeKeyHashCode = EmptyCompositeKeyHashCode
         private set
 
     /**
@@ -2899,7 +2898,7 @@ internal class GapComposer(
         pending = null
         nodeIndex = 0
         groupNodeCount = 0
-        compositeKeyHashCode = CompositeKeyHashCode(0)
+        compositeKeyHashCode = EmptyCompositeKeyHashCode
         nodeExpected = false
         changeListWriter.resetTransientState()
         invalidateStack.clear()

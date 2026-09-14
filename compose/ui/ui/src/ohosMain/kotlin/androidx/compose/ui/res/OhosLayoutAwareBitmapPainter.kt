@@ -54,6 +54,9 @@ internal data class OhosPresentedFrame(
         get() = request?.sourceIdentity
 }
 
+/**
+ * Auto-target painter: layout size via [Modifier.ohosImageDecodeLayout]; draw size as fallback.
+ */
 internal class OhosAutoTargetPainter(
     val decodeTarget: OhosImageDecodeTarget,
     bitmap: ImageBitmap?,
@@ -155,10 +158,13 @@ internal class OhosAutoTargetPainter(
                 fromLayout = false,
             )
         }
-        val image = presentedFrameState?.bitmap ?: return
+        val bmp = presentedFrameState?.bitmap ?: return
         drawImage(
-            image = image,
-            dstSize = IntSize(size.width.fastRoundToInt(), size.height.fastRoundToInt()),
+            image = bmp,
+            dstSize = IntSize(
+                size.width.fastRoundToInt(),
+                size.height.fastRoundToInt(),
+            ),
             alpha = localAlpha,
             colorFilter = localColorFilter,
         )

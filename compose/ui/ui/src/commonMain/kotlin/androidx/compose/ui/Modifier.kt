@@ -68,6 +68,10 @@ internal class ModifierNodeDetachedCancellationException :
  *
  * @sample androidx.compose.ui.samples.SubcomponentModifierSample
  */
+//region tencent
+private val CachedModifierNodeDetachedCancellationException = ModifierNodeDetachedCancellationException()
+//endregion
+
 @Suppress("ModifierFactoryExtensionFunction")
 @Stable
 @JvmDefaultWithCompatibility

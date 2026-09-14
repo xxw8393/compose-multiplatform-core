@@ -19,6 +19,7 @@ import { AppIconProxy } from './appicon/AppIconProxy';
 import { DeviceInfoProxy } from './device/DeviceInfoProxy';
 import { AccessibilityStateManager, syncAccessibilityEnabledToKotlin } from './accessibility/AccessibilityStateManager';
 import { SystemShareProxy } from './share/SystemShareProxy';
+import { installCameraEnsureStub } from './camera/CameraBridge';
 import ComposeLogger from './logger/ComposeLogger';
 
 const TAG = 'ComposeMessengerServices';
@@ -46,6 +47,30 @@ export class ComposeMessengerServices {
   appIconProxy: AppIconProxy | null = null;
   deviceInfoProxy: DeviceInfoProxy | null = null;
   systemShareProxy: SystemShareProxy | null = null;
+  private densitySyncCallbacks: Array<() => void> = [];
+
+  /**
+   * Register a backend-owned callback for display density changes (ArkTS side).
+   * Fusion registers RenderNode refresh here; Skia typically does not register.
+   * Driven by DensityManager / onConfigurationUpdate — not by a Kotlin messenger round-trip.
+   */
+  registerDensitySyncCallback(callback: () => void): void {
+    this.densitySyncCallbacks.push(callback);
+  }
+
+  unregisterDensitySyncCallback(callback: () => void): void {
+    this.densitySyncCallbacks = this.densitySyncCallbacks.filter((cb) => cb !== callback);
+  }
+
+  private notifyDensitySyncCallbacks(): void {
+    for (const callback of this.densitySyncCallbacks) {
+      try {
+        callback();
+      } catch (e) {
+        ComposeLogger.w(TAG, `density sync callback failed: ${e}`);
+      }
+    }
+  }
 
   /**
    * Wire the messenger bus and create all proxy services.
@@ -78,7 +103,10 @@ export class ComposeMessengerServices {
     this.clipboardProxy = new ClipboardProxy(this.messenger);
     this.hapticFeedbackProxy = new HapticFeedbackProxy(this.messenger);
     this.backHandler = new BackHandler(this.messenger, () => onBackPressed?.() ?? false);
-    this.densityManager = new DensityManager(this.messenger, uiCtx);
+    this.densityManager = new DensityManager(this.messenger, uiCtx, () => {
+      // Fusion (and any other backend) registers via registerDensitySyncCallback; Skia typically does not.
+      this.notifyDensitySyncCallbacks();
+    });
     this.windowStateManager = new WindowStageManager(abilityCtx.windowStage, this.messenger, lifecycle);
     this.accessibilityStateManager = new AccessibilityStateManager(this.messenger, lifecycle, abilityCtx.abilityInfo.bundleName);
     this.dragAndDropProxy = new DragAndDropProxy(this.messenger, uiCtx);
@@ -86,6 +114,8 @@ export class ComposeMessengerServices {
     this.deviceInfoProxy = new DeviceInfoProxy(this.messenger);
     this.systemShareProxy = new SystemShareProxy(this.messenger);
     this.systemShareProxy.initContext(abilityCtx);
+    // Thin camera shell: ensureBridge channel only; CameraProxy created on initialize().
+    installCameraEnsureStub(this.messenger);
   }
 
   /**
@@ -120,7 +150,17 @@ export class ComposeMessengerServices {
     ComposeLogger.i(TAG, `Compose: onConfigurationUpdate triggered`);
     this.densityManager?.updateConfig(config);
     ctrl.requestSyncRefresh();
-    this.messenger.send('compose.ui:Density.onConfigurationUpdate', '');
+    const density = vp2px(1);
+    // Notify Kotlin; ArkTS backend density sync is driven by DensityManager / registered callbacks.
+    this.messenger.send('compose.ui:Density.onConfigurationUpdate', density.toString());
+    this.notifyDensitySyncCallbacks();
+  }
+
+  /**
+   * Release resources on destruction.
+   */
+  onDestroy(): void {
+    this.dispose();
   }
 
   /** Release system listeners, callback handlers, and proxy references owned by this host. */
@@ -128,6 +168,7 @@ export class ComposeMessengerServices {
     this.clearDragBuilders();
     this.densityManager?.dispose();
     this.densityManager = null;
+    this.densitySyncCallbacks = [];
     this.textToolbar = null;
     this.clipboardProxy = null;
     this.hapticFeedbackProxy = null;

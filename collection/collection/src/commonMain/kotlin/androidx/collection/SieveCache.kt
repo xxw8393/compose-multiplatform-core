@@ -14,7 +14,12 @@
  * limitations under the License.
  */
 
-@file:Suppress("KotlinRedundantDiagnosticSuppress", "NOTHING_TO_INLINE")
+@file:Suppress(
+    "KotlinRedundantDiagnosticSuppress", "NOTHING_TO_INLINE",
+    //region ohos
+    "OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE",
+    //endregion
+)
 
 package androidx.collection
 

@@ -125,6 +125,7 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
     }
 
     private fun invokeLocaleRefreshOnProvider() {
+        if (!JsEnv.isOnNapiOwnerThread()) return
         try {
             val target = getProviderOrGlobal() ?: return
             val func = JsEnv.getNamedProperty(target, "__locale_refreshSystemLocale") ?: return
@@ -170,7 +171,7 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
 
     override fun isRtl(): Boolean = getEnvironmentSnapshot().isRtl
 
-
+        
     override fun getPreferredLanguages(): List<OhosPlatformLocale> {
         synchronized(lock) {
             cachedPreferredLanguages?.let { return it }
@@ -208,19 +209,19 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
                                 if (item != null) {
                                     val languageTag = JsEnv.getNamedProperty(item, "languageTag")
                                         ?.let { JsEnv.getValueStringUtf8(it) } ?: "zh-CN"
-
+                                    
                                     val language = JsEnv.getNamedProperty(item, "language")
                                         ?.let { JsEnv.getValueStringUtf8(it) } ?: "zh"
-
+                                    
                                     val script = JsEnv.getNamedProperty(item, "script")
                                         ?.let { JsEnv.getValueStringUtf8(it) } ?: ""
-
+                                    
                                     val region = JsEnv.getNamedProperty(item, "region")
                                         ?.let { JsEnv.getValueStringUtf8(it) } ?: "CN"
-
+                                    
                                     val isRtl = JsEnv.getNamedProperty(item, "isRtl")
                                         ?.let { JsEnv.getValueBool(it) } ?: false
-
+                                    
                                     list.add(OhosPlatformLocale(languageTag, language, script, region, isRtl))
                                 }
                             }
@@ -282,16 +283,16 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
                             // 从NAPI结果对象中提取属性
                             val resultLanguageTag = JsEnv.getNamedProperty(result, "languageTag")
                                 ?.let { JsEnv.getValueStringUtf8(it) } ?: languageTag
-
+                            
                             val resultLanguage = JsEnv.getNamedProperty(result, "language")
                                 ?.let { JsEnv.getValueStringUtf8(it) } ?: "zh"
-
+                            
                             val resultScript = JsEnv.getNamedProperty(result, "script")
                                 ?.let { JsEnv.getValueStringUtf8(it) } ?: ""
-
+                            
                             val resultRegion = JsEnv.getNamedProperty(result, "region")
                                 ?.let { JsEnv.getValueStringUtf8(it) } ?: "CN"
-
+                            
                             val resultIsRtl = JsEnv.getNamedProperty(result, "isRtl")
                                 ?.let { JsEnv.getValueBool(it) } ?: false
 
@@ -489,6 +490,7 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
     }
 
     private fun callGlobalFunction(functionName: String): String? {
+        if (!JsEnv.isOnNapiOwnerThread()) return null
         return try {
             val target = getProviderOrGlobal()
             if (target == null) {

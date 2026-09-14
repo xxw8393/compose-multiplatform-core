@@ -32,22 +32,28 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        compileSdk = 36
-        namespace = "androidx.navigationevent"
-        androidResources.enable = true
+    //region ohos
+    ohos()
+    //endregion
+    redirect("androidx.navigationevent") {
+        androidLibrary {
+            compileSdk = 36
+            namespace = "org.jetbrains.androidx.navigationevent"
+            androidResources.enable = true
+        }
     }
+    //region ohos
+    // The fork adds a common back-dispatch API that is absent from the upstream artifact.
     desktop()
     mac()
     linux()
-    ios()
     watchos()
     tvos()
     mingwX64()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
+    //endregion
+    ios()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
@@ -58,9 +64,11 @@ androidXMultiplatform {
 
         commonMain.dependencies {
             implementation(libs.kotlinCoroutinesCore)
+            //region ohos
             api(project(":annotation:annotation"))
             api(project(":compose:runtime:runtime-annotation"))
             implementation(project(":collection:collection"))
+            //endregion
         }
 
         commonTest.dependencies {
@@ -90,16 +98,6 @@ androidXMultiplatform {
         nativeMain.dependencies {
             implementation(libs.atomicFu)
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(nativeTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
 
         webTest.dependencies {
             implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0")

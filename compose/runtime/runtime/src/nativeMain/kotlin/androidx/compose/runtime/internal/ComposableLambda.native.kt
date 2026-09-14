@@ -14,6 +14,8 @@
  * limitations under the License.
  */
 
+@file:Suppress("UNUSED_PARAMETER") //region Ohos
+
 package androidx.compose.runtime.internal
 
 import androidx.compose.runtime.ComposeCompilerApi

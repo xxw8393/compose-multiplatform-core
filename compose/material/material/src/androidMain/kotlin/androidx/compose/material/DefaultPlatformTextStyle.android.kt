@@ -17,8 +17,12 @@
 package androidx.compose.material
 
 import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.style.LineHeightStyle
 
 private const val DefaultIncludeFontPadding = false
+
+
+internal actual fun defaultLineHeightStyleTrim(): LineHeightStyle.Trim = LineHeightStyle.Trim.None
 
 @Suppress("DEPRECATION")
 private val DefaultPlatformTextStyle =

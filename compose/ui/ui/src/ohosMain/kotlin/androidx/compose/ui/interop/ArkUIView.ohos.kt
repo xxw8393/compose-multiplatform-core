@@ -46,6 +46,7 @@ import androidx.compose.ui.arkui.pointerInteropFilter
 import androidx.compose.ui.arkui.pointerInteropPlaceholderFilter
 import androidx.compose.ui.arkui.trackUIKitInterop
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -58,14 +59,14 @@ import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.napi.js
 import androidx.compose.ui.node.ComposeUiNode
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.InteropViewExtraParams
+import androidx.compose.ui.platform.interopViewStrategy
+import androidx.compose.ui.platform.scheduleOhosSnapshotWrite
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlinx.atomicfu.atomic
-import androidx.compose.ui.platform.InteropViewExtraParams
-import androidx.compose.ui.platform.interopViewStrategy
 
 private val STUB_CALLBACK_WITH_RECEIVER: Any.() -> Unit = {}
 
@@ -76,6 +77,42 @@ private const val MaxLayoutDimension = (1 shl 24) - 1
 private const val MaxLayoutDimensionInList = 4096
 
 private val RECT_UNDEFINED = Rect(Float.NaN, Float.NaN, Float.NaN, Float.NaN)
+
+/**
+ * Non-snapshot layout caches for [InternalArkUIView]. Size/clip are only used to dedupe native
+ * updates; writing them via [mutableStateOf] from onGloballyPositioned/measure caused
+ * ConcurrentModificationException under LazyColumn scroll.
+ */
+private class ArkUIViewLayoutCache {
+    var offset: Offset? = null
+    var density: Float = Float.NaN
+    var layoutKey: Int = -1
+    var size: IntSize = IntSize.Zero
+    var clipBounds: Rect = RECT_UNDEFINED
+}
+
+/**
+ * Coalesces wrap-content remount requests onto the next non-prefetch Choreographer vsync.
+ * Posts from onMeasured/measure must not write layoutKey on the same stack.
+ */
+private class ArkUIViewRemountScheduler {
+    var bumpLayoutKey: (() -> Unit)? = null
+    private var scheduled = false
+
+    fun requestRemount() {
+        if (scheduled) return
+        scheduled = true
+        scheduleOhosSnapshotWrite {
+            scheduled = false
+            bumpLayoutKey?.invoke()
+        }
+    }
+
+    fun dispose() {
+        scheduled = false
+        bumpLayoutKey = null
+    }
+}
 
 /**
  * Adaptive sizing params for ArkUIView placeholders when intrinsic size exceeds limits.
@@ -135,13 +172,13 @@ internal fun InternalArkUIView(
         )
     }
     val density = LocalDensity.current.density
-    var componentOffset: IntOffset by remember { mutableStateOf(IntOffset.Zero) }
-    var componentSize: IntSize by remember { mutableStateOf(IntSize.Zero) }
-    var componentClipBounds by remember { mutableStateOf(RECT_UNDEFINED) }
+    val layoutCache = remember { ArkUIViewLayoutCache() }
 
     val interopContext = LocalArkUIInteropContext.current
     // A state to notify relayout. Any better way to handle this?
     var layoutKey by remember { mutableStateOf(0) }
+    val remountScheduler = remember { ArkUIViewRemountScheduler() }
+    remountScheduler.bumpLayoutKey = { layoutKey++ }
 
     Place(
         key = layoutKey,
@@ -152,20 +189,53 @@ internal fun InternalArkUIView(
             // When the component has been clipped, we need to check whether the clipping bounds have changed.
             val newOffset = bounds.topLeft
             val newSize = coordinates.size
-            interopContext.deferAction {
+            val previousOffset = layoutCache.offset
+            val previousDensity = layoutCache.density
+            val previousLayoutKey = layoutCache.layoutKey
+            val isInitialOrRemounted = previousOffset == null || previousLayoutKey != layoutKey
+            val applyTranslation: (Offset, Float) -> Unit = { offset, densityToApply ->
                 // TODO: Gavin Temporarily fix setPosition not taking effect for the emulator
                 // It's possible that setTranslation is a better choice.
                 // In the current version of Harmony OS, setPosition causes a redraw, and it does not take effect on the emulator.
-                OhosTrace.traceSync("ui", "interop_arkui", "set_translation") {
-                    OhosTrace.traceValue("ui", "interop_arkui", "translation_x", newOffset.x.toLong(), "px")
-                    OhosTrace.traceValue("ui", "interop_arkui", "translation_y", newOffset.y.toLong(), "px")
+                OhosTrace.traceSync("ArkUIView:setTranslation") {
+                    OhosTrace.traceValue("compose:interop:translation_x", offset.x.toLong())
+                    OhosTrace.traceValue("compose:interop:translation_y", offset.y.toLong())
                     embeddedInteropComponent.component.setTranslation(
-                        newOffset.x / density,
-                        newOffset.y / density
+                        offset.x / densityToApply,
+                        offset.y / densityToApply
                     )
                 }
             }
-            if (componentSize != newSize) {
+            if (!interopContext.isDelayGeometryOneFrameEnabled) {
+                interopContext.deferAction {
+                    applyTranslation(newOffset, density)
+                }
+            } else {
+                when {
+                    isInitialOrRemounted -> {
+                        interopContext.deferAction {
+                            applyTranslation(newOffset, density)
+                        }
+                    }
+
+                    previousOffset != newOffset || previousDensity != density -> {
+                        interopContext.deferGeometryAction {
+                            if (coordinates.isAttached) {
+                                val latestRootCoordinates = coordinates.findRootCoordinates()
+                                val latestBounds = latestRootCoordinates.localBoundingBoxOf(
+                                    coordinates,
+                                    clipBounds = false
+                                )
+                                applyTranslation(latestBounds.topLeft, layoutCache.density)
+                            }
+                        }
+                    }
+                }
+            }
+            layoutCache.offset = newOffset
+            layoutCache.density = density
+            layoutCache.layoutKey = layoutKey
+            if (layoutCache.size != newSize) {
                 interopContext.deferAction {
                     val measureHeight = adaptiveParams?.maxHeight?.value ?: newSize.height / density
                     kLog.d(
@@ -177,7 +247,7 @@ internal fun InternalArkUIView(
                         measureHeight
                     )
                 }
-                componentSize = newSize
+                layoutCache.size = newSize
             }
 
             // Calculates the clipped bounds in the root coordinates.
@@ -186,19 +256,43 @@ internal fun InternalArkUIView(
             val clipBoundsBasedSelf =
                 clipBounds.translate(-bounds.left, -bounds.top).takeIf { !it.isEmpty } ?: Rect.Zero
 
-            if (bounds != clipBounds || componentClipBounds != RECT_UNDEFINED) {
+            if (bounds != clipBounds || layoutCache.clipBounds != RECT_UNDEFINED) {
                 // bounds != clipBounds means need to clip
-                // componentClipBounds != RECT_UNDEFINED means that clipping has been set before and needs to be updated
-                if (componentClipBounds != clipBoundsBasedSelf) {
-                    componentClipBounds = clipBoundsBasedSelf
-                    interopContext.deferAction {
-                        embeddedInteropComponent.component.setVisible(!componentClipBounds.isEmpty)
+                // layoutCache.clipBounds != RECT_UNDEFINED means that clipping has been set before and needs to be updated
+                if (layoutCache.clipBounds != clipBoundsBasedSelf) {
+                    layoutCache.clipBounds = clipBoundsBasedSelf
+                    val clip = clipBoundsBasedSelf
+                    val applyClipBounds: (Rect) -> Unit = { clipToApply ->
+                        embeddedInteropComponent.component.setVisible(!clipToApply.isEmpty)
                         embeddedInteropComponent.component.setClipBounds(
-                            componentClipBounds.left,
-                            componentClipBounds.top,
-                            componentClipBounds.right,
-                            componentClipBounds.bottom
+                            clipToApply.left,
+                            clipToApply.top,
+                            clipToApply.right,
+                            clipToApply.bottom
                         )
+                    }
+                    if (!isInitialOrRemounted && interopContext.isDelayGeometryOneFrameEnabled) {
+                        interopContext.deferGeometryAction {
+                            if (coordinates.isAttached) {
+                                val latestRootCoordinates = coordinates.findRootCoordinates()
+                                val latestBounds = latestRootCoordinates.localBoundingBoxOf(
+                                    coordinates,
+                                    clipBounds = false
+                                )
+                                val latestClipBounds = latestRootCoordinates.localBoundingBoxOf(
+                                    coordinates,
+                                    clipBounds = true
+                                )
+                                val latestClip = latestClipBounds
+                                    .translate(-latestBounds.left, -latestBounds.top)
+                                    .takeIf { !it.isEmpty } ?: Rect.Zero
+                                applyClipBounds(latestClip)
+                            }
+                        }
+                    } else {
+                        interopContext.deferAction {
+                            applyClipBounds(clip)
+                        }
                     }
                 }
             }
@@ -235,7 +329,7 @@ internal fun InternalArkUIView(
                 "ArkUIView measure, tag=$tag, id=${embeddedInteropComponent.component.id}" +
                     ", constraints=$constraints, localConstraints=$localConstraints"
             )
-            OhosTrace.traceSync("ui", "interop_arkui", "measure") {
+            OhosTrace.traceSync("ArkUIView:measure") {
                 embeddedInteropComponent.component.measure(localConstraints, density)
             }
 
@@ -274,7 +368,7 @@ internal fun InternalArkUIView(
                     ", adaptiveParams=$adaptiveParams"
             )
 
-            componentSize = IntSize(layoutWidth, layoutHeight)
+            layoutCache.size = IntSize(layoutWidth, layoutHeight)
 
             layout(
                 layoutWidth,
@@ -290,10 +384,10 @@ internal fun InternalArkUIView(
                 kLog.d(
                     "ArkUIView onMeasured tag=$tag, id=${embeddedInteropComponent.component.id}" +
                         ", width=$width, height=$height, " +
-                        ", old.width=${componentSize.width}, old.height=${componentSize.height}"
+                        ", old.width=${layoutCache.size.width}, old.height=${layoutCache.size.height}"
                 )
-                if (width != componentSize.width || height != componentSize.height) {
-                    layoutKey++
+                if (width != layoutCache.size.width || height != layoutCache.size.height) {
+                    remountScheduler.requestRemount()
                 }
             },
             composeParameterUpdater = {
@@ -320,6 +414,7 @@ internal fun InternalArkUIView(
         }
 
         onDispose {
+            remountScheduler.dispose()
             interopContext.deferAction(ArkUIInteropViewHierarchyChange.VIEW_REMOVED) {
                 embeddedInteropComponent.removeFromHierarchy()
             }

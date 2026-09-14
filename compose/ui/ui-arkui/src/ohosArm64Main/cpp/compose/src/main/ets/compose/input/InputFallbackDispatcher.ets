@@ -189,7 +189,7 @@ function axisEventModifierFlags(event: object): AxisModifierFlags {
 }
 
 /**
- * Routes axis events: trackpad pinch → Compose scale events; otherwise use the 1.12 axis path.
+ * Routes axis events: trackpad pinch → synthetic two-finger touch; otherwise the Compose axis contract.
  */
 export function dispatchAxisToCompose(
   ctrl: InternalArkUIViewController,

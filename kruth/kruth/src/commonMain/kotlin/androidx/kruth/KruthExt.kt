@@ -17,7 +17,6 @@
 package androidx.kruth
 
 import kotlin.reflect.KClass
-import kotlin.test.assertFailsWith
 
 // Commonized extensions on top of Truth. These are kept separate for book-keeping in case we end up
 // promoting Kruth.
@@ -27,6 +26,49 @@ import kotlin.test.assertFailsWith
 // we created a helper for this in internal-testutils-truth.
 //
 // See: https://github.com/google/truth/issues/621
+//region ohos
+/**
+ * Asserts that the given block throws an exception of type [T].
+ * This is a commonMain-compatible implementation of assertFailsWith.
+ */
+inline fun <reified T : Throwable> assertFailsWith(block: () -> Unit): T {
+    try {
+        block()
+    } catch (e: Throwable) {
+        if (e is T) {
+            return e
+        }
+        throw AssertionError(
+            "Expected exception of type ${T::class.simpleName}, but got ${e::class.simpleName}: $e",
+            e
+        )
+    }
+    throw AssertionError("Expected exception of type ${T::class.simpleName}, but no exception was thrown")
+}
+
+/**
+ * Asserts that the given block throws an exception of the specified type.
+ * This is a commonMain-compatible implementation of assertFailsWith.
+ */
+inline fun <T : Throwable> assertFailsWith(
+    exceptionClass: KClass<T>,
+    block: () -> Unit
+): T {
+    try {
+        block()
+    } catch (e: Throwable) {
+        if (exceptionClass.isInstance(e)) {
+            @Suppress("UNCHECKED_CAST")
+            return e as T
+        }
+        throw AssertionError(
+            "Expected exception of type ${exceptionClass.simpleName}, but got ${e::class.simpleName}: $e",
+            e
+        )
+    }
+    throw AssertionError("Expected exception of type ${exceptionClass.simpleName}, but no exception was thrown")
+}
+//endregion
 inline fun <reified T : Throwable> assertThrows(block: () -> Unit): ThrowableSubject<T> {
     val e = assertFailsWith<T>(block = block)
     return assertThat(e)

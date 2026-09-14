@@ -44,6 +44,7 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Matrix
 import androidx.compose.ui.graphics.SkiaGraphicsContext
 import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -96,7 +97,6 @@ import androidx.compose.ui.unit.toRect
 import androidx.compose.ui.useLegacyRenderNodeLayers
 import androidx.compose.ui.util.fastAll
 import androidx.compose.ui.util.trace
-import androidx.compose.ui.util.traceValue
 import androidx.compose.ui.viewinterop.InteropPointerInputModifier
 import androidx.compose.ui.viewinterop.InteropView
 import androidx.compose.ui.viewinterop.pointerInteropFilter
@@ -177,6 +177,61 @@ internal class RootNodeOwner(
     private var positionInWindow: Offset? = null
     private var positionOnScreen: Offset? = null
 
+    /** Offset reported by an embedding container that scrolls independently of the scene. */
+    private var outerContainerOffset = Offset.Zero
+
+    // Set by NodeCoordinator on top-layer invalidation; gates the parallel path.
+    @Volatile private var isTopLayerInvalid: Boolean = false //region Ohos
+
+    //region Ohos
+    private val ohosDrawPhase = OhosDrawPhase()
+
+    // Holds the recording/replay state machine relocated out of NodeCoordinator.draw.
+    private class OhosDrawPhase : DrawPhase {
+        var isDrawn: Boolean = false
+        var isTopLayerFound: Boolean = false
+
+        /**
+         * [OwnedLayerManagerImpl.draw] updates dirty layers directly, outside
+         * [NodeCoordinator.draw]. During a recording pass, keep the current dirty layer as the
+         * implicit outer layer so its first nested layer isn't mistaken for the owner's top layer
+         * and omitted from the dirty layer's display list.
+         */
+        fun updateDirtyLayer(layer: OwnedLayer) {
+            if (isDrawn) {
+                layer.updateDisplayList()
+                return
+            }
+
+            val previousTopLayerFound = isTopLayerFound
+            isTopLayerFound = true
+            try {
+                layer.updateDisplayList()
+            } finally {
+                isTopLayerFound = previousTopLayerFound
+            }
+        }
+
+        override fun beginLayerDraw(layer: OwnedLayer): Boolean {
+            layer.setDrawn(isDrawn)
+            if (!isTopLayerFound) {
+                isTopLayerFound = true
+                layer.setTopLayer(true)
+                return true
+            }
+            return false
+        }
+
+        override fun endLayerDraw(layer: OwnedLayer, claimedTopLayer: Boolean) {
+            layer.setDrawn(false)
+            layer.setTopLayer(false)
+            if (claimedTopLayer) isTopLayerFound = false
+        }
+
+        override fun shouldRecurseWithoutTranslate(): Boolean = !isTopLayerFound && !isDrawn
+    }
+    //endregion
+
     // TODO: Android assumes matrix for some APIs, so we need store something to avoid extra
     //  allocations. Clean up this APIs and remove it.
     private val identityMatrix = Matrix()
@@ -212,6 +267,7 @@ internal class RootNodeOwner(
         }
     }
 
+    // region Tencent Code
     /**
      * Measures the Owner's content with given [constraints] and returns the resulting size.
      */
@@ -241,6 +297,14 @@ internal class RootNodeOwner(
             measureAndLayoutDelegate.updateRootConstraints(size.toMaxConstraints())
         }
     }
+
+    //region Ohos
+    fun isTopLayerInvalid(): Boolean = isTopLayerInvalid
+
+    fun setTopLayerInvalid(invalid: Boolean) {
+        isTopLayerInvalid = invalid
+    }
+    //endregion
 
     fun measureAndLayout() {
         require(!isDisposed) { "RootNodeOwner is already disposed" }
@@ -302,14 +366,37 @@ internal class RootNodeOwner(
         updatePositionCacheAndDispatch()
     }
 
+    /** Records display lists without replaying the owner's top layer onto [canvas]. */
+    fun drawRecording(canvas: Canvas) {
+        require(!isDisposed) { "RootNodeOwner is already disposed" }
+        hasPendingDraw = false
+        ohosDrawPhase.isDrawn = false
+        ohosDrawPhase.isTopLayerFound = false
+        ownedLayerManager.draw(canvas)
+    }
+
+    /** Replays display lists recorded by [drawRecording]. */
+    fun drawPicture(canvas: Canvas) {
+        ohosDrawPhase.isDrawn = true
+        try {
+            ownedLayerManager.draw(canvas)
+            clearInvalidObservations()
+            owner.rectManager.dispatchCallbacks()
+        } finally {
+            ohosDrawPhase.isDrawn = false
+        }
+    }
+
     fun draw(canvas: Canvas) {
         require(!isDisposed) { "RootNodeOwner is already disposed" }
         trace("RootNodeOwner:draw") {
             hasPendingDraw = false
+            ohosDrawPhase.isDrawn = true
             ownedLayerManager.draw(canvas)
             clearInvalidObservations()
             owner.rectManager.dispatchCallbacks()
         }
+        ohosDrawPhase.isDrawn = false //region Ohos
     }
 
     private fun requestMeasureAndLayout() {
@@ -410,10 +497,23 @@ internal class RootNodeOwner(
         return Rect(left, top, right, bottom)
     }
 
+    fun outerContainerOffsetChange(x: Float, y: Float) {
+        if (outerContainerOffset.y != y || outerContainerOffset.x != x) {
+            outerContainerOffset = Offset(x, y)
+            owner.root.layoutDelegate.measurePassDelegate
+                .requestLayoutIfCoordinatesAreUsedAndNotifyChildren()
+            measureAndLayoutDelegate.dispatchOnPositionedCallbacks(forceDispatch = true)
+        }
+    }
+    // endregion
+
     private inner class OwnerImpl(
         layoutDirection: LayoutDirection,
         override val coroutineContext: CoroutineContext,
     ) : Owner {
+
+        override val drawPhase: DrawPhase
+            get() = ohosDrawPhase
 
         private val onPointerUpdateCallback = inputHandler::onPointerUpdate
         private val platformFocusOwner = object : PlatformFocusOwner {
@@ -464,7 +564,7 @@ internal class RootNodeOwner(
             it.modifier = rootModifier
         }
 
-        override val sharedDrawScope = LayoutNodeDrawScope()
+        override val sharedDrawScope = LayoutNodeDrawScope(CanvasDrawScope().also {  })
         override val layoutNodes: MutableIntObjectMap<LayoutNode> = mutableIntObjectMapOf()
         override val rootForTest get() = this@RootNodeOwner.rootForTest
         override val hapticFeedBack get() = platformContext.hapticFeedback
@@ -672,6 +772,12 @@ internal class RootNodeOwner(
             explicitLayer = explicitLayer
         )
 
+        //region Ohos
+        override fun setTopLayerInvalid(invalid: Boolean) {
+            this@RootNodeOwner.isTopLayerInvalid = invalid
+        }
+        //endregion
+
         override fun onSemanticsChange() {
             platformContext.semanticsOwnerListener?.onSemanticsChange(semanticsOwner)
         }
@@ -725,41 +831,23 @@ internal class RootNodeOwner(
 
         private val endApplyChangesListeners = mutableVectorOf<(() -> Unit)?>()
 
-        override fun onEndApplyChanges() = trace("RootNodeOwner:onEndApplyChanges") {
-            trace("RootNodeOwner:clearInvalidObservations") {
-                clearInvalidObservations()
-            }
+        override fun onEndApplyChanges() {
+            clearInvalidObservations()
 
             // Listeners can add more items to the list and we want to ensure that they
             // are executed after being added, so loop until the list is empty
-            var listenerRounds = 0
-            var listenerCount = 0
-            trace("RootNodeOwner:endApplyListeners") {
-                while (endApplyChangesListeners.isNotEmpty()) {
-                    val size = endApplyChangesListeners.size
-                    listenerRounds++
-                    listenerCount += size
-                    trace("RootNodeOwner:endApplyListeners:round=$listenerRounds:count=$size") {
-                        for (i in 0 until size) {
-                            val listener = endApplyChangesListeners[i]
-                            // null out the item so that if the listener is re-added then we execute it again.
-                            endApplyChangesListeners[i] = null
-                            listener?.invoke()
-                        }
-                    }
-                    // Remove all the items that were visited. Removing items shifts all items after
-                    // to the front of the list, so removing in a chunk is cheaper than removing one-by-one
-                    endApplyChangesListeners.removeRange(0, size)
+            while (endApplyChangesListeners.isNotEmpty()) {
+                val size = endApplyChangesListeners.size
+                for (i in 0 until size) {
+                    val listener = endApplyChangesListeners[i]
+                    // null out the item so that if the listener is re-added then we execute it again.
+                    endApplyChangesListeners[i] = null
+                    listener?.invoke()
                 }
+                // Remove all the items that were visited. Removing items shifts all items after
+                // to the front of the list, so removing in a chunk is cheaper than removing one-by-one
+                endApplyChangesListeners.removeRange(0, size)
             }
-            traceValue(
-                "CMP:ui:root_node_owner:end_apply_listener_rounds",
-                listenerRounds.toLong(),
-            )
-            traceValue(
-                "CMP:ui:root_node_owner:end_apply_listener_count",
-                listenerCount.toLong(),
-            )
         }
 
         override fun registerOnEndApplyChangesListener(listener: () -> Unit) {
@@ -993,7 +1081,7 @@ internal class RootNodeOwner(
             if (dirtyLayers.isNotEmpty()) {
                 for (i in 0 until dirtyLayers.size) {
                     val layer = dirtyLayers[i]
-                    layer.updateDisplayList()
+                    ohosDrawPhase.updateDirtyLayer(layer)
                 }
             }
             dirtyLayers.clear()
@@ -1001,7 +1089,7 @@ internal class RootNodeOwner(
             // Draw root node
             owner.root.draw(
                 canvas = canvas,
-                graphicsLayer = null // the root node will provide the root graphics layer
+                graphicsLayer = null, // the root node will provide the root graphics layer
             )
 
             // updateDisplayList operations performed above (during root.draw and during the explicit

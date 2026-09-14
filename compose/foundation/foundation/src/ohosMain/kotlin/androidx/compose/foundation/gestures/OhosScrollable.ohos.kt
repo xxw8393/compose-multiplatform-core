@@ -27,8 +27,7 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastFold
 
-internal actual fun CompositionLocalConsumerModifierNode.platformScrollConfig(): ScrollConfig =
-    OHOSScrollConfig
+internal actual fun CompositionLocalConsumerModifierNode.platformScrollConfig(): ScrollConfig = OHOSScrollConfig
 
 @ExperimentalFoundationApi
 fun optOutOfCupertinoOverscroll() {
@@ -38,8 +37,11 @@ fun optOutOfCupertinoOverscroll() {
 internal object OHOSScrollConfig : ScrollConfig {
     var isRubberBandingOverscrollEnabled: Boolean = true
 
-    // OHOS axis values are converted from logical units to pixels by ComposeSceneMediator.
-    // Applying Android's 64dp line factor here would scale wheel input twice.
+    /*
+     * OHOS wheel/axis events are converted to pixel [scrollDelta] in ComposeSceneMediator
+     * (logical axis * density). Do not apply Android's ~64dp line factor here — that would
+     * double-scale and make one wheel notch scroll hundreds of pixels.
+     */
     override fun Density.calculateMouseWheelScroll(event: PointerEvent, bounds: IntSize): Offset =
         event.changes.fastFold(Offset.Zero) { acc, c -> acc + c.scrollDelta } * -1f
 }

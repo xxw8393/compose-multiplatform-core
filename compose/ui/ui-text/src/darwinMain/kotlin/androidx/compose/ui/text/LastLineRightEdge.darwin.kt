@@ -5,5 +5,7 @@
 
 package androidx.compose.ui.text
 
+// Real Skia's getRectsForRange already reaches the line content edge, so the original rects-based
+// right edge is correct here. Keep the upstream behavior byte-identical.
 internal actual fun lastLineRightEdge(rectsRight: Float?, lineRight: Float): Float =
     rectsRight ?: lineRight

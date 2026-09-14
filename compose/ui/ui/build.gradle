@@ -40,18 +40,10 @@ plugins {
     alias(libs.plugins.atomicFu)
 }
 
-def ohosTargetNames = ["ohosArm64", "ohosX64"]
-def rendererBackendProp = rootProject.findProperty("compose.ohos.rendererbackend")
-        ?.toString()?.trim()?.toLowerCase() ?: "fusion-renderer"
-if (rendererBackendProp != "fusion-renderer") {
-    throw new GradleException(
-            "compose.ohos.rendererbackend=${rendererBackendProp} is not supported in this 1.12 migration. " +
-                    "Only fusion-renderer is enabled; skia/skia-pack is intentionally out of scope."
-    )
-}
-def ohosSkikoVersion = rootProject.findProperty("ohosSkikoVersion")?.toString()?.trim()
-        ?: libs.versions.ohosSkiko.get()
 androidXMultiplatform {
+    //region ohos
+    ohos()
+    //endregion
     redirect("androidx.compose.ui") {
         androidLibrary {
             withJava()
@@ -72,11 +64,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -86,14 +74,15 @@ androidXMultiplatform {
     configureDarwinFlags()
 
     sourceSets {
-        def composeVersion = project.redirectVersions.get('androidx.compose')
         commonMain.dependencies {
             implementation(libs.kotlinCoroutinesCore)
-            api(project(":annotation:annotation"))
-            implementation(project(":collection:collection"))
+            api(project(":annotation:annotation")) //region ohos
+            implementation(project(":collection:collection")) //region ohos
             // when updating the runtime version please also update the runtime-saveable version
             implementation(project(":compose:runtime:runtime"))
+            //region ohos
             api(project(":compose:runtime:runtime-retain"))
+            //endregion
             api(project(":compose:runtime:runtime-saveable"))
 
             api(project(":compose:ui:ui-geometry"))
@@ -102,8 +91,10 @@ androidXMultiplatform {
             api(project(":compose:ui:ui-unit"))
             api(project(":compose:ui:ui-util"))
 
+            //region ohos
             api(project(":lifecycle:lifecycle-runtime-compose"))
             api(project(":savedstate:savedstate-compose"))
+            //endregion
         }
 
         commonTest.dependencies {
@@ -210,7 +201,6 @@ androidXMultiplatform {
             implementation(project(":compose:test-utils"))
         }
 
-        def lifecycleVersion = project.redirectVersions.get('androidx.lifecycle')
         // TODO: Align naming: nonAndroidMain
         skikoMain {
             dependsOn(commonMain)
@@ -220,9 +210,11 @@ androidXMultiplatform {
                 api(libs.skiko)
                 implementation(libs.atomicFu)
 
+                //region ohos
                 implementation(project(":navigationevent:navigationevent-compose"))
                 implementation(project(":lifecycle:lifecycle-viewmodel-compose"))
                 implementation(project(":lifecycle:lifecycle-viewmodel-savedstate"))
+                //endregion
             }
         }
 
@@ -262,11 +254,15 @@ androidXMultiplatform {
             dependsOn(skikoMain)
             dependencies {
                 // To comply with Klib resolver until https://youtrack.jetbrains.com/issue/KT-61096 is fixed
+                //region ohos
                 implementation(project(":annotation:annotation"))
                 implementation(project(":collection:collection"))
+                //endregion
                 implementation(project(":compose:ui:ui-backhandler"))
+                //region ohos
                 implementation(project(":lifecycle:lifecycle-viewmodel"))
                 implementation(project(":lifecycle:lifecycle-viewmodel-savedstate"))
+                //endregion
             }
         }
 
@@ -278,20 +274,14 @@ androidXMultiplatform {
             dependsOn(nonJvmMain)
         }
 
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosMain.kotlin.srcDir("src/ohosMain/fusionRenderer/kotlin")
-        ohosMain.kotlin.exclude(
-                "androidx/compose/ui/window/DialogBackHandler.ohosArm64.kt",
-                "androidx/compose/ui/input/pointer/util/VelocityTracker.ohos.kt",
-                "androidx/compose/ui/platform/GlobalSnapshotManager.ohos.kt"
-        )
-        ohosMain.dependencies {
-            api(project(":compose:ui:ui-arkui"))
+        //region ohos
+        ohosMain {
+            dependencies {
+                api(project(":compose:ui:ui-arkui"))
+            }
         }
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
 
+        //endregion
         nativeTest {
             dependsOn(nonJvmTest)
         }
@@ -336,9 +326,6 @@ androidXMultiplatform {
 
 dependencies {
     lintChecks(project(":compose:ui:ui-lint"))
-    lintPublish(project(":compose:ui:ui-lint"))
-    add("ohosArm64CompileKlibraries", "org.jetbrains.skiko:skiko-ohosarm64:${ohosSkikoVersion}")
-    add("ohosX64CompileKlibraries", "org.jetbrains.skiko:skiko-ohosx64:${ohosSkikoVersion}")
 }
 
 androidx {

@@ -23,18 +23,19 @@ import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.isCtrlPressed
 import androidx.compose.ui.input.key.isMetaPressed
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 
 internal actual fun isCopyKeyEvent(keyEvent: KeyEvent): Boolean {
-    val key = keyEvent.key
-    return (key == Key.C && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)) ||
-        key == Key.Copy
+    val k = keyEvent.key
+    val ctrlOrMetaC =
+        k == Key.C && (keyEvent.isCtrlPressed || keyEvent.isMetaPressed)
+    val dedicatedCopy = k == Key.Copy
+    return ctrlOrMetaC || dedicatedCopy
 }
 
-// TODO("补API；临时写死)
 internal actual fun Modifier.selectionMagnifier(manager: SelectionManager): Modifier =
     this
 
-// TODO: Implement context menu support for OHOS
 internal actual fun Modifier.addSelectionContainerTextContextMenuComponents(
     selectionManager: SelectionManager
 ): Modifier = this

@@ -5,24 +5,26 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.res.installOhosSessionBoundImageBitmapDrawResolver
+import androidx.compose.ui.scene.SceneDrawStrategyRegistry
+
+internal const val SKIA_BACKEND_ID: Int = 0
+internal const val FUSION_RENDERER_BACKEND_ID: Int = 1
+
 private object StrategyRegistrationBootstrap {
     init {
-        StrategyRegistrationConfig.ensureInitialized()
+        installOhosSessionBoundImageBitmapDrawResolver()
+        registerConfiguredRendererStrategies()
+        registerSceneDrawStrategyFactory()
     }
+}
+
+internal fun registerSceneDrawStrategyFactory() {
+    SceneDrawStrategyRegistry.register { createSceneDrawStrategy() }
 }
 
 internal fun bootstrapStrategyRegistration() {
     StrategyRegistrationBootstrap
 }
 
-internal fun ensureStrategiesInitialized() {
-    bootstrapStrategyRegistration()
-}
-
-internal fun configuredBackendIds(): List<Int> = StrategyRegistrationConfig.CONFIGURED_BACKEND_IDS.toList()
-
-internal fun coreSupportedBackendIds(): List<Int> = StrategyRegistrationConfig.CORE_SUPPORTED_BACKEND_IDS.toList()
-
-internal fun configuredBackendMode(): String = StrategyRegistrationConfig.CONFIGURED_BACKEND_MODE
-
-internal fun defaultConfiguredBackendId(): Int = StrategyRegistrationConfig.DEFAULT_RENDER_BACKEND_ID
+internal fun ensureStrategiesInitialized() = bootstrapStrategyRegistration()

@@ -128,7 +128,12 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     }
 
     private fun hasNode(type: NodeKind<*>): Boolean {
-        return headNode(type.includeSelfInTraversal)?.has(type) == true
+        // region Tencent Code: Avoid both boxing Boolean values and invoking equals on them.
+        // return headNode(type.includeSelfInTraversal)?.has(type) == true
+
+        val node = headNode(type.includeSelfInTraversal) ?: return false
+        return node.has(type)
+        // endregion
     }
 
     fun head(type: NodeKind<*>): Modifier.Node? {
@@ -432,7 +437,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
                         .createLayer(drawBlock, invalidateParentLayer, explicitLayer)
                         .apply {
                             resize(measuredSize)
-                            move(position)
+                            updateLayerPosition(this)
                         }
                 layoutNode.innerLayerCoordinatorIsDirty = true
                 invalidateParentLayer()
@@ -452,7 +457,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             this.position = position
             val layer = layer
             if (layer != null) {
-                layer.move(position)
+                updateLayerPosition(layer)
             } else {
                 wrappedBy?.invalidateLayer()
             }
@@ -495,9 +500,26 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     /** Draws the content of the LayoutNode */
     fun draw(canvas: Canvas, graphicsLayer: GraphicsLayer?) {
         val layer = layer
+        //region Ohos
+        val drawPhase = layoutNode.owner?.drawPhase
+        //endregion
         if (layer != null) {
+            //region Ohos
+            val claimedTopLayer = drawPhase?.beginLayerDraw(layer) ?: false
+            //endregion
             layer.drawLayer(canvas, graphicsLayer)
+            //region Ohos
+            drawPhase?.endLayerDraw(layer, claimedTopLayer)
+            //endregion
         } else {
+            //region Ohos
+            // Recording pass: before the top layer is found, recurse into draw modifiers without
+            // writing the outer canvas.
+            if (drawPhase?.shouldRecurseWithoutTranslate() == true) {
+                drawContainedDrawModifiers(canvas, graphicsLayer)
+                return
+            }
+            //endregion
             val x = position.x.toFloat()
             val y = position.y.toFloat()
             canvas.translate(x, y)
@@ -505,6 +527,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             canvas.translate(-x, -y)
         }
     }
+    // endregion
 
     private fun drawContainedDrawModifiers(canvas: Canvas, graphicsLayer: GraphicsLayer?) {
         val head = head(Nodes.Draw)
@@ -678,7 +701,19 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
         }
     }
 
-    private val invalidateParentLayer: () -> Unit = { wrappedBy?.invalidateLayer() }
+    private val invalidateParentLayer: () -> Unit = {
+        wrappedBy?.invalidateLayer()
+        //region Ohos
+        if (OhosParallelRenderConfiguration.isEnabled()) {
+            val layer = layer
+            if (!released && isAttached && layer != null) {
+                if (this.parentLayerNode == null) {
+                    layoutNode.requireOwner()?.setTopLayerInvalid(true)
+                }
+            }
+        }
+        //endregion
+    }
 
     /**
      * True when the last drawing of this layer didn't draw the real content as the LayoutNode
@@ -686,6 +721,17 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
      */
     internal var lastLayerDrawingWasSkipped = false
         private set
+
+    // region Tencent Code
+    private val parentLayerNode: NodeCoordinator?
+        get() {
+            return if (wrappedBy?.layer == null) {
+                wrappedBy?.parentLayerNode
+            } else {
+                wrappedBy
+            }
+        }
+    // endregion
 
     var layer: OwnedLayer? = null
         private set
@@ -1275,6 +1321,19 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             targetPosition + this.position
         }
     }
+
+    // region Tencent Code uikit
+    private fun updateLayerHierarchy(layer: OwnedLayer) {
+        // TODO: parent layer may be changed according to the layer block updates
+        //  of layout nodes.
+        layer.updateParentLayer(parentLayerNode?.layer)
+    }
+
+    private fun updateLayerPosition(layer: OwnedLayer) {
+        val parentLayerNode = this.parentLayerNode
+        layer.move(position)
+    }
+    // endregion
 
     /**
      * Converts [position] in the [parentLayoutCoordinates] coordinate system to a [Offset] in the

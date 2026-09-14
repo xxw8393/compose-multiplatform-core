@@ -200,7 +200,9 @@ internal abstract class InteropViewHolder(
      * Returns the actual interop view instance.
      */
     @Suppress("INAPPLICABLE_JVM_NAME")
-    @get:JvmName("interopView")
+    //region ohos
+    // @get:JvmName("interopView")
+    //endregion
     abstract val interopView: InteropView
 
     // ===== InteropViewFactoryHolder implementation =====

@@ -20,36 +20,38 @@ import androidx.compose.ui.text.platform.makeSynchronizedObject
 import androidx.compose.ui.text.platform.synchronized
 import org.jetbrains.skiko.currentNanoTime
 
-/** Cache with weak keys. */
-internal expect class WeakKeysCache<K : Any, V : Any>() {
+/**
+ * Cache with weak keys.
+ */
+internal expect class WeakKeysCache<K : Any, V: Any>()  {
     fun getOrPut(key: K, loader: (K) -> V): V
 }
 
-/** Cache with expiring entries after `expireAfter` after last access. */
+/**
+ * Cache with expiring entries after `expireAfter` after last access.
+ */
 internal class ExpireAfterAccessCache<K, V>(
     val expireAfterNanos: Long,
-    val currentNanos: () -> Long = ::currentNanoTime,
+    val currentNanos: () -> Long = ::currentNanoTime
 ) {
     internal val map = HashMap<K, V>()
     internal val accessTime = LinkedHashMap<K, Long>()
-    @PublishedApi internal val lock = makeSynchronizedObject()
+    //region ohos
+    private val lock = makeSynchronizedObject()
+    //endregion
 
-    fun getOrPut(key: K, loader: (K) -> V): V =
-        synchronized(lock) {
-            accessTime.remove(key)
-            map.getOrPut(key) { loader(key) }
-                .also {
-                    val now = currentNanos()
-                    accessTime[key] = now
-                    checkEvicted(now)
-                }
+    //region ohos
+    fun getOrPut(key: K, loader: (K) -> V): V = synchronized(lock) {
+        accessTime.remove(key)
+        return@synchronized map.getOrPut(key) {
+            loader(key)
+        }.also {
+            val now = currentNanos()
+            accessTime[key] = now
+            checkEvicted(now)
         }
-
-    fun clearAll() =
-        synchronized(lock) {
-            map.clear()
-            accessTime.clear()
-        }
+    }
+    //endregion
 
     private fun checkEvicted(now: Long) {
         val expireTime = now - expireAfterNanos
@@ -60,5 +62,10 @@ internal class ExpireAfterAccessCache<K, V>(
                 iterator.remove()
             } else break
         }
+    }
+
+    fun clearAll() = synchronized(lock) {
+        map.clear()
+        accessTime.clear()
     }
 }

@@ -17,6 +17,10 @@
 @file:JvmName("NavControllerKt")
 @file:JvmMultifileClass
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.navigation
 
 import androidx.annotation.CallSuper

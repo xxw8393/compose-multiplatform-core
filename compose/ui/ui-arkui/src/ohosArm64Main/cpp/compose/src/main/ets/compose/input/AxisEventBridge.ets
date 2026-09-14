@@ -16,14 +16,16 @@
 
 import { InternalArkUIViewController } from 'libcompose_arkui_utils.so';
 
-const AXIS_ACTION_UPDATE = 2;
-
 interface AxisEventLike {
   action?: number;
   horizontalAxis?: number;
   axisHorizontal?: number;
+  scrollDeltaX?: number;
+  deltaX?: number;
   verticalAxis?: number;
   axisVertical?: number;
+  scrollDeltaY?: number;
+  deltaY?: number;
   axisPinch?: number | boolean;
   scrollStep?: number;
   timestamp?: number;
@@ -31,11 +33,14 @@ interface AxisEventLike {
   y?: number;
   windowX?: number;
   windowY?: number;
+  localX?: number;
+  localY?: number;
   source?: number;
   ctrlKey?: boolean;
   controlKey?: boolean;
   shiftKey?: boolean;
   altKey?: boolean;
+  metaKey?: boolean;
   getHorizontalAxisValue?: () => number;
   getVerticalAxisValue?: () => number;
   getPinchAxisScaleValue?: () => number;
@@ -59,6 +64,7 @@ interface ComposeAxisDispatchPayload {
   ctrlKey: boolean;
   shiftKey: boolean;
   altKey: boolean;
+  metaKey: boolean;
 }
 
 interface ModifierFlags {
@@ -90,10 +96,10 @@ export function dispatchAxisToCompose(
   const axisEvent = event as AxisEventLike;
   const horizontal = axisEvent.getHorizontalAxisValue !== undefined
     ? axisEvent.getHorizontalAxisValue()
-    : Number(axisEvent.axisHorizontal ?? axisEvent.horizontalAxis ?? 0);
+    : Number(axisEvent.axisHorizontal ?? axisEvent.horizontalAxis ?? axisEvent.scrollDeltaX ?? axisEvent.deltaX ?? 0);
   const vertical = axisEvent.getVerticalAxisValue !== undefined
     ? axisEvent.getVerticalAxisValue()
-    : Number(axisEvent.axisVertical ?? axisEvent.verticalAxis ?? 0);
+    : Number(axisEvent.axisVertical ?? axisEvent.verticalAxis ?? axisEvent.scrollDeltaY ?? axisEvent.deltaY ?? 0);
   const pinch = axisEvent.getPinchAxisScaleValue !== undefined
     ? axisEvent.getPinchAxisScaleValue()
     : Number(typeof axisEvent.axisPinch === 'number' ? axisEvent.axisPinch : 0);
@@ -105,8 +111,8 @@ export function dispatchAxisToCompose(
   }
 
   const modifiers = readModifierFlags(axisEvent);
-  const x = Number(axisEvent.x ?? axisEvent.windowX ?? 0);
-  const y = Number(axisEvent.y ?? axisEvent.windowY ?? 0);
+  const x = Number(axisEvent.x ?? axisEvent.windowX ?? axisEvent.localX ?? 0);
+  const y = Number(axisEvent.y ?? axisEvent.windowY ?? axisEvent.localY ?? 0);
   const hasScrollStep = typeof axisEvent.scrollStep === 'number';
   const timestamp = typeof axisEvent.timestamp === 'number'
     ? axisEvent.timestamp
@@ -128,6 +134,7 @@ export function dispatchAxisToCompose(
     ctrlKey: modifiers.ctrl,
     shiftKey: modifiers.shift,
     altKey: modifiers.alt,
+    metaKey: axisEvent.metaKey === true,
   };
 
   return controller.dispatchTouchEvent(payload, true);

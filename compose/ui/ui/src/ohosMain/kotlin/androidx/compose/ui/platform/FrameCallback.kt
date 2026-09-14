@@ -18,5 +18,13 @@
 package androidx.compose.ui.platform
 
 interface FrameCallback {
+    /** Whether this callback is a prefetch callback (dispatched after frame draw, not on vsync). */
+    val isPrefetch: Boolean get() = false
+
+    // region ohos
+    /** Whether this callback represents a caller suspended on a platform frame clock. */
+    val isFrameClockAwaiter: Boolean get() = false
+    // endregion
+
     fun doFrame(frameTimeNanos: Long)
 }

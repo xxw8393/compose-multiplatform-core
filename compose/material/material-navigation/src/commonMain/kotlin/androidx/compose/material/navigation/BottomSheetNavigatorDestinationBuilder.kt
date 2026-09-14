@@ -28,8 +28,8 @@ import kotlin.reflect.KType
 
 /** DSL for constructing a new [BottomSheetNavigator.Destination] */
 @NavDestinationDsl
-class BottomSheetNavigatorDestinationBuilder :
-    NavDestinationBuilder<BottomSheetNavigator.Destination> {
+public class BottomSheetNavigatorDestinationBuilder :
+    NavDestinationBuilder<BottomSheetNavigator.Destination> { //region Ohos
 
     private val bottomSheetNavigator: BottomSheetNavigator
     private val content: @Composable ColumnScope.(NavBackStackEntry) -> Unit

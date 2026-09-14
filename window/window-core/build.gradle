@@ -32,26 +32,32 @@ plugins {
 }
 
 androidXMultiplatform {
-    jvm()
-    androidLibrary {
-        namespace = "androidx.window.core"
+    //region ohos
+    ohos()
+    redirect("androidx.window") {
+        androidLibrary {
+            namespace = "org.jetbrains.androidx.window.core"
+        }
+        ios()
+        jvm()
+        mac()
+        linux()
+        watchos()
+        tvos()
+        mingwX64()
+        js()
+        wasmJs()
     }
-    mac()
-    linux()
-    ios()
-    watchos()
-    tvos()
-    ohosArm64()
-    ohosX64()
-    mingwX64()
-    js()
-    wasmJs()
-
-    defaultPlatform(PlatformIdentifier.JVM)
+    //endregion
+    //region ohos
+    defaultPlatform(PlatformIdentifier.ANDROID)
+    //endregion
 
     sourceSets {
         commonMain.dependencies {
+            //region ohos
             api(project(":annotation:annotation"))
+            //endregion
         }
 
         commonTest.dependencies {

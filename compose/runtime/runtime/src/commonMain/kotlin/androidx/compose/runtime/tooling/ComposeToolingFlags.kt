@@ -14,6 +14,10 @@
  * limitations under the License.
  */
 
+//region ohos
+@file:Suppress("OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE")
+//endregion
+
 package androidx.compose.runtime.tooling
 
 import androidx.compose.runtime.internal.trace

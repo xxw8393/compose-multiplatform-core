@@ -40,6 +40,19 @@ fun rememberParentNestedScrollConnection(
 ): NestedScrollConnection = nestedScrollSupport().rememberParentNestedScrollConnection(controller)
 
 /**
+ * C→A same-axis (outer Compose + inner ArkTS): a [NestedScrollConnection] to attach to the **outer
+ * Compose scrollable** (e.g. the outer `LazyColumn`). It makes the outer Compose the single driver —
+ * on each scroll frame (drag and fling) it drives the inner ArkTS scroller first, then scrolls the
+ * outer with the remainder. Pair with `Modifier.arkUINestedScroll(...)` on the inner ArkUIView2 and
+ * `enableScrollInteraction(false)` on the inner ArkTS List.
+ *
+ * Fusion: real driver connection. Skia: empty connection (no-op).
+ */
+@Composable
+fun rememberC2AOuterNestedScrollConnection(): NestedScrollConnection =
+    nestedScrollSupport().rememberC2AOuterNestedScrollConnection()
+
+/**
  * Registers a dispatchRawDelta function on the inner child-scroll bridge of [controller] so
  * that an outer ArkUI scrollable's onScrollFrameBegin can synchronously dispatch to it via NAPI.
  *

@@ -5,14 +5,13 @@
 
 package androidx.compose.ui.util
 
-import kotlin.concurrent.AtomicInt
 import kotlin.concurrent.AtomicLong
-import kotlin.concurrent.Volatile
-import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_CountTrace
-import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_FinishAsyncTrace
 import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_FinishTrace
-import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_StartAsyncTrace
+import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_FinishAsyncTrace
 import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_StartTrace
+import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_StartAsyncTrace
+import platform.PerformanceAnalysisKit.Hitrace.OH_HiTrace_CountTrace
+
 
 interface SyncTraceInterface {
     fun startTrace(scene: String)
@@ -25,62 +24,65 @@ data class TraceChainToken(
 )
 
 object Trace {
-    private const val CmpTracePrefix = "CMP"
-    private val asyncTaskId = AtomicInt(0)
+    private val asyncTaskIdGenerator = AtomicLong(0)
 
     private val DefaultTrace = object : SyncTraceInterface {
-        override fun startTrace(scene: String) {
-            OH_HiTrace_StartTrace(scene)
-        }
-
-        override fun endTrace() {
-            OH_HiTrace_FinishTrace()
-        }
+        override fun startTrace(scene: String) { OH_HiTrace_StartTrace(scene) }
+        override fun endTrace() { OH_HiTrace_FinishTrace() }
     }
 
-    @Volatile
     var traceImpl: SyncTraceInterface? = DefaultTrace
 
-    @Volatile
-    var isEnabled: Boolean = true
+    /**
+     * Runtime switch for OhOS trace.
+     * Defaults to the compile-time generated flag.
+     */
+    var isEnabled: Boolean = OhosTraceConfig.IS_ENABLED
 
-    private val vsyncId = AtomicLong(0L)
-    val globalVsyncId: Long get() = vsyncId.value
-
-    fun isTraceOutputEnabled(): Boolean = isEnabled && traceImpl != null
-
-    fun formatTraceName(module: String, subsystem: String, event: String): String {
-        return "$CmpTracePrefix:$module:$subsystem:$event"
+    var _vsyncId = 0L
+    val globalVsyncId: Long get() = _vsyncId
+    fun isTraceOutputEnabled(): Boolean {
+        return OhosTraceConfig.IS_ENABLED && isEnabled && traceImpl != null
     }
 
+    /**
+     * Legacy a/b/c helper: compose:&lt;subsystem&gt;:&lt;event&gt;.
+     * Prefer passing the final JetBrains-style section name to [traceSync]/[tracePoint].
+     */
+    @Deprecated("Use JetBrains-style section names directly, e.g. compose:scroll:drag_start")
+    fun formatTraceName(module: String, subsystem: String, event: String): String {
+        return "compose:$subsystem:$event"
+    }
+
+    /** Legacy a/b/c counter helper. Prefer [traceValue] with the final counter tag. */
+    @Deprecated("Use JetBrains-style counter tags directly, e.g. compose:scroll:drag_position_x")
     fun formatCounterName(module: String, subsystem: String, metric: String, unit: String? = null): String {
         return if (unit.isNullOrBlank()) {
-            "$CmpTracePrefix:$module:$subsystem:$metric"
+            "compose:$subsystem:$metric"
         } else {
-            "$CmpTracePrefix:$module:$subsystem:$metric:$unit"
+            "compose:$subsystem:${metric}_$unit"
         }
     }
 
+    /**
+     * Monotonic async task id allocator for CMP async traces.
+     */
     fun nextAsyncTaskId(): Int {
-        return asyncTaskId.addAndGet(1) and Int.MAX_VALUE
+        val next = asyncTaskIdGenerator.addAndGet(1)
+        return (next and 0x7fff_ffffL).toInt()
     }
 
     fun increaseVsyncId(): Long {
-        return if (isTraceOutputEnabled()) {
-            vsyncId.addAndGet(1L)
-        } else {
-            vsyncId.value
-        }
+        if (isTraceOutputEnabled()) _vsyncId++
+        return _vsyncId
     }
 
     inline fun <T> traceSync(sectionName: String, block: () -> T): T {
-        if (!isTraceOutputEnabled()) return block()
-        traceImpl?.startTrace("$sectionName[VsyncId:$globalVsyncId]")
-        return try {
-            block()
-        } finally {
-            traceImpl?.endTrace()
+        if (isTraceOutputEnabled()) {
+            traceImpl?.startTrace("$sectionName[VsyncId:$globalVsyncId]")
+            return try { block() } finally { traceImpl?.endTrace() }
         }
+        return block()
     }
 
     inline fun <T> traceSync(module: String, subsystem: String, event: String, block: () -> T): T {
@@ -100,7 +102,8 @@ object Trace {
 
     fun startAsyncTrace(module: String, subsystem: String, event: String): Pair<String, Int> {
         val sectionName = formatTraceName(module, subsystem, event)
-        return sectionName to startAsyncTrace(sectionName)
+        val taskId = startAsyncTrace(sectionName)
+        return sectionName to taskId
     }
 
     fun endAsyncTrace(sectionName: String, taskId: Int) {
@@ -109,12 +112,9 @@ object Trace {
     }
 
     inline fun <T> traceAsync(sectionName: String, taskId: Int, block: () -> T): T {
-        startAsyncTrace(sectionName, taskId)
-        return try {
-            block()
-        } finally {
-            endAsyncTrace(sectionName, taskId)
-        }
+        if (!isTraceOutputEnabled()) return block()
+        OH_HiTrace_StartAsyncTrace(sectionName, taskId)
+        return try { block() } finally { OH_HiTrace_FinishAsyncTrace(sectionName, taskId) }
     }
 
     inline fun <T> traceAsync(sectionName: String, block: () -> T): T {
@@ -127,25 +127,35 @@ object Trace {
     }
 
     fun traceValue(tag: String, value: Long) {
-        if (!isTraceOutputEnabled()) return
-        OH_HiTrace_CountTrace(tag, value)
+        if (isTraceOutputEnabled()) {
+            OH_HiTrace_CountTrace(tag, value)
+        }
     }
 
     fun traceValue(module: String, subsystem: String, metric: String, value: Long, unit: String? = null) {
         traceValue(formatCounterName(module, subsystem, metric, unit), value)
     }
 
+    /**
+     * P2 fallback chain API backed by async trace.
+     * Use this to correlate cross-callback lifecycle before native chain APIs are available.
+     */
+    fun beginChain(sectionName: String): TraceChainToken {
+        val taskId = startAsyncTrace(sectionName)
+        return TraceChainToken(sectionName, taskId)
+    }
+
+    @Deprecated("Use beginChain(sectionName) with a JetBrains-style section name")
     fun beginChain(module: String, subsystem: String, event: String): TraceChainToken {
-        val sectionName = formatTraceName(module, subsystem, event)
-        return TraceChainToken(sectionName, startAsyncTrace(sectionName))
+        return beginChain(formatTraceName(module, subsystem, event))
     }
 
     fun endChain(token: TraceChainToken) {
         endAsyncTrace(token.sectionName, token.taskId)
     }
 
-    inline fun <T> withChain(module: String, subsystem: String, event: String, block: (TraceChainToken) -> T): T {
-        val token = beginChain(module, subsystem, event)
+    inline fun <T> withChain(sectionName: String, block: (TraceChainToken) -> T): T {
+        val token = beginChain(sectionName)
         return try {
             block(token)
         } finally {
@@ -153,18 +163,28 @@ object Trace {
         }
     }
 
-    fun tracePoint(module: String, subsystem: String, event: String, value: Long? = null, unit: String? = null) {
-        if (!isTraceOutputEnabled()) return
-        val sectionName = buildString {
-            append(formatTraceName(module, subsystem, event))
-            if (value != null) {
-                append(':')
-                append(value)
-                if (!unit.isNullOrBlank()) append(unit)
-            }
+    @Deprecated("Use withChain(sectionName) with a JetBrains-style section name")
+    inline fun <T> withChain(module: String, subsystem: String, event: String, block: (TraceChainToken) -> T): T {
+        return withChain(formatTraceName(module, subsystem, event), block)
+    }
+
+    /**
+     * Instant trace point: async begin/end pair with optional counter on the same section name.
+     */
+    fun tracePoint(sectionName: String, value: Long? = null) {
+        val taskId = startAsyncTrace(sectionName)
+        endAsyncTrace(sectionName, taskId)
+        if (value != null) {
+            traceValue(sectionName, value)
         }
-        traceImpl?.startTrace("$sectionName[VsyncId:$globalVsyncId]")
-        traceImpl?.endTrace()
+    }
+
+    @Deprecated("Use tracePoint(sectionName) with a JetBrains-style section name")
+    fun tracePoint(module: String, subsystem: String, event: String, value: Long? = null, unit: String? = null) {
+        tracePoint(formatTraceName(module, subsystem, event), value)
+        if (value != null && unit != null) {
+            traceValue(formatCounterName(module, subsystem, event, unit), value)
+        }
     }
 }
 

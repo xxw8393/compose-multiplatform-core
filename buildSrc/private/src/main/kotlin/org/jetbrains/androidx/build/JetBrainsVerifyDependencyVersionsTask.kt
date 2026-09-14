@@ -23,6 +23,7 @@ import androidx.build.uptodatedness.cacheEvenIfNoOutputs
 import org.gradle.api.DefaultTask
 import org.gradle.api.GradleException
 import org.gradle.api.Project
+import org.gradle.api.artifacts.ProjectDependency
 import org.gradle.api.provider.Property
 import org.gradle.api.provider.SetProperty
 import org.gradle.api.tasks.CacheableTask
@@ -65,7 +66,12 @@ abstract class JetBrainsVerifyDependencyVersionsTask : DefaultTask() {
         val dependencyVersion = dependency.version
         val projectReleasePhase = releasePhase(projectVersion)
         if (projectReleasePhase < 0) {
-            throw GradleException("Project has unexpected release phase $projectVersion")
+            // JetBrains fork publication versions are intentionally unconstrained. If a custom
+            // version does not use AndroidX's release suffixes, its stability cannot be inferred,
+            // so the AndroidX stability-order check does not apply.
+            //region ohos
+            return
+            //endregion
         }
         val dependencyReleasePhase = releasePhase(dependencyVersion)
         if (dependencyReleasePhase < 0) {
@@ -131,7 +137,20 @@ internal fun Project.configureDependencyVerification() {
                     .map { project.configurations.getByName(it) }
                     .flatMap { configuration ->
                         configuration.allDependencies
-                            .filter { it.group != null && it.version != null }
+                            //region ohos
+                            .filter { dependency ->
+                                val group = dependency.group
+                                dependency !is ProjectDependency &&
+                                    group != null &&
+                                    dependency.version != null &&
+                                    // Kotlin/KotlinX and the locally built Skiko use internal
+                                    // platform-build suffixes (for example `-ST.*` and `-0.3.0`),
+                                    // not AndroidX alpha/beta/rc stability suffixes. Their exact
+                                    // versions are pinned in libs.versions.toml instead.
+                                    !group.startsWith("org.jetbrains.kotlin") &&
+                                    group != "org.jetbrains.skiko"
+                            }
+                            //endregion
                             .map { dependency ->
                                 AndroidXDependency(
                                     dependency.group!!,

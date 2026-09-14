@@ -391,6 +391,8 @@ class MultiParagraph(
     internal val paragraphInfoList: List<ParagraphInfo>
 
     init {
+        // Initial-culling Text measure defer lives in TextStringSimpleNode / TextAnnotatedStringNode
+        // (Node layer). Harmony layout results are cached in foundation GlobalMultiParagraphCache.
         requirePrecondition(constraints.minWidth == 0 && constraints.minHeight == 0) {
             "Setting Constraints.minWidth and Constraints.minHeight is not supported, " +
                 "these should be the default zero values instead."
@@ -463,8 +465,7 @@ class MultiParagraph(
                 .let {
                     // When paragraphs get ellipsized, the size of this list will be smaller than
                     // the input placeholders. In this case, fill this list with null so that it has
-                    // the
-                    // same size as the input placeholders.
+                    // the same size as the input placeholders.
                     if (it.size < intrinsics.placeholders.size) {
                         it + List(intrinsics.placeholders.size - it.size) { null }
                     } else {
