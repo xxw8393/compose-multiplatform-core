@@ -846,15 +846,13 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun aboutToDisappear() {
+        // Retire routing before lifecycle observers can issue reentrant orientation requests.
+        WindowStageManager.clearActiveManager(windowStageManager)
         detachNavigationEventInput()
         fallbackBackHandler.remove()
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
         detachRootColumnOverflowReporter()
-        // Clear the global activeManager reference when this controller is destroyed,
-        // but only if it still points to our own instance (guard against multi-page scenarios
-        // where a newer controller may have already replaced it).
-        WindowStageManager.clearActiveManager(windowStageManager)
         lifecycleDestroyed = true
         hostLifecycleState = Lifecycle.State.DESTROYED
         lifecycleLimits.clear()
@@ -868,6 +866,7 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun onPageShow() {
+        windowStageManager.setPageVisible(true)
         cleanupJob?.cancel()
         hideCleanupDone = false
         deferredHeavyCleanupNeeded = false
@@ -900,6 +899,7 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun onPageHide() {
+        windowStageManager.setPageVisible(false)
         OhosPageLifecycleTrace.onPageHide(id, active = false)
         detachNavigationEventInput()
         isPageVisible = false

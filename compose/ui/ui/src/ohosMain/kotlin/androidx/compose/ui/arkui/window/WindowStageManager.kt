@@ -55,16 +55,19 @@ internal class WindowStageManager(
     val preferredOrientationState: State<WindowOrientation> get() = _preferredOrientation
     private var lastRefreshRateHz: Float? = null
     private var lastRefreshRateSource: String? = null
+    private var pageVisible = true
+    private var rotationParticipant = true
+    private var registeredWindowId: Int? = null
+    private var disposed = false
 
     init {
-        setActiveManager(this)
         messenger.onReceive(RECEIVE_ON_WINDOW_STAGE_EVENT, ::onReceiveWindowStageEvent)
         messenger.onReceive(RECEIVE_ON_ROTATION_CHANGED, ::onReceiveRotationChanged)
         messenger.onReceive(RECEIVE_ON_FOLD_DISPLAY_MODE_CHANGED, ::onReceiveFoldDisplayModeChanged)
         messenger.onReceive(RECEIVE_ON_REFRESH_RATE_CHANGED, ::onReceiveRefreshRateChanged)
         messenger.onReceive(RECEIVE_ON_REFRESH_RATE_SOURCE_CHANGED, ::onReceiveRefreshRateSourceChanged)
         messenger.onReceive(RECEIVE_ON_WINDOW_ID, ::onReceiveWindowId)
-        initializePreferredOrientation()
+        messenger.onReceive(RECEIVE_ROTATION_REGISTRATION, ::onRotationRegistration)
     }
 
     fun onWindowStageEvent(block: (WindowStageEvent) -> Unit): () -> Unit {
@@ -108,32 +111,64 @@ internal class WindowStageManager(
      * Used as the windowId parameter of the page-level DPI CAPI. Returns null when unavailable.
      */
     fun getWindowId(): Int? {
+        if (disposed) return null
         cachedWindowId?.let { return it }
-        lastKnownWindowId?.let { return it }
         val result = messenger.send(SEND_GET_WINDOW_ID)?.trim()?.toIntOrNull()
-        if (result == null) {
+        if (result == null || result < 0) {
             kLog.d("WindowStageManager: getWindowId not ready yet")
             return null
         }
         cachedWindowId = result
-        lastKnownWindowId = result
-        // C++ PageDpiNotifier cache is what the CAPI reads; keep it in sync.
-        androidx_compose_ui_arkui_utils_setPageDpiWindowId(result)
+        synchronizeWindowId()
         return result
     }
 
     private fun onReceiveWindowId(message: String) {
-        val id = message.trim().toIntOrNull() ?: return
+        if (disposed) return
+        val id = message.trim().toIntOrNull()?.takeIf { it >= 0 } ?: return
         cachedWindowId = id
-        lastKnownWindowId = id
-        androidx_compose_ui_arkui_utils_setPageDpiWindowId(id)
+        synchronizeWindowId()
         kLog.d("WindowStageManager: onReceiveWindowId id=$id")
     }
 
     fun setPreferredOrientation(orientation: WindowOrientation) {
+        if (disposed) return
         _preferredOrientation.value = orientation
         messenger.send(SEND_SET_PREFERRED_ORIENTATION, orientation.value.toString())
     }
+
+    fun setPageVisible(visible: Boolean) {
+        if (disposed || pageVisible == visible) return
+        pageVisible = visible
+        updateRegistration()
+    }
+
+    private fun onRotationRegistration(message: String) {
+        if (disposed) return
+        val parts = message.split(',')
+        if (parts.size != 2) return
+        val id = parts[0].toIntOrNull()?.takeIf { it >= 0 } ?: return
+        when (parts[1]) {
+            "-1" -> {
+                clearActiveManager(this)
+                return
+            }
+            "0",
+            "1" -> rotationParticipant = parts[1] == "1"
+            else -> return
+        }
+        cachedWindowId = id
+        registeredWindowId = id
+        updateRegistration()
+    }
+
+    private fun updateRegistration() {
+        val id = registeredWindowId ?: return
+        managers.update(this, id.toString(), pageVisible, rotationParticipant)
+        synchronizeWindowId()
+        managers.rotationManager()?.initializePreferredOrientation()
+    }
+
     fun onRefreshRateChanged(block: (Float) -> Unit): () -> Unit {
         onRefreshRateChangedBlocks.add(block)
         lastRefreshRateHz?.let { block(it) }
@@ -203,28 +238,37 @@ internal class WindowStageManager(
             "compose.ui:WindowStage.onFoldDisplayModeChange"
         private const val RECEIVE_ON_WINDOW_ID =
             "compose.ui:WindowStage.onWindowId"
-
-        @Volatile
-        private var activeManager: WindowStageManager? = null
+        private const val RECEIVE_ROTATION_REGISTRATION =
+            "compose.ui:WindowStage.rotationRegistration"
+        private val managers = WindowManagerRegistry<WindowStageManager>()
 
         @Volatile
         private var lastKnownWindowId: Int? = null
 
-        internal fun setActiveManager(manager: WindowStageManager) {
-            activeManager = manager
+        internal fun clearActiveManager(expected: WindowStageManager) {
+            expected.disposed = true
+            expected.registeredWindowId = null
+            expected.cachedWindowId = null
+            managers.remove(expected)
+            synchronizeWindowId()
         }
 
-        internal fun clearActiveManager(expected: WindowStageManager) {
-            if (activeManager === expected) {
-                activeManager = null
-                lastKnownWindowId = null
+        private fun synchronizeWindowId() {
+            val id = managers.windowManager()?.cachedWindowId
+            if (lastKnownWindowId == id) return
+            lastKnownWindowId = id
+            if (id == null) {
                 androidx_compose_ui_arkui_utils_clearPageDpiWindowId()
+            } else {
+                androidx_compose_ui_arkui_utils_setPageDpiWindowId(id)
             }
         }
 
-        internal fun activeManagerOrNull(): WindowStageManager? = activeManager
+        internal fun activeManagerOrNull(): WindowStageManager? = managers.windowManager()
 
-        /** Last window id pushed from ArkTS or successfully queried; cleared when the active manager is destroyed. */
+        internal fun rotationManagerOrNull(): WindowStageManager? = managers.rotationManager()
+
+        /** Window-information cache follows live Hosts, independently of rotation participation. */
         internal fun lastKnownWindowIdOrNull(): Int? = lastKnownWindowId
 
         private const val RECEIVE_ON_REFRESH_RATE_CHANGED =
@@ -253,4 +297,3 @@ internal val WindowStageEvent.isForeground
             this == WindowStageEvent.RESUMED || 
             this == WindowStageEvent.ACTIVE || 
             this == WindowStageEvent.INACTIVE
-

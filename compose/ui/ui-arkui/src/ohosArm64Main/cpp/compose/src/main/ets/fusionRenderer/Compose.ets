@@ -57,6 +57,7 @@ export struct FusionRendererCompose {
   public nestedScroll: NestedScrollInterop | undefined = undefined;
   public lifecycleMode: ComposeLifecycleMode = ComposeLifecycleMode.RouterPageAuto;
   @Prop private bgColor: string | undefined = undefined;
+  @Prop @Watch('onRotationParticipantChanged') public rotationParticipant: boolean = true;
   // FusionRenderer resources — auto-created by framework if not provided (unified API path)
   public frameMgr: RenderFrameManager | undefined = undefined;
   public rootContent: NodeContent | null = null;
@@ -123,6 +124,10 @@ export struct FusionRendererCompose {
    */
   private gateArenaUsable: boolean = false;
 
+  private onRotationParticipantChanged(): void {
+    this.host.msgService.windowStateManager?.setRotationParticipant(this.rotationParticipant);
+  }
+
   aboutToAppear(): void {
     if (this.hostInitialized) {
       return;
@@ -176,7 +181,8 @@ export struct FusionRendererCompose {
       this.onBackPressed,
       (params) => { this.textToolbarParams.update(params); },
       () => { this.textToolbarParams.reset(); },
-      preComposed
+      preComposed,
+      () => this.queryRouterPageInfo()
     );
     ctrl.setNestedScrollInterop(this.nestedScroll);
     /*
@@ -195,6 +201,7 @@ export struct FusionRendererCompose {
       (w, h, data) => { this.dragPreviewSourceBuilder(w, h, data); }
     );
     this.host.registerScreenChange(this, ctrl);
+    this.onRotationParticipantChanged();
     this.host.startKeyboard(abilityCtx, ctrl);
 
     // Initialize FoldDisplayHandler for fold status/crease display operations
@@ -213,10 +220,15 @@ export struct FusionRendererCompose {
     this.hostInitialized = true;
   }
 
+  onDidBuild(): void {
+    this.host.syncRouterPage();
+  }
+
   aboutToDisappear(): void {
     if (!this.hostInitialized) {
       return;
     }
+    this.host.msgService.windowStateManager?.aboutToDisappear();
     const ctrl = this.requireController();
     ctrl.setNestedScrollInterop(undefined);
     this.frameMgr?.onDispose();               // FusionRenderer-specific: dispose frame manager first

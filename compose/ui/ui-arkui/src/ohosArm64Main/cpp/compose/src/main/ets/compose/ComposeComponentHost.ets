@@ -81,9 +81,12 @@ export class ComposeComponentHost {
   private controller: InternalArkUIViewController | null = null;
   private uiCtx: UIContext | null = null;
   private abilityContext: common.UIAbilityContext | null = null;
-  private ownerPageId: string | undefined = undefined;
   private lifecycleMode: ComposeLifecycleMode = ComposeLifecycleMode.RouterPageAuto;
   private routerPageObserverRegistered: boolean = false;
+  /** Page identity comes from this component's node, not the current top of the router stack. */
+  private hostPageId: string = '';
+  private resolveRouterPageInfo: (() => observer.RouterPageInfo | undefined) | undefined = undefined;
+  private routerPageVisible: boolean | undefined = undefined;
   private environmentCallback: ComposeEnvironmentCallback | null = null;
   private environmentCallbackId: number = -1;
   private lastCoordinatePayload: string | null = null;
@@ -92,14 +95,49 @@ export class ComposeComponentHost {
   private windowStageForegroundRelease: (() => void) | null = null;
 
   private readonly pageStateListener: (info: observer.RouterPageInfo) => void = (info) => {
-    const ownerPageId = this.ownerPageId;
-    const matched = ownerPageId !== undefined && ownerPageId.length > 0 && ownerPageId === info.pageId;
-    if (!matched || !this.controller) {
+    if (this.lifecycleMode === ComposeLifecycleMode.HostManaged || !this.controller) {
       return;
     }
-    if (info.state === observer.RouterPageState.ON_PAGE_SHOW) {
+    this.syncRouterPage();
+    if (this.hostPageId.length === 0 || info.pageId !== this.hostPageId) {
+      return;
+    }
+    this.updateRouterPageVisibility(info.state);
+  }
+
+  /** A component may not have a page during aboutToAppear; retry after its node is built. */
+  syncRouterPage(): void {
+    if (this.lifecycleMode === ComposeLifecycleMode.HostManaged || this.controller === null ||
+      (this.hostPageId.length > 0 && this.routerPageVisible !== undefined)) {
+      return;
+    }
+    try {
+      const info = this.resolveRouterPageInfo?.();
+      if (info === undefined || info.pageId.length === 0) {
+        return;
+      }
+      this.hostPageId = info.pageId;
+      // A Host inserted into an already hidden page must start hidden, too.
+      this.updateRouterPageVisibility(info.state);
+    } catch (e) {
+      ComposeLogger.w('ComposeComponentHost', `Router page information unavailable: ${e}`);
+    }
+  }
+
+  private updateRouterPageVisibility(state: observer.RouterPageState): void {
+    if (this.controller === null ||
+      (state !== observer.RouterPageState.ON_PAGE_SHOW && state !== observer.RouterPageState.ON_PAGE_HIDE)) {
+      return;
+    }
+    const visible = state === observer.RouterPageState.ON_PAGE_SHOW;
+    if (this.routerPageVisible === visible) {
+      return;
+    }
+    this.routerPageVisible = visible;
+    ComposeLogger.i('ComposeComponentHost', `Router pageId=${this.hostPageId} visible=${visible}`);
+    if (visible) {
       this.controller.onPageShow();
-    } else if (info.state === observer.RouterPageState.ON_PAGE_HIDE) {
+    } else {
       this.controller.onPageHide();
     }
   }
@@ -133,14 +171,17 @@ export class ComposeComponentHost {
     onBackPressed: (() => boolean) | undefined,
     onTextToolbarUpdate: (params: TextToolbarParams) => void,
     onTextToolbarReset: () => void,
-    preComposed: boolean = false
+    preComposed: boolean = false,
+    resolveRouterPageInfo?: () => observer.RouterPageInfo | undefined
   ): void {
     this.lifecycle.prepareForAppear();
     this.controller = ctrl;
     this.uiCtx = uiCtx;
     this.abilityContext = abilityCtx;
     this.lifecycleMode = lifecycleMode;
-    this.ownerPageId = lifecycleMode === ComposeLifecycleMode.RouterPageAuto ? ownerPageId : undefined;
+    this.hostPageId = ownerPageId ?? '';
+    this.routerPageVisible = undefined;
+    this.resolveRouterPageInfo = resolveRouterPageInfo;
     const localeAndStringProvider = initLocaleAndStringProviders(abilityCtx, this.msgService.messenger)
     if (!preComposed) {
       ctrl.init(componentId, this.backRootView, this.foreRootView, this.touchableRootView);
@@ -171,6 +212,7 @@ export class ComposeComponentHost {
       try {
         uiCtx.getUIObserver().on('routerPageUpdate', this.pageStateListener);
         this.routerPageObserverRegistered = true;
+        this.syncRouterPage();
         ComposeLogger.i(
           'ComposeComponentHost',
           `Lifecycle routing mode=RouterPageAuto pageId=${ownerPageId ?? ''}`
@@ -255,6 +297,11 @@ export class ComposeComponentHost {
    * Call from @Component.aboutToDisappear() after any mode-specific cleanup.
    */
   onDisappear(): void {
+    // Prevent reentrant/queued router callbacks from reaching the retiring Controller.
+    this.controller = null;
+    this.resolveRouterPageInfo = undefined;
+    this.hostPageId = '';
+    this.routerPageVisible = undefined;
     this.windowStageForegroundRelease?.();
     this.windowStageForegroundRelease = null;
 
@@ -277,7 +324,6 @@ export class ComposeComponentHost {
       }
     }
     this.routerPageObserverRegistered = false;
-    this.ownerPageId = undefined;
     this.lifecycleMode = ComposeLifecycleMode.RouterPageAuto;
     this.keyboardManager?.aboutToDisappear();
     this.keyboardManager = null;
