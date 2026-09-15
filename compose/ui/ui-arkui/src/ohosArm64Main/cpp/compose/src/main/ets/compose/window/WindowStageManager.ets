@@ -21,6 +21,8 @@ import { Messenger } from '../messenger/Messenger';
 import ComposeLogger from '../logger/ComposeLogger';
 
 const TAG = "WindowStageManager"
+const WINDOW_READY_RETRY_INITIAL_MS = 250
+const WINDOW_READY_RETRY_MAX_MS = 2000
 
 /** Result of refresh-rate probe (ArkTS: explicit type, no inline object type literals). */
 class RefreshRateProbeResult {
@@ -51,9 +53,19 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private mainWindow: window.Window | null = null
   /** Cached main window id for page-level DPI CAPI; filled when main window is ready. */
   private cachedWindowId: number | null = null
+  private participating: boolean = true
+  private appeared: boolean = false
+  private windowReady: boolean = false
+  private windowRequestPending: boolean = false
+  private attachingWindow: boolean = false
+  private windowReadyRetryId: number | undefined = undefined
+  private windowReadyRetryDelayMs: number = WINDOW_READY_RETRY_INITIAL_MS
+  private disposed: boolean = false
   private windowStageEventCallback: Callback<window.WindowStageEventType> = (event) => {
     const eventString = this.eventToString(event)
-    this.messenger.send("compose.ui:WindowStage.onWindowStageEvent", eventString)
+    if (!this.disposed) {
+      this.messenger.send("compose.ui:WindowStage.onWindowStageEvent", eventString)
+    }
   }
   private windowSizeChangeCallback: Callback<window.Size> = (size: window.Size) => {
     this.updateRefreshRate()
@@ -66,7 +78,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
    */
   private rotationChangeCallback: (info: window.RotationChangeInfo) => window.RotationChangeResult | void = (info: window.RotationChangeInfo) => {
     const orientation = info.orientation
-    if (typeof orientation === 'number' && orientation >= 0 && orientation <= 3) {
+    if (!this.disposed && typeof orientation === 'number' && orientation >= 0 && orientation <= 3) {
       this.messenger.send("compose.ui:WindowStage.onRotationChanged", String(orientation))
     }
     if (info.type === window.RotationChangeType.WINDOW_WILL_ROTATE) {
@@ -82,42 +94,152 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     this.windowStage = windowStage
     this.messenger = messenger
     this.componentLifecycle = componentLifecycle
-    this.componentLifecycle.addObserver(this);
     this.registerPreferredOrientationHandlers();
+    this.componentLifecycle.addObserver(this);
+  }
+
+  setRotationParticipant(participating: boolean): void {
+    if (this.disposed) {
+      return
+    }
+    const changed = this.participating !== participating
+    this.participating = participating
+    if (!this.windowReady) {
+      this.ensureWindowReady()
+    } else if (changed) {
+      this.sendRotationRegistration()
+    }
+  }
+
+  private sendRotationRegistration(): void {
+    if (!this.disposed && this.windowReady && this.cachedWindowId !== null) {
+      this.messenger.send("compose.ui:WindowStage.rotationRegistration",
+        `${this.cachedWindowId},${this.participating ? 1 : 0}`)
+    }
   }
 
   aboutToAppear(): void {
-    this.windowStage.on("windowStageEvent", this.windowStageEventCallback)
-    
-    // Get main window and register window size change listeners
-    this.windowStage.getMainWindow().then((_window: window.Window) => {
-      this.mainWindow = _window
-      this.cacheWindowIdFrom(_window)
+    if (this.disposed) {
+      return
+    }
+    if (!this.appeared) {
+      this.appeared = true
+      this.windowStage.on("windowStageEvent", this.windowStageEventCallback)
+    }
+    this.ensureWindowReady()
+  }
+
+  /** One readiness request at a time; a failed request does not retire the live Host. */
+  private ensureWindowReady(): void {
+    if (this.disposed || !this.appeared || this.windowReady || this.windowRequestPending || this.attachingWindow) {
+      return
+    }
+    this.cancelWindowReadyRetry()
+    this.windowRequestPending = true
+    try {
+      this.windowStage.getMainWindow().then((_window: window.Window) => {
+        this.windowRequestPending = false
+        this.completeWindowAttachment(_window)
+        this.scheduleWindowReadyRetry()
+      }).catch((err: Error) => {
+        this.windowRequestPending = false
+        if (!this.disposed) {
+          ComposeLogger.e(TAG, `WindowStageManager: Failed to get main window - ${err.message}`)
+          this.scheduleWindowReadyRetry()
+        }
+      })
+    } catch (err) {
+      this.windowRequestPending = false
+      ComposeLogger.e(TAG, `WindowStageManager: Failed to request main window - ${err}`)
+      this.scheduleWindowReadyRetry()
+    }
+  }
+
+  /** Async acquisition and later successful synchronous queries share this completion path. */
+  private completeWindowAttachment(mainWindow: window.Window): void {
+    if (this.disposed || !this.appeared || this.windowReady || this.attachingWindow) {
+      return
+    }
+    this.attachingWindow = true
+    try {
+      this.mainWindow = mainWindow
+      this.cacheWindowIdFrom(mainWindow)
+      if (this.disposed || this.cachedWindowId === null) {
+        return
+      }
 
       // Register window size change listener
       try {
-        _window.on("windowSizeChange", this.windowSizeChangeCallback)
+        mainWindow.on("windowSizeChange", this.windowSizeChangeCallback)
       } catch (err) {
         ComposeLogger.e(TAG, `WindowStageManager: Failed to register windowSizeChange listener - ${err}`)
+      }
+      if (this.disposed) {
+        return
       }
 
       // Register rotation change listener (API 19+). Fallback: if not supported (e.g. 801), skip and Kotlin uses CAPI/container size.
       try {
-        _window.on("rotationChange", this.rotationChangeCallback)
+        mainWindow.on("rotationChange", this.rotationChangeCallback)
         ComposeLogger.d(TAG, "WindowStageManager: rotationChange listener registered")
       } catch (err) {
         ComposeLogger.w(TAG, `WindowStageManager: rotationChange not available (API 19+), using fallback - ${err}`)
       }
+      if (this.disposed) {
+        return
+      }
 
+      // Publish readiness only after the window and request handlers are available.
+      this.windowReady = true
+      this.cancelWindowReadyRetry()
+      this.windowReadyRetryDelayMs = WINDOW_READY_RETRY_INITIAL_MS
+      this.sendRotationRegistration()
       // Send initial refresh-rate snapshot.
       this.updateRefreshRate()
-    }).catch((err: Error) => {
-      ComposeLogger.e(TAG, `WindowStageManager: Failed to get main window in aboutToAppear - ${err.message}`)
-    })
+    } finally {
+      this.attachingWindow = false
+    }
+  }
+
+  /** Retry only while this Host is alive and unready; stop immediately on readiness or retirement. */
+  private scheduleWindowReadyRetry(): void {
+    if (this.disposed || !this.appeared || this.windowReady || this.windowRequestPending ||
+      this.attachingWindow || this.windowReadyRetryId !== undefined) {
+      return
+    }
+    this.windowReadyRetryId = setTimeout(() => {
+      this.windowReadyRetryId = undefined
+      this.ensureWindowReady()
+    }, this.windowReadyRetryDelayMs)
+    this.windowReadyRetryDelayMs = Math.min(this.windowReadyRetryDelayMs * 2, WINDOW_READY_RETRY_MAX_MS)
+  }
+
+  private cancelWindowReadyRetry(): void {
+    if (this.windowReadyRetryId !== undefined) {
+      clearTimeout(this.windowReadyRetryId)
+      this.windowReadyRetryId = undefined
+    }
   }
 
   aboutToDisappear(): void {
-    this.windowStage.off("windowStageEvent", this.windowStageEventCallback)
+    if (this.disposed) {
+      return
+    }
+    // Retire routing before any cleanup callback can issue another global request.
+    this.disposed = true
+    this.windowReady = false
+    this.cancelWindowReadyRetry()
+    if (this.cachedWindowId !== null) {
+      this.messenger.send("compose.ui:WindowStage.rotationRegistration", `${this.cachedWindowId},-1`)
+    }
+    if (this.appeared) {
+      try {
+        this.windowStage.off("windowStageEvent", this.windowStageEventCallback)
+      } catch (err) {
+        ComposeLogger.e(TAG, `WindowStageManager: Failed to unregister windowStageEvent listener - ${err}`)
+      }
+    }
+    this.appeared = false
     
     // Unregister main window event listeners
     if (this.mainWindow) {
@@ -134,8 +256,8 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       }
       
       this.mainWindow = null
-      this.cachedWindowId = null
     }
+    this.cachedWindowId = null
   }
 
   private registerPreferredOrientationHandlers(): void {
@@ -153,13 +275,18 @@ export class WindowStageManager implements ComponentLifecycleObserver {
 
   /** Main window id used as the CAPI parameter of page-level DPI notification. */
   private getWindowIdValue(): string {
+    if (this.disposed) {
+      return ''
+    }
     try {
-      if (this.cachedWindowId != null) {
+      if (this.cachedWindowId != null && this.windowReady) {
         return String(this.cachedWindowId)
       }
       const mainWindow = this.getMainWindowSyncSafe()
       if (mainWindow) {
-        this.cacheWindowIdFrom(mainWindow)
+        if (this.cachedWindowId === null) {
+          this.cacheWindowIdFrom(mainWindow)
+        }
         if (this.cachedWindowId != null) {
           return String(this.cachedWindowId)
         }
@@ -173,9 +300,12 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   }
 
   private cacheWindowIdFrom(windowObj: window.Window): void {
+    if (this.disposed) {
+      return
+    }
     try {
       const id = windowObj.getWindowProperties().id
-      if (typeof id === 'number' && Number.isFinite(id)) {
+      if (Number.isInteger(id) && id >= 0) {
         this.cachedWindowId = id
         ComposeLogger.d(TAG, `WindowStageManager: cached windowId=${id}`)
         // Push to Kotlin so PageDpiNotifier does not depend on a pull round-trip timing.
@@ -189,12 +319,21 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   }
 
   private getMainWindowSyncSafe(): window.Window | null {
+    if (this.disposed) {
+      return null
+    }
     try {
-      if (this.mainWindow) {
-        return this.mainWindow
-      }
-      const mainWindow = this.windowStage.getMainWindowSync()
+      const mainWindow = this.mainWindow ?? this.windowStage.getMainWindowSync()
       this.mainWindow = mainWindow
+      // During initial async acquisition keep the original attachment ordering. After a failure,
+      // a successful sync lookup can complete readiness without waiting for the retry timer.
+      if (!this.windowRequestPending) {
+        this.completeWindowAttachment(mainWindow)
+        this.scheduleWindowReadyRetry()
+      }
+      if (this.disposed) {
+        return null
+      }
       return mainWindow
     } catch (err) {
       ComposeLogger.e(TAG, `WindowStageManager: Failed to get main window sync - ${err}`)
@@ -265,11 +404,21 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   }
 
   private updateRefreshRate(): void {
+    if (this.disposed) {
+      return
+    }
+    if (!this.windowReady) {
+      this.ensureWindowReady()
+      return
+    }
     try {
       const windowPromise = this.mainWindow
         ? Promise.resolve(this.mainWindow)
         : this.windowStage.getMainWindow()
       windowPromise.then((_window: window.Window) => {
+        if (this.disposed) {
+          return
+        }
         if (!this.mainWindow) {
           this.mainWindow = _window
         }
