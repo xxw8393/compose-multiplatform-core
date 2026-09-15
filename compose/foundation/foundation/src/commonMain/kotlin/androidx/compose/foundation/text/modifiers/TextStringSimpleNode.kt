@@ -562,10 +562,13 @@ internal class TextStringSimpleNode(
 
         drawIntoCanvas { canvas ->
            
-            val willClip = layoutCache.didOverflow
+            val layoutSize = layoutCache.layoutSize
+            val hasZeroSize = layoutSize.width == 0 || layoutSize.height == 0
+            val willClip = layoutCache.didOverflow ||
+                (overflow != TextOverflow.Visible && hasZeroSize)
             if (willClip) {
-                val width = layoutCache.layoutSize.width.toFloat()
-                val height = layoutCache.layoutSize.height.toFloat()
+                val width = layoutSize.width.toFloat()
+                val height = layoutSize.height.toFloat()
                 canvas.save()
                 canvas.clipRect(left = 0f, top = 0f, right = width, bottom = height)
             }
