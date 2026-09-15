@@ -50,49 +50,30 @@ while [ "$attempt" -le "$max_attempts" ]; do
 done
 }
 
-# =========== START DOWNLOAD commandlinetools ===========
-export ANDROID_SDK_ROOT="$PWD/jbdeps/android-sdk"
-export ANDROID_HOME="$ANDROID_SDK_ROOT"
-
-mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools"
-mkdir -p "$ANDROID_SDK_ROOT/download"
-
-curl -L \
-  https://dl.google.com/android/repository/commandlinetools-mac_arm64-15859902_latest.zip \
-  -o "$ANDROID_SDK_ROOT/download/android-commandlinetools.zip"
-
-rm -rf "$ANDROID_SDK_ROOT/download/android-commandlinetools"
-mkdir -p "$ANDROID_SDK_ROOT/download/android-commandlinetools"
-
-unzip -q \
-  "$ANDROID_SDK_ROOT/download/android-commandlinetools.zip" \
-  -d "$ANDROID_SDK_ROOT/download/android-commandlinetools"
-
-rm -rf "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools/latest"
-
-cp -R \
-  "$ANDROID_SDK_ROOT/download/android-commandlinetools/cmdline-tools/." \
-  "$ANDROID_SDK_ROOT/cmdline-tools/latest/"
-
-export PATH="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools:$PATH"
-
-yes | sdkmanager --licenses >/dev/null || true
-
-sdkmanager "platform-tools"
-
-echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
-sdkmanager --version
-ls -la "$ANDROID_SDK_ROOT"
-
-# =========== END DOWNLOAD commandlinetools ===========
-
 if [ -z "${JAVA_HOME:-}" ] || [ ! -x "$JAVA_HOME/bin/java" ]; then
 echo "ERROR: JAVA_HOME must point to an installed JDK."
 exit 1
 fi
 export PATH="$JAVA_HOME/bin:$PATH"
 echo "Using JAVA_HOME: $JAVA_HOME"
+
+find_android_sdk() {
+    [[ -n "${ANDROID_HOME:-}" && -d "$ANDROID_HOME" ]] && echo "$ANDROID_HOME" && return
+    [[ -n "${ANDROID_SDK_ROOT:-}" && -d "$ANDROID_SDK_ROOT" ]] && echo "$ANDROID_SDK_ROOT" && return
+    [[ -d "$HOME/Library/Android/sdk" ]] && echo "$HOME/Library/Android/sdk" && return
+    [[ -d "$HOME/Android/Sdk" ]] && echo "$HOME/Android/Sdk" && return
+    [[ -d "/opt/android-sdk" ]] && echo "/opt/android-sdk" && return
+    [[ -d "/usr/local/share/android-sdk" ]] && echo "/usr/local/share/android-sdk" && return
+    return 1
+}
+
+if [[ -z "${ANDROID_HOME:-}" ]]; then
+    ANDROID_HOME="$(find_android_sdk)" || {
+        echo "Android SDK not found"
+        exit 1
+    }
+    export ANDROID_HOME
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
