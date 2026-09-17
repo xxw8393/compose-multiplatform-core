@@ -213,10 +213,11 @@ def install_hap(device: OhosHypiumDevice, hap: Path) -> None:
 def module_to_gradle_path(module: str) -> str:
     return ":" + module.replace("/", ":")
 
-
 def module_to_out_path(module: str) -> Path:
-    return ROOT_DIR / f"out/androidx/{module}/build/bin/ohosArm64/debugTest/test.kexe"
-
+    text = (ROOT_DIR / "settings.gradle").read_text(encoding="utf-8")
+    m = re.search(r"""rootProject\.name\s*=\s*['"]([^'"]+)['"]""", text)
+    name = m.group(1) if m else ROOT_DIR.name
+    return ROOT_DIR / "out" / name / module / "build/bin/ohosArm64/debugTest/test.kexe"
 
 def resolve_device(device: str) -> str:
     if device:
