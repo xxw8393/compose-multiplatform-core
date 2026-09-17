@@ -432,6 +432,16 @@ internal class ComposeArkUIViewContainer(
             // Refresh Kotlin density cache only; SurfaceLifecycleHandler applies native sync
             // when the page becomes active (applyPending / onConfigurationUpdate).
             syncComposeDensityState()
+            // Only an actual color change grants the Fusion strategy a bounded render request.
+            // Keep the page inactive and keep deferred recovery for page show / failed draws.
+            val themeChanged = syncSystemThemeState()
+            if (
+                themeChanged &&
+                    rendererBackendIdExplicitlySet &&
+                    frameDispatcher.requestHiddenConfigurationRefresh()
+            ) {
+                applyConfigurationUpdateVisuals()
+            }
             return
         }
         if (shouldDeferConfigurationUntilSkiaGpuReady()) {
@@ -896,13 +906,14 @@ internal class ComposeArkUIViewContainer(
         // Symmetric to onPageHide: Skia frame pump was suspended via onPageInactive;
         // clear before super.onPageShow() so invalidate() is not require_skipped.
         notifyFrameDispatcherPageActive(true)
-        surfaceHandler.applyPendingSurfaceChangeIfNeeded()
         val hadDeferredConfiguration = configurationUpdateDeferred
 
         super.onPageShow()
         internalContext?.let { OhosAssetReader.setContext(it, id) }
         androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onPageShow")
-        // Apply after super.onPageShow() so [isActive] is true for deferred density updates.
+        // Restore page activity and frame scheduling before pending size/configuration updates
+        // can request a refresh. Apply the size first so configuration uses the latest bounds.
+        surfaceHandler.applyPendingSurfaceChangeIfNeeded()
         applyDeferredConfigurationUpdateIfNeeded()
         if (!hadDeferredConfiguration) {
             surfaceHandler.reapplyCachedSurfaceSizeIfNeeded()

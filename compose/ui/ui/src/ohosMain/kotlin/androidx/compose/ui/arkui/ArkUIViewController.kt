@@ -343,6 +343,14 @@ abstract class BasicArkUIViewController(
         internal fun getControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.size }
 
+        /** Conservative experiment gate: at least one Compose page is still visible. */
+        internal fun hasVisiblePageForConfigurationRefresh(): Boolean =
+            synchronized(controllerMapLock) {
+                controllerMap.values.any {
+                    it.isActive() && it.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                }
+            }
+
         /** Active (onPageShow && !onPageHide) controllers; used for multi-surface Vsync retention. */
         internal fun getActiveControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.values.count { it.isActive() } }

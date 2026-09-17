@@ -6,6 +6,7 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.OhosTrace
@@ -16,6 +17,11 @@ import androidx.compose.ui.scene.ComposeSceneMediator
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.skia.Canvas
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
@@ -118,6 +124,8 @@ internal class FusionRendererSurfaceLifecycleHandler(
             }
         }
 
+        runCatching { container.frameDispatcher.dispose() }
+            .onFailure(::recordFailure)
         runCatching { container.superOnSurfaceDestroyed() }
             .onFailure(::recordFailure)
         runCatching { context.onSurfaceDestroyed() }
@@ -135,6 +143,92 @@ internal class FusionRendererFrameDispatcher(
     private val context: FusionRendererContext
 ) : FrameDispatcher {
     private var targetTimestampMissingLogged = false
+
+    // Experimental policy: one configuration transaction, at most two draw callbacks.
+    // Normal hidden invalidations never extend this budget (including infinite animations).
+    private var hiddenRefreshVersion = 0L
+    private var hiddenDrawsRemaining = 0
+    private var hiddenDrawPending = false
+    private var hiddenRefreshTimeout: Job? = null
+
+    private fun canRefreshHiddenPage(): Boolean =
+        !container.isActive() &&
+            !container.surfaceCallbacksClosed &&
+            !container.nativeSurfaceHasBeenDestroyed &&
+            container.mediator != null &&
+            context.frameMgr != null &&
+            context.renderNodeId != null &&
+            BasicArkUIViewController.hasVisiblePageForConfigurationRefresh()
+
+    override fun requestHiddenConfigurationRefresh(): Boolean {
+        if (!canRefreshHiddenPage()) {
+            kLog.i(
+                "HiddenThemeRefresh id=${container.id} phase=defer active=${container.isActive()}"
+            )
+            return false
+        }
+        hiddenRefreshVersion++
+        val alreadyPending = hiddenDrawsRemaining > 0
+        hiddenDrawsRemaining = 2
+        hiddenRefreshTimeout?.cancel()
+        hiddenRefreshTimeout =
+            CoroutineScope(Dispatchers.Main).launch {
+                delay(250)
+                cancelHiddenRefresh("timeout")
+            }
+        kLog.i(
+            "HiddenThemeRefresh id=${container.id} phase=request version=$hiddenRefreshVersion active=${container.isActive()} lifecycle=${container.lifecycle.currentState}"
+        )
+        if (!alreadyPending) postHiddenRefreshFrame()
+        return true
+    }
+
+    private fun postHiddenRefreshFrame() {
+        // Clear an ordinary request left over from before onPageHide. Only this explicit
+        // transaction may wake a hidden page; invalidate() below still rejects it.
+        container.fusionRendererInvalid = true
+        context.frameMgr?.postFrameCallback()
+    }
+
+    internal fun beginHiddenConfigurationDraw(): Boolean {
+        if (!hiddenDrawPending || hiddenDrawsRemaining <= 0) return false
+        if (!canRefreshHiddenPage()) {
+            cancelHiddenRefresh("ineligible_draw")
+            return false
+        }
+        return true
+    }
+
+    internal fun finishHiddenConfigurationDraw(success: Boolean) {
+        if (!hiddenDrawPending) return
+        hiddenDrawPending = false
+        if (!success || !canRefreshHiddenPage()) {
+            cancelHiddenRefresh("draw_failed_or_ineligible")
+            return
+        }
+        hiddenDrawsRemaining--
+        kLog.i(
+            "HiddenThemeRefresh id=${container.id} phase=draw_return version=$hiddenRefreshVersion remaining=$hiddenDrawsRemaining active=${container.isActive()} lifecycle=${container.lifecycle.currentState}"
+        )
+        if (hiddenDrawsRemaining > 0) postHiddenRefreshFrame() else cancelHiddenRefresh("complete")
+    }
+
+    private fun cancelHiddenRefresh(reason: String) {
+        if (hiddenDrawsRemaining > 0 || reason == "complete") {
+            kLog.i(
+                "HiddenThemeRefresh id=${container.id} phase=$reason version=$hiddenRefreshVersion remaining=$hiddenDrawsRemaining"
+            )
+        }
+        hiddenRefreshTimeout?.cancel()
+        hiddenRefreshTimeout = null
+        hiddenDrawsRemaining = 0
+        hiddenDrawPending = false
+        if (!container.isActive()) container.fusionRendererInvalid = false
+    }
+
+    override fun onPageActive() = cancelHiddenRefresh("page_show")
+
+    override fun onPageInactive() = cancelHiddenRefresh("page_hide")
 
     // RenderNode-based pipeline does not use EGL; no post-draw flush needed.
     override fun requiresPostDrawFlush(): Boolean = false
@@ -165,11 +259,24 @@ internal class FusionRendererFrameDispatcher(
                         "using the canonical frame timestamp for Fusion rendering"
                 )
             }
-            if (
-                !container.isActive() ||
-                container.surfaceCallbacksClosed ||
-                container.nativeSurfaceHasBeenDestroyed
-            ) return
+            if (container.surfaceCallbacksClosed || container.nativeSurfaceHasBeenDestroyed) return
+            if (!container.isActive()) {
+                if (hiddenDrawsRemaining <= 0) return
+                if (!canRefreshHiddenPage()) {
+                    cancelHiddenRefresh("ineligible_frame")
+                    return
+                }
+                if (hiddenDrawPending) return
+                container.fusionRendererInvalid = false
+                container.fusionRendererVsyncTimeStamp = canonicalTimestamp
+                container.fusionRendererRawVsyncTimeStamp = timestamp
+                hiddenDrawPending = true
+                kLog.i(
+                    "HiddenThemeRefresh id=${container.id} phase=frame version=$hiddenRefreshVersion"
+                )
+                context.notifyRedraw()
+                return
+            }
             container.mediator?.onFusionFrameStarted()
             container.fusionRendererPendingOnIdle = true
             if (!container.fusionRendererInvalid) return
@@ -188,7 +295,7 @@ internal class FusionRendererFrameDispatcher(
         }
     }
 
-    override fun dispose() = Unit
+    override fun dispose() = cancelHiddenRefresh("dispose")
 }
 
 internal class FusionRendererDrawPipeline(
@@ -196,18 +303,37 @@ internal class FusionRendererDrawPipeline(
 ) : DrawPipeline {
 
     override fun onDraw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long) {
-        if (
-            !container.isActive() ||
-            container.surfaceCallbacksClosed ||
-            container.nativeSurfaceHasBeenDestroyed
-        ) return
-        container.mediator?.onDraw(
-            canvas,
-            id,
-            container.fusionRendererVsyncTimeStamp,
-            targetTimestamp,
-            prefetchFrameTimeNanos = container.fusionRendererRawVsyncTimeStamp,
-        )
+        if (container.surfaceCallbacksClosed || container.nativeSurfaceHasBeenDestroyed) return
+        val hidden = !container.isActive()
+        if (!hidden) {
+            container.mediator?.onDraw(
+                canvas,
+                id,
+                container.fusionRendererVsyncTimeStamp,
+                targetTimestamp,
+                prefetchFrameTimeNanos = container.fusionRendererRawVsyncTimeStamp,
+            )
+            return
+        }
+        val dispatcher = container.frameDispatcher as FusionRendererFrameDispatcher
+        if (hidden && !dispatcher.beginHiddenConfigurationDraw()) return
+        var success = false
+        try {
+            val sceneRenderTimestamp = container.fusionRendererVsyncTimeStamp
+            val mediator = container.mediator
+            if (canvas != null && mediator != null) {
+                mediator.onDraw(
+                    canvas,
+                    id,
+                    sceneRenderTimestamp,
+                    targetTimestamp,
+                    prefetchFrameTimeNanos = container.fusionRendererRawVsyncTimeStamp,
+                )
+                success = true
+            }
+        } finally {
+            if (hidden) dispatcher.finishHiddenConfigurationDraw(success)
+        }
     }
 }
 

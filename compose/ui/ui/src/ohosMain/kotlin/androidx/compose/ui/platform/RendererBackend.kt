@@ -34,8 +34,14 @@ internal interface FrameDispatcher {
     /** Page/surface visible again; Skia clears XComponent registration suspension. Fusion: default no-op. */
     fun onPageActive() = Unit
 
-    /** Page hidden or app background; Skia suspends XComponent registration. Fusion: default no-op. */
+    /**
+     * Page hidden or app background; Skia suspends XComponent registration. Fusion cancels any
+     * pending hidden-page refresh.
+     */
     fun onPageInactive() = Unit
+
+    /** Optional hidden-page refresh; default backends keep deferring until page show. */
+    fun requestHiddenConfigurationRefresh(): Boolean = false
 
     /** Whether the draw pipeline requires an EGL flush (finishDraw) after onDraw completes. */
     fun requiresPostDrawFlush(): Boolean = true
