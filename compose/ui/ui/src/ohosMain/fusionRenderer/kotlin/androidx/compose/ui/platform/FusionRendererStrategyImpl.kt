@@ -20,7 +20,9 @@ import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.Canvas
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
@@ -143,6 +145,7 @@ internal class FusionRendererFrameDispatcher(
     private val context: FusionRendererContext
 ) : FrameDispatcher {
     private var targetTimestampMissingLogged = false
+    private var hiddenRefreshScope = CoroutineScope(Job() + Dispatchers.Main)
 
     // Experimental policy: one configuration transaction, at most two draw callbacks.
     // Normal hidden invalidations never extend this budget (including infinite animations).
@@ -167,12 +170,16 @@ internal class FusionRendererFrameDispatcher(
             )
             return false
         }
+        // The same controller can receive a new surface after the previous one was destroyed.
+        if (!hiddenRefreshScope.isActive) {
+            hiddenRefreshScope = CoroutineScope(Job() + Dispatchers.Main)
+        }
         hiddenRefreshVersion++
         val alreadyPending = hiddenDrawsRemaining > 0
         hiddenDrawsRemaining = 2
         hiddenRefreshTimeout?.cancel()
         hiddenRefreshTimeout =
-            CoroutineScope(Dispatchers.Main).launch {
+            hiddenRefreshScope.launch {
                 delay(250)
                 cancelHiddenRefresh("timeout")
             }
@@ -295,7 +302,10 @@ internal class FusionRendererFrameDispatcher(
         }
     }
 
-    override fun dispose() = cancelHiddenRefresh("dispose")
+    override fun dispose() {
+        cancelHiddenRefresh("dispose")
+        hiddenRefreshScope.cancel()
+    }
 }
 
 internal class FusionRendererDrawPipeline(
