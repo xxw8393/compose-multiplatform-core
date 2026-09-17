@@ -42,9 +42,9 @@ import androidx.compose.ui.arkui._ArkUIViewController_onIdle
 import androidx.compose.ui.arkui._ArkUIViewController_draw
 import androidx.compose.ui.arkui._ArkUIViewController_getJsNode
 import androidx.compose.ui.arkui._ArkUIViewController_initFusionRendererNodeImpl
+import androidx.compose.ui.arkui._ArkUIViewController_setFusionRendererRootNode
 import androidx.compose.ui.arkui._InitJsRenderNodeContext
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposeKeyEvent
-import androidx.compose.ui.arkui._ArkUIViewController_setFusionRendererRootNode
 import androidx.compose.ui.arkui._ArkUIViewController_onKeyEvent
 import androidx.compose.ui.arkui._ArkUIViewController_onPageHide
 import androidx.compose.ui.arkui._ArkUIViewController_onPageShow

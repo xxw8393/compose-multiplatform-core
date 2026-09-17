@@ -167,6 +167,12 @@ internal class ComposeSceneMediator(
     }
 
     private var dispose = false
+    // Deferred-dispose guard: a dispose() request arriving while a pointer event is mid-dispatch
+    // is parked (pendingDispose) and runs when the dispatch depth drops to zero, so the event
+    // handler never observes native/scene resources released underneath it.
+    private var disposeCompleted = false
+    private var pendingDispose = false
+    private var pointerDispatchDepth = 0
     /** Deferred to align with [AccessibilityMediator] FINAL LANDING (+layout); early requestFocus draws stale rects. */
     private var arkTsA11yPageNotifyJob: Job? = null
 
@@ -557,9 +563,20 @@ internal class ComposeSceneMediator(
     }
 
     fun dispose() {
-        if (dispose) return
+        if (disposeCompleted) return
         // Resources will be released after scene is closed, no need to set scene = null
         dispose = true
+        if (pointerDispatchDepth > 0) {
+            pendingDispose = true
+            return
+        }
+        disposeNow()
+    }
+
+    private fun disposeNow() {
+        if (disposeCompleted) return
+        disposeCompleted = true
+        pendingDispose = false
         OhosImeVisibilityCoordinator.clearEnsureListenerInstalled(this)
         PhysicalKeyboardState.unbindTextInputFocusedCheck(this)
         OhosImeGeometryReconciler.unbindBringFocusedIntoView(this)
@@ -619,13 +636,24 @@ internal class ComposeSceneMediator(
 
     @OptIn(InternalComposeApi::class, ExperimentalComposeApi::class, ExperimentalComposeUiApi::class)
     fun sendPointerEvent(env: napi_env, event: napi_value): Boolean {
-        return withLtpoSyncReporting {
-            sendPointerEventInner(env, event)
+        pointerDispatchDepth++
+        try {
+            return withLtpoSyncReporting {
+                sendPointerEventInner(env, event)
+            }
+        } finally {
+            pointerDispatchDepth--
+            if (pointerDispatchDepth == 0 && pendingDispose) {
+                disposeNow()
+            }
         }
     }
 
     @OptIn(InternalComposeApi::class, ExperimentalComposeApi::class)
     private fun sendPointerEventInner(env: napi_env, event: napi_value): Boolean {
+        if (dispose) {
+            return false
+        }
         dispatchAxisEventIfPresent(event)?.let {
             return it
         }
