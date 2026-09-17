@@ -54,6 +54,7 @@ class SkiaGraphicsContext(
     }
 
     internal fun drainLayerPool(retainRatio: Float) {
+        if (isClosed) return
         if (retainRatio <= 0f) {
             layerPool.discardLayers(this)
         }

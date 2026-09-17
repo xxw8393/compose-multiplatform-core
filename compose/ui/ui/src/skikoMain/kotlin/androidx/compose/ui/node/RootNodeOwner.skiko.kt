@@ -511,7 +511,6 @@ internal class RootNodeOwner(
         layoutDirection: LayoutDirection,
         override val coroutineContext: CoroutineContext,
     ) : Owner {
-
         override val drawPhase: DrawPhase
             get() = ohosDrawPhase
 

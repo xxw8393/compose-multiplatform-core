@@ -42,6 +42,7 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.LocalSplitPaneRootInsets
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.util.fastForEach
 import androidx.compose.ui.util.fastForEachReversed
 import androidx.compose.ui.util.fastMap
@@ -74,8 +75,10 @@ import androidx.navigation3.ui.NavDisplay.transitionSpec
 import androidx.navigationevent.NavigationEvent
 import androidx.navigationevent.NavigationEventTransitionState.Idle
 import androidx.navigationevent.NavigationEventTransitionState.InProgress
+import androidx.navigationevent.compose.LocalNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.NavigationEventState
+import androidx.navigationevent.compose.rememberNavigationEventDispatcherOwner
 import androidx.navigationevent.compose.rememberNavigationEventState
 import kotlin.jvm.JvmMultifileClass
 import kotlin.jvm.JvmName
@@ -548,6 +551,60 @@ public fun <T : Any> NavDisplay(
 ) {
     require(entries.isNotEmpty()) { "NavDisplay entries cannot be empty" }
 
+    // If no NavigationEventDispatcherOwner is present in the composition tree (e.g. HarmonyOS),
+    // create a root-level dispatcher and inject it so developers don't need to configure it
+    // manually. NavigationBackHandler below otherwise crashes on checkNotNull.
+    val existingOwner = LocalNavigationEventDispatcherOwner.current
+    if (existingOwner == null) {
+        remember { kLog.d("NavDisplay: no NavigationEventDispatcherOwner in tree, injecting root dispatcher"); true }
+        val rootOwner = rememberNavigationEventDispatcherOwner(parent = null)
+        CompositionLocalProvider(LocalNavigationEventDispatcherOwner provides rootOwner) {
+            NavDisplayWithSceneState(
+                entries = entries,
+                sceneStrategies = sceneStrategies,
+                sceneDecoratorStrategies = sceneDecoratorStrategies,
+                sharedTransitionScope = sharedTransitionScope,
+                modifier = modifier,
+                contentAlignment = contentAlignment,
+                sizeTransform = sizeTransform,
+                transitionSpec = transitionSpec,
+                popTransitionSpec = popTransitionSpec,
+                predictivePopTransitionSpec = predictivePopTransitionSpec,
+                onBack = onBack,
+            )
+        }
+    } else {
+        NavDisplayWithSceneState(
+            entries = entries,
+            sceneStrategies = sceneStrategies,
+            sceneDecoratorStrategies = sceneDecoratorStrategies,
+            sharedTransitionScope = sharedTransitionScope,
+            modifier = modifier,
+            contentAlignment = contentAlignment,
+            sizeTransform = sizeTransform,
+            transitionSpec = transitionSpec,
+            popTransitionSpec = popTransitionSpec,
+            predictivePopTransitionSpec = predictivePopTransitionSpec,
+            onBack = onBack,
+        )
+    }
+}
+
+@Composable
+private fun <T : Any> NavDisplayWithSceneState(
+    entries: List<NavEntry<T>>,
+    sceneStrategies: List<SceneStrategy<T>>,
+    sceneDecoratorStrategies: List<SceneDecoratorStrategy<T>>,
+    sharedTransitionScope: SharedTransitionScope?,
+    modifier: Modifier,
+    contentAlignment: Alignment,
+    sizeTransform: SizeTransform?,
+    transitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform,
+    popTransitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform,
+    predictivePopTransitionSpec:
+    AnimatedContentTransitionScope<Scene<T>>.(@NavigationEvent.SwipeEdge Int) -> ContentTransform,
+    onBack: () -> Unit,
+) {
     val sceneState =
         rememberSceneState(
             entries,
