@@ -299,6 +299,14 @@ class BinaryCompatibilityChecker(
                     "$qualifiedName"
             )
         }
+        // Accessors can be compared directly, without matching their function identifiers first.
+        if (companionExtensionsClass?.className != otherFunction.companionExtensionsClass?.className) {
+            errors.add(
+                "companionExtensionsClass changed from " +
+                    "${otherFunction.companionExtensionsClass?.className} to " +
+                    "${companionExtensionsClass?.className} for $qualifiedName"
+            )
+        }
         // We consider a function to be removed if the extension receiver parameter has changed
         // so we should never make it this far, but leave the check for correctness
         if (hasExtensionReceiverParameter() != otherFunction.hasExtensionReceiverParameter()) {
@@ -584,6 +592,7 @@ private fun AbiDeclaration.asTypeString() =
 
 private fun AbiFunction.asTypeString(name: String = qualifiedName.toString()): String {
     return (typeParametersString() +
+        companionExtensionsClassString() +
         contextReceiverParametersString() +
         extensionReceiverParameterString() +
         name +
@@ -609,11 +618,17 @@ fun AbiTypeParameter.asString(): String {
 }
 
 private fun AbiProperty.asTypeString(name: String = qualifiedName.toString()): String {
-    val getterFunc = getter ?: return name
-    return (getterFunc.contextReceiverParametersString() +
+    val getterFunc = getter ?: setter ?: return name
+    return (
+        getterFunc.companionExtensionsClassString() +
+        getterFunc.contextReceiverParametersString() +
         getterFunc.extensionReceiverParameterString() +
         name)
 }
+
+/** Keeps same-named companion extensions distinct from each other and from instance extensions. */
+private fun AbiFunction.companionExtensionsClassString(): String =
+    companionExtensionsClass?.let { "companion(${it.className})." } ?: ""
 
 private fun AbiFunction.contextReceiverParameters(): List<AbiValueParameter> {
     return valueParameters.take(contextReceiverParametersCount())

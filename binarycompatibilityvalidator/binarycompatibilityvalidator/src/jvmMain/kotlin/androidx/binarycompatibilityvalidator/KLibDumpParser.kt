@@ -208,6 +208,7 @@ class KlibDumpParser(klibDump: String, private val fileName: String? = null) {
         val modality =
             cursor.parseAbiModality()
                 ?: throw parseException("Unable to parse modality for property")
+        cursor.parseCompanionModifier()
         val kind =
             cursor.parsePropertyKind() ?: throw parseException("Unable to parse kind for property")
         val qualifiedName = parseAbiQualifiedName(parentQualifiedName)
@@ -277,6 +278,18 @@ class KlibDumpParser(klibDump: String, private val fileName: String? = null) {
         val isSuspend = modifiers.contains("suspend")
         cursor.parseFunctionKind()
         val typeParams = cursor.parseTypeParams() ?: emptyList()
+        // Follow Kotlin's dump parser: the companion class is not an extension receiver.
+        // https://github.com/JetBrains/kotlin/commit/0e554e4324edabcec7b4f78d372f9f59fb11ab89
+        val companionParameters =
+            if (modifiers.contains("companion")) cursor.parseCompanionExtensionParameters()
+            else emptyList()
+        val companionExtensionsClass =
+            if (modifiers.contains("companion")) {
+                cursor.parseCompanionExtensionsClass()
+                    ?: throw parseException("Failed to parse companion extension class")
+            } else {
+                null
+            }
         val contextParams = cursor.parseContextParams() ?: emptyList()
         val functionReceiver = cursor.parseFunctionReceiver()
         val abiQualifiedName =
@@ -288,6 +301,7 @@ class KlibDumpParser(klibDump: String, private val fileName: String? = null) {
         val valueParameters =
             cursor.parseValueParameters() ?: throw parseException("Couldn't parse value params")
         val allValueParameters =
+            companionParameters +
             contextParams +
                 if (null != functionReceiver) {
                     val functionReceiverAsValueParam =
@@ -312,6 +326,7 @@ class KlibDumpParser(klibDump: String, private val fileName: String? = null) {
             modality = modality,
             isInline = isInline,
             isSuspend = isSuspend,
+            companionExtensionsClass = companionExtensionsClass,
             typeParameters = typeParams,
             valueParameters = allValueParameters,
             returnType = returnType,
