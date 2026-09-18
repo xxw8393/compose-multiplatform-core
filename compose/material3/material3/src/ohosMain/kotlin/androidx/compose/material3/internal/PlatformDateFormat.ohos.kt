@@ -45,34 +45,20 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
     actual fun formatWithPattern(
         utcTimeMillis: Long,
         pattern: String,
-        cache: MutableMap<String, Any>
+        @Suppress("UNUSED_PARAMETER") cache: MutableMap<String, Any>,
     ): String {
-        // Include millis in the key: cached value is the formatted string for a specific instant.
-        val key = "P:$pattern:${localeId()}:$utcTimeMillis"
-        val cached = cache[key]
-        if (cached is String) return cached
         val result = provider()?.formatDateWithPattern(utcTimeMillis, pattern, localeId())
-        if (result != null) {
-            cache[key] = result
-            return result
-        }
-        return fallbackFormatWithPattern(utcTimeMillis, pattern, cache)
+        if (result != null) return result
+        return fallbackFormatWithPattern(utcTimeMillis, pattern)
     }
 
     actual fun formatWithSkeleton(
         utcTimeMillis: Long,
         skeleton: String,
-        cache: MutableMap<String, Any>
+        @Suppress("UNUSED_PARAMETER") cache: MutableMap<String, Any>,
     ): String {
-        // Include millis in the key: cached value is the formatted string for a specific instant.
-        val key = "S:$skeleton${localeId()}:$utcTimeMillis"
-        val cached = cache[key]
-        if (cached is String) return cached
         val result = provider()?.formatDateWithSkeleton(utcTimeMillis, skeleton, localeId())
-        if (result != null) {
-            cache[key] = result
-            return result
-        }
+        if (result != null) return result
         val pattern = skeletonToPattern(skeleton)
         return formatWithPattern(utcTimeMillis, pattern, cache)
     }
@@ -108,7 +94,6 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
     private fun fallbackFormatWithPattern(
         utcTimeMillis: Long,
         pattern: String,
-        cache: MutableMap<String, Any>
     ): String {
         val (year, month, day) = epochMillisecondsToUtcDate(utcTimeMillis)
         return formatPatternWithDate(pattern, year, month, day)
@@ -121,8 +106,10 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
                 input = date,
                 format = LocalDate.Format { byUnicodePattern(pattern) }
             )
-            val instant = localDate.atTime(LocalTime(0, 0)).toInstant(TimeZone.UTC)
-            val dateTime = instant.toLocalDateTime(TimeZone.UTC)
+            val useSystemTimeZone = pattern.contains('/') || date.contains('/')
+            val zone = if (useSystemTimeZone) TimeZone.currentSystemDefault() else TimeZone.UTC
+            val instant = localDate.atTime(LocalTime(0, 0)).toInstant(zone)
+            val dateTime = instant.toLocalDateTime(zone)
             CalendarDate(
                 year = dateTime.year,
                 month = dateTime.month.number,

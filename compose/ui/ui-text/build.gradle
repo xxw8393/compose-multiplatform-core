@@ -116,6 +116,7 @@ androidXMultiplatform {
             dependencies {
                 api(libs.skiko)
                 implementation(libs.atomicFu)
+                implementation(libs.datetime)
             }
         }
 

@@ -192,6 +192,8 @@ export interface LocaleAndStringProvider {
   __locale_getRegion: () => string;
   __locale_getLanguageTag: () => string;
   __locale_refreshSystemLocale: () => void;
+  __locale_getApplicationLanguageTag: () => string;
+  __locale_setApplicationLanguageTag: (languageTag: string) => void;
   __locale_getPreferredLanguages: () => ParsedLocaleInfo[];
   __locale_isRtl: () => boolean;
   __locale_parseLanguageTag: (languageTag: string) => ParsedLocaleInfo;
@@ -239,6 +241,59 @@ export function initLocaleAndStringProviders(
 ): LocaleAndStringProvider {
   // Get system locale information
   let systemLocale: Intl.Locale | null = null
+
+  /** HarmonyOS uses "default" (not empty string) to clear app preferred language. */
+  const isFollowSystemAppLanguage = (appLang: string): boolean =>
+    !appLang || appLang.length === 0 || appLang.toLowerCase() === 'default';
+
+  const readAppPreferredLanguageTag = (): string => {
+    try {
+      if (typeof i18n.System.getAppPreferredLanguage === 'function') {
+        const appLang = i18n.System.getAppPreferredLanguage();
+        if (!isFollowSystemAppLanguage(appLang)) {
+          return convertLocaleIdentifierToLanguageTag(appLang);
+        }
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      ComposeLogger.w(TAG, `readAppPreferredLanguageTag failed: ${msg}, fallback=empty`);
+    }
+    return '';
+  };
+
+  const readSystemLanguageTag = (): string => {
+    try {
+      if (systemLocale) {
+        return systemLocale.toString() || 'zh-CN';
+      }
+      return i18n.getSystemLocale() || 'zh-CN';
+    } catch (e) {
+      ComposeLogger.w(TAG, '__locale_getLanguageTag failed, using default value');
+      return 'zh-CN';
+    }
+  };
+
+  const getEffectiveLanguageTag = (): string => {
+    const appTag = readAppPreferredLanguageTag();
+    if (appTag.length > 0) {
+      return appTag;
+    }
+    return readSystemLanguageTag();
+  };
+
+  const refreshEffectiveLocale = (): void => {
+    try {
+      systemLocale = new Intl.Locale(getEffectiveLanguageTag());
+    } catch (e) {
+      ComposeLogger.w(TAG, `refreshEffectiveLocale failed: ${JSON.stringify(e)}`);
+      try {
+        systemLocale = i18n.System.getSystemLocaleInstance();
+      } catch (fallbackError) {
+        ComposeLogger.w(TAG, '__locale_refreshSystemLocale failed, keeping cached locale');
+      }
+    }
+  };
+
   try {
     systemLocale = i18n.System.getSystemLocaleInstance()
   } catch (e) {
@@ -246,9 +301,12 @@ export function initLocaleAndStringProviders(
     try {
       systemLocale = new Intl.Locale('zh-CN')
     } catch (fallbackError) {
+      const msg = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+      ComposeLogger.w(TAG, `Failed to create default zh-CN locale: ${msg}, fallback=null`);
       systemLocale = null
     }
   }
+  refreshEffectiveLocale();
 
   const provider: LocaleAndStringProvider = {
     __locale_getLanguage: (): string => {
@@ -295,15 +353,7 @@ export function initLocaleAndStringProviders(
     },
 
     __locale_getLanguageTag: (): string => {
-      try {
-        if (systemLocale) {
-          return systemLocale.toString() || 'zh-CN'
-        }
-        return i18n.getSystemLocale() || 'zh-CN'
-      } catch (e) {
-        ComposeLogger.w(TAG, '__locale_getLanguageTag failed, using default value')
-        return 'zh-CN'
-      }
+      return getEffectiveLanguageTag();
     },
 
     __locale_refreshSystemLocale: (): void => {
@@ -311,6 +361,27 @@ export function initLocaleAndStringProviders(
         systemLocale = i18n.System.getSystemLocaleInstance()
       } catch (e) {
         ComposeLogger.w(TAG, '__locale_refreshSystemLocale failed, keeping cached locale')
+      }
+      refreshEffectiveLocale();
+    },
+
+    __locale_getApplicationLanguageTag: (): string => {
+      return readAppPreferredLanguageTag();
+    },
+
+    __locale_setApplicationLanguageTag: (languageTag: string): void => {
+      try {
+        if (isFollowSystemAppLanguage(languageTag)) {
+          if (typeof i18n.System.setAppPreferredLanguage === 'function') {
+            i18n.System.setAppPreferredLanguage('default');
+          }
+        } else if (typeof i18n.System.setAppPreferredLanguage === 'function') {
+          i18n.System.setAppPreferredLanguage(languageTag);
+        }
+        refreshEffectiveLocale();
+        messenger?.send('compose.ui:Density.onConfigurationUpdate', '');
+      } catch (e) {
+        ComposeLogger.w(TAG, `__locale_setApplicationLanguageTag failed: ${JSON.stringify(e)}`);
       }
     },
 
@@ -346,6 +417,9 @@ export function initLocaleAndStringProviders(
             })
             return parsedLocales
           }
+          ComposeLogger.w(TAG, '__locale_getPreferredLanguages: empty language list, fallback=single locale');
+        } else {
+          ComposeLogger.w(TAG, '__locale_getPreferredLanguages: getPreferredLanguageList unavailable, fallback=single locale');
         }
         const languageTag = systemLocale
           ? systemLocale.toString()
@@ -393,6 +467,7 @@ export function initLocaleAndStringProviders(
             : (i18n.getSystemLocale() || 'zh-CN')
           return i18n.isRTL(localeTag)
         }
+        ComposeLogger.w(TAG, '__locale_isRtl: i18n.isRTL unavailable, fallback=hardcoded rtl language list');
         const language = systemLocale
           ? (systemLocale.language || '').toLowerCase()
           : (i18n.getSystemLocale() || '').split('-')[0].toLowerCase()
@@ -406,6 +481,7 @@ export function initLocaleAndStringProviders(
 
     __locale_parseLanguageTag: (languageTag: string): ParsedLocaleInfo => {
       if (!languageTag) {
+        ComposeLogger.w(TAG, '__locale_parseLanguageTag: empty languageTag, fallback=zh-CN');
         return {
           languageTag: 'zh-CN',
           language: 'zh',
@@ -414,17 +490,29 @@ export function initLocaleAndStringProviders(
           isRtl: false
         }
       }
-      const _is_rtl = typeof i18n.isRTL === 'function' ? i18n.isRTL(languageTag) : false
-      const locale: Intl.Locale = new Intl.Locale(languageTag)
-      const _language = locale.language || 'zh'
-      const _script = locale.script || ''
-      const _region = locale.region || 'CN'
-      return {
-        languageTag: languageTag,
-        language: _language,
-        script: _script,
-        region: _region,
-        isRtl: _is_rtl
+      try {
+        const _is_rtl = typeof i18n.isRTL === 'function' ? i18n.isRTL(languageTag) : false
+        const locale: Intl.Locale = new Intl.Locale(languageTag)
+        const _language = locale.language || 'zh'
+        const _script = locale.script || ''
+        const _region = locale.region || 'CN'
+        return {
+          languageTag: languageTag,
+          language: _language,
+          script: _script,
+          region: _region,
+          isRtl: _is_rtl
+        }
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__locale_parseLanguageTag failed tag=${languageTag} error=${msg}, fallback=zh-CN defaults`);
+        return {
+          languageTag: languageTag,
+          language: 'zh',
+          script: '',
+          region: 'CN',
+          isRtl: false
+        }
       }
     },
 
@@ -435,6 +523,7 @@ export function initLocaleAndStringProviders(
         if (typeof str.toLocaleUpperCase === 'function') {
           return str.toLocaleUpperCase(localeTag)
         }
+        ComposeLogger.w(TAG, `__string_toUpperCase: toLocaleUpperCase unavailable locale=${localeTag}, fallback=ASCII upper`);
       } catch (e) {
         ComposeLogger.w(TAG, `__string_toUpperCase failed, using fallback: ${JSON.stringify(e)}`)
       }
@@ -448,6 +537,7 @@ export function initLocaleAndStringProviders(
         if (typeof str.toLocaleLowerCase === 'function') {
           return str.toLocaleLowerCase(localeTag)
         }
+        ComposeLogger.w(TAG, `__string_toLowerCase: toLocaleLowerCase unavailable locale=${localeTag}, fallback=ASCII lower`);
       } catch (e) {
         ComposeLogger.w(TAG, `__string_toLowerCase failed, using fallback: ${JSON.stringify(e)}`)
       }
@@ -465,6 +555,7 @@ export function initLocaleAndStringProviders(
           const restLower = rest ? rest.toLocaleLowerCase(localeTag) : ''
           return firstCharUpper + restLower
         }
+        ComposeLogger.w(TAG, `__string_capitalize: locale case methods unavailable locale=${localeTag}, fallback=ASCII capitalize`);
       } catch (e) {
         ComposeLogger.w(TAG, `__string_capitalize failed, using fallback: ${JSON.stringify(e)}`)
       }
@@ -480,6 +571,7 @@ export function initLocaleAndStringProviders(
         if (typeof str.toLocaleLowerCase === 'function') {
           return firstChar.toLocaleLowerCase(localeTag) + rest
         }
+        ComposeLogger.w(TAG, `__string_decapitalize: toLocaleLowerCase unavailable locale=${localeTag}, fallback=ASCII decapitalize`);
       } catch (e) {
         ComposeLogger.w(TAG, `__string_decapitalize failed, using fallback: ${JSON.stringify(e)}`)
       }
@@ -529,6 +621,7 @@ export function initLocaleAndStringProviders(
 
     __global_getSystemTheme: (): number => {
       if (!context) {
+        ComposeLogger.w(TAG, '__global_getSystemTheme: no context, fallback=UNKNOWN(0)');
         return 0; // UNKNOWN
       }
       try {
@@ -554,6 +647,9 @@ export function initLocaleAndStringProviders(
     __display_getDensity: (): string => {
       try {
         const density = vp2px(1);
+        if (density <= 0) {
+          ComposeLogger.w(TAG, `__display_getDensity: invalid density=${density}, fallback=1`);
+        }
         return density > 0 ? density.toString() : '1';
       } catch (err) {
         const errMsg = err instanceof Error ? err.message : String(err);
@@ -564,6 +660,7 @@ export function initLocaleAndStringProviders(
 
     __theme_getColorMode: (): string => {
       if (!context) {
+        ComposeLogger.w(TAG, '__theme_getColorMode: no context, fallback=-1');
         return '-1';
       }
       try {
@@ -587,30 +684,28 @@ export function initLocaleAndStringProviders(
     },
 
     __date_firstDayOfWeek: (localeTag: string): number => {
-      ComposeLogger.d(TAG, `__date_firstDayOfWeek called, localeTag=${localeTag}`);
       try {
         if (typeof i18n.getCalendar === 'function') {
           const calendar = i18n.getCalendar(localeTag || 'zh-CN', 'gregory');
           if (calendar && typeof calendar.getFirstDayOfWeek === 'function') {
             const raw = calendar.getFirstDayOfWeek();
             const v = (raw - 1);
-            const result = (v > 0 ? v : 7);
-            ComposeLogger.d(TAG, `__date_firstDayOfWeek i18n.getCalendar path, raw=${raw}, result=${result}`);
-            return result;
+            return (v > 0 ? v : 7);
           }
+          ComposeLogger.w(TAG, `__date_firstDayOfWeek: getFirstDayOfWeek unavailable locale=${localeTag}, fallback=regionTable`);
+        } else {
+          ComposeLogger.w(TAG, `__date_firstDayOfWeek: i18n.getCalendar unavailable locale=${localeTag}, fallback=regionTable`);
         }
       } catch (e) {
-        ComposeLogger.w(TAG, `__date_firstDayOfWeek failed: ${JSON.stringify(e)}`);
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_firstDayOfWeek failed locale=${localeTag} error=${msg}, fallback=regionTable`);
       }
       const region = (localeTag || 'zh-CN').split('-').pop()?.toUpperCase() || 'CN';
-      const sundayFirst = ['US', 'IN', 'CN', 'JP', 'KR', 'TW', 'TH', 'SG', 'PH', 'EG', 'SA', 'AE', 'IL'].includes(region);
-      const result = sundayFirst ? 7 : 1;
-      ComposeLogger.d(TAG, `__date_firstDayOfWeek fallback path, region=${region}, result=${result}`);
-      return result;
+      const sundayFirst = ['US', 'IN', 'JP', 'KR', 'TW', 'TH', 'SG', 'PH', 'EG', 'SA', 'AE', 'IL'].includes(region);
+      return sundayFirst ? 7 : 1;
     },
 
     __date_weekdayNames: (localeTag: string): WeekdayNamesResult => {
-      ComposeLogger.d(TAG, `__date_weekdayNames called, localeTag=${localeTag}`);
       const full: string[] = [];
       const short: string[] = [];
       try {
@@ -622,32 +717,29 @@ export function initLocaleAndStringProviders(
           full.push(dfLong.format(date));
           short.push(dfNarrow.format(date));
         }
-        ComposeLogger.d(TAG, `__date_weekdayNames Intl path, full=[${full.join(',')}], short=[${short.join(',')}]`);
         return { full, short };
       } catch (e) {
-        ComposeLogger.w(TAG, `__date_weekdayNames failed: ${JSON.stringify(e)}`);
-        const fallback: WeekdayNamesResult = {
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_weekdayNames failed locale=${localeTag} error=${msg}, fallback=English defaults`);
+        return {
           full: ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'],
           short: ['M', 'T', 'W', 'T', 'F', 'S', 'S']
         };
-        ComposeLogger.d(TAG, `__date_weekdayNames using fallback`);
-        return fallback;
       }
     },
 
     __date_format: (utcMillis: number, pattern: string, localeTag: string): string => {
-      ComposeLogger.d(TAG, `__date_format called, utcMillis=${utcMillis}, pattern=${pattern}, localeTag=${localeTag}`);
       try {
         if (typeof i18n.getSimpleDateTimeFormatByPattern === 'function') {
           const locale = new Intl.Locale(localeTag || 'zh-CN');
           const formatter = i18n.getSimpleDateTimeFormatByPattern(pattern, locale);
           const date = new Date(utcMillis);
-          const result = formatter.format(date);
-          ComposeLogger.d(TAG, `__date_format i18n.getSimpleDateTimeFormatByPattern path, result=${result}`);
-          return result;
+          return formatter.format(date);
         }
+        ComposeLogger.w(TAG, `__date_format: getSimpleDateTimeFormatByPattern unavailable locale=${localeTag}, fallback=Intl`);
       } catch (e) {
-        ComposeLogger.w(TAG, `__date_format getSimpleDateTimeFormatByPattern failed: ${JSON.stringify(e)}`);
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_format i18n failed locale=${localeTag} pattern=${pattern} error=${msg}, fallback=Intl`);
       }
       try {
         const date = new Date(utcMillis);
@@ -655,97 +747,113 @@ export function initLocaleAndStringProviders(
         if (pattern.includes('y')) opts.year = pattern.includes('yyyy') ? 'numeric' : '2-digit';
         if (pattern.includes('M')) opts.month = pattern.includes('MM') ? '2-digit' : 'numeric';
         if (pattern.includes('d')) opts.day = pattern.includes('dd') ? '2-digit' : 'numeric';
-        const result = new Intl.DateTimeFormat(localeTag || 'zh-CN', opts).format(date);
-        ComposeLogger.d(TAG, `__date_format Intl fallback path, result=${result}`);
-        return result;
+        return new Intl.DateTimeFormat(localeTag || 'zh-CN', opts).format(date);
       } catch (e2) {
-        ComposeLogger.w(TAG, `__date_format Intl fallback failed: ${JSON.stringify(e2)}`);
+        const msg = e2 instanceof Error ? e2.message : String(e2);
+        ComposeLogger.w(TAG, `__date_format Intl failed locale=${localeTag} pattern=${pattern} error=${msg}, fallback=utcMillis string`);
         return String(utcMillis);
       }
     },
 
     __date_formatSkeleton: (utcMillis: number, skeleton: string, localeTag: string): string => {
-      ComposeLogger.d(TAG, `__date_formatSkeleton called, utcMillis=${utcMillis}, skeleton=${skeleton}, localeTag=${localeTag}`);
       try {
         if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
           const locale = new Intl.Locale(localeTag || 'zh-CN');
           const formatter = i18n.getSimpleDateTimeFormatBySkeleton(skeleton, locale);
           const date = new Date(utcMillis);
-          const result = formatter.format(date);
-          ComposeLogger.d(TAG, `__date_formatSkeleton i18n.getSimpleDateTimeFormatBySkeleton path, result=${result}`);
-          return result;
+          return formatter.format(date);
         }
+        ComposeLogger.w(TAG, `__date_formatSkeleton: getSimpleDateTimeFormatBySkeleton unavailable locale=${localeTag}, fallback=Intl`);
       } catch (e) {
-        ComposeLogger.w(TAG, `__date_formatSkeleton getSimpleDateTimeFormatBySkeleton failed: ${JSON.stringify(e)}`);
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_formatSkeleton i18n failed locale=${localeTag} skeleton=${skeleton} error=${msg}, fallback=Intl`);
       }
       try {
         const date = new Date(utcMillis);
-        const result = new Intl.DateTimeFormat(localeTag || 'zh-CN', { dateStyle: 'short', timeZone: 'UTC' }).format(date);
-        ComposeLogger.d(TAG, `__date_formatSkeleton Intl fallback path, result=${result}`);
-        return result;
+        return new Intl.DateTimeFormat(localeTag || 'zh-CN', { dateStyle: 'short', timeZone: 'UTC' }).format(date);
       } catch (e2) {
-        ComposeLogger.w(TAG, `__date_formatSkeleton Intl fallback failed: ${JSON.stringify(e2)}`);
+        const msg = e2 instanceof Error ? e2.message : String(e2);
+        ComposeLogger.w(TAG, `__date_formatSkeleton Intl failed locale=${localeTag} skeleton=${skeleton} error=${msg}, fallback=utcMillis string`);
         return String(utcMillis);
       }
     },
 
     __date_parse: (dateStr: string, pattern: string, localeTag: string): number | null => {
-      ComposeLogger.d(TAG, `__date_parse called, dateStr=${dateStr}, pattern=${pattern}, localeTag=${localeTag}`);
       const t = Date.parse(dateStr);
       if (!Number.isNaN(t)) {
-        ComposeLogger.d(TAG, `__date_parse Date.parse path, result=${t}`);
         return t;
       }
-      ComposeLogger.d(TAG, `__date_parse no result, returning null`);
+      ComposeLogger.w(TAG, `__date_parse failed dateStr=${dateStr} pattern=${pattern} locale=${localeTag}`);
       return null;
     },
 
     __date_getShortDatePattern: (localeTag: string): string => {
-      ComposeLogger.d(TAG, `__date_getShortDatePattern called, localeTag=${localeTag}`);
       try {
         if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
           const locale = new Intl.Locale(localeTag || 'zh-CN');
           const formatter = i18n.getSimpleDateTimeFormatBySkeleton('yMd', locale);
           const sample = formatter.format(new Date(2024, 0, 2));
           if (sample.includes('/')) {
-            ComposeLogger.d(TAG, `__date_getShortDatePattern i18n path sample=${sample}, result=yyyy/MM/dd`);
             return 'yyyy/MM/dd';
           }
           if (sample.includes('-')) {
-            ComposeLogger.d(TAG, `__date_getShortDatePattern i18n path sample=${sample}, result=yyyy-MM-dd`);
             return 'yyyy-MM-dd';
           }
           if (sample.includes('.')) {
-            ComposeLogger.d(TAG, `__date_getShortDatePattern i18n path sample=${sample}, result=yyyy.MM.dd`);
             return 'yyyy.MM.dd';
           }
+          ComposeLogger.w(TAG, `__date_getShortDatePattern: unrecognized sample=${sample} locale=${localeTag}, fallback=regionTable`);
+        } else {
+          ComposeLogger.w(TAG, `__date_getShortDatePattern: getSimpleDateTimeFormatBySkeleton unavailable locale=${localeTag}, fallback=regionTable`);
         }
       } catch (e) {
-        ComposeLogger.w(TAG, `__date_getShortDatePattern failed: ${JSON.stringify(e)}`);
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_getShortDatePattern failed locale=${localeTag} error=${msg}, fallback=regionTable`);
       }
       const region = (localeTag || 'zh-CN').split('-').pop()?.toUpperCase() || 'CN';
-      let result: string;
-      if (['US', 'PH', 'FM', 'GU', 'VI'].includes(region)) result = 'MM/dd/yyyy';
-      else if (['CN', 'JP', 'KR', 'TW'].includes(region)) result = 'yyyy/MM/dd';
-      else if (['DE', 'FR', 'IN', 'GB', 'BR'].includes(region)) result = 'dd/MM/yyyy';
-      else result = 'yyyy-MM-dd';
-      ComposeLogger.d(TAG, `__date_getShortDatePattern fallback region=${region}, result=${result}`);
-      return result;
+      if (['US', 'PH', 'FM', 'GU', 'VI'].includes(region)) return 'MM/dd/yyyy';
+      if (['CN', 'JP', 'KR', 'TW'].includes(region)) return 'yyyy/MM/dd';
+      if (['DE', 'FR', 'IN', 'GB', 'BR'].includes(region)) return 'dd/MM/yyyy';
+      return 'yyyy-MM-dd';
     },
 
     __date_is24HourFormat: (localeTag: string): boolean => {
-      ComposeLogger.d(TAG, `__date_is24HourFormat called, localeTag=${localeTag}`);
       try {
-        const dtf = new Intl.DateTimeFormat(localeTag || 'zh-CN', { hour: 'numeric' });
-        const sample = dtf.format(new Date(2024, 0, 1, 14, 0, 0));
-        const is24h = !sample.includes('PM') && !sample.includes('AM');
-        ComposeLogger.d(TAG, `__date_is24HourFormat sample=${sample}, result=${is24h}`);
-        return is24h;
+        if (typeof i18n.System.is24HourClock === 'function') {
+          return i18n.System.is24HourClock();
+        }
+        ComposeLogger.w(TAG, `__date_is24HourFormat: i18n.System.is24HourClock unavailable locale=${localeTag}, fallback=Intl`);
       } catch (e) {
-        ComposeLogger.w(TAG, `__date_is24HourFormat failed: ${JSON.stringify(e)}`);
-        ComposeLogger.d(TAG, `__date_is24HourFormat fallback result=true`);
-        return true;
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_is24HourFormat is24HourClock failed locale=${localeTag} error=${msg}, fallback=Intl`);
       }
+      try {
+        const tag = localeTag || 'zh-CN';
+        const dtf = new Intl.DateTimeFormat(tag, { hour: 'numeric' });
+        const hour12 = dtf.resolvedOptions().hour12;
+        if (hour12 !== undefined) {
+          return hour12 === false;
+        }
+        ComposeLogger.w(TAG, `__date_is24HourFormat: Intl hour12 undefined locale=${localeTag}, fallback=skeleton sample`);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_is24HourFormat Intl failed locale=${localeTag} error=${msg}, fallback=skeleton sample`);
+      }
+      try {
+        if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
+          const locale = new Intl.Locale(localeTag || 'zh-CN');
+          const formatter = i18n.getSimpleDateTimeFormatBySkeleton('j', locale);
+          const sample = formatter.format(new Date(2024, 0, 1, 14, 0, 0));
+          return !sample.includes('PM') && !sample.includes('AM') &&
+            !sample.includes('上午') && !sample.includes('下午');
+        }
+        ComposeLogger.w(TAG, `__date_is24HourFormat: getSimpleDateTimeFormatBySkeleton unavailable locale=${localeTag}, fallback=true`);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        ComposeLogger.w(TAG, `__date_is24HourFormat skeleton sample failed locale=${localeTag} error=${msg}, fallback=true`);
+      }
+      ComposeLogger.w(TAG, `__date_is24HourFormat: all methods failed locale=${localeTag}, fallback=true`);
+      return true;
     },
   };
 

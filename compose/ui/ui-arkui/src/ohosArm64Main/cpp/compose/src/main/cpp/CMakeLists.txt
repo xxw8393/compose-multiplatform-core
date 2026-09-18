@@ -17,6 +17,10 @@ endif()
 add_definitions(-DDEBUG) # Add DEBUG definition
 add_definitions(-std=c++17)
 
+set(OHOS_ICU_CINTEROP_ROOT ${NATIVERENDER_ROOT_PATH}/../../../../../cinterop)
+set(OHOS_ICU_CINTEROP_INCLUDE ${OHOS_ICU_CINTEROP_ROOT}/include)
+set(OHOS_ICU_SHIM_CPP ${OHOS_ICU_CINTEROP_ROOT}/ohos_icu_shim.cpp)
+
 include_directories(${NATIVERENDER_ROOT_PATH}
                     ${NATIVERENDER_ROOT_PATH}/include)
 
@@ -77,10 +81,19 @@ if(NOT OHOS_HIAPPEVENT_LIB)
     find_library(OHOS_HIAPPEVENT_LIB hiappevent_ndk)
 endif()
 
+find_library(OHOS_ICU_LIB icu)
+
 # ------------------------------------------------------------------------------
 # compose_arkui_utils (static, existing)
 # ------------------------------------------------------------------------------
-add_library(compose_arkui_utils STATIC napi_init.cpp ${SOURCES})
+add_library(ohos_icu_shim OBJECT ${OHOS_ICU_SHIM_CPP})
+target_include_directories(ohos_icu_shim PRIVATE ${OHOS_ICU_CINTEROP_INCLUDE})
+
+add_library(compose_arkui_utils STATIC
+    napi_init.cpp
+    ${SOURCES}
+    $<TARGET_OBJECTS:ohos_icu_shim>
+)
 target_link_libraries(compose_arkui_utils PUBLIC libace_napi.z.so)
 target_link_libraries(compose_arkui_utils PUBLIC libdeviceinfo_ndk.z.so)
 target_link_libraries(
@@ -97,6 +110,7 @@ target_link_libraries(
     ${OHOS_HIAPPEVENT_LIB}
     ${libnative_vsync-lib}
     ${libqos-lib}
+    ${OHOS_ICU_LIB}
 )
 
 # ------------------------------------------------------------------------------
