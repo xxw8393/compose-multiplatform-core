@@ -24,6 +24,22 @@ const TAG = "WindowStageManager"
 const WINDOW_READY_RETRY_INITIAL_MS = 250
 const WINDOW_READY_RETRY_MAX_MS = 2000
 
+/** Scheduling boundary for deterministic readiness/retry tests. */
+export interface WindowReadyRetryScheduler {
+  schedule(callback: () => void, delayMs: number): number
+  cancel(timerId: number): void
+}
+
+class DefaultWindowReadyRetryScheduler implements WindowReadyRetryScheduler {
+  schedule(callback: () => void, delayMs: number): number {
+    return setTimeout(callback, delayMs)
+  }
+
+  cancel(timerId: number): void {
+    clearTimeout(timerId)
+  }
+}
+
 /** Result of refresh-rate probe (ArkTS: explicit type, no inline object type literals). */
 class RefreshRateProbeResult {
   rate: number | null = null
@@ -61,6 +77,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private windowReadyRetryId: number | undefined = undefined
   private windowReadyRetryDelayMs: number = WINDOW_READY_RETRY_INITIAL_MS
   private disposed: boolean = false
+  private readonly retryScheduler: WindowReadyRetryScheduler
   private windowStageEventCallback: Callback<window.WindowStageEventType> = (event) => {
     const eventString = this.eventToString(event)
     if (!this.disposed) {
@@ -90,10 +107,12 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     return
   }
 
-  constructor(windowStage: window.WindowStage, messenger: Messenger, componentLifecycle: ComponentLifecycle) {
+  constructor(windowStage: window.WindowStage, messenger: Messenger, componentLifecycle: ComponentLifecycle,
+    retryScheduler: WindowReadyRetryScheduler = new DefaultWindowReadyRetryScheduler()) {
     this.windowStage = windowStage
     this.messenger = messenger
     this.componentLifecycle = componentLifecycle
+    this.retryScheduler = retryScheduler
     this.registerPreferredOrientationHandlers();
     this.componentLifecycle.addObserver(this);
   }
@@ -207,7 +226,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       this.attachingWindow || this.windowReadyRetryId !== undefined) {
       return
     }
-    this.windowReadyRetryId = setTimeout(() => {
+    this.windowReadyRetryId = this.retryScheduler.schedule(() => {
       this.windowReadyRetryId = undefined
       this.ensureWindowReady()
     }, this.windowReadyRetryDelayMs)
@@ -216,7 +235,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
 
   private cancelWindowReadyRetry(): void {
     if (this.windowReadyRetryId !== undefined) {
-      clearTimeout(this.windowReadyRetryId)
+      this.retryScheduler.cancel(this.windowReadyRetryId)
       this.windowReadyRetryId = undefined
     }
   }
