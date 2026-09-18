@@ -36,11 +36,8 @@ internal class ExpireAfterAccessCache<K, V>(
 ) {
     internal val map = HashMap<K, V>()
     internal val accessTime = LinkedHashMap<K, Long>()
-    //region ohos
     private val lock = makeSynchronizedObject()
-    //endregion
 
-    //region ohos
     fun getOrPut(key: K, loader: (K) -> V): V = synchronized(lock) {
         accessTime.remove(key)
         return@synchronized map.getOrPut(key) {
@@ -51,7 +48,6 @@ internal class ExpireAfterAccessCache<K, V>(
             checkEvicted(now)
         }
     }
-    //endregion
 
     private fun checkEvicted(now: Long) {
         val expireTime = now - expireAfterNanos

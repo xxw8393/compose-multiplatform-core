@@ -1,5 +1,5 @@
 /*
- * Copyright 2025-2025 Huawei Technologies Co., Ltd. and Kotlin Programming Language contributors.
+ * Copyright 2025-2025 Huawei Device Co., Ltd. and Kotlin Programming Language contributors.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
@@ -7,7 +7,6 @@ package androidx.compose.ui.platform
 
 import androidx.compose.ui.graphics.activateOhosFusionImageDecode
 import androidx.compose.ui.graphics.kLog
-import androidx.compose.ui.graphics.registerFusionNativeImageDecoding
 import androidx.compose.ui.interop.FusionInteropViewStrategy
 import androidx.compose.ui.res.registerFusionImageDecodeBackend
 import androidx.compose.ui.text.InternalTextApi
@@ -31,7 +30,6 @@ private object FusionLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
 
 @OptIn(ExperimentalForeignApi::class, InternalTextApi::class)
 internal fun registerFusionRendererStrategies() {
-    registerFusionNativeImageDecoding()
     registerFusionImageDecodeBackend()
     registerFusionRendererFactories(
         StrategyFactories(

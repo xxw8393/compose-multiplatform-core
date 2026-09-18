@@ -1,5 +1,5 @@
 /*
- * Copyright 2025-2025 Huawei Technologies Co., Ltd. and Kotlin Programming Language contributors.
+ * Copyright 2025-2025 Huawei Device Co., Ltd. and Kotlin Programming Language contributors.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
@@ -10,11 +10,10 @@ import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.OhosTrace
 import androidx.compose.ui.platform.accessibility.OHNativeXComponent
-import androidx.compose.ui.scene.ComposeScene
+import androidx.compose.ui.platform.textinput.InputMethodManager
 import androidx.compose.ui.scene.ComposeSceneFocusManager
 import androidx.compose.ui.scene.ComposeSceneMediator
 import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.platform.textinput.InputMethodManager
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlinx.cinterop.ExperimentalForeignApi
 import org.jetbrains.skia.Canvas

@@ -616,10 +616,12 @@ internal class SuspendingPointerInputModifierNodeImpl(
     override fun resetPointerInputHandler() {
         val localJob = pointerInputJob
         if (localJob != null) {
+            // region Tencent Code
             localJob.cancel(
                 if (ComposeEnableCachedThrowable) CachedPointerInputResetException
                 else PointerInputResetException()
             )
+            // endregion
             pointerInputJob = null
         }
     }
