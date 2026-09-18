@@ -20,8 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Composer
 import androidx.compose.runtime.CompositionLocalMap
 import androidx.compose.runtime.Stable
-import androidx.compose.ui.modifier.InjectModifier
-import androidx.compose.ui.modifier.LocalModifierInjection
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.requireLayoutNode
 import androidx.compose.ui.platform.InspectorInfo
