@@ -227,5 +227,11 @@ private fun KotlinNativeTarget.configureOhosArkuiTarget() {
             includeDirs(File(cinterop, "include"))
             includeDirs(File(cinterop, "include/arkui"))
         }
+
+        cinterops.create("icu") {
+            val cinterop = File(project.projectDir, "src/ohosArm64Main/cinterop")
+            defFile(File(cinterop, "icu.def"))
+            includeDirs(File(cinterop, "include"))
+        }
     }
 }

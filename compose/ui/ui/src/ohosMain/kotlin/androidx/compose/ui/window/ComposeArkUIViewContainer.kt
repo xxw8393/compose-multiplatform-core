@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalApiVersion
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLayoutMargins
 import androidx.compose.ui.platform.LocalSafeArea
 import androidx.compose.ui.platform.PlatformInsets
@@ -151,6 +152,7 @@ import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.text.font.OHOSResolveInterceptor
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.platform.OhosAppLocaleHolder
+import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 import androidx.compose.ui.arkui.density.DensityManager
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skiko.SystemTheme as SkikoSystemTheme
@@ -538,6 +540,7 @@ internal class ComposeArkUIViewContainer(
      */
     internal fun syncLocaleState(): Boolean {
         try {
+            OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
             val fresh = Locale.current
             if (OhosAppLocaleHolder.localeState.value != fresh) {
                 androidx.compose.ui.graphics.kLog.d(
@@ -546,6 +549,7 @@ internal class ComposeArkUIViewContainer(
                 OhosAppLocaleHolder.localeState.value = fresh
                 return true
             }
+            updateLayoutDirectionForLocale(fresh)
         } catch (e: Exception) {
             androidx.compose.ui.graphics.kLog.e("syncLocaleState failed: ${e.message}")
         }
@@ -986,6 +990,8 @@ internal class ComposeArkUIViewContainer(
         // Update font configuration to the interceptor singleton
         OHOSResolveInterceptor.fontWeightScale = this.fontWeightScale
 
+        updateLayoutDirectionForLocale(Locale.current)
+
         val composeDensity = Density(this.density, this.fontScale)
         composeDensityState.value = composeDensity
         androidx.compose.ui.graphics.kLog.d("FONT ComposeArkUIViewContainer createComposeScene density=${composeDensity.density}, fontScale=${composeDensity.fontScale}, fontWeightScale=${this.fontWeightScale}")
@@ -1137,6 +1143,7 @@ internal fun ProvideContainerCompositionLocals(
         LocalMediaQueryManager provides mediaQueryManager,
         LocalWindowDecorManager provides windowDecorManager,
         LocalSafeArea provides deriveSafeAreaFromInsets(insetsHolder, windowDecorManager.isImmersiveLayout),
+        LocalLayoutDirection provides composeContainer.layoutDirection,
         LocalLayoutMargins provides PlatformInsets.Zero,
     ) {
         DisposableEffect(composeContainer) {

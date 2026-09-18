@@ -65,7 +65,9 @@ internal object OhosLowMemoryDefaults {
 
     private val localeCacheCallback = OnLowMemoryCallback { level, _ ->
         if (level == LowMemoryLevel.Low || level == LowMemoryLevel.Critical) {
-            androidx.compose.ui.text.platform.OhosNapiTextPlatformProvider.clear()
+            androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
+                .getTextPlatformProvider()
+                ?.invalidatePlatformCaches()
         }
     }
 

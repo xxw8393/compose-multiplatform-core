@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_valuetype
 
@@ -64,7 +65,10 @@ internal enum class OhosCapitalizeMode(val value: Int) {
     CHARACTERS(3),
 }
 
-internal class OhosTextConfig(private val imeOptions: ImeOptions) {
+internal class OhosTextConfig(
+    private val imeOptions: ImeOptions,
+    var value: TextFieldValue = TextFieldValue(),
+) {
 
     val inputType: InputType
     val enterKeyType: EnterKeyType
@@ -174,6 +178,12 @@ internal fun OhosTextConfig.asJSValue(): napi_value? {
         "capitalizeMode".nApiValue(),
         JsEnv.createInt32(capitalizeMode.value)
     )
+
+    val selectionStart = minOf(value.selection.start, value.selection.end).coerceAtLeast(0)
+    val selectionEnd = maxOf(value.selection.start, value.selection.end).coerceAtLeast(0)
+    JsEnv.setProperty(textConfig, "text".nApiValue(), JsEnv.createStringUtf8(value.text))
+    JsEnv.setProperty(textConfig, "selectionStart".nApiValue(), JsEnv.createInt32(selectionStart))
+    JsEnv.setProperty(textConfig, "selectionEnd".nApiValue(), JsEnv.createInt32(selectionEnd))
 
     return textConfig
 }

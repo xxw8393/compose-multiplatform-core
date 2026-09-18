@@ -23,6 +23,7 @@ import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.napi.jsFunction
 import androidx.compose.ui.napi.nApiValue
 import androidx.compose.ui.window.clearNapiException
+import androidx.compose.ui.text.input.TextFieldValue
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -94,10 +95,6 @@ internal object InputMethodManager {
         return token
     }
 
-    /**
-     * Best-effort re-show for the current session after the user manually closes the keyboard while
-     * the text field is still focused. Reuses the last active text config and input connection.
-     */
     fun showCurrentKeyboard(): Long? {
         val activeInputConnection = inputConnection ?: run {
             log(TAG, "showCurrentKeyboard skipped (no connection)")
@@ -141,6 +138,25 @@ internal object InputMethodManager {
     }
 
     fun hasActiveSession(): Boolean = inputConnection != null
+
+    /**
+     * Notifies the OHOS IME of text/selection changes so delete, replace, and prediction work correctly.
+     */
+    fun notifySelectionChange(value: TextFieldValue) {
+        if (activeToken == 0L || listenedToken != activeToken) return
+        val controller = getController() ?: return
+        val changeSelection = JsEnv.getProperty(controller, JsEnv.createStringUtf8("changeSelection"))
+            ?: return
+        val selectionStart = minOf(value.selection.start, value.selection.end).coerceAtLeast(0)
+        val selectionEnd = maxOf(value.selection.start, value.selection.end).coerceAtLeast(0)
+        JsEnv.callFunction(
+            controller,
+            changeSelection,
+            JsEnv.createStringUtf8(value.text),
+            JsEnv.createInt32(selectionStart),
+            JsEnv.createInt32(selectionEnd),
+        )
+    }
 
     internal fun currentListenedToken(): Long = listenedToken
 

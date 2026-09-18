@@ -205,7 +205,7 @@ tasks.register("updateTranslations", UpdateTranslationsTask.class) {
             "fi", "fr", "fr_CA", "gl", "gu", "hi", "hr", "hu", "hy", "in", "is", "it", "iw",
             "ja", "ka", "kk", "km", "kn", "ko", "ky", "lo", "lt", "lv", "mk", "ml", "mn", "mr",
             "ms", "my", "nb", "ne", "nl", "or", "pa", "pl", "pt", "pt_BR", "pt_PT", "ro", "ru",
-            "si", "sk", "sl", "sq", "sr", "sv", "sw", "ta", "te", "th", "tl", "tr", "uk", "ur",
-            "uz", "vi", "zh_CN", "zh_HK", "zh_TW", "zu"
+            "si", "sk", "sl", "sq", "sr", "sv", "sw", "ta", "te", "th", "tl", "tr", "ug", "uk", "ur",
+            "uz", "vi", "bo", "zh_CN", "zh_HK", "zh_TW", "zu"
     ]
 }

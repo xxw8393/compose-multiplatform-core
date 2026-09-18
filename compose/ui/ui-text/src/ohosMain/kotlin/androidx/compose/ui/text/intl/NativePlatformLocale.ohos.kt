@@ -58,18 +58,16 @@ public typealias PlatformLocale = OhosPlatformLocale
  internal actual fun createPlatformLocaleDelegate(): PlatformLocaleDelegate =
      object : PlatformLocaleDelegate {
          override val current: LocaleList
-             get() =
-                 LocaleList(
-                     OhosTextPlatformProviderRegistry.getTextPlatformProvider()
-                         ?.getPreferredLanguages()
-                         ?.map(::Locale)
-                         ?: listOf(Locale("zh-CN"))
-                 )
+             get() {
+                 val provider = OhosTextPlatformProviderRegistry.getTextPlatformProvider()
+                 val tag = provider?.getLanguageTag() ?: "zh-CN"
+                 return LocaleList(Locale(tag))
+             }
      }
 
 @Immutable
-public actual class Locale internal constructor(
-    internal val platformLocale: OhosPlatformLocale,
+public actual class Locale(
+    val platformLocale: OhosPlatformLocale,
 ) {
     public actual val language: String
         get() = platformLocale.language.ifEmpty { "zh" }

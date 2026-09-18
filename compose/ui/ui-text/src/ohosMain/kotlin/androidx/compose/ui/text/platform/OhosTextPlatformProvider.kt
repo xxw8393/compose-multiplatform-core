@@ -60,6 +60,16 @@ public interface OhosTextPlatformProvider {
     fun isSystemDarkTheme(): Boolean
 
     /**
+     * Application-preferred language tag (BCP-47), or empty when following system locale.
+     */
+    fun getApplicationLanguageTag(): String
+
+    /**
+     * Sets application-preferred language. Empty string clears the override.
+     */
+    fun setApplicationLanguageTag(languageTag: String)
+
+    /**
      * Clears cached locale / density / theme values. Call on configuration update.
      */
     fun invalidatePlatformCaches()

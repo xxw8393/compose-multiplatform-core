@@ -454,6 +454,12 @@ internal class ComposeSceneMediator(
             container?.syncComposeDensityState()
         }
 
+        val nextLayoutDirection = controller.layoutDirection
+        if (scene.layoutDirection != nextLayoutDirection) {
+            scene.layoutDirection = nextLayoutDirection
+            (scene as BaseComposeScene).invalidateLayoutAfterDensityChange()
+        }
+
         // Avoid registering frameClock awaiters while inactive (native vsync suspended).
         if (!controller.isActive()) return
         if (densityChanged) {

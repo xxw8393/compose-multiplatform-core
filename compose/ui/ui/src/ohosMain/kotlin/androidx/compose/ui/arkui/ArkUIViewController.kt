@@ -510,7 +510,15 @@ abstract class BasicArkUIViewController(
 
     override var drawingTime: Long = 0
 
-    override val layoutDirection: LayoutDirection = LayoutDirection.Ltr
+    private var _layoutDirection = LayoutDirection.Ltr
+    override val layoutDirection: LayoutDirection get() = _layoutDirection
+
+    internal fun updateLayoutDirectionForLocale(locale: androidx.compose.ui.text.intl.Locale) {
+        val next = if (locale.platformLocale.isRtl()) LayoutDirection.Rtl else LayoutDirection.Ltr
+        if (_layoutDirection != next) {
+            _layoutDirection = next
+        }
+    }
 
     override val lifecycle: Lifecycle get() = lifecycleRegistry
 
@@ -1436,12 +1444,12 @@ fun _ArkUIViewController_getId(controllerRef: COpaquePointer): String? =
 fun _ArkUIViewController_setEnv(controllerRef: COpaquePointer, env: napi_env) {
     JsEnv.init(env)
     controllerRef.getController()?.env = env
-    OhosNapiTextPlatformProvider.markEnvironmentSnapshotDirty()
 
     try {
-        val provider = OhosNapiTextPlatformProvider()
-        OhosTextPlatformProviderRegistry.registerTextPlatformProvider(provider)
-        provider.refreshEnvironmentSnapshot()
+        // LocaleProvider is not registered yet; refresh via invalidate after setLocale.
+        OhosTextPlatformProviderRegistry.registerTextPlatformProvider(
+            OhosNapiTextPlatformProvider(),
+        )
     } catch (e: Exception) {
         // fallback in NativePlatformLocale and NativeStringDelegate
     }
@@ -1481,8 +1489,7 @@ fun _ArkUIViewController_setMessenger(controllerRef: COpaquePointer, messenger: 
 @InternalComposeApi
 fun _ArkUIViewController_setLocaleAndStringProvider(controllerRef: COpaquePointer, provider: napi_value) {
     JsEnv.registerLocaleAndStringProvider(provider)
-    (OhosTextPlatformProviderRegistry.getTextPlatformProvider() as? OhosNapiTextPlatformProvider)
-        ?.refreshEnvironmentSnapshot()
+    OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
 }
 
 @InternalComposeApi

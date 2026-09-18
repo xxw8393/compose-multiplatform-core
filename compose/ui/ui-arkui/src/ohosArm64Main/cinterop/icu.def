@@ -1,0 +1,4 @@
+package = platform.icu
+headers = ohos_icu_bindings.h ohos_icu_shim.h
+compilerOpts = -D__OHOS__
+linkerOpts = -licu
