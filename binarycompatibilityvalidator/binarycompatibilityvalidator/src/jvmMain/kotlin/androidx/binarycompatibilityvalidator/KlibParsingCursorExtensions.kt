@@ -21,6 +21,7 @@ package androidx.binarycompatibilityvalidator
 
 import kotlin.text.dropLast
 import org.jetbrains.kotlin.library.abi.AbiClassKind
+import org.jetbrains.kotlin.library.abi.AbiClassifierReference
 import org.jetbrains.kotlin.library.abi.AbiCompoundName
 import org.jetbrains.kotlin.library.abi.AbiModality
 import org.jetbrains.kotlin.library.abi.AbiPropertyKind
@@ -88,6 +89,7 @@ internal fun Cursor.hasPropertyKind(): Boolean {
     val subCursor = copy()
     subCursor.skipInlineWhitespace()
     subCursor.parseAbiModality()
+    subCursor.parseCompanionModifier()
     return subCursor.parsePropertyKind() != null
 }
 
@@ -345,6 +347,38 @@ internal fun Cursor.parseVarargSymbol() = parseSymbol(varargSymbolRegex)
 
 internal fun Cursor.parseDefaultArg() = parseSymbol(defaultArgSymbolRegex)
 
+/** Consumes the modifier used by companion extension functions and properties. */
+internal fun Cursor.parseCompanionModifier() = parseSymbol(companionModifierRegex)
+
+/** Reads optional parameters before the companion class, as emitted by Kotlin 2.4.20. */
+internal fun Cursor.parseCompanionExtensionParameters(): List<AbiValueParameter> {
+    val probe = copy()
+    probe.parseCompanionExtensionParameterGroup() ?: return emptyList()
+    // A lone `(Class).` is the companion class, not an instance receiver.
+    if (probe.parseSymbol(openParenRegex, peek = true) == null) return emptyList()
+    return parseCompanionExtensionParameterGroup().orEmpty()
+}
+
+/** Reads `(context(...), Receiver).`, also allowing context-only or receiver-only groups. */
+private fun Cursor.parseCompanionExtensionParameterGroup(): List<AbiValueParameter>? {
+    parseSymbol(openParenRegex) ?: return null
+    val parameters = parseContextParams().orEmpty().toMutableList()
+    parseSymbol(commaRegex)
+    parseValueParameter(AbiValueParameterKind.EXTENSION_RECEIVER)?.let { parameters.add(it) }
+    parseSymbol(closeParenRegex) ?: return null
+    parseSymbol(dotRegex) ?: return null
+    return parameters
+}
+
+/** Reads the fully qualified class in `(package/Class).`, without adding a receiver parameter. */
+internal fun Cursor.parseCompanionExtensionsClass(): AbiClassifierReference.ClassReference? {
+    parseSymbol(openParenRegex) ?: return null
+    val className = parseAbiQualifiedName() ?: return null
+    parseSymbol(closeParenRegex) ?: return null
+    parseSymbol(dotRegex) ?: return null
+    return ClassReferenceImpl(className)
+}
+
 internal fun Cursor.parseFunctionReceiver(): AbiType? {
     parseSymbol(openParenRegex) ?: return null
     val type = parseAbiType()
@@ -415,11 +449,15 @@ internal fun Cursor.parseCloseClassBody(peek: Boolean = false) =
 private fun Cursor.hasPropertyAccessor(type: GetterOrSetter): Boolean {
     val subCursor = copy()
     subCursor.parseAbiModality()
-    subCursor.parseFunctionModifiers()
+    val modifiers = subCursor.parseFunctionModifiers()
     subCursor.parseFunctionKind() ?: return false // if it's not a function it's not a getter/setter
     val mightHaveTypeParams = subCursor.parseGetterOrSetterName(peek = true) == null
     if (mightHaveTypeParams) {
         subCursor.parseTypeParams()
+    }
+    if (modifiers.contains("companion")) {
+        subCursor.parseCompanionExtensionParameters()
+        subCursor.parseCompanionExtensionsClass()
     }
     subCursor.parseContextParams()
     subCursor.parseFunctionReceiver()
@@ -496,8 +534,10 @@ private val getterNameRegex = Regex("^<get\\-")
 private val setterNameRegex = Regex("^<set\\-")
 private val classModifierRegex = Regex("^(inner|value|fun|open)")
 private val functionKindRegex = Regex("^(constructor|fun)")
-private val functionModifierRegex = Regex("^(inline|suspend)")
-private val packageNameRegex = Regex("^[a-zA-Z0-9.]+")
+private val functionModifierRegex = Regex("^(inline|suspend|companion)")
+private val companionModifierRegex = Regex("^companion\\b")
+// Kotlin also renders classes in the default package as `/Class`.
+private val packageNameRegex = Regex("^[a-zA-Z0-9.]*")
 private val openAngleBracketRegex = Regex("^<")
 private val closeAngleBracketRegex = Regex("^>")
 private val openCurlyBraceRegex = Regex("^\\{")

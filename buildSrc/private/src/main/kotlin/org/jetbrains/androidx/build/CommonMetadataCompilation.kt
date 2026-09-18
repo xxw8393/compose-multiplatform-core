@@ -14,7 +14,6 @@
  * limitations under the License.
  */
 
-// region ohos
 package org.jetbrains.androidx.build
 
 import androidx.build.AndroidXMultiplatformExtension
@@ -78,10 +77,7 @@ internal fun Project.configureCommonMetadataCompilation(
             }
         val catalog =
             rootProject.extensions.getByType(VersionCatalogsExtension::class.java).named("libs")
-        dependencies.add(
-            compilerRuntime.name,
-            catalog.findLibrary("kotlinCompilerEmbeddable").get(),
-        )
+        dependencies.add(compilerRuntime.name, catalog.findLibrary("kotlinBuildToolsImpl").get())
 
         val sourceSet = original.defaultSourceSet
         val nativeTask = original.compileTaskProvider.get()
@@ -149,4 +145,3 @@ internal fun Project.configureCommonMetadataCompilation(
             .configureEach { it.dependsOn(replacement) }
     }
 }
-// endregion
