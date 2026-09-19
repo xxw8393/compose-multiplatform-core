@@ -136,7 +136,7 @@ internal class TextInputService : PlatformTextInputService {
         if (DEBUG) {
             log(TAG, "$DEBUG_CLASS.startInput")
         }
-        currentInput = CurrentInput(value, OhosTextConfig(imeOptions), onEditCommand, onImeActionPerformed)
+        currentInput = CurrentInput(value, OhosTextConfig(imeOptions, value), onEditCommand, onImeActionPerformed)
         _tempCurrentInputSession = EditProcessor().apply {
             reset(value, null)
         }
@@ -355,7 +355,11 @@ internal class TextInputService : PlatformTextInputService {
         _tempCurrentInputSession?.reset(newValue, null)
         currentInput?.let { input ->
             input.value = newValue
+            input.textConfig.value = newValue
             _tempCursorPos = null
+        }
+        if (selectionChanged) {
+            InputMethodManager.notifySelectionChange(newValue)
         }
     }
 
