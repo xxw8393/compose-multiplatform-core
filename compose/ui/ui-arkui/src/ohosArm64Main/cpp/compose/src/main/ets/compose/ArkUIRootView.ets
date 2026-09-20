@@ -28,7 +28,8 @@ export class ArkUIRootView extends NodeController {
     if (uiContext != null) {
       this.context = uiContext
       this.frameNode = new FrameNode(uiContext)
-      this.frameNode.commonAttribute.width('100%').height('100%').clip(true)
+      //Overlay canvas for stacked ArkUIView interop; force LTR so RTL locales do not start-align children and shift the surface.
+      this.frameNode.commonAttribute.width('100%').height('100%').clip(true).direction(Direction.Ltr)
     }
   }
 
@@ -36,7 +37,8 @@ export class ArkUIRootView extends NodeController {
     if (this.context == null) {
       this.context = uiContext
       this.frameNode = new FrameNode(uiContext)
-      this.frameNode.commonAttribute.width('100%').height('100%').clip(true)
+      //Overlay canvas for stacked ArkUIView interop; force LTR so RTL locales do not start-align children and shift the surface.
+      this.frameNode.commonAttribute.width('100%').height('100%').clip(true).direction(Direction.Ltr)
     }
     return this.frameNode
   }
