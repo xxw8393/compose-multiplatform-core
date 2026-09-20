@@ -5,6 +5,6 @@
 
 package androidx.navigation3.splitmode
 
-/** HarmonyOS uses the full split mode hook implementation. */
+/** HarmonyOS uses the full split mode hook implementation plus the dispatcher owner injection. */
 internal actual fun defaultNavDisplaySplitModeHook(): NavDisplaySplitModeHook =
-    SplitModeNavDisplayHookImpl
+    OhosNavDisplayHook
