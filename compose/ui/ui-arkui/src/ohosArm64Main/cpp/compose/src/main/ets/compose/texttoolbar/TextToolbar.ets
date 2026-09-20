@@ -244,7 +244,6 @@ export struct TextToolbarOverlay {
           PasteButton({ text: PasteDescription.PASTE, buttonType: ButtonType.Normal })
             .onClick((event, result) => {
               this.params?.onPaste?.()
-              console.log("222")
             })
             .fontSize(14)
             .fontColor(Color.Black)
