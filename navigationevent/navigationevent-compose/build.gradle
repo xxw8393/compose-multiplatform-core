@@ -65,6 +65,7 @@ androidXMultiplatform {
         }
 
         create("nonAndroidMain").dependsOn(commonMain)
+        desktopMain.dependsOn(nonAndroidMain)
         nonJvmMain.dependsOn(nonAndroidMain)
         wasmJsMain.dependencies {
             implementation(libs.kotlinXw3c)
