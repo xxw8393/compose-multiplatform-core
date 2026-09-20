@@ -16,12 +16,13 @@ import androidx.navigation3.scene.SceneStrategy
  *
  * NavDisplay.kt is a JB upstream file. To keep the conflict surface minimal during future
  * upstream rebases, all split mode logic is injected through this interface. NavDisplay only
- * retains two fixed call sites:
+ * retains three fixed call sites:
  *   1. [rememberBackStackHookResult] — called at the entry of the backStack-based NavDisplay
  *   2. [ObserveCurrentEntry] — called inside NavDisplayContent
+ *   3. [ProvideNavigationEventDispatcherOwnerIfNeeded] — wraps the entries-based NavDisplay body
  *
  * Non-split-mode platforms (Android / iOS) use [NoOpNavDisplaySplitModeHook], which is a
- * zero-overhead pass-through. The HarmonyOS platform injects [SplitModeNavDisplayHookImpl]
+ * zero-overhead pass-through. The HarmonyOS platform injects its hook
  * via [LocalNavDisplaySplitModeHook].
  */
 internal interface NavDisplaySplitModeHook {
@@ -58,6 +59,20 @@ internal interface NavDisplaySplitModeHook {
      */
     @Composable
     fun <T : Any> ObserveCurrentEntry(entries: List<NavEntry<T>>)
+
+    /**
+     * Wraps the body of the entries-based NavDisplay overload, before any
+     * [androidx.navigationevent.compose.NavigationEventHandler] is composed.
+     *
+     * Platforms whose host does not provide a root NavigationEventDispatcherOwner
+     * (HarmonyOS) override this to inject one when absent, so that
+     * NavigationEventHandler's checkNotNull does not crash. Other platforms use the
+     * default pass-through, matching upstream behavior.
+     */
+    @Composable
+    fun ProvideNavigationEventDispatcherOwnerIfNeeded(content: @Composable () -> Unit) {
+        content()
+    }
 }
 
 /**
