@@ -17,8 +17,8 @@ P2_TOKENS = (
 )
 
 IGNORE_SUFFIXES = (
-    "compose/ui/ui/src/ohosArm64Main/kotlin/androidx/compose/ui/interop/OhosTrace.kt",
-    "compose/ui/ui-util/src/ohosArm64Main/kotlin/androidx/compose/ui/util/Trace.ohosArm64.kt",
+    "compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/interop/OhosTrace.kt",
+    "compose/ui/ui-util/src/ohosMain/kotlin/androidx/compose/ui/util/Trace.ohos.kt",
 )
 
 
