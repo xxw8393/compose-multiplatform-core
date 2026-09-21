@@ -249,6 +249,55 @@ function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOptions {
   return opts;
 }
 
+function isUyghurLocale(localeTag: string): boolean {
+  const lang = (localeTag || '').split('-')[0]?.toLowerCase();
+  return lang === 'ug';
+}
+
+/** API 26 i18n skeleton golden for ug-CN (API 17 has no i18n date formatters). */
+function formatUyghurSkeletonManual(utcMillis: number, skeleton: string): string | null {
+  const date = new Date(utcMillis);
+  if (skeleton === 'yMd') {
+    // API 26: getSimpleDateTimeFormatBySkeleton('yMd') → 15/3/2024
+    return `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
+  }
+  if (skeleton === 'jm') {
+    // API 26: getSimpleDateTimeFormatBySkeleton('jm') → 8:00 چ ب
+    const hours = date.getHours();
+    const minutes = date.getMinutes();
+    const h12 = hours % 12 || 12;
+    const mm = minutes < 10 ? `0${minutes}` : `${minutes}`;
+    const marker = hours < 12 ? 'چ ب' : 'چ ك';
+    return `${h12}:${mm} ${marker}`;
+  }
+  return null;
+}
+
+/**
+ * ug-CN only: when skeleton API is unavailable (API 17) or throws, prefer i18n pattern
+ * then manual golden so yMd/jm match Harmony i18n on API 26.
+ */
+function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, localeTag: string): string | null {
+  if (!isUyghurLocale(localeTag)) {
+    return null;
+  }
+  const kitLocale = toKitLocale(localeTag);
+  const date = new Date(utcMillis);
+  if (typeof i18n.getSimpleDateTimeFormatByPattern === 'function') {
+    try {
+      if (skeleton === 'yMd') {
+        return i18n.getSimpleDateTimeFormatByPattern('d/M/y', kitLocale).format(date);
+      }
+      if (skeleton === 'jm') {
+        return i18n.getSimpleDateTimeFormatByPattern('h:mm a', kitLocale).format(date);
+      }
+    } catch (_e) {
+      // fall through to manual golden
+    }
+  }
+  return formatUyghurSkeletonManual(utcMillis, skeleton);
+}
+
 /**
  * Initialize and return the Locale and string provider object.
  * Does not use globalThis (ArkTS compliant). Caller must pass the returned
@@ -798,6 +847,10 @@ export function initLocaleAndStringProviders(
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
         ComposeLogger.w(TAG, `__date_formatSkeleton i18n failed locale=${localeTag} skeleton=${skeleton} error=${msg}, fallback=Intl`);
+      }
+      const ugFormatted = formatUyghurSkeletonFallback(utcMillis, skeleton, localeTag);
+      if (ugFormatted != null) {
+        return ugFormatted;
       }
       try {
         const date = new Date(utcMillis);
