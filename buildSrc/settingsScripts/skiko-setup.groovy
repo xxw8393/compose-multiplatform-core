@@ -33,6 +33,14 @@ class SkikoSetup {
                                 "SKIKO_VERSION being set.")
                         version('skiko', skikoOverride)
                     }
+                    //region ohos
+                    def ohosSkikoOverride = settings.providers.gradleProperty("ohosSkikoVersion").orNull
+                    if (ohosSkikoOverride != null && !ohosSkikoOverride.trim().isEmpty()) {
+                        org.gradle.api.logging.Logging.getLogger(SkikoSetup.class).warn("Using custom OHOS Skiko version ${ohosSkikoOverride} due to " +
+                                "ohosSkikoVersion being set.")
+                        version('skikoOhos', ohosSkikoOverride)
+                    }
+                    //endregion
                     String os = System.getProperty("os.name").toLowerCase(Locale.US)
                     String currentOsArtifact
                     if (os.contains("mac os x") || os.contains("darwin") || os.contains("osx")) {

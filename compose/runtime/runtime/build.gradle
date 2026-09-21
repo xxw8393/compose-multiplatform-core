@@ -32,25 +32,33 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        namespace = "org.jetbrains.compose.runtime"
-        compilations.withType(KotlinMultiplatformAndroidHostTestCompilation) {
-            it.returnDefaultValues = true
-        }
-    }
-    desktop()
-    mingwX64()
-    linux()
-    mac()
+    //region ohos
+    ohos()
     ios()
-    tvos()
-    watchos()
-    js()
-    wasmJs()
-    ohosArm64()
-    ohosX64()
+    //endregion
+    redirect("androidx.compose.runtime") {
+        androidLibrary {
+            namespace = "org.jetbrains.compose.runtime"
+            compilations.withType(KotlinMultiplatformAndroidHostTestCompilation) {
+                it.returnDefaultValues = true
+            }
+        }
+        desktop()
+        mingwX64()
+        linux()
+        mac()
+        tvos()
+        watchos()
+        js()
+        wasmJs()
+    }
 
+    defaultPlatform(PlatformIdentifier.ANDROID)
+
+    //region ohos
     sourceSets {
+        findByName("ohosX64Main")?.kotlin?.srcDir("src/ohosArm64Main/kotlin")
+
         commonMain.dependencies {
             api(libs.kotlinCoroutinesCore)
             api(project(":compose:runtime:runtime-annotation"))
@@ -59,39 +67,12 @@ androidXMultiplatform {
         }
 
         commonTest.dependencies {
+            implementation(project(":compose:runtime:runtime-test-utils"))
             implementation(libs.kotlinTest)
             implementation(libs.kotlinCoroutinesTest)
-            implementation(libs.kotlinReflect)
-            implementation(project(":compose:runtime:runtime-test-utils"))
         }
-
-        create("nonEmulatorCommonTest").dependsOn(commonTest)
-        create("nonEmulatorJvmTest").dependsOn(nonEmulatorCommonTest)
-
-        androidMain.dependencies {
-            api(libs.kotlinCoroutinesAndroid)
-            api("androidx.annotation:annotation-experimental:1.4.1")
-        }
-
-        androidDeviceTest.dependencies {
-            implementation(libs.testExtJunit)
-            implementation(libs.testRules)
-            implementation(libs.testRunner)
-            implementation(libs.espressoCore)
-            implementation(libs.truth)
-        }
-
-        androidHostTest.dependsOn(nonEmulatorJvmTest)
 
         create("nonAndroidMain").dependsOn(commonMain)
-        create("nonAndroidTest").dependsOn(commonTest)
-
-        desktopMain.dependsOn(nonAndroidMain)
-
-        desktopTest {
-            dependsOn(nonEmulatorJvmTest)
-            dependsOn(nonAndroidTest)
-        }
 
         nonJvmMain {
             dependsOn(nonAndroidMain)
@@ -100,23 +81,14 @@ androidXMultiplatform {
             }
         }
 
-        nativeMain.dependsOn(nonAndroidMain)
-        nativeMain.dependsOn(nonJvmMain)
+        // The OHOS fork has Darwin diagnostics and platform switches shared by all Apple targets.
+        darwinMain.dependsOn(nativeMain)
+        iosMain.dependsOn(darwinMain)
 
-        nativeTest {
-            dependsOn(nonAndroidTest)
-            dependsOn(nonEmulatorCommonTest)
-        }
-
-        webTest.dependsOn(nonEmulatorCommonTest)
-
-        wasmJsMain.dependencies {
-            implementation(libs.kotlinXw3c)
-        }
+        nonEmulatorCommonTest.dependsOn(commonTest)
+        nativeTest.dependsOn(nonEmulatorCommonTest)
     }
-
-    defaultPlatform(PlatformIdentifier.ANDROID)
-
+    //endregion
 }
 
 androidx {

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.PlatformTextInputService
 import androidx.compose.ui.text.input.TextFieldValue
+import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Runnable
 
@@ -53,7 +54,7 @@ internal class TextInputService : PlatformTextInputService {
         StartInput,
         StopInput,
         ShowKeyboard,
-        HideKeyboard,
+        HideKeyboard;
     }
 
     private val inputCommandProcessorExecutor = DelayExecutor(100.milliseconds)
@@ -61,6 +62,8 @@ internal class TextInputService : PlatformTextInputService {
     private var currentInput: CurrentInput? = null
     private var currentImeOptions: ImeOptions? = null
     private var currentImeActionHandler: ((ImeAction) -> Unit)? = null
+    private var automationInputEnabled = false
+    private var automationInputConnection: InputConnection? = null
 
     /**
      * A channel that is used to debounce rapid operations such as showing/hiding the keyboard and
@@ -73,49 +76,48 @@ internal class TextInputService : PlatformTextInputService {
 
     /**
      * Workaround to prevent calling textWillChange, textDidChange, selectionWillChange, and
-     * selectionDidChange when the value of the current input is changed by the system (i.e., by the
-     * user input) not by the state change of the Compose side. These 4 functions call methods of
+     * selectionDidChange when the value of the current input is changed by the system (i.e., by the user
+     * input) not by the state change of the Compose side. These 4 functions call methods of
      * UITextInputDelegateProtocol, which notifies the system that the text or the selection of the
      * current input has changed.
      *
-     * This is to properly handle multi-stage input methods that depend on text selection, required
-     * by languages such as Korean (Chinese and Japanese input methods depend on text marking). The
-     * writing system of these languages contains letters that can be broken into multiple parts,
-     * and each keyboard key corresponds to those parts. Therefore, the input system holds an
-     * internal state to combine these parts correctly. However, the methods of
-     * UITextInputDelegateProtocol reset this state, resulting in incorrect input. (e.g., 컴포즈
-     * becomes ㅋㅓㅁㅍㅗㅈㅡ when not handled properly)
+     * This is to properly handle multi-stage input methods that depend on text selection, required by
+     * languages such as Korean (Chinese and Japanese input methods depend on text marking). The writing
+     * system of these languages contains letters that can be broken into multiple parts, and each keyboard
+     * key corresponds to those parts. Therefore, the input system holds an internal state to combine these
+     * parts correctly. However, the methods of UITextInputDelegateProtocol reset this state, resulting in
+     * incorrect input. (e.g., 컴포즈 becomes ㅋㅓㅁㅍㅗㅈㅡ when not handled properly)
      *
-     * @see _tempCurrentInputSession holds the same text and selection of the current input. It is
-     *   used instead of the old value passed to updateState. When the current value change is due
-     *   to the user input, updateState is not effective because _tempCurrentInputSession holds the
-     *   same value. However, when the current value change is due to the change of the user
-     *   selection or to the state change in the Compose side, updateState calls the 4 methods
-     *   because the new value holds these changes.
+     * @see _tempCurrentInputSession holds the same text and selection of the current input. It is used
+     * instead of the old value passed to updateState. When the current value change is due to the
+     * user input, updateState is not effective because _tempCurrentInputSession holds the same value.
+     * However, when the current value change is due to the change of the user selection or to the
+     * state change in the Compose side, updateState calls the 4 methods because the new value holds
+     * these changes.
      */
     private var _tempCurrentInputSession: EditProcessor? = null
 
     /**
      * Workaround to prevent IME action from being called multiple times with hardware keyboards.
-     * When the hardware return key is held down, iOS sends multiple newline characters to the
-     * application, which makes UIKitTextInputService call the current IME action multiple times
-     * without an additional debouncing logic.
+     * When the hardware return key is held down, iOS sends multiple newline characters to the application,
+     * which makes UIKitTextInputService call the current IME action multiple times without an additional
+     * debouncing logic.
      *
      * @see _tempHardwareReturnKeyPressed is set to true when the return key is pressed with a
-     *   hardware keyboard.
-     * @see _tempImeActionIsCalledWithHardwareReturnKey is set to true when the current IME action
-     *   has been called within the current hardware return key press.
+     * hardware keyboard.
+     * @see _tempImeActionIsCalledWithHardwareReturnKey is set to true when the
+     * current IME action has been called within the current hardware return key press.
      */
     private var _tempHardwareReturnKeyPressed: Boolean = false
     private var _tempImeActionIsCalledWithHardwareReturnKey: Boolean = false
 
     /**
-     * Workaround to fix voice dictation. UIKit call insertText(text) and replaceRange(range,text)
-     * immediately, but Compose recomposition happen on next draw frame. So the value of
-     * getSelectedTextRange is in the old state when the replaceRange function is called.
-     *
-     * @see _tempCursorPos helps to fix this behaviour. Permanently update _tempCursorPos in
-     *   function insertText. And after clear in updateState function.
+     * Workaround to fix voice dictation.
+     * UIKit call insertText(text) and replaceRange(range,text) immediately,
+     * but Compose recomposition happen on next draw frame.
+     * So the value of getSelectedTextRange is in the old state when the replaceRange function is called.
+     * @see _tempCursorPos helps to fix this behaviour. Permanently update _tempCursorPos in function insertText.
+     * And after clear in updateState function.
      */
     private var _tempCursorPos: Int? = null
 
@@ -129,14 +131,15 @@ internal class TextInputService : PlatformTextInputService {
         value: TextFieldValue,
         imeOptions: ImeOptions,
         onEditCommand: (List<EditCommand>) -> Unit,
-        onImeActionPerformed: (ImeAction) -> Unit,
+        onImeActionPerformed: (ImeAction) -> Unit
     ) {
         if (DEBUG) {
             log(TAG, "$DEBUG_CLASS.startInput")
         }
-        currentInput =
-            CurrentInput(value, OhosTextConfig(imeOptions), onEditCommand, onImeActionPerformed)
-        _tempCurrentInputSession = EditProcessor().apply { reset(value, null) }
+        currentInput = CurrentInput(value, OhosTextConfig(imeOptions), onEditCommand, onImeActionPerformed)
+        _tempCurrentInputSession = EditProcessor().apply {
+            reset(value, null)
+        }
         currentImeOptions = imeOptions
         currentImeActionHandler = onImeActionPerformed
 
@@ -186,15 +189,51 @@ internal class TextInputService : PlatformTextInputService {
         sendInputCommand(HideKeyboard)
     }
 
+    internal fun enableAutomationInput() {
+        automationInputEnabled = true
+    }
+
+    internal fun bindAutomationInputConnection(connection: InputConnection) {
+        if (automationInputEnabled) {
+            automationInputConnection = connection
+        }
+    }
+
+    internal fun unbindAutomationInputConnection(connection: InputConnection) {
+        if (automationInputConnection === connection) {
+            automationInputConnection = null
+        }
+    }
+
+    internal fun insertAutomationText(text: String): Boolean {
+        if (!automationInputEnabled || text.isEmpty()) return false
+        if (currentInput != null) {
+            sendEditCommand(CommitTextCommand(text, 1))
+            return true
+        }
+        val connection = automationInputConnection ?: return false
+        connection.insertText(text)
+        return true
+    }
+
+    internal fun deleteAutomationTextBackward(): Boolean {
+        if (!automationInputEnabled) return false
+        if (currentInput != null) {
+            sendEditCommand(BackspaceCommand())
+            return true
+        }
+        val connection = automationInputConnection ?: return false
+        connection.deleteBackward()
+        return true
+    }
+
     private fun sendInputCommand(command: TextInputCommand) {
         textInputCommandQueue += command
         if (frameCallback == null) {
-            frameCallback =
-                Runnable {
-                        frameCallback = null
-                        processInputCommands()
-                    }
-                    .also(inputCommandProcessorExecutor::execute)
+            frameCallback = Runnable {
+                frameCallback = null
+                processInputCommands()
+            }.also(inputCommandProcessorExecutor::execute)
         }
     }
 
@@ -257,9 +296,8 @@ internal class TextInputService : PlatformTextInputService {
             command.applyToState()
             if (DEBUG) {
                 log(
-                    TAG,
-                    "$DEBUG_CLASS.textInputCommandEventLoop.$command " +
-                        "(startInput=$startInput, showKeyboard=$showKeyboard)",
+                    TAG, "$DEBUG_CLASS.textInputCommandEventLoop.$command " +
+                        "(startInput=$startInput, showKeyboard=$showKeyboard)"
                 )
             }
         }
@@ -285,7 +323,7 @@ internal class TextInputService : PlatformTextInputService {
     /** Immediately restart the IME connection, bypassing the [textInputCommandQueue]. */
     private fun restartInputImmediately() {
         if (DEBUG) log(TAG, "$DEBUG_CLASS.restartInputImmediately")
-        //        inputMethodManager.restartInput()
+//        inputMethodManager.restartInput()
     }
 
     /** Immediately show or hide the keyboard, bypassing the [textInputCommandQueue]. */
@@ -313,9 +351,7 @@ internal class TextInputService : PlatformTextInputService {
         val internalOldValue = _tempCurrentInputSession?.toTextFieldValue()
         val textChanged = internalOldValue == null || internalOldValue.text != newValue.text
         val selectionChanged =
-            textChanged ||
-                internalOldValue == null ||
-                internalOldValue.selection != newValue.selection
+            textChanged || internalOldValue == null || internalOldValue.selection != newValue.selection
         _tempCurrentInputSession?.reset(newValue, null)
         currentInput?.let { input ->
             input.value = newValue
@@ -324,7 +360,8 @@ internal class TextInputService : PlatformTextInputService {
     }
 
     fun onPreviewKeyEvent(event: KeyEvent): Boolean {
-        // Hardware Enter/Backspace belong to Compose when no text-input session is active.
+        // Only intercept hardware Enter/Backspace while a TextField session is active.
+        // Otherwise Enter KeyDown is consumed here and never reaches Clickable (BUG-KB-01).
         if (currentInput == null) return false
         return when (event.key) {
             Key.Enter -> handleEnterKey(event)
@@ -343,8 +380,7 @@ internal class TextInputService : PlatformTextInputService {
 
             KeyEventType.KeyDown -> {
                 _tempHardwareReturnKeyPressed = true
-                // This prevents two new line characters from being added for one hardware return
-                // key press.
+                // This prevents two new line characters from being added for one hardware return key press.
                 true
             }
 
@@ -359,7 +395,9 @@ internal class TextInputService : PlatformTextInputService {
     private fun sendEditCommand(vararg commands: EditCommand) {
         val commandList = commands.toList()
         _tempCurrentInputSession?.apply(commandList)
-        currentInput?.let { input -> input.onEditCommand(commandList) }
+        currentInput?.let { input ->
+            input.onEditCommand(commandList)
+        }
     }
 
     private fun getCursorPos(): Int? {
@@ -375,10 +413,11 @@ internal class TextInputService : PlatformTextInputService {
 
     private fun imeActionRequired(): Boolean =
         currentImeOptions?.run {
-            singleLine ||
-                (imeAction != ImeAction.None &&
+            singleLine || (
+                imeAction != ImeAction.None &&
                     imeAction != ImeAction.Default &&
-                    !(imeAction == ImeAction.Search && _tempHardwareReturnKeyPressed))
+                    !(imeAction == ImeAction.Search && _tempHardwareReturnKeyPressed)
+                )
         } ?: false
 
     private fun runImeActionIfRequired(): Boolean {
@@ -402,82 +441,82 @@ internal class TextInputService : PlatformTextInputService {
 
     private fun getState(): TextFieldValue? = currentInput?.value
 
-    private fun createInputConnection() =
-        object : InputConnection {
+    private fun createInputConnection() = object : InputConnection {
 
-            /**
-             * Inserts a character into the displayed text. Add the character text to your class’s
-             * backing store at the index corresponding to the cursor and redisplay the text.
-             * https://developer.apple.com/documentation/uikit/uikeyinput/1614543-inserttext
-             *
-             * @param text A string object representing the character typed on the system keyboard.
-             */
-            override fun insertText(text: String) {
-                if (DEBUG) {
-                    log(TAG, "$DEBUG_CLASS.insertText text: ${text}")
-                }
-                if (text == "\n") {
-                    if (runImeActionIfRequired()) {
-                        return
-                    }
-                }
-                getCursorPos()?.let { _tempCursorPos = it + text.length }
-                sendEditCommand(CommitTextCommand(text, 1))
+        /**
+         * Inserts a character into the displayed text.
+         * Add the character text to your class’s backing store at the index corresponding to the cursor and redisplay the text.
+         * https://developer.apple.com/documentation/uikit/uikeyinput/1614543-inserttext
+         * @param text A string object representing the character typed on the system keyboard.
+         */
+        override fun insertText(text: String) {
+            if (DEBUG) {
+                log(TAG, "$DEBUG_CLASS.insertText text: ${text}")
             }
-
-            /**
-             * Deletes a character from the displayed text. Remove the character just before the
-             * cursor from your class’s backing store and redisplay the text.
-             * https://developer.apple.com/documentation/uikit/uikeyinput/1614572-deletebackward
-             */
-            override fun deleteBackward() {
-                if (DEBUG) {
-                    log(TAG, "$DEBUG_CLASS.deleteBackward")
+            if (text == "\n") {
+                if (runImeActionIfRequired()) {
+                    return
                 }
-                // Before this function calls, iOS changes selection in setSelectedTextRange.
-                // All needed characters should be allready selected, and we can just remove them.
-                sendEditCommand(BackspaceCommand())
             }
+            getCursorPos()?.let {
+                _tempCursorPos = it + text.length
+            }
+            sendEditCommand(CommitTextCommand(text, 1))
+        }
 
-            override fun performEditorAction(editorAction: Int): Boolean {
-                if (DEBUG) {
-                    log(TAG, "$DEBUG_CLASS.performEditorAction($editorAction)")
-                }
-                if (editorAction == EnterKeyType.NEWLINE.value) {
-                    // TODO(OHOS-IME): Consolidate newline submission into a single path.
-                    // Some IMEs may send both insertText("\n") and performEditorAction(NEWLINE)
-                    // for one Enter press, which can cause duplicate newlines.
-                    sendEditCommand(CommitTextCommand("\n", 1))
-                    return true
-                }
-                val imeAction =
-                    when (editorAction) {
-                        EnterKeyType.UNSPECIFIED.value -> ImeAction.Default
-                        EnterKeyType.DONE.value -> ImeAction.Done
-                        EnterKeyType.SEND.value -> ImeAction.Send
-                        EnterKeyType.SEARCH.value -> ImeAction.Search
-                        EnterKeyType.PREVIOUS.value -> ImeAction.Previous
-                        EnterKeyType.NEXT.value -> ImeAction.Next
-                        EnterKeyType.GO.value -> ImeAction.Go
-                        else -> {
-                            log(
-                                TAG,
-                                "$DEBUG_CLASS.performEditorAction - IME sends unsupported Editor Action: $editorAction",
-                            )
-                            ImeAction.Default
-                        }
-                    }
-                currentInput?.let { input -> input.onImeActionPerformed(imeAction) }
+        /**
+         * Deletes a character from the displayed text.
+         * Remove the character just before the cursor from your class’s backing store and redisplay the text.
+         * https://developer.apple.com/documentation/uikit/uikeyinput/1614572-deletebackward
+         */
+        override fun deleteBackward() {
+            if (DEBUG) {
+                log(TAG, "$DEBUG_CLASS.deleteBackward")
+            }
+            // Before this function calls, iOS changes selection in setSelectedTextRange.
+            // All needed characters should be allready selected, and we can just remove them.
+            sendEditCommand(
+                BackspaceCommand()
+            )
+        }
+
+        override fun performEditorAction(editorAction: Int): Boolean {
+            if (DEBUG) {
+                log(TAG, "$DEBUG_CLASS.performEditorAction($editorAction)")
+            }
+            if (editorAction == EnterKeyType.NEWLINE.value) {
+                // TODO(OHOS-IME): Consolidate newline submission into a single path.
+                // Some IMEs may send both insertText("\n") and performEditorAction(NEWLINE)
+                // for one Enter press, which can cause duplicate newlines.
+                sendEditCommand(CommitTextCommand("\n", 1))
                 return true
             }
+            val imeAction = when (editorAction) {
+                EnterKeyType.UNSPECIFIED.value -> ImeAction.Default
+                EnterKeyType.DONE.value -> ImeAction.Done
+                EnterKeyType.SEND.value -> ImeAction.Send
+                EnterKeyType.SEARCH.value -> ImeAction.Search
+                EnterKeyType.PREVIOUS.value -> ImeAction.Previous
+                EnterKeyType.NEXT.value -> ImeAction.Next
+                EnterKeyType.GO.value -> ImeAction.Go
+                else -> {
+                    log(TAG, "$DEBUG_CLASS.performEditorAction - IME sends unsupported Editor Action: $editorAction")
+                    ImeAction.Default
+                }
+            }
+            currentInput?.let { input ->
+                input.onImeActionPerformed(imeAction)
+            }
+            return true
         }
+    }
 }
 
 private data class CurrentInput(
     var value: TextFieldValue,
     val textConfig: OhosTextConfig,
     val onEditCommand: (List<EditCommand>) -> Unit,
-    val onImeActionPerformed: (ImeAction) -> Unit,
+    val onImeActionPerformed: (ImeAction) -> Unit
 )
 
 internal fun log(tag: String, message: String) {

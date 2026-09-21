@@ -102,6 +102,11 @@ object OhosTrace {
         UiTrace.traceValue(module, subsystem, metric, value, unit)
     }
 
+    fun beginChain(sectionName: String): TraceChainToken {
+        return UiTrace.beginChain(sectionName)
+    }
+
+    @Deprecated("Use beginChain(sectionName) with a JetBrains-style section name")
     fun beginChain(module: String, subsystem: String, event: String): TraceChainToken {
         return UiTrace.beginChain(module, subsystem, event)
     }
@@ -110,10 +115,20 @@ object OhosTrace {
         UiTrace.endChain(token)
     }
 
+    inline fun <T> withChain(sectionName: String, block: (TraceChainToken) -> T): T {
+        return UiTrace.withChain(sectionName, block)
+    }
+
+    @Deprecated("Use withChain(sectionName) with a JetBrains-style section name")
     inline fun <T> withChain(module: String, subsystem: String, event: String, block: (TraceChainToken) -> T): T {
         return UiTrace.withChain(module, subsystem, event, block)
     }
 
+    fun tracePoint(sectionName: String, value: Long? = null) {
+        UiTrace.tracePoint(sectionName, value)
+    }
+
+    @Deprecated("Use tracePoint(sectionName) with a JetBrains-style section name")
     fun tracePoint(module: String, subsystem: String, event: String, value: Long? = null, unit: String? = null) {
         UiTrace.tracePoint(module, subsystem, event, value, unit)
     }
@@ -139,3 +154,4 @@ object OhosTrace {
 
 typealias SyncTraceInterface = androidx.compose.ui.util.SyncTraceInterface
 typealias TraceChainToken = androidx.compose.ui.util.TraceChainToken
+

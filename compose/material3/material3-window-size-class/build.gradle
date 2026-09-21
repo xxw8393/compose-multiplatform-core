@@ -32,6 +32,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.material3") {
         androidLibrary {
             namespace = "org.jetbrains.androidx.compose.material3.windowsizeclass"
@@ -41,11 +42,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -53,10 +50,12 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
+            //region ohos
             implementation(project(":compose:ui:ui-util"))
             api(project(":compose:runtime:runtime"))
             api(project(":compose:ui:ui"))
             api(project(":compose:ui:ui-unit"))
+            //endregion
         }
 
         commonTest.dependencies {
@@ -116,16 +115,6 @@ androidXMultiplatform {
         nativeTest {
             dependsOn(nonJvmTest)
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(nativeTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
     }
 }
 

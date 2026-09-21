@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastAny
 import androidx.compose.ui.util.fastFold
 import androidx.compose.ui.util.fastForEach
+import androidx.compose.ui.platform.TransitionPerformanceHook
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
 import kotlin.jvm.JvmName
@@ -1181,6 +1182,10 @@ protected constructor(
                 (deltaT / durationScale.toDouble()).roundToLong()
             }
         playTimeNanos = scaledPlayTimeNanos
+        TransitionPerformanceHook.onTransitionFrame(
+            label.orEmpty(),
+            scaledPlayTimeNanos / 1_000_000L,
+        )
         onFrame(scaledPlayTimeNanos, durationScale == 0f)
     }
 
@@ -1224,6 +1229,11 @@ protected constructor(
     internal fun onTransitionStart(frameTimeNanos: Long) {
         startTimeNanos = frameTimeNanos
         transitionState.isRunning = true
+        TransitionPerformanceHook.onTransitionStart(
+            label.orEmpty(),
+            transitionState.currentState.toString(),
+            targetState.toString(),
+        )
     }
 
     // Called when the Transition is being disposed to clean up any state
@@ -1235,6 +1245,8 @@ protected constructor(
     // onTransitionStart and onTransitionEnd are symmetric. Both are called from onFrame
     @OptIn(InternalAnimationApi::class)
     internal fun onTransitionEnd() {
+        val durationMs = if (playTimeNanos > 0L) playTimeNanos / 1_000_000L else 0L
+        TransitionPerformanceHook.onTransitionEnd(label.orEmpty(), durationMs)
         startTimeNanos = AnimationConstants.UnspecifiedTime
         if (
             transitionState is MutableTransitionState || transitionState is DeferredTransitionState

@@ -1,0 +1,35 @@
+# Build artifacts
+entry/build/
+build/
+entry/.cxx/
+
+# Native libraries (copied from build output)
+entry/libs/arm64-v8a/libkn.so
+entry/libs/x86_64/libkn.so
+entry/src/main/cpp/include/libkn_api.h
+
+# OHOS module cache
+oh_modules/
+entry/oh_modules/
+node_modules/
+
+# IDE
+.idea/
+.vscode/
+*.iml
+local.properties
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Hvigor cache
+.hvigor/
+hvigor/hvigor-config.json5.bak
+hvigorw.js
+.cxx/
+
+# Signing (generated during build)
+*.p12
+*.cer
+*.p7b

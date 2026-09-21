@@ -846,6 +846,7 @@ fun BasicTextField(
             lastTextValue = newTextFieldValueState.text
 
             if (stringChangedSinceLastInvocation) {
+                androidx.compose.ui.platform.TextInputPerformanceHook.onKeyEvent()
                 onValueChange(newTextFieldValueState.text)
             }
         },

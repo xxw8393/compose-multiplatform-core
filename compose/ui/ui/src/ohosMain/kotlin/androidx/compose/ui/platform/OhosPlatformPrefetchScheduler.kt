@@ -26,6 +26,22 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.jetbrains.skiko.currentNanoTime
 
+/**
+ * Lifecycle callbacks for OHOS prefetch requests that hold composition resources.
+ *
+ * The scheduler checks [isValid] even when no frame budget remains, and calls [cancel] when a
+ * request becomes invalid or its owner is disposed. [onFrame] identifies one shared scheduler frame
+ * so requests from different containers can share a per-frame work limit.
+ */
+@InternalComposeUiApi
+interface OhosPlatformPrefetchRequest : PlatformPrefetchRequest {
+    val isValid: Boolean
+
+    fun onFrame(frameId: Long)
+
+    fun cancel()
+}
+
 /** OHOS implementation of the Beta platform prefetch contract. */
 @OptIn(InternalComposeUiApi::class)
 internal object OhosPlatformPrefetchScheduler {
@@ -38,12 +54,15 @@ internal object OhosPlatformPrefetchScheduler {
     private val requestScope = PrefetchRequestScopeImpl()
     private val vsyncIntervalTracker = OhosVsyncIntervalTracker()
 
-    @Volatile private var executionScheduled = false
+    @Volatile
+    private var executionScheduled = false
     private var frameStartTimeNanos = 0L
+    private var lastAcceptedFrameTimeNanos = 0L
     private var frameId = 0L
     private var activeFusionOwnerCount = 0
 
-    @Volatile private var frameIntervalNanos = 1_000_000_000L / 60
+    @Volatile
+    private var frameIntervalNanos = 1_000_000_000L / 60
 
     fun createOwner(requestFrame: () -> Unit) =
         OhosPlatformPrefetchSchedulerOwner(this, requestFrame)
@@ -67,47 +86,65 @@ internal object OhosPlatformPrefetchScheduler {
         priority: Int,
         request: PlatformPrefetchRequest,
     ) {
-        val shouldRequestFrame =
+        val enqueued =
             synchronized(lock) {
-                if (owner.isDisposed) return
-                val task = PrefetchTask(owner, priority, request)
-                if (priority == HighPriority) queue.add(0, task) else queue.add(task)
-                if (!executionScheduled) {
+                if (owner.isDisposed) {
+                    false
+                } else {
+                    val task = PrefetchTask(owner, priority, request)
+                    if (priority == HighPriority) queue.add(0, task) else queue.add(task)
                     executionScheduled = true
+                    true
+                }
+            }
+        if (enqueued) {
+            // A previously queued owner's frame request may be suspended while its page is hidden.
+            // Always wake the submitting owner; the platform coalesces its invalidations.
+            owner.requestFrame()
+        } else {
+            (request as? OhosPlatformPrefetchRequest)?.cancel()
+        }
+    }
+
+    internal fun disposeOwner(owner: OhosPlatformPrefetchSchedulerOwner) {
+        val result = synchronized(lock) {
+            if (owner.isDisposed) return
+            owner.isDisposed = true
+            if (owner.usesFusionIdleBudget) {
+                owner.usesFusionIdleBudget = false
+                activeFusionOwnerCount = max(0, activeFusionOwnerCount - 1)
+                if (activeFusionOwnerCount == 0) {
+                    requestScope.budgetSource = OhosPrefetchBudgetSource.TrustedVsyncDeadline
+                    requestScope.localDeadlineNanos = 0L
+                }
+            }
+            val removedRequests = mutableListOf<PlatformPrefetchRequest>()
+            queue.removeAll {
+                if (it.owner === owner) {
+                    removedRequests.add(it.request)
                     true
                 } else {
                     false
                 }
             }
-        if (shouldRequestFrame) owner.requestFrame()
-    }
-
-    internal fun disposeOwner(owner: OhosPlatformPrefetchSchedulerOwner) {
-        val result =
-            synchronized(lock) {
-                if (owner.isDisposed) return
-                owner.isDisposed = true
-                if (owner.usesFusionIdleBudget) {
-                    owner.usesFusionIdleBudget = false
-                    activeFusionOwnerCount = max(0, activeFusionOwnerCount - 1)
-                    if (activeFusionOwnerCount == 0) {
-                        requestScope.budgetSource = OhosPrefetchBudgetSource.TrustedVsyncDeadline
-                        requestScope.localDeadlineNanos = 0L
-                    }
-                }
-                val queueSizeBefore = queue.size
-                queue.removeAll { it.owner === owner }
-                if (queue.isEmpty()) executionScheduled = false
-                OwnerDisposalResult(
-                    removedTaskCount = queueSizeBefore - queue.size,
-                    remainingTaskCount = queue.size,
-                )
-            }
+            if (queue.isEmpty()) executionScheduled = false
+            OwnerDisposalResult(
+                removedRequests = removedRequests,
+                remainingTaskCount = queue.size,
+                ownersToRequestFrame = pendingOwnersLocked(),
+            )
+        }
+        // Cancellation can dispose precomposed content; do not call back while holding the queue
+        // lock or before all requests belonging to this owner have been removed.
+        result.removedRequests.forEach { (it as? OhosPlatformPrefetchRequest)?.cancel() }
+        // The outstanding frame request may have belonged to the disposed owner. Ensure another
+        // container can continue draining the shared queue without waiting for new prefetch work.
+        result.ownersToRequestFrame.forEach { it.requestFrame() }
         OhosTrace.traceValue(
             "ui",
             "lazy_prefetch",
             "owner_disposed_task_count",
-            result.removedTaskCount.toLong(),
+            result.removedRequests.size.toLong(),
             "count",
         )
         OhosTrace.traceValue(
@@ -169,16 +206,29 @@ internal object OhosPlatformPrefetchScheduler {
 
     internal fun onFrame(frameTimeNanos: Long) {
         OhosTrace.traceSync("compose:lazy:prefetch:shared_do_frame") {
+            var ownersToRequestFrame = emptyList<OhosPlatformPrefetchSchedulerOwner>()
             val shouldExecute =
                 synchronized(lock) {
                     if (!executionScheduled || queue.isEmpty()) {
                         false
+                    } else if (
+                        frameTimeNanos <= 0L || frameTimeNanos <= lastAcceptedFrameTimeNanos
+                    ) {
+                        // Every container can report the same native VSync. A later callback must
+                        // not reset the shared budget or text batch limit after an earlier drain.
+                        // Invalid/stale callbacks do not consume the outstanding frame request.
+                        ownersToRequestFrame = pendingOwnersLocked()
+                        false
                     } else {
+                        lastAcceptedFrameTimeNanos = frameTimeNanos
                         executionScheduled = false
                         true
                     }
                 }
-            if (!shouldExecute) return@traceSync
+            if (!shouldExecute) {
+                ownersToRequestFrame.forEach { it.requestFrame() }
+                return@traceSync
+            }
             frameId++
             frameIntervalNanos = vsyncIntervalTracker.onVsync(frameTimeNanos)
             // The raw timestamp remains useful for interval estimation, but the trusted fallback
@@ -223,25 +273,25 @@ internal object OhosPlatformPrefetchScheduler {
                 }
             }
 
-            val ownerToRequestFrame =
+            val ownersToRequestFrame =
                 synchronized(lock) {
-                    if (queue.isEmpty()) {
-                        executionScheduled = false
-                        null
-                    } else if (!executionScheduled) {
-                        executionScheduled = true
-                        queue.first().owner
-                    } else {
-                        null
-                    }
+                    executionScheduled = queue.isNotEmpty()
+                    pendingOwnersLocked()
                 }
-            ownerToRequestFrame?.requestFrame()
+            // Any queued owner may be hidden. Request each distinct owner so a visible container
+            // can keep the shared queue progressing; native invalidation is already coalesced.
+            ownersToRequestFrame.forEach { it.requestFrame() }
             OhosTrace.traceValue("compose:lazy:prefetch:available_time_nanos", 0L)
         }
     }
 
     private fun runRequest(task: PrefetchTask): Boolean {
-        if (task.owner.isDisposed) return false
+        val lifecycleRequest = task.request as? OhosPlatformPrefetchRequest
+        if (task.owner.isDisposed || lifecycleRequest?.isValid == false) {
+            lifecycleRequest?.cancel()
+            return false
+        }
+        lifecycleRequest?.onFrame(frameId)
         val availableTimeNanos = requestScope.availableTimeNanos()
         OhosTrace.traceValue("compose:lazy:prefetch:available_time_nanos", availableTimeNanos)
         if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
@@ -256,12 +306,11 @@ internal object OhosPlatformPrefetchScheduler {
         if (availableTimeNanos <= 0L) {
             return true
         }
-        val hasMoreWork =
-            OhosTrace.traceSync("compose:lazy:prefetch:execute") {
-                LazyPrefetchTrace.withFrame(frameId) {
-                    with(task.request) { requestScope.execute() }
-                }
+        val hasMoreWork = OhosTrace.traceSync("compose:lazy:prefetch:execute") {
+            LazyPrefetchTrace.withFrame(frameId) {
+                with(task.request) { requestScope.execute() }
             }
+        }
         requestScope.isFrameIdle = false
         return hasMoreWork && !task.owner.isDisposed
     }
@@ -272,7 +321,14 @@ internal object OhosPlatformPrefetchScheduler {
         val request: PlatformPrefetchRequest,
     )
 
-    private data class OwnerDisposalResult(val removedTaskCount: Int, val remainingTaskCount: Int)
+    private fun pendingOwnersLocked(): List<OhosPlatformPrefetchSchedulerOwner> =
+        queue.map { it.owner }.distinct()
+
+    private data class OwnerDisposalResult(
+        val removedRequests: List<PlatformPrefetchRequest>,
+        val remainingTaskCount: Int,
+        val ownersToRequestFrame: List<OhosPlatformPrefetchSchedulerOwner>,
+    )
 
     private class PrefetchRequestScopeImpl : PlatformPrefetchRequestScope {
         var isFrameIdle = false
@@ -297,13 +353,14 @@ internal object OhosPlatformPrefetchScheduler {
 private fun Boolean.asInt(): Int = if (this) 1 else 0
 
 @OptIn(InternalComposeUiApi::class)
-internal class OhosPlatformPrefetchSchedulerOwner
-internal constructor(
+internal class OhosPlatformPrefetchSchedulerOwner internal constructor(
     private val scheduler: OhosPlatformPrefetchScheduler,
     private val requestFrameCallback: () -> Unit,
 ) : PlatformPrefetchScheduler {
-    @Volatile internal var isDisposed = false
-    @Volatile internal var usesFusionIdleBudget = false
+    @Volatile
+    internal var isDisposed = false
+    @Volatile
+    internal var usesFusionIdleBudget = false
 
     override fun scheduleHighPriorityPrefetch(request: PlatformPrefetchRequest) {
         scheduler.scheduleHighPriorityPrefetch(this, request)

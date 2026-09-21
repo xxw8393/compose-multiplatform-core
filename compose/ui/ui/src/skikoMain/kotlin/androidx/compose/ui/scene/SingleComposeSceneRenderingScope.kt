@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.FrameRecomposer
  *
  * @param scheduleFrame Requests the host to run a frame. Must be idempotent/coalescing:
  *  it may be called multiple times before a frame actually runs.
+ * @param enableContinuousMotionMeasureLayoutOptimization Allows a host to skip the pre-draw
+ *  measure/layout pass during continuous motion. The trailing pass in [ComposeScene.draw] remains.
  *
  * TODO: Deprecate this class once platforms drive [FrameRecomposer.performFrame] and the scene
  *  phases directly (e.g. integrated with their native layout/draw scheduling).
@@ -43,6 +45,9 @@ import androidx.compose.ui.platform.FrameRecomposer
 @InternalComposeUiApi
 class SingleComposeSceneRenderingScope(
     private val scheduleFrame: () -> Unit,
+    // region OHOS
+    private val enableContinuousMotionMeasureLayoutOptimization: Boolean = false,
+    // endregion
 ) {
     private var isRendering = false
 
@@ -72,14 +77,52 @@ class SingleComposeSceneRenderingScope(
      * drive all animations in the content (and any other code using [withFrameNanos]).
      */
     fun ComposeScene.render(frameRecomposer: FrameRecomposer, canvas: Canvas, nanoTime: Long) {
+        // region OHOS
+        val baseScene = if (enableContinuousMotionMeasureLayoutOptimization) {
+            this as? BaseComposeScene
+        } else {
+            null
+        }
+        val isContinuousMotionFrame = if (baseScene != null) {
+            MotionFrameRuntime.updateContinuousMotion(
+                scene = baseScene,
+                broadcastFrameClockHasAwaiters = frameRecomposer.hasFrameClockAwaiters,
+            )
+        } else {
+            false
+        }
+        // endregion
         postponingSceneInvalidations {
+            var skipInitialMeasureAndLayout = false
             FrameComposePhaseMetrics.recordSplitSceneFrame(
                 runFrame = { frameRecomposer.performFrame(nanoTime) },
-                runMeasureAndLayout = ::measureAndLayout,
-                runDraw = { draw(canvas) },
+                runMeasureAndLayout = {
+                    skipInitialMeasureAndLayout =
+                        baseScene?.canSkipInitialMeasureAndLayout(isContinuousMotionFrame) == true
+                    if (!skipInitialMeasureAndLayout) {
+                        measureAndLayout()
+                    }
+                },
+                runDraw = {
+                    if (skipInitialMeasureAndLayout) {
+                        checkNotNull(baseScene).drawWithContinuousMotionOptimization(canvas)
+                    } else {
+                        draw(canvas)
+                    }
+                },
             )
+            if (baseScene != null) {
+                MotionFrameRuntime.updateContinuousMotion(
+                    scene = baseScene,
+                    broadcastFrameClockHasAwaiters = frameRecomposer.hasFrameClockAwaiters,
+                )
+            }
         }
-        if (hasInvalidations()) {
+        // region OHOS
+        val hasPlatformFrameClockActivity =
+            baseScene != null && MotionFrameRuntime.hasPlatformFrameClockActivity()
+        // endregion
+        if (hasInvalidations() || hasPlatformFrameClockActivity) {
             scheduleFrame()
         }
     }

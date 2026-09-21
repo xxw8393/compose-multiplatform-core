@@ -66,18 +66,7 @@ def addMavenRepositories(RepositoryHandler handler) {
     }
     */
     if (true /* In JetBrains Fork */) {
-        def composeKotlinLocalRepo =
-                gradle.startParameter.projectProperties.get("compose.kotlin.local.repo") ?:
-                        System.getProperty("compose.kotlin.local.repo") ?:
-                                System.getenv("KOTLIN_LOCAL_REPO")
-        if (composeKotlinLocalRepo != null && !composeKotlinLocalRepo.trim().isEmpty()) {
-            handler.maven {
-                url = new File(composeKotlinLocalRepo).toURI()
-                content {
-                    includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
-                }
-            }
-        }
+        handler.mavenCentral()
         handler.google {
             content {
                 includeGroupByRegex("androidx.*")
@@ -85,13 +74,15 @@ def addMavenRepositories(RepositoryHandler handler) {
                 includeGroupByRegex("com\\.google.*")
             }
         }
-        handler.mavenCentral()
         handler.gradlePluginPortal()
+        // Custom Kotlin and OHOS dependencies are available through the public Maven group.
+        //region ohos
+        handler.maven {
+            url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public/"
+        }
+        //endregion
         handler.maven {
             url = "https://packages.jetbrains.team/maven/p/cmp/dev"
-        }
-        handler.maven {
-            url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public"
         }
         handler.maven {
             url = "https://packages.jetbrains.team/maven/p/kt/dev"

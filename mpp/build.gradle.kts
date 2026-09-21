@@ -3,9 +3,9 @@ import org.jetbrains.androidx.build.ComposePlatforms
 import org.jetbrains.androidx.build.ComposeProperties
 import org.jetbrains.androidx.build.JetBrainsPublication
 
-// this module depends on publishing modules info, so we need to initialize them first
-JetBrainsPublication.projectPathToComponent.keys.forEach {
-    evaluationDependsOn(it)
+// this module depends on all other modules info, so we need to initialize them first
+(rootProject.allprojects - project).forEach {
+    evaluationDependsOn(it.path)
 }
 
 val libraryToComponents = JetBrainsPublication.libraryToComponents
@@ -79,6 +79,71 @@ tasks.register("testIos") {
     dependsOn(":compose:ui:ui:$iosTestSubtaskName")
     dependsOn(":compose:material3:material3:$iosTestSubtaskName")
     dependsOn(":compose:foundation:foundation:$iosTestSubtaskName")
+}
+
+val testOhosArm64Paths = listOf(
+    ":compose:runtime:runtime",
+    ":compose:ui:ui-text",
+    ":compose:ui:ui",
+    ":compose:ui:ui-graphics",
+    ":compose:ui:ui-test",
+    ":compose:ui:ui-geometry",
+    ":compose:ui:ui-unit",
+    ":compose:ui:ui-util",
+    ":compose:animation:animation-core",
+    ":compose:ui:ui-test-junit4",
+    ":compose:material3:material3",
+    ":compose:material3:material3-window-size-class",
+    ":compose:material3:material3-adaptive-navigation-suite",
+    ":compose:material3:adaptive:adaptive-layout",
+    ":compose:material3:adaptive:adaptive-navigation3",
+    ":compose:foundation:foundation",
+    ":collection:collection",
+    ":graphics:graphics-shapes",
+)
+val ohosEnableLinkGate = providers.gradleProperty("ohos.enableLinkGate").orNull?.toBoolean() == true
+val testOhosArm64CandidateTasks = buildList {
+    add("ohosArm64Test")
+    add("compileTestKotlinOhosArm64")
+    if (ohosEnableLinkGate) add("linkDebugTestOhosArm64")
+}
+tasks.register("testOhosArm64") {
+    group = "verification"
+    description =
+        "OHOS arm64: prefers ohosArm64Test, else compileTestKotlinOhosArm64; optional linkDebugTestOhosArm64 when -Pohos.enableLinkGate=true."
+
+    val resolvedLines = mutableListOf<String>()
+    testOhosArm64Paths.forEach { path ->
+        val targetProject = rootProject.project(path)
+        val taskName = testOhosArm64CandidateTasks.firstOrNull {
+            targetProject.tasks.findByName(it) != null
+        }
+        if (taskName != null) {
+            dependsOn(targetProject.tasks.named(taskName))
+            resolvedLines.add("$path -> $taskName")
+        } else {
+            logger.warn("testOhosArm64: skip {} (no {})", path, testOhosArm64CandidateTasks.joinToString("/"))
+        }
+    }
+    val resolvedSummary = resolvedLines.joinToString("; ")
+    val linkGateEnabled = ohosEnableLinkGate
+    doLast {
+        this.logger.lifecycle("")
+        if (resolvedSummary.isEmpty()) {
+            this.logger.lifecycle("testOhosArm64: nothing scheduled (no matching tasks in listed modules).")
+        } else {
+            this.logger.lifecycle("testOhosArm64: {}", resolvedSummary)
+        }
+        if (!linkGateEnabled) {
+            this.logger.lifecycle(
+                "Link gate disabled by default. Enable only in CI when needed: -Pohos.enableLinkGate=true",
+            )
+        }
+    }
+}
+
+tasks.register("testComposeJvmUIKitOhos") {
+    dependsOn("testComposeModules", "testIos", "testOhosArm64")
 }
 
 tasks.register("testRuntimeNative") {
@@ -157,4 +222,3 @@ fun allTasksForPublishingProjectsWith(name: String): List<Task> =
              null
          }
     }
-

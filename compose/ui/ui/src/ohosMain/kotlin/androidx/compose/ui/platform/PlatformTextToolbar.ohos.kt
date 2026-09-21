@@ -21,18 +21,13 @@ import androidx.compose.ui.arkui.messenger.Messenger
 import androidx.compose.ui.arkui.messenger.onReceive
 import androidx.compose.ui.arkui.messenger.send
 import androidx.compose.ui.geometry.Rect
-import org.jetbrains.skiko.IClipboardProxy
-import org.jetbrains.skiko.PlatformProxy
 
 /**
- * PlatformTextToolbar
- *
- * @author gavinbaoliu
- * @since 2025/3/12
+ * PlatformTextToolbar — ArkUI selection menu via Messenger.
+ * Paste enablement uses [Clipboard.hasText] / system pasteboard (napi), same as iOS UIPasteboard.
  */
 internal class PlatformTextToolbar(
     private val messenger: Messenger,
-    private val clipboardProxy: IClipboardProxy
 ) : TextToolbar {
 
     private var onCopyRequested: (() -> Unit)? = null
@@ -43,10 +38,6 @@ internal class PlatformTextToolbar(
     override var status: TextToolbarStatus = TextToolbarStatus.Hidden
 
     init {
-        // Ensure clipboard proxy is available BEFORE selection manager decides whether Paste is enabled.
-        // Otherwise `canPaste()` will always be false and Paste menu item won't appear.
-        PlatformProxy.clipboardProxy = clipboardProxy
-
         messenger.onReceive(RECEIVE_ON_CUT, ::onCut)
         messenger.onReceive(RECEIVE_ON_COPY, ::onCopy)
         messenger.onReceive(RECEIVE_ON_PASTE, ::onPaste)
@@ -67,7 +58,6 @@ internal class PlatformTextToolbar(
         this.onCutRequested = onCutRequested
         this.onSelectAllRequested = onSelectAllRequested
         if (shouldShowMenu()) {
-            PlatformProxy.clipboardProxy = clipboardProxy
             messenger.send(
                 type = SEND_SHOW_MENU,
                 message = makeMessage(rect, onCopyRequested, onPasteRequested, onCutRequested, onSelectAllRequested)

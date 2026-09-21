@@ -19,10 +19,14 @@ package androidx.compose.material3
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.internal.ProvideContentColorTextStyle
 import androidx.compose.material3.internal.Strings
 import androidx.compose.material3.internal.getString
@@ -35,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
@@ -45,6 +50,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.takeOrElse
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 /**
  * [Material Design basic dialog](https://m3.material.io/components/dialogs/overview)
@@ -340,65 +347,147 @@ internal fun AlertDialogContent(
         tonalElevation = tonalElevation,
     ) {
         Column(modifier = Modifier.padding(AlertDialogDefaults.dialogPadding)) {
-            icon?.let {
-                CompositionLocalProvider(LocalContentColor provides iconContentColor) {
-                    Box(Modifier.padding(IconPadding).align(Alignment.CenterHorizontally)) {
-                        icon()
-                    }
-                }
-            }
-            title?.let {
-                val textStyle =
-                    if (shouldUsePrecisionPointerComponentSizing.value) {
-                        MaterialTheme.typography.headlineSmall.copy(
-                            fontSize = 20.sp,
-                            lineHeight = 26.sp,
-                        )
-                    } else {
-                        DialogTokens.HeadlineFont.value
-                    }
-                ProvideContentColorTextStyle(
-                    contentColor = titleContentColor,
-                    textStyle = textStyle,
-                ) {
-                    Box(
-                        // Align the title to the center when an icon is present.
-                        Modifier.padding(TitlePadding)
-                            .align(
-                                if (icon == null) {
-                                    Alignment.Start
+            AlertDialogScrollableLayout(
+                icon =
+                    icon?.let {
+                        @Composable {
+                            CompositionLocalProvider(LocalContentColor provides iconContentColor) {
+                                Box(Modifier.padding(IconPadding)) { icon() }
+                            }
+                        }
+                    },
+                title =
+                    title?.let {
+                        @Composable {
+                            val textStyle =
+                                if (shouldUsePrecisionPointerComponentSizing.value) {
+                                    MaterialTheme.typography.headlineSmall.copy(
+                                        fontSize = 20.sp,
+                                        lineHeight = 26.sp,
+                                    )
                                 } else {
-                                    Alignment.CenterHorizontally
+                                    DialogTokens.HeadlineFont.value
                                 }
-                            )
-                    ) {
-                        title()
-                    }
-                }
-            }
-            text?.let {
-                val textStyle = DialogTokens.SupportingTextFont.value
-                ProvideContentColorTextStyle(
-                    contentColor = textContentColor,
-                    textStyle = textStyle,
-                ) {
-                    Box(
-                        Modifier.weight(weight = 1f, fill = false)
-                            .padding(AlertDialogDefaults.textPadding)
-                            .align(Alignment.Start)
-                    ) {
-                        text()
-                    }
-                }
-            }
+                            ProvideContentColorTextStyle(
+                                contentColor = titleContentColor,
+                                textStyle = textStyle,
+                            ) {
+                                Box(Modifier.padding(TitlePadding)) { title() }
+                            }
+                        }
+                    },
+                text =
+                    text?.let {
+                        @Composable {
+                            ProvideContentColorTextStyle(
+                                contentColor = textContentColor,
+                                textStyle = DialogTokens.SupportingTextFont.value,
+                            ) {
+                                Box(Modifier.padding(AlertDialogDefaults.textPadding)) { text() }
+                            }
+                        }
+                    },
+                centerTitle = icon != null,
+            )
             Box(modifier = Modifier.align(Alignment.End)) {
-                val textStyle = DialogTokens.ActionLabelTextFont.value
                 ProvideContentColorTextStyle(
                     contentColor = buttonContentColor,
-                    textStyle = textStyle,
+                    textStyle = DialogTokens.ActionLabelTextFont.value,
                     content = buttons,
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.AlertDialogScrollableLayout(
+    icon: (@Composable () -> Unit)?,
+    title: (@Composable () -> Unit)?,
+    text: @Composable (() -> Unit)?,
+    centerTitle: Boolean,
+) {
+    val scrollState = rememberScrollState()
+    SubcomposeLayout(Modifier.weight(weight = 1f, fill = false)) { constraints ->
+        val iconPlaceable =
+            icon?.let {
+                subcompose(IconSlotId) { icon() }[0].measure(constraints.copy(minHeight = 0))
+            }
+
+        val iconHeight = iconPlaceable?.height ?: 0
+
+        val titlePlaceable =
+            title?.let {
+                //region ohos
+                subcompose(TitleSlotId) { Box { title() } }[0]
+                    .measure(constraints.copy(minHeight = 0))
+                //endregion
+            }
+
+        val titleHeight = titlePlaceable?.height ?: 0
+        val textPositionY = iconHeight + titleHeight
+
+        val plainTextPlaceable =
+            text?.let {
+                subcompose(TextProbeSlotId) { text() }[0].measure(
+                    constraints.copy(minHeight = 0, maxWidth = constraints.maxWidth),
+                )
+            }
+
+        val layoutHeight = textPositionY + (plainTextPlaceable?.height ?: 0)
+
+        val needsScroll =
+            constraints.hasBoundedHeight &&
+                layoutHeight > constraints.maxHeight &&
+                text != null
+
+        val textPlaceable =
+            if (needsScroll) {
+                val scrollText = text
+                val remainingHeight = (constraints.maxHeight - textPositionY).coerceAtLeast(0)
+                val minTextHeight =
+                    minOf(
+                        (plainTextPlaceable!!.height * MinVisibleTextHeightFraction).roundToInt(),
+                        (constraints.maxHeight * MinTextAreaFraction).roundToInt(),
+                        remainingHeight,
+                    )
+                val maxTextHeight = remainingHeight.coerceAtLeast(minTextHeight)
+                subcompose(ScrollTextSlotId) {
+                    Box(
+                        Modifier
+                            .heightIn(max = maxTextHeight.toDp())
+                            .verticalScroll(scrollState),
+                    ) {
+                        scrollText()
+                    }
+                }[0].measure(
+                    constraints.copy(
+                        minHeight = 0,
+                        maxHeight = maxTextHeight,
+                    ),
+                )
+            } else {
+                plainTextPlaceable
+            }
+
+        val layoutWidth =
+            if (constraints.hasBoundedWidth) {
+                constraints.maxWidth
+            } else {
+                max(
+                    iconPlaceable?.width ?: 0,
+                    max(titlePlaceable?.width ?: 0, textPlaceable?.width ?: 0),
+                )
+            }
+        val outputHeight = if (needsScroll) constraints.maxHeight else layoutHeight
+
+        layout(layoutWidth, outputHeight) {
+            iconPlaceable?.place((layoutWidth - iconPlaceable.width) / 2, 0)
+            titlePlaceable?.place(
+                if (centerTitle) (layoutWidth - titlePlaceable.width) / 2 else 0,
+                iconHeight,
+            )
+            textPlaceable?.place(0, textPositionY)
         }
     }
 }
@@ -442,6 +531,13 @@ private val ButtonsCrossAxisSpacing = 8.dp
 
 private val IconPadding = PaddingValues(bottom = 16.dp)
 private val TitlePadding = PaddingValues(bottom = 16.dp)
+
+private const val IconSlotId = "icon"
+private const val TitleSlotId = "title"
+private const val TextProbeSlotId = "textProbe"
+private const val ScrollTextSlotId = "scrollText"
+private const val MinTextAreaFraction = 0.3f
+private const val MinVisibleTextHeightFraction = 0.25f
 
 /**
  * Interface that allows libraries to override the behavior of the [BasicAlertDialog] component.

@@ -13,7 +13,6 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 import inputDevice from '@ohos.multimodalInput.inputDevice';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { Messenger } from '../messenger/Messenger';
@@ -21,10 +20,17 @@ import ComposeLogger from '../logger/ComposeLogger';
 
 const TAG = 'PhysicalKeyboardManager';
 const MSG_PHYSICAL_KEYBOARD_CHANGED = 'compose.ui:PhysicalKeyboard.changed';
+/** Any inputDevice add/remove (mouse, keyboard, …); Kotlin may end a stale IME session. */
 const MSG_INPUT_DEVICE_CHANGED = 'compose.ui:InputDevice.changed';
+
+/** KeyCode.KEYCODE_A — letter keys a mouse side-button device typically does not report. */
 const KEYCODE_A: number = 2017;
+/** KeyCode.KEYCODE_Q */
 const KEYCODE_Q: number = 2033;
+/** KeyCode.KEYCODE_SPACE */
 const KEYCODE_SPACE: number = 2050;
+
+/** Probe keys for a real alphabetic keyboard (max 5 per supportKeys API). */
 const ALPHABETIC_PROBE_KEYS: number[] = [KEYCODE_A, KEYCODE_Q, KEYCODE_SPACE];
 
 interface PhysicalKeyboardDeviceChange {
@@ -37,6 +43,13 @@ interface DeviceSnapshot {
   info: inputDevice.InputDeviceData;
 }
 
+/**
+ * Detects external (alphabetic) physical keyboards via inputDevice API and
+ * notifies Kotlin for IME focus policy / unfocused idle IME cleanup.
+ *
+ * Rejects gaming-mouse HID companions (e.g. "…Mouse Keyboard") that report
+ * ALPHABETIC_KEYBOARD + supportKeys falsely.
+ */
 export class PhysicalKeyboardManager {
   private messenger: Messenger;
   private connected: boolean = false;
@@ -49,6 +62,10 @@ export class PhysicalKeyboardManager {
 
   constructor(messenger: Messenger) {
     this.messenger = messenger;
+  }
+
+  isConnected(): boolean {
+    return this.connected;
   }
 
   aboutToAppear(): void {
@@ -100,6 +117,7 @@ export class PhysicalKeyboardManager {
         return;
       }
       this.updateConnected(connected);
+      // Notify even when alphabetic-keyboard presence is unchanged (e.g. gaming mouse HID).
       this.messenger.send(MSG_INPUT_DEVICE_CHANGED, '1');
     } catch (e) {
       if (!this.disposed) {
@@ -110,6 +128,7 @@ export class PhysicalKeyboardManager {
 
   private async scanDevices(): Promise<boolean> {
     const ids: number[] = await inputDevice.getDeviceList();
+
     const snapshots: DeviceSnapshot[] = [];
     for (let i = 0; i < ids.length; ++i) {
       const id: number = ids[i];
@@ -121,26 +140,38 @@ export class PhysicalKeyboardManager {
       }
     }
 
+    // Same vendor+product as a mouse interface → keyboard HID is usually a companion.
     const mouseVendorProducts: Set<string> = new Set();
     for (let i = 0; i < snapshots.length; ++i) {
       const info: inputDevice.InputDeviceData = snapshots[i].info;
       const sources: string[] = info.sources ?? [];
+      if (sources.indexOf('mouse') < 0) {
+        continue;
+      }
       const vendor: number = info.vendor ?? 0;
       const product: number = info.product ?? 0;
-      if (sources.indexOf('mouse') >= 0 && vendor > 0 && product > 0) {
+      if (vendor > 0 && product > 0) {
         mouseVendorProducts.add(`${vendor}:${product}`);
       }
     }
 
     for (let i = 0; i < snapshots.length; ++i) {
-      const snapshot: DeviceSnapshot = snapshots[i];
-      if (await this.isRealAlphabeticKeyboard(snapshot.id, snapshot.info, mouseVendorProducts)) {
-        return true;
+      const snap: DeviceSnapshot = snapshots[i];
+      try {
+        if (await this.isRealAlphabeticKeyboard(snap.id, snap.info, mouseVendorProducts)) {
+          return true;
+        }
+      } catch (e) {
+        ComposeLogger.w(TAG, `Skip device id=${snap.id}: ${e}`);
       }
     }
     return false;
   }
 
+  /**
+   * True only for a device that can type letters (full keyboard), not a mouse
+   * HID companion that reports ALPHABETIC_KEYBOARD / fake supportKeys.
+   */
   private async isRealAlphabeticKeyboard(
     deviceId: number,
     info: inputDevice.InputDeviceData,
@@ -150,19 +181,33 @@ export class PhysicalKeyboardManager {
     const name: string = info.name ?? '';
     const vendor: number = info.vendor ?? 0;
     const product: number = info.product ?? 0;
-    if (deviceInfo.sdkApiVersion >= 23 && Reflect.get(info as Object, 'isVirtual') === true) {
+
+    // isVirtual is @since API 23; Reflect + runtime gate for API 17 HAR compile.
+    if (deviceInfo.sdkApiVersion >= 23 &&
+      Reflect.get(info as Object, 'isVirtual') === true) {
       return false;
     }
-    if (sources.indexOf('keyboard') < 0 || name.toLowerCase().indexOf('mouse') >= 0) {
+
+    if (sources.indexOf('keyboard') < 0) {
       return false;
     }
+
+    // Gaming mice expose a separate "…Mouse Keyboard" interface with only keyboard
+    // source; name still contains "Mouse". Real keyboards (e.g. K106) do not.
+    if (name.toLowerCase().indexOf('mouse') >= 0) {
+      return false;
+    }
+
     if (vendor > 0 && product > 0 && mouseVendorProducts.has(`${vendor}:${product}`)) {
       return false;
     }
+
     const type: number = await inputDevice.getKeyboardType(deviceId);
-    if (type !== inputDevice.KeyboardType.ALPHABETIC_KEYBOARD) {
+    const alphabetic: number = inputDevice.KeyboardType.ALPHABETIC_KEYBOARD;
+    if (type !== alphabetic) {
       return false;
     }
+
     const supported: boolean[] = await inputDevice.supportKeys(deviceId, ALPHABETIC_PROBE_KEYS);
     if (!supported || supported.length < ALPHABETIC_PROBE_KEYS.length) {
       return false;

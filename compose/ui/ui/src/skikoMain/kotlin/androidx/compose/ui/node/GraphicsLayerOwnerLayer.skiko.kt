@@ -100,6 +100,15 @@ internal class GraphicsLayerOwnerLayer(
     override var frameRate: Float = 0f
     override var isFrameRateFromParent = false
 
+    // Two-pass parallel signals driven by NodeCoordinator.
+    //region Ohos
+    private var isTopLayer: Boolean = false
+    private var isDrawn: Boolean = false
+
+    override fun setTopLayer(isTop: Boolean) { isTopLayer = isTop }
+    override fun setDrawn(drawn: Boolean) { isDrawn = drawn }
+    //endregion
+
     override fun updateLayerProperties(scope: ReusableGraphicsLayerScope) {
         val maybeChangedFields = scope.mutatedFields or mutatedFields
         this.layoutDirection = scope.layoutDirection
@@ -239,12 +248,25 @@ internal class GraphicsLayerOwnerLayer(
         if (size != this.size) {
             layerManager.voteFrameRate(FrameRateCategory.High.value)
             this.size = size
+            // Matrix uses layer size for pivot when pivotOffset is unspecified.
+            // Also pivotOffset can be recomputed from size for non-center TransformOrigin.
+            // Ensure mapping/hit-testing stays consistent after resize.
+            //region ohos
+            isMatrixDirty = true
+            isInverseMatrixDirty = true
+            //endregion
             invalidate()
         }
     }
 
     override fun drawLayer(canvas: Canvas, parentLayer: GraphicsLayer?) {
         updateDisplayList()
+        // Recording pass: skip blitting the top layer; subthread + main both target this canvas.
+        //region Ohos
+        if (isTopLayer && !isDrawn) {
+            return
+        }
+        //endregion
         scope.drawContext.also {
             it.canvas = canvas
             it.graphicsLayer = parentLayer
@@ -261,6 +283,11 @@ internal class GraphicsLayerOwnerLayer(
                         transformOrigin.pivotFractionX * size.width,
                         transformOrigin.pivotFractionY * size.height
                     )
+                // pivotOffset participates in transformation matrix calculation.
+                //region ohos
+                isMatrixDirty = true
+                isInverseMatrixDirty = true
+                //endregion
             }
             graphicsLayer.record(density, layoutDirection, size, recordLambda)
             isDirty = false

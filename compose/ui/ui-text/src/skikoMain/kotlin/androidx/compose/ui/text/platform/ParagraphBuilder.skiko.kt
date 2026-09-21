@@ -370,7 +370,7 @@ internal class ParagraphBuilder(
     val density: Density,
     val textDirection: ResolvedTextDirection,
     var drawStyle: DrawStyle? = null,
-    var blendMode: BlendMode = DrawScope.DefaultBlendMode
+    var blendMode: BlendMode = DrawScope.DefaultBlendMode,
 ) {
     private var defaultStyle = ComputedStyle.Immutable()
     private lateinit var initialStyle: SpanStyle
@@ -762,6 +762,11 @@ internal fun FontStyle.toSkFontStyle(): SkFontStyle {
     }
 }
 
+//region ohos
+internal fun FontStyle.toSkFontStyle(fontWeight: FontWeight): SkFontStyle =
+    toSkFontStyle().withWeight(fontWeight.weight)
+
+//endregion
 private fun TextDecoration.toSkDecorationStyle(
     color: Color,
     textDecorationLineStyle: TextDecorationLineStyle?

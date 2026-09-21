@@ -475,7 +475,7 @@ internal class SkiaParagraph(
         // the rects-based edge falls one glyph short and pulls far-right taps to the second-to-last
         // character; the OHOS actual clamps it up to the measured content width. Every other skiko
         // platform keeps the original rects-based edge (byte-identical). Non-last lines keep the
-        // original edge everywhere - extending it there would resolve to the next line's start
+        // original edge everywhere — extending it there would resolve to the next line's start
         // offset and jump the caret to the following line.
         val rectsRight = rects?.lastOrNull()?.rect?.right
         val isLastLine = expectedLine.endIndex >= text.length

@@ -30,26 +30,8 @@ import org.jetbrains.skia.FontStyle as SkFontStyle
 import org.jetbrains.skia.FontWidth
 import org.jetbrains.skia.Typeface as SkTypeface
 
-actual sealed class PlatformFont : Font {
-    actual abstract val identity: String
-    actual abstract val variationSettings: FontVariation.Settings
-    internal actual val cacheKey: String
-        get() = "${this::class.qualifiedName}|$identity|weight=${weight.weight}|style=$style"
-}
-
-/**
- * Defines a Font using a resource name.
- *
- * @param name The resource name in classpath.
- * @param weight The weight of the font. The system uses this to match a
- *     font to a font request that is given in a
- *     [androidx.compose.ui.text.SpanStyle].
- * @param style The style of the font, normal or italic. The system uses
- *     this to match a font to a font request that is given in a
- *     [androidx.compose.ui.text.SpanStyle].
- * @see FontFamily
- */
-
+// PlatformFont is now implemented in skikoMain
+// ResourceFont can still exist here as it's desktop specific
 class ResourceFont internal constructor(
     val name: String,
     override val weight: FontWeight = FontWeight.Normal,
@@ -240,3 +222,4 @@ internal actual fun currentPlatform(): Platform {
         else -> Platform.Unknown
     }
 }
+

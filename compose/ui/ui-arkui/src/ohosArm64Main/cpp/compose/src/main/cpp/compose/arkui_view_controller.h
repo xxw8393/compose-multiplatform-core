@@ -78,7 +78,8 @@ void ArkUIViewController_setNestedScrollInterop(ArkUIViewController *controller,
 float ArkUIViewController_consumeOuterScroll(ArkUIViewController *controller, float offsetVp, int sourceInt);
 void ArkUIViewController_onFinalize(ArkUIViewController *controller);
 void ArkUIViewController_initRenderNodeContext(napi_env env, napi_value nodeConstructor, napi_value statusModifyConstructor, double ratio, bool fixed);
-void ArkUIViewController_initFusionRendererNode(ArkUIViewController *controller, napi_env env, bool enableCApi, napi_value rootContent, napi_value frameMgr);
+void ArkUIViewController_initFusionRendererNode(ArkUIViewController *controller, napi_env env,
+    bool enableCApi, napi_value rootContent, napi_value frameMgr, bool isPreCompose);
 void ArkUIViewController_setFusionRendererRootNode(
     ArkUIViewController *controller,
     napi_env env,

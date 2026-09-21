@@ -115,10 +115,22 @@ export struct TextToolbarOverlay {
   @Require @State params: TextToolbarParams | null = null
 
   onMeasureSize(selfLayoutInfo: GeometryInfo, children: Array<Measurable>, constraint: ConstraintSizeOptions): SizeResult {
+    // Fold/resize: selfLayoutInfo can lag at the previous size while constraintMax is already
+    // the new parent size. Returning selfLayout locks Overlay at the pre-fold size (e.g. 707x706).
+    const maxW = constraint.maxWidth as number
+    const maxH = constraint.maxHeight as number
+    const width = maxW > 0 ? maxW : selfLayoutInfo.width
+    const height = maxH > 0 ? maxH : selfLayoutInfo.height
+    const childConstraint: ConstraintSizeOptions = {
+      minWidth: 0,
+      minHeight: 0,
+      maxWidth: width,
+      maxHeight: height,
+    }
     children.forEach((child) => {
-      child.measure(constraint)
+      child.measure(childConstraint)
     })
-    return { width: selfLayoutInfo.width, height: selfLayoutInfo.height };
+    return { width: width, height: height }
   }
 
   onPlaceChildren(selfLayoutInfo: GeometryInfo, children: Array<Layoutable>, constraint: ConstraintSizeOptions) {
@@ -232,7 +244,6 @@ export struct TextToolbarOverlay {
           PasteButton({ text: PasteDescription.PASTE, buttonType: ButtonType.Normal })
             .onClick((event, result) => {
               this.params?.onPaste?.()
-              console.log("222")
             })
             .fontSize(14)
             .fontColor(Color.Black)

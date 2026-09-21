@@ -22,12 +22,20 @@ import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
+import androidx.compose.runtime.Composable
 import androidx.navigation.NavBackStackEntry
+import androidx.navigation.NavHostController
 import kotlin.jvm.JvmName
 
 /** Default nav transitions to be used by [NavHost]. */
 public expect object DefaultNavTransitions {
 
+    //region ohos
+    /** Runs platform-specific route observation required by the host, if any. */
+    @Composable
+    internal fun observeCurrentRouteForPageDpi(navController: NavHostController)
+
+    //endregion
     /** Default [enterTransition] for forward navigation to be used by [NavHost]. */
     public val enterTransition:
         AnimatedContentTransitionScope<NavBackStackEntry>.() -> EnterTransition

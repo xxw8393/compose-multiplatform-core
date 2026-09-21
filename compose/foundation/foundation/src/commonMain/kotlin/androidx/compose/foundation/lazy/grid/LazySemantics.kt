@@ -50,9 +50,16 @@ internal fun rememberLazyGridSemanticState(
                 state.scrollToItem(index)
             }
 
-            // TODO(popam): check if this is correct - it would be nice to provide correct columns
-            override fun collectionInfo(): CollectionInfo =
-                CollectionInfo(rowCount = -1, columnCount = -1)
+            // Expose total count so a11y (e.g. ArkUI itemCount / grid row×col) can announce "N items"
+            // and visible ranges; column/row shape follows LazyList semantics for vertical vs horizontal.
+            override fun collectionInfo(): CollectionInfo {
+                val n = state.layoutInfo.totalItemsCount
+                return if (state.layoutInfo.orientation == Orientation.Vertical) {
+                    CollectionInfo(rowCount = n, columnCount = 1)
+                } else {
+                    CollectionInfo(rowCount = 1, columnCount = n)
+                }
+            }
 
             override val viewport: Int
                 get() =

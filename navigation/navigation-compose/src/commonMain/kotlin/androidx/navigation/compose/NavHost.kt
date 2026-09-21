@@ -28,6 +28,7 @@ import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -42,6 +43,9 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.NavTransitionPerformanceHook
+import androidx.compose.ui.semantics.accessibilityRoute
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.navigation.NavBackStackEntry
@@ -807,6 +811,10 @@ public fun NavHost(
         DefaultNavTransitions.sizeTransform,
 ) {
 
+    //region ohos
+    DefaultNavTransitions.observeCurrentRouteForPageDpi(navController)
+
+    //endregion
     val lifecycleOwner = LocalLifecycleOwner.current
     val viewModelStoreOwner =
         checkNotNull(LocalViewModelStoreOwner.current) {
@@ -962,7 +970,25 @@ public fun NavHost(
                 // This ensures we don't animate after the back gesture is cancelled and we
                 // are already on the current state
                 if (transitionState.currentState != backStackEntry) {
-                    transitionState.animateTo(backStackEntry)
+                    val fromRoute = transitionState.currentState.destination.route.orEmpty()
+                    val toRoute = backStackEntry.destination.route.orEmpty()
+                    val isPop = composeNavigator.isPop.value
+                    NavTransitionPerformanceHook.onNavTransitionStart(
+                        fromRoute,
+                        toRoute,
+                        isPop,
+                        "entry",
+                    )
+                    try {
+                        transitionState.animateTo(backStackEntry)
+                    } finally {
+                        NavTransitionPerformanceHook.onNavTransitionEnd(
+                            fromRoute,
+                            toRoute,
+                            isPop,
+                            "entry",
+                        )
+                    }
                 } else {
                     // convert from nanoseconds to milliseconds
                     val totalDuration = transition.totalDurationNanos / 1000000
@@ -1038,10 +1064,16 @@ public fun NavHost(
             // while in the scope of the composable, we provide the navBackStackEntry as the
             // ViewModelStoreOwner and LifecycleOwner
             currentEntry?.LocalOwnersProvider(saveableStateHolder) {
-                (currentEntry.destination as ComposeNavigator.Destination).content(
-                    this,
-                    currentEntry,
-                )
+                val animatedContentScope = this
+                Box(
+                    modifier = Modifier.semantics { accessibilityRoute(currentEntry.id) },
+                    propagateMinConstraints = true,
+                ) {
+                    (currentEntry.destination as ComposeNavigator.Destination).content(
+                        animatedContentScope,
+                        currentEntry,
+                    )
+                }
             }
         }
         LaunchedEffect(transition.currentState, transition.targetState) {

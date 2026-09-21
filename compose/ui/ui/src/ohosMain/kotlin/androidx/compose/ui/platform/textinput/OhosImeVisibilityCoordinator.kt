@@ -13,10 +13,9 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
-
 package androidx.compose.ui.platform.textinput
 
-/** Pure status router kept separate so token, dedupe, and physical-keyboard policy are testable. */
+/** Status routing kept separate so token, dedupe, and physical-keyboard policy are testable. */
 internal class OhosImeVisibilityRouter(
     private val currentListenedToken: () -> Long,
     private val physicalKeyboardConnected: () -> Boolean,
@@ -36,16 +35,23 @@ internal class OhosImeVisibilityRouter(
     }
 
     fun onSendKeyboardStatus(status: Int, token: Long) {
-        if (token != currentListenedToken()) return
+        if (token != currentListenedToken()) {
+            return
+        }
         when (status) {
             KEYBOARD_STATUS_HIDE -> {
                 if (physicalKeyboardConnected()) {
-                    // Panel-only HIDE must not stamp the semantic dedupe token. The same IME
-                    // session may later emit a real HIDE after the physical keyboard is unplugged.
+                    // Panel-only: must NOT stamp lastProcessedHideToken. A physical-era
+                    // hide would otherwise block the later semantic HIDE after unplug
+                    // (same IME token kept while text stays focused).
+                    log(TAG, "sendKeyboardStatus HIDE -> panel only token=$token")
                     listenerProvider()?.keyboardSoftKeyboardPanelDidHide()
                 } else {
-                    if (token == lastProcessedHideToken) return
+                    if (token == lastProcessedHideToken) {
+                        return
+                    }
                     lastProcessedHideToken = token
+                    log(TAG, "sendKeyboardStatus HIDE -> semantic hide token=$token")
                     listenerProvider()?.keyboardWillHideFromImeStatus()
                 }
             }
@@ -53,26 +59,49 @@ internal class OhosImeVisibilityRouter(
                 if (physicalKeyboardConnected()) {
                     listenerProvider()?.keyboardSoftKeyboardPanelDidShow()
                 }
+                // No physical keyboard: SHOW ignored (height>0 drives show inset).
+            }
+            else -> {
+                // Other statuses are not used for visibility.
             }
         }
     }
 
     private companion object {
+        const val TAG = "ohos_ime_status"
+
+        /** inputMethod.KeyboardStatus.HIDE */
         const val KEYBOARD_STATUS_HIDE = 1
+
+        /** inputMethod.KeyboardStatus.SHOW */
         const val KEYBOARD_STATUS_SHOW = 2
     }
 }
 
-/** Routes semantic inputMethod status separately from keyboardHeightChange geometry events. */
+/**
+ * Routes OHOS IME visibility signals to [KeyboardVisibilityListener].
+ *
+ * Focus policy is split by [PhysicalKeyboardState]:
+ * - **No physical keyboard**: [sendKeyboardStatus] HIDE clears focus (phone legacy).
+ * - **Physical keyboard connected**: HIDE/SHOW are panel-only; keep focus (toolbar / soft toggle).
+ * - **detach** ([onImeSessionUnsubscribed] with session end): always may clear focus.
+ *
+ * [OhosImeVisibilityRouter] dedupes only semantic (non-physical) HIDEs. Panel-only HIDEs must
+ * not stamp the dedupe token, or a later clear-focus HIDE after physical unplug (same listened token) is dropped.
+ *
+ * [keyboardHeightChange] height=0 while listened is ignored in [ComposeSceneMediator.keyboardWillHide]
+ * (PATH_A) for both modes.
+ */
 internal object OhosImeVisibilityCoordinator {
+    private const val TAG = "ohos_ime_status"
+
     private val listeners = OwnedCallbackRegistry<KeyboardVisibilityListener>()
     private val ensureListenerActions = OwnedCallbackRegistry<() -> Unit>()
-    private val router =
-        OhosImeVisibilityRouter(
-            currentListenedToken = InputMethodManager::currentListenedToken,
-            physicalKeyboardConnected = PhysicalKeyboardState::isConnected,
-            listenerProvider = { listeners.current },
-        )
+    private val router = OhosImeVisibilityRouter(
+        currentListenedToken = InputMethodManager::currentListenedToken,
+        physicalKeyboardConnected = PhysicalKeyboardState::isConnected,
+        listenerProvider = { listeners.current },
+    )
 
     fun bindEnsureListenerInstalled(owner: Any, action: () -> Unit) {
         ensureListenerActions.bind(owner, action)
@@ -82,22 +111,28 @@ internal object OhosImeVisibilityCoordinator {
         ensureListenerActions.unbind(owner)
     }
 
-    fun install(newListener: KeyboardVisibilityListener) {
-        listeners.bind(newListener, newListener)
+    private fun ensureListenerReady() {
+        if (listeners.current != null) return
+        ensureListenerActions.current?.invoke()
     }
 
-    fun uninstall(oldListener: KeyboardVisibilityListener) {
-        listeners.unbind(oldListener)
+    fun install(listener: KeyboardVisibilityListener) {
+        listeners.bind(listener, listener)
+    }
+
+    fun uninstall(listener: KeyboardVisibilityListener) {
+        listeners.unbind(listener)
     }
 
     fun onImeSessionSubscribed(token: Long) {
         ensureListenerReady()
-        log(TAG, "IME session subscribed token=$token")
         router.onImeSessionSubscribed()
     }
 
     fun onImeSessionUnsubscribed(token: Long, notifySessionEnd: Boolean) {
-        log(TAG, "IME session unsubscribed token=$token notifySessionEnd=$notifySessionEnd")
+        if (notifySessionEnd) {
+            log(TAG, "IME session end token=$token")
+        }
         router.onImeSessionUnsubscribed(notifySessionEnd)
     }
 
@@ -105,10 +140,4 @@ internal object OhosImeVisibilityCoordinator {
         ensureListenerReady()
         router.onSendKeyboardStatus(status, token)
     }
-
-    private fun ensureListenerReady() {
-        if (listeners.current == null) ensureListenerActions.current?.invoke()
-    }
-
-    private const val TAG = "ohos_ime_status"
 }

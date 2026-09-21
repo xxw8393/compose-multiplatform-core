@@ -151,6 +151,19 @@ private class PlatformLayersComposeSceneImpl(
         return mainOwner.measureContentWithConstraints(constraints)
     }
 
+    override fun getMeasuredContentSize(): IntSize {
+        check(!isClosed) { "ComposeScene is closed" }
+        val children = mainOwner.owner.root.children
+        return IntSize(
+            width = children.maxOfOrNull { it.outerCoordinator.measuredWidth } ?: 0,
+            height = children.maxOfOrNull { it.outerCoordinator.measuredHeight } ?: 0,
+        )
+    }
+
+    override fun outerContainerOffsetChange(x: Float, y: Float) {
+        mainOwner.outerContainerOffsetChange(x, y)
+    }
+
     override fun invalidatePositionInWindow() {
         check(!isClosed) { "invalidatePositionInWindow called after ComposeScene is closed" }
         mainOwner.invalidatePositionInWindow()
@@ -180,6 +193,16 @@ private class PlatformLayersComposeSceneImpl(
         return mainOwner.hitTestInteropView(position)
     }
 
+    //region ohos
+    override fun hitTestComposeView(position: Offset, event: Any?): Boolean {
+        return hitTestInteropView(position) == null
+    }
+
+    override fun hitTestInteropView(position: Offset, event: Any?): Boolean {
+        return hitTestInteropView(position) != null
+    }
+
+    //endregion
     override fun processPointerInputEvent(event: PointerInputEvent) =
         mainOwner.onPointerInput(event)
 

@@ -17,6 +17,7 @@
 
 #include "xcomponent_render.h"
 #include "arkui_view_controller.h"
+#include "ohos_hiappevent_xperf_bridge.h"
 #include "xcomponent_constant.h"
 #include "xcomponent_holder.h"
 #include "xcomponent_log.h"
@@ -28,10 +29,15 @@
 #include <native_vsync/native_vsync.h>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 
 using namespace androidx::compose::ui::arkui::utils::XComponentUtils;
 
 namespace androidx::compose::ui::arkui::utils {
+
+namespace {
+std::recursive_mutex gEglDisplayMutex;
+} // namespace
 
 EGLDisplay XComponentRender::eglDisplay = EGL_NO_DISPLAY;
 EGLConfig XComponentRender::eglConfig = EGL_NO_CONFIG_KHR;
@@ -39,6 +45,8 @@ EGLConfig XComponentRender::eglConfig = EGL_NO_CONFIG_KHR;
 #define NEW_RENDERER_PREFIX "Maleoon "
 #define NEW_RENDERER_MIN_VERSION "Maleoon 920"
 #define OHOS_SUPPORT_ABI_MIN 14
+// OH_NativeXComponent_GetKeyEventModifierKeyStates — API 20+ only; absent on API 17 (SIGSEGV if called).
+#define OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN 20
 
 static int isNewRenderer = -1;
 
@@ -94,6 +102,7 @@ static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
         return;
     }
     ArkUIViewController_onSurfaceCreated(controller, component, width, height);
+    ::compose::hiappevent::InitXperfBridge();
 }
 static void OnSurfaceChangedCB(OH_NativeXComponent *component, void *window) {
     LOGI("XComponentRender: OnSurfaceChangedCB");
@@ -108,6 +117,13 @@ static void OnSurfaceChangedCB(OH_NativeXComponent *component, void *window) {
     if (result != OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
         LOGE("XComponentRender: OnSurfaceChangedCB: unable to get component size");
         return;
+    }
+
+    auto render = XComponentHolder::GetInstance()->GetXComponentRender(component);
+    if (render != nullptr && window != nullptr) {
+        if (!render->EglInit(window)) {
+            LOGE("XComponentRender: OnSurfaceChangedCB: EglInit failed");
+        }
     }
 
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
@@ -129,11 +145,11 @@ static void OnSurfaceShowCB(OH_NativeXComponent *component, void *window) {
         LOGE("XComponentRender: OnSurfaceShowCB: render is null");
         return;
     }
-    if (render != nullptr && window != nullptr) {
-        if (!render->IsEglReady()) {
-            if (!render->EglInit(window)) {
-                LOGE("XComponentRender: OnSurfaceShowCB: EglInit failed");
-            }
+    if (render != nullptr && window != nullptr && !render->IsEglReady()) {
+        // Light hide (InvalidateEglSurface) clears the window surface; bind the new native window here.
+        // Context/display are reused — EglInit only recreates EGLSurface when needed.
+        if (!render->EglInit(window)) {
+            LOGE("XComponentRender: OnSurfaceShowCB: EglInit failed");
         }
     }
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
@@ -142,17 +158,22 @@ static void OnSurfaceShowCB(OH_NativeXComponent *component, void *window) {
 
 static void OnSurfaceHideCB(OH_NativeXComponent *component, void *window) {
     LOGI("XComponentRender: OnSurfaceHideCB, component=%{public}p", component);
-    // Do not ReleaseEGL directly here; let ArkUIViewController handle it with a delay.
+    // Stop native frame delivery immediately; Kotlin suspend is not enough for in-flight callbacks.
+    OH_NativeXComponent_UnregisterOnFrameCallback(component);
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
     if (controller != nullptr) {
         ArkUIViewController_onSurfaceHide(controller);
     } else {
         LOGE("XComponentRender: OnSurfaceHideCB: controller is null");
-        // If the controller is gone, release immediately for safety.
-        auto render = XComponentHolder::GetInstance()->GetXComponentRender(component);
-        if (render != nullptr) {
-            render->ReleaseEGL();
-        }
+    }
+    auto render = XComponentHolder::GetInstance()->GetXComponentRender(component);
+    if (render == nullptr) {
+        return;
+    }
+    if (controller != nullptr) {
+        render->InvalidateEglSurface();
+    } else {
+        render->ReleaseEGL();
     }
 }
 
@@ -177,14 +198,37 @@ static void OnFocusEventCB(OH_NativeXComponent *component, void *window) {
     ArkUIViewController_onFocusEvent(controller);
 }
 
-static void OnKeyEventCB(OH_NativeXComponent *component, void *window) {
-    LOGI("XComponentRender: OnKeyEventCB");
+static void OnKeyEventCB(OH_NativeXComponent *component, void * /* window */) {
+    OH_NativeXComponent_KeyEvent *keyEvent = nullptr;
+    const int32_t getKeyRc = OH_NativeXComponent_GetKeyEvent(component, &keyEvent);
+    if (getKeyRc != OH_NATIVEXCOMPONENT_RESULT_SUCCESS || keyEvent == nullptr) {
+        LOGW("XComponentRender: OnKeyEventCB: GetKeyEvent failed, falling back to legacy onKeyEvent");
+        auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
+        ArkUIViewController_onKeyEvent(controller);
+        return;
+    }
+
+    OH_NativeXComponent_KeyAction keyAction{};
+    OH_NativeXComponent_KeyCode keyCode{};
+    uint64_t mod = 0;
+    OH_NativeXComponent_GetKeyEventAction(keyEvent, &keyAction);
+    OH_NativeXComponent_GetKeyEventCode(keyEvent, &keyCode);
+    if (OH_GetSdkApiVersion() >= OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN) {
+        if (OH_NativeXComponent_GetKeyEventModifierKeyStates(keyEvent, &mod) != 0) {
+            mod = 0;
+        }
+    }
+
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
-    ArkUIViewController_onKeyEvent(controller);
+    if (controller == nullptr) {
+        LOGE("XComponentRender: OnKeyEventCB: controller is null");
+        return;
+    }
+    ArkUIViewController_dispatchComposeKeyEvent(controller, static_cast<int64_t>(keyCode),
+                                                static_cast<int32_t>(keyAction), mod);
 }
 
 static void DispatchMouseEventCB(OH_NativeXComponent *component, void *window) {
-    LOGI("XComponentRender: DispatchMouseEventCB");
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
     ArkUIViewController_dispatchMouseEvent(controller);
 }
@@ -206,7 +250,14 @@ XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
     OH_NativeXComponent_RegisterSurfaceShowCallback(this->component, OnSurfaceShowCB);
     OH_NativeXComponent_RegisterSurfaceHideCallback(this->component, OnSurfaceHideCB);
     OH_NativeXComponent_RegisterFocusEventCallback(this->component, OnFocusEventCB);
-    OH_NativeXComponent_RegisterKeyEventCallback(this->component, OnKeyEventCB);
+    // API < 20: OH_NativeXComponent_GetKeyEventModifierKeyStates is absent (SIGSEGV if called).
+    // Keys on low API Skia are dispatched from ArkTS onKeyEvent instead.
+    if (OH_GetSdkApiVersion() >= OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN) {
+        OH_NativeXComponent_RegisterKeyEventCallback(this->component, OnKeyEventCB);
+    } else {
+        LOGI("XComponentRender: skip RegisterKeyEventCallback (api=%{public}d < %{public}d), keys via ArkTS",
+             OH_GetSdkApiVersion(), OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN);
+    }
     OH_NativeXComponent_RegisterMouseEventCallback(this->component, &mouseCallback);
 }
 
@@ -225,21 +276,27 @@ XComponentRender::~XComponentRender() {
 };
 
 void XComponentRender::terminateEGL() {
+    teardownPending_.store(true, std::memory_order_release);
+    std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
     LOGI("XComponentRender: terminateEGL, display=%{public}p, surface=%{public}p, context=%{public}p",
          eglDisplay,
          eglSurface,
          eglContext);
     if (eglDisplay != EGL_NO_DISPLAY) {
-        if (eglGetCurrentContext() == eglContext) {
-            LOGI("XComponentRender: terminateEGL: unbinding current context");
-            eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        }
-
-        if (eglSurface != EGL_NO_SURFACE) {
-            eglDestroySurface(eglDisplay, eglSurface);
-            eglSurface = EGL_NO_SURFACE;
-        }
+        eglWindow = 0;
+        DestroyStaleEglSurface();
         if (eglContext != EGL_NO_CONTEXT) {
+            if (eglGetCurrentContext() != eglContext) {
+                if (eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, eglContext)) {
+                    glFinish();
+                    eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                } else {
+                    LOGW("XComponentRender: terminateEGL: eglMakeCurrent (NO_SURFACE) failed. Surfaceless context may not be supported by driver.");
+                }
+            } else {
+                glFinish();
+                eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
             eglDestroyContext(eglDisplay, eglContext);
             eglContext = EGL_NO_CONTEXT;
         }
@@ -247,6 +304,7 @@ void XComponentRender::terminateEGL() {
 }
 
 bool XComponentRender::EglInit(void *window) {
+    std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
     LOGI("XComponentRender: EglInit, window=%{public}p, current_display=%{public}p, current_context=%{public}p",
          window,
          eglDisplay,
@@ -258,11 +316,7 @@ bool XComponentRender::EglInit(void *window) {
     }
 
     if (eglDisplay != EGL_NO_DISPLAY && eglContext != EGL_NO_CONTEXT) {
-        if (eglSurface != EGL_NO_SURFACE) {
-            eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-            eglDestroySurface(eglDisplay, eglSurface);
-            eglSurface = EGL_NO_SURFACE;
-        }
+        DestroyStaleEglSurface();
         eglSurface = eglCreateWindowSurface(eglDisplay, eglConfig, eglWindow, NULL);
         if (eglSurface == EGL_NO_SURFACE) {
             EGLint error = eglGetError();
@@ -279,6 +333,8 @@ bool XComponentRender::EglInit(void *window) {
             }
         } else {
             LOGI("XComponentRender: EglInit: reused Context and recreated Surface successfully, surface=%{public}p", eglSurface);
+            // Surface rebind succeeded; clear teardown flag so draw can resume.
+            teardownPending_ = false;
             return true;
         }
     }
@@ -316,6 +372,8 @@ bool XComponentRender::EglInit(void *window) {
         return false;
     }
 
+    // Fast-path: EglInit succeeded; surface is live — clear teardown flag.
+    teardownPending_ = false;
     LOGI("%{public}s: full initialization successful, display=%{public}p, surface=%{public}p, context=%{public}p",
          "XComponentRender: EglInit",
          eglDisplay,
@@ -325,15 +383,47 @@ bool XComponentRender::EglInit(void *window) {
 }
 
 bool XComponentRender::EglPrepareDraw() const {
-    if (eglDisplay == EGL_NO_DISPLAY || eglSurface == EGL_NO_SURFACE || eglContext == EGL_NO_CONTEXT) {
+    // Fast check without the mutex: if a teardown is in flight, skip this frame.
+    if (teardownPending_.load(std::memory_order_acquire)) {
+        if (IsEglReady() || eglWindow == 0) {
+            LOGI("XComponentRender: EglPrepareDraw: teardown pending, skipping frame");
+            return false;
+        }
+    }
+
+    // Read EGL handles under a brief lock window; we only hold the lock while copying pointers.
+    EGLDisplay display;
+    EGLSurface surface;
+    EGLContext context;
+    EGLNativeWindowType window;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        display = eglDisplay;
+        surface = eglSurface;
+        context = eglContext;
+        window  = eglWindow;
+    }
+
+    if (window == 0) {
+        LOGE("XComponentRender: EglPrepareDraw: eglWindow invalidated");
+        return false;
+    }
+    if (display == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE || context == EGL_NO_CONTEXT) {
         // Try to re-init EGL using the last known native window.
-        if (eglWindow != 0) {
+        if (window != 0) {
             auto self = const_cast<XComponentRender *>(this);
-            const bool ok = self->EglInit(reinterpret_cast<void *>(eglWindow));
+            const bool ok = self->EglInit(reinterpret_cast<void *>(window));
             if (!ok) {
                 LOGE("XComponentRender: EglPrepareDraw: EnsureEglInit failed, eglWindow=%{public}p",
-                        reinterpret_cast<void *>(eglWindow));
+                        reinterpret_cast<void *>(window));
                 return false;
+            }
+            // Refresh snapshot after re-init.
+            {
+                std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+                display = eglDisplay;
+                surface = eglSurface;
+                context = eglContext;
             }
         } else {
             LOGE("XComponentRender: EglPrepareDraw: EGL not ready and eglWindow is null");
@@ -341,8 +431,18 @@ bool XComponentRender::EglPrepareDraw() const {
         }
     }
 
-    if (!eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+    // eglMakeCurrent is called outside the mutex; EGL spec guarantees it is thread-safe
+    // provided no other thread destroys the same context concurrently. After makeCurrent
+    // we do a second teardownPending_ check: if InvalidateEglSurface raced and destroyed the
+    // surface between our snapshot and here, abandon this frame rather than drawing on a
+    // stale surface.
+    if (!eglMakeCurrent(display, surface, surface, context)) {
         LOGE("XComponentRender: EglPrepareDraw: unable to make current");
+        return false;
+    }
+    if (teardownPending_.load(std::memory_order_acquire)) {
+        LOGI("XComponentRender: EglPrepareDraw: teardown raced with makeCurrent, unbinding and skipping frame");
+        eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         return false;
     }
 
@@ -354,33 +454,121 @@ bool XComponentRender::EglPrepareDraw() const {
 }
 
 bool XComponentRender::EglFinishDraw() const {
-    if (eglDisplay == EGL_NO_DISPLAY || eglSurface == EGL_NO_SURFACE) {
+    // Fast check: skip swap if a teardown started between prepareDraw and now.
+    if (teardownPending_.load(std::memory_order_acquire)) {
+        LOGI("XComponentRender: EglFinishDraw: teardown pending, skipping swap");
+        return false;
+    }
+
+    EGLDisplay display;
+    EGLSurface surface;
+    EGLNativeWindowType window;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        display = eglDisplay;
+        surface = eglSurface;
+        window  = eglWindow;
+    }
+
+    if (window == 0 || display == EGL_NO_DISPLAY || surface == EGL_NO_SURFACE) {
         LOGE("XComponentRender: EglFinishDraw: eglDisplay or eglSurface is null");
         return false;
     }
-    eglSwapBuffers(eglDisplay, eglSurface);
+    // eglSwapBuffers is called outside the mutex.
+    if (!eglSwapBuffers(display, surface)) {
+        const EGLint error = eglGetError();
+        LOGE("XComponentRender: EglFinishDraw: eglSwapBuffers failed, error=0x%{public}x", error);
+        auto self = const_cast<XComponentRender *>(this);
+        self->InvalidateEglSurface();
+        return false;
+    }
     return true;
 }
 
-void XComponentRender::ReleaseEGL() { releaseEGL(); }
+void XComponentRender::DrainEglGpuWorkBeforeSurfaceTeardown() {
+    if (eglDisplay == EGL_NO_DISPLAY || eglSurface == EGL_NO_SURFACE || eglContext == EGL_NO_CONTEXT) {
+        return;
+    }
+
+    // Tiered drain:
+    //
+    // Case A — context is already current on this thread (hide fires after last eglSwapBuffers
+    //          without an intervening unbind): GPU commands were just submitted; glFinish is
+    //          sufficient to drain. glFenceSync / eglWaitGL / eglWaitClient are all redundant
+    //          after glFinish and add up to 500 ms of unnecessary blocking.
+    //
+    // Case B — context is NOT current (EglInit show-rebind, heavy cleanup, or first-ever call
+    //          before any draw): the context was never made current on this thread since the last
+    //          explicit unbind, so there are no pending GPU commands. eglDestroySurface handles
+    //          any driver-side resource cleanup. Avoid the expensive makeCurrent + glFinish round-trip.
+    if (eglGetCurrentContext() == eglContext) {
+        // Case A: drain in-flight GPU work, then unbind.
+        glFinish();
+        eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        LOGI("XComponentRender: DrainEglGpuWork: context-current path, glFinish done");
+    } else {
+        // Case B: context is NOT current on this thread.
+        // Temporarily make it current, call glFinish to drain in-flight GPU work, and restore previous context.
+        EGLContext prevContext = eglGetCurrentContext();
+        EGLDisplay prevDisplay = eglGetCurrentDisplay();
+        EGLSurface prevDraw = eglGetCurrentSurface(EGL_DRAW);
+        EGLSurface prevRead = eglGetCurrentSurface(EGL_READ);
+
+        if (eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
+            glFinish();
+            if (prevContext != EGL_NO_CONTEXT && prevContext != eglContext && prevDisplay != EGL_NO_DISPLAY) {
+                eglMakeCurrent(prevDisplay, prevDraw, prevRead, prevContext);
+            } else {
+                eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
+            LOGI("XComponentRender: DrainEglGpuWork: context-not-current path, temporarily made current and glFinish done");
+        } else {
+            LOGE("XComponentRender: DrainEglGpuWork: context-not-current path, eglMakeCurrent failed");
+        }
+    }
+}
+
+void XComponentRender::DestroyStaleEglSurface() {
+    if (eglDisplay == EGL_NO_DISPLAY || eglSurface == EGL_NO_SURFACE) {
+        return;
+    }
+    DrainEglGpuWorkBeforeSurfaceTeardown();
+    const EGLSurface surfaceToDestroy = eglSurface;
+    eglSurface = EGL_NO_SURFACE;
+    if (!eglDestroySurface(eglDisplay, surfaceToDestroy)) {
+        LOGW("XComponentRender: DestroyStaleEglSurface: destroy failed, error=0x%{public}x", eglGetError());
+    } else {
+        LOGI("XComponentRender: DestroyStaleEglSurface: surface destroyed");
+    }
+}
+
+void XComponentRender::InvalidateEglSurface() {
+    // Signal draw hot-path to skip the current/next frame before acquiring the lock.
+    teardownPending_.store(true, std::memory_order_release);
+    std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+    DestroyStaleEglSurface();
+    if (eglDisplay != EGL_NO_DISPLAY && eglGetCurrentContext() == eglContext && eglContext != EGL_NO_CONTEXT) {
+        eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    }
+    LOGI("XComponentRender: InvalidateEglSurface: drained and destroyed surface on hide");
+}
+
+bool XComponentRender::ReleaseEGL() { return releaseEGL(); }
 
 void XComponentRender::TerminateEGL() { terminateEGL(); }
 
 bool XComponentRender::IsEglReady() const {
-    return eglDisplay != EGL_NO_DISPLAY && eglSurface != EGL_NO_SURFACE && eglContext != EGL_NO_CONTEXT;
+    return eglWindow != 0 && eglDisplay != EGL_NO_DISPLAY && eglSurface != EGL_NO_SURFACE &&
+           eglContext != EGL_NO_CONTEXT;
 }
 
-void XComponentRender::releaseEGL() {
+bool XComponentRender::releaseEGL() {
+    teardownPending_.store(true, std::memory_order_release);
+    std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
     ReleaseNativeDvsync();
+    bool displayTerminated = false;
     if (eglDisplay != EGL_NO_DISPLAY) {
-        if (eglGetCurrentContext() == eglContext && eglContext != EGL_NO_CONTEXT) {
-            LOGI("XComponentRender: releaseEGL: unbinding current context");
-            eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-        }
-        if (eglSurface != EGL_NO_SURFACE) {
-            eglDestroySurface(eglDisplay, eglSurface);
-            eglSurface = EGL_NO_SURFACE;
-        }
+        DestroyStaleEglSurface();
         if (eglContext != EGL_NO_CONTEXT) {
             eglDestroyContext(eglDisplay, eglContext);
             eglContext = EGL_NO_CONTEXT;
@@ -393,12 +581,14 @@ void XComponentRender::releaseEGL() {
             eglTerminate(eglDisplay);
             eglDisplay = EGL_NO_DISPLAY;
             eglConfig = EGL_NO_CONFIG_KHR;
+            displayTerminated = true;
         } else {
             LOGI("XComponentRender: releaseEGL: %{public}zu renders still active, keeping EGL display",
                  XComponentHolder::GetInstance()->GetRenderCount());
         }
         LOGI("XComponentRender: DMA Surface released, Context cleaned.");
     }
+    return displayTerminated;
 }
 
 void XComponentRender::RegisterFrameCallback() {

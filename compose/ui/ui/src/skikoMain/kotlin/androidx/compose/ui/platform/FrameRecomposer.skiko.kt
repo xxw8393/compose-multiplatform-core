@@ -18,16 +18,12 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.CompositionContext
-import androidx.compose.runtime.ExperimentalComposeRuntimeApi
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.Recomposer
 import androidx.compose.runtime.snapshots.Snapshot
-import androidx.compose.runtime.tooling.CompositionRegistrationObserver
-import androidx.compose.runtime.tooling.ObservableComposition
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.internal.getCurrentThreadId
 import androidx.compose.ui.util.trace
-import androidx.compose.ui.util.traceValue
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.CoroutineContext
 import kotlinx.atomicfu.atomic
@@ -62,13 +58,11 @@ import kotlinx.coroutines.withContext
  * It is recorded whenever the recomposer runs on the host thread (via [performFrameDispatch]).
  */
 @InternalComposeUiApi
-@OptIn(ExperimentalComposeRuntimeApi::class)
 class FrameRecomposer(
     coroutineContext: CoroutineContext,
     private val invalidate: () -> Unit = {},
 ) : AutoCloseable {
     private val instanceId = nextInstanceId.incrementAndGet()
-    private val isClosed = atomic(false)
     private val attributedCoroutineContext =
         coroutineContext.minusKey(CoroutineExceptionHandler) +
             CoroutineTaskAttributionExceptionHandler(
@@ -85,8 +79,7 @@ class FrameRecomposer(
      *   - Scheduled apply notifications
      * Rolled synchronously by [performTrampolineDispatch].
      */
-    private val trampolineDispatcher =
-        FlushCoroutineDispatcher(coroutineScope, "trampoline_dispatch")
+    private val trampolineDispatcher = FlushCoroutineDispatcher(coroutineScope, "trampoline_dispatch")
 
     /**
      * Frame queue (Android's `toRunOnFrame`): `withFrameNanos` awaiters and recomposition tasks.
@@ -100,22 +93,7 @@ class FrameRecomposer(
      */
     private val frameClock = BroadcastFrameClock(::onNewAwaiters)
 
-    private val recomposer =
-        Recomposer(attributedCoroutineContext + job + trampolineDispatcher)
-    private val registeredCompositionCount = atomic(0)
-
-    private val compositionObserverHandle =
-        recomposer.asRecomposerInfo().observe(
-            object : CompositionRegistrationObserver {
-                override fun onCompositionRegistered(composition: ObservableComposition) {
-                    registeredCompositionCount.incrementAndGet()
-                }
-
-                override fun onCompositionUnregistered(composition: ObservableComposition) {
-                    registeredCompositionCount.decrementAndGet()
-                }
-            }
-        )
+    private val recomposer = Recomposer(attributedCoroutineContext + job + trampolineDispatcher)
 
     /**
      * Id of the host (compose) thread. Snapshot-observer callbacks run inline when on this thread,
@@ -131,10 +109,6 @@ class FrameRecomposer(
     private val globalSnapshotRegistration = GlobalSnapshotManager.register(trampolineDispatcher)
 
     init {
-        traceValue(
-            "CMP:ui:frame_recomposer:active_count",
-            activeFrameRecomposerCount.incrementAndGet().toLong(),
-        )
         // The host must carry a (single-thread) continuation interceptor that work is dispatched
         // through. It need not be a CoroutineDispatcher directly - e.g. tests wrap it with an
         // ApplyingContinuationInterceptor that delegates to the test dispatcher.
@@ -155,6 +129,10 @@ class FrameRecomposer(
     val compositionContext: CompositionContext
         get() = recomposer
 
+    // region OHOS
+    internal val hasFrameClockAwaiters get() = frameClock.hasAwaiters
+    // endregion
+
     private var isInFrame = false
 
     private fun onNewAwaiters() {
@@ -162,49 +140,31 @@ class FrameRecomposer(
         invalidate()
     }
 
-    private inline fun <T> postponeFrameInvalidation(crossinline block: () -> T): T {
-        check(!isInFrame)
-        isInFrame = true
-        return try {
-            block()
-        } finally {
-            isInFrame = false
+    private inline fun <T> postponeFrameInvalidation(crossinline block: () -> T): T =
+        trace("FrameRecomposer:performFrame") {
+            check(!isInFrame)
+            isInFrame = true
+            try {
+                block()
+            } finally {
+                isInFrame = false
+            }
         }
-    }
 
     /**
      * Performs one host frame. Platforms call this once from their native frame callback before
      * running [androidx.compose.ui.scene.ComposeScene] measure/layout and draw phases.
      */
-    fun performFrame(frameTimeNanos: Long): Unit =
-        trace("FrameRecomposer:performFrame:id=$instanceId") {
-            val changeCountBefore = recomposer.changeCount
-            traceValue(
-                "CMP:ui:frame_recomposer:active_count",
-                activeFrameRecomposerCount.value.toLong(),
-            )
-            traceValue(
-                "CMP:ui:frame_recomposer:registered_composition_count",
-                registeredCompositionCount.value.toLong(),
-            )
-            traceValue("CMP:ui:frame_recomposer:timestamp_ns", frameTimeNanos)
-            postponeFrameInvalidation {
-                performFrameDispatch()
-                trace("FrameRecomposer:sendFrame") {
-                    frameClock.sendFrame(frameTimeNanos)
-                }
-            }
-            traceValue("CMP:ui:frame_recomposer:change_count", recomposer.changeCount)
-            traceValue(
-                "CMP:ui:frame_recomposer:frame_change_delta",
-                recomposer.changeCount - changeCountBefore,
-            )
-            if (frameClock.hasAwaiters) {
-                trace("FrameRecomposer:invalidateAfterFrame") {
-                    invalidate()
-                }
-            }
+    fun performFrame(frameTimeNanos: Long) {
+        postponeFrameInvalidation {
+            performFrameDispatch()
+
+            frameClock.sendFrame(frameTimeNanos)
         }
+        if (frameClock.hasAwaiters) {
+            invalidate()
+        }
+    }
 
     /**
      * Returns whether the host still has recomposition or loop work to process.
@@ -219,15 +179,9 @@ class FrameRecomposer(
      * Cancels the host recomposer and releases host-owned resources.
      */
     override fun close() {
-        if (!isClosed.compareAndSet(false, true)) return
-        compositionObserverHandle?.dispose()
         globalSnapshotRegistration?.close()
         recomposer.cancel()
         job.cancel()
-        traceValue(
-            "CMP:ui:frame_recomposer:active_count",
-            activeFrameRecomposerCount.decrementAndGet().toLong(),
-        )
     }
 
     /**
@@ -283,6 +237,5 @@ class FrameRecomposer(
 
     private companion object {
         val nextInstanceId = atomic(0)
-        val activeFrameRecomposerCount = atomic(0)
     }
 }

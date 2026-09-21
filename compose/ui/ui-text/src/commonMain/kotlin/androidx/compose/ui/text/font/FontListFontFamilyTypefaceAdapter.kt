@@ -188,7 +188,8 @@ private fun List<Font>.firstImmediatelyAvailable(
     createDefaultTypeface: (TypefaceRequest) -> Any,
 ): Pair<List<Font>?, Any> {
     var asyncFontsToLoad: MutableList<Font>? = null
-    for (font in this) {
+    for (idx in indices) {
+        val font = get(idx)
         when (font.loadingStrategy) {
             FontLoadingStrategy.Blocking -> {
                 val result: Any =

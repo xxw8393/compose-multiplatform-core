@@ -18,6 +18,7 @@ package androidx.compose.ui.scene
 
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusDirection.Companion.Exit
 import androidx.compose.ui.focus.FocusManager
 import androidx.compose.ui.focus.FocusOwner
 import androidx.compose.ui.geometry.Offset
@@ -25,19 +26,21 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.node.requireLayoutCoordinates
 
-/** The extension of [FocusManager] to manage focus within a [ComposeScene]. */
+/**
+ * The extension of [FocusManager] to manage focus within a [ComposeScene].
+ */
 @InternalComposeUiApi
-class ComposeSceneFocusManager
-internal constructor(
+class ComposeSceneFocusManager internal constructor(
     private val focusOwner: () -> FocusOwner,
     private val measureAndLayout: () -> Unit,
 ) {
-    /** OHOS IME hide routing uses this when the semantics owner is not installed yet. */
+    /** OHOS IME hide path uses this when [SemanticsOwner] is not registered yet (fusion). */
     internal fun accessFocusOwner(): FocusOwner = focusOwner()
 
-    /** Returns whether any child has focus. */
-    val hasFocus: Boolean
-        get() = focusOwner().rootState.hasFocus
+    /**
+     * Returns whether any child has focus.
+     */
+    val hasFocus: Boolean get() = focusOwner().rootState.hasFocus
 
     private inline fun <T> measureAndLayoutThen(request: () -> T): T {
         measureAndLayout()
@@ -46,17 +49,14 @@ internal constructor(
 
     /**
      * Searches for the currently focused node and returns its coordinates as a rect.
-     *
-     * @param afterLayout If true, the coordinates are calculated after a layout pass. Otherwise,
-     *   returns current coordinates.
+     * @param afterLayout If true, the coordinates are calculated after a layout pass.
+     * Otherwise, returns current coordinates.
      */
-    fun getFocusRect(afterLayout: Boolean): Rect? =
-        if (afterLayout) {
-            measureAndLayoutThen { focusOwner().getFocusRect() }
-        } else {
-            focusOwner().getFocusRect()
-        }
-
+    fun getFocusRect(afterLayout: Boolean): Rect? = if (afterLayout) {
+        measureAndLayoutThen { focusOwner().getFocusRect() }
+    } else {
+        focusOwner().getFocusRect()
+    }
     /**
      * Take focus to [ComposeScene] in specified [focusDirection].
      *
@@ -69,15 +69,20 @@ internal constructor(
         return focusOwner().takeFocus(focusDirection, previouslyFocusedRect = null)
     }
 
-    /** Release focus from [ComposeScene]. */
+    /**
+     * Release focus from [ComposeScene].
+     */
     fun releaseFocus() = measureAndLayoutThen { focusOwner().releaseFocus() }
 
-    /** If [position] is outside the bounds of the currently focused node, clear focus. */
+    /**
+     * If [position] is outside the bounds of the currently focused node, clear focus.
+     */
     fun clearFocusIfOutsideOfActiveFocusTargetNode(position: Offset) = measureAndLayoutThen {
         val focusOwner = focusOwner()
         val activeFocusTargetNode = focusOwner.activeFocusTargetNode
         if (activeFocusTargetNode != null) {
-            val focusedNodeBounds = activeFocusTargetNode.requireLayoutCoordinates().boundsInRoot()
+            val focusedNodeBounds =
+                activeFocusTargetNode.requireLayoutCoordinates().boundsInRoot()
             // Only clear focus if the motion event doesn't fall inside the bounds
             // of the node that is currently focused
             // Note that we don't use the current focusRect which can be different
@@ -89,5 +94,21 @@ internal constructor(
                 focusOwner.clearFocus()
             }
         }
+
+    }
+
+    /**
+     * Clear focus from the currently focused item inside the scene.
+     *
+     * @param force If true, forcibly clear focus even if a captured-focus node would
+     * normally reject the clear request.
+     */
+    fun clearFocus(force: Boolean = false) {
+        focusOwner().clearFocus(
+            force = force,
+            refreshFocusEvents = true,
+            clearOwnerFocus = true,
+            focusDirection = Exit,
+        )
     }
 }

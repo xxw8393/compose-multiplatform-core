@@ -135,35 +135,35 @@ class FrameMetricsSession(
                         if (intervalNs >= frozenFrameMinNs) {
                             frozenFrameCount++
                             kLog.d("FrameMetricsSession", "FrozenFrame intervalMs=$intervalMs vsyncNs=$timestampNs")
-                            OhosTrace.traceValue("ui", "frame_metrics", "frozen_frame_interval", intervalMs, "ms")
-                            OhosTrace.tracePoint("ui", "frame_metrics", "frozen_frame_detected")
+                            OhosTrace.traceValue("compose:frame_metrics:frozen_frame_interval_ms", intervalMs)
+                            OhosTrace.tracePoint("compose:frame_metrics:frozen_frame_detected")
                         }
                         if (intervalMs >= LONG_FRAME_FLOOR_MS && intervalNs >= refNs * LONG_FRAME_MULTIPLIER) {
                             longFrameCount++
                             longFrameEventsMs.addLast(intervalMs)
                             while (longFrameEventsMs.size > MAX_LONG_FRAME_EVENTS) longFrameEventsMs.removeFirst()
                             kLog.d("FrameMetricsSession", "LongFrame intervalMs=$intervalMs vsyncNs=$timestampNs")
-                            OhosTrace.traceValue("ui", "frame_metrics", "long_frame_interval", intervalMs, "ms")
+                            OhosTrace.traceValue("compose:frame_metrics:long_frame_interval_ms", intervalMs)
                             OhosTrace.traceValue(
-                                "ui", "frame_metrics", "long_frame_vsync_id",
-                                intervalIndex.toLong(), "id"
+                                "compose:frame_metrics:long_frame_vsync_id",
+                                intervalIndex.toLong(),
                             )
-                            OhosTrace.tracePoint("ui", "frame_metrics", "long_frame_detected")
+                            OhosTrace.tracePoint("compose:frame_metrics:long_frame_detected")
                         }
                         if (intervalNs > REF_INTERVAL_MAX_NS && intervalNs >= refNs * DROPPED_FRAME_MULTIPLIER) {
                             droppedFrameCount++
-                            OhosTrace.tracePoint("ui", "frame_metrics", "dropped_frame_detected")
+                            OhosTrace.tracePoint("compose:frame_metrics:dropped_frame_detected")
                             OhosTrace.traceValue(
-                                "ui", "frame_metrics", "dropped_frame_interval",
-                                intervalMs, "ms"
+                                "compose:frame_metrics:dropped_frame_interval_ms",
+                                intervalMs,
                             )
                             OhosTrace.traceValue(
-                                "ui", "frame_metrics", "dropped_reference_interval",
-                                refNs / 1_000_000L, "ms"
+                                "compose:frame_metrics:dropped_reference_interval_ms",
+                                refNs / 1_000_000L,
                             )
                             OhosTrace.traceValue(
-                                "ui", "frame_metrics", "dropped_frame_total",
-                                droppedFrameCount.toLong(), "count"
+                                "compose:frame_metrics:dropped_frame_total",
+                                droppedFrameCount.toLong(),
                             )
                         }
                     }

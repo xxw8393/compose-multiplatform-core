@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.IntrinsicMeasurable
@@ -34,7 +35,10 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.layout.Measured
 import androidx.compose.ui.layout.Placeable
+import androidx.compose.ui.layout.RootColumnOverflowReporter
 import androidx.compose.ui.layout.VerticalAlignmentLine
+import androidx.compose.ui.node.ModifierNodeElement
+import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
 
@@ -89,7 +93,10 @@ inline fun Column(
     Layout(
         content = { ColumnScopeInstance.content() },
         measurePolicy = measurePolicy,
-        modifier = modifier,
+        // User modifier stays outer; the internal overflow scope element is inner.
+        //region ohos
+        modifier = modifier.then(measurePolicy as Modifier),
+        //endregion
     )
 }
 
@@ -106,21 +113,40 @@ internal fun columnMeasurePolicy(
     verticalArrangement: Arrangement.Vertical,
     horizontalAlignment: Alignment.Horizontal,
 ): MeasurePolicy =
-    if (verticalArrangement == Arrangement.Top && horizontalAlignment == Alignment.Start) {
-        DefaultColumnMeasurePolicy
-    } else {
-        remember(verticalArrangement, horizontalAlignment) {
-            ColumnMeasurePolicy(
-                verticalArrangement = verticalArrangement,
-                horizontalAlignment = horizontalAlignment,
-            )
-        }
+    remember(verticalArrangement, horizontalAlignment) {
+        ColumnMeasurePolicy(
+            verticalArrangement = verticalArrangement,
+            horizontalAlignment = horizontalAlignment,
+        )
     }
 
-internal data class ColumnMeasurePolicy(
+//region ohos
+@OptIn(InternalComposeUiApi::class)
+internal class ColumnMeasurePolicy(
     private val verticalArrangement: Arrangement.Vertical,
     private val horizontalAlignment: Alignment.Horizontal,
-) : MeasurePolicy, RowColumnMeasurePolicy {
+) : ModifierNodeElement<Modifier.Node>(), MeasurePolicy, RowColumnMeasurePolicy {
+
+    private var rootColumnOverflowNode: Modifier.Node? = null
+
+    override fun create(): Modifier.Node =
+        RootColumnOverflowReporter.createRootColumnOverflowColumnNode()
+            .also { rootColumnOverflowNode = it }
+
+    override fun update(node: Modifier.Node) {
+        rootColumnOverflowNode = node
+    }
+
+    override fun InspectorInfo.inspectableProperties() {
+        name = "rootColumnOverflowScope"
+    }
+
+    // Identity equality on purpose: every Column gets its own policy instance (and thus
+    // its own node/handle), and a changed arrangement/alignment must reach update()
+    // instead of being skipped as "equal".
+    override fun equals(other: Any?): Boolean = this === other
+
+    override fun hashCode(): Int = 0
 
     override fun Placeable.mainAxisSize(): Int = height
 
@@ -208,18 +234,34 @@ internal data class ColumnMeasurePolicy(
         measurables: List<Measurable>,
         constraints: Constraints,
     ): MeasureResult {
-        return measure(
-            constraints.minHeight,
-            constraints.minWidth,
-            constraints.maxHeight,
-            constraints.maxWidth,
-            verticalArrangement.spacing.roundToPx(),
-            this,
-            measurables,
-            arrayOfNulls(measurables.size),
-            0,
-            measurables.size,
-        )
+        val isRootColumn = ColumnMeasureDepth.enter()
+        val node = rootColumnOverflowNode
+        try {
+            return measure(
+                constraints.minHeight,
+                constraints.minWidth,
+                constraints.maxHeight,
+                constraints.maxWidth,
+                verticalArrangement.spacing.roundToPx(),
+                this,
+                measurables,
+                arrayOfNulls(measurables.size),
+                0,
+                measurables.size,
+                rootColumnOverflowHandle =
+                    if (
+                        isRootColumn &&
+                            node != null &&
+                            !RootColumnOverflowReporter.hasVerticalScrollableContainer(node)
+                    ) {
+                        node
+                    } else {
+                        null
+                    },
+            )
+        } finally {
+            ColumnMeasureDepth.exit()
+        }
     }
 
     override fun IntrinsicMeasureScope.minIntrinsicWidth(
@@ -261,6 +303,24 @@ internal data class ColumnMeasurePolicy(
             width,
             verticalArrangement.spacing.roundToPx(),
         )
+}
+//endregion
+
+// Relies on Compose's single-threaded layout constraint: all measure() calls run
+// synchronously on the main thread, so depth is always correctly nested via try/finally.
+// If Compose ever supports parallel layout, this needs synchronization.
+private object ColumnMeasureDepth {
+    private var depth = 0
+
+    fun enter(): Boolean {
+        val isRootColumn = depth == 0
+        depth++
+        return isRootColumn
+    }
+
+    fun exit() {
+        depth--
+    }
 }
 
 internal fun createColumnConstraints(

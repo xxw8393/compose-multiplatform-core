@@ -34,6 +34,7 @@ plugins {
 }
 
 androidXMultiplatform {
+    ohos()
     redirect("androidx.compose.ui") {
         androidLibrary {
             compileSdk = 35
@@ -43,11 +44,7 @@ androidXMultiplatform {
     }
     desktop()
     mac()
-    linux()
     ios()
-    tvos()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -57,12 +54,12 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
-            api(project(":annotation:annotation"))
+            api(project(":annotation:annotation")) //region ohos
 
             api(project(":compose:ui:ui-unit"))
             implementation(project(":compose:runtime:runtime"))
             implementation(project(":compose:ui:ui-util"))
-            implementation(project(":collection:collection"))
+            implementation(project(":collection:collection")) //region ohos
         }
 
         commonTest.dependencies {
@@ -102,6 +99,9 @@ androidXMultiplatform {
             dependsOn(commonMain)
             dependencies {
                 api(libs.skiko)
+                //region ohos
+                implementation(libs.atomicFu)
+                //endregion
             }
         }
 
@@ -142,7 +142,9 @@ androidXMultiplatform {
             dependsOn(skikoMain)
             dependencies {
                 // To comply with Klib resolver until https://youtrack.jetbrains.com/issue/KT-61096 is fixed
+                //region ohos
                 implementation(project(":collection:collection"))
+                //endregion
             }
         }
 

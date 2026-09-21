@@ -477,7 +477,11 @@ fun ModalDrawer(
                 DrawerValue.Closed at minValue
                 DrawerValue.Open at maxValue
             }
-            drawerState.anchoredDraggableState.updateAnchors(anchors)
+            // Preserve current state on anchor update to prevent stale offset from snapping to wrong anchor.
+            drawerState.anchoredDraggableState.updateAnchors(
+                anchors,
+                drawerState.currentValue
+            )
         }
 
         val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl

@@ -39,7 +39,10 @@ suspend fun ScrollableState.animateScrollBy(
 ): Float {
     var previousValue = 0f
     val stateDensityScale = (this as? ScrollState)?.densityScale
-    val resolvedDensityScale = stateDensityScale?.takeIf { it.isFinite() && it > 1f }
+    val resolvedDensityScale =
+        stateDensityScale?.takeIf {
+            it.isFinite() && it > 1f
+        }
     scroll {
         animate(0f, value, animationSpec = animationSpec) { currentValue, currentVelocity ->
             previousValue += scrollBy(currentValue - previousValue)

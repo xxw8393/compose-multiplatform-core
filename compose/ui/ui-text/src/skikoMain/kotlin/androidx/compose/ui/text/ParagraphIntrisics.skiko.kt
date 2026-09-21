@@ -17,7 +17,7 @@
 @file:JvmName("ParagraphIntrinsicsKt")
 
 package androidx.compose.ui.text
-import androidx.compose.ui.text.platform.SkiaParagraphIntrinsics
+import androidx.compose.ui.text.platform.createSkiaParagraphIntrinsics
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -39,7 +39,9 @@ actual fun ParagraphIntrinsics(
     density: Density,
     resourceLoader: Font.ResourceLoader,
 ): ParagraphIntrinsics =
-    SkiaParagraphIntrinsics(
+    //region ohos
+    createSkiaParagraphIntrinsics(
+    //endregion
         text = text,
         style = style,
         annotations = spanStyles,
@@ -62,7 +64,9 @@ actual fun ParagraphIntrinsics(
     density: Density,
     fontFamilyResolver: FontFamily.Resolver,
 ): ParagraphIntrinsics =
-    SkiaParagraphIntrinsics(
+    //region ohos
+    createSkiaParagraphIntrinsics(
+    //endregion
         text = text,
         style = style,
         annotations = spanStyles,
@@ -79,7 +83,9 @@ actual fun ParagraphIntrinsics(
     fontFamilyResolver: FontFamily.Resolver,
     placeholders: List<AnnotatedString.Range<Placeholder>>,
 ): ParagraphIntrinsics =
-    SkiaParagraphIntrinsics(
+    //region ohos
+    createSkiaParagraphIntrinsics(
+    //endregion
         text = text,
         style = style,
         annotations = annotations,
@@ -97,7 +103,9 @@ actual fun ParagraphIntrinsics(
     placeholders: List<AnnotatedString.Range<Placeholder>>,
     softWrap: Boolean,
 ): ParagraphIntrinsics =
-    SkiaParagraphIntrinsics(
+    //region ohos
+    createSkiaParagraphIntrinsics(
+    //endregion
         text = text,
         style = style,
         annotations = annotations,

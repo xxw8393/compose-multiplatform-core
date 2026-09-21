@@ -31,9 +31,15 @@ import kotlin.concurrent.Volatile
  *
  * **Logging**：When [LOG_NATIVE_DVSYNC] is `true`, lifecycle and skip reasons go to [kLog] (tag `OhosNativeDvsync:`).
  * Set to `false` for release builds where string literals should be dropped (DCE-friendly).
+ *
+ * **Skia Native DVSync 已作废**： [NATIVE_DVSYNC_ENABLED] 为 `false` 时整条路径 no-op（release 可 DCE）。
+ * C++/NAPI 保留以便日后复验；Fusion 路径本就不使用（`render == null`）。
  */
 @OptIn(ExperimentalForeignApi::class)
 internal object OhosNativeDvsync {
+
+    /** Skia `OH_NativeVSync_DVSyncSwitch` master kill-switch. */
+    private const val NATIVE_DVSYNC_ENABLED = false
 
     private const val MIN_NATIVE_VSYNC_DVSYNC_API = 14
 
@@ -41,8 +47,10 @@ internal object OhosNativeDvsync {
     private const val MUTATE_PRIORITY_DEFAULT_ORDINAL = 0
 
     /** Master switch for DVSync lifecycle / skip logging. */
-    private const val LOG_NATIVE_DVSYNC = true
+    private const val LOG_NATIVE_DVSYNC = false
 
+    private val flingDepthLock = platformLockObject()
+    private val flingDepthByRender = mutableMapOf<COpaquePointer, Int>()
     private val logSeqLock = platformLockObject()
 
     @Volatile
@@ -82,6 +90,7 @@ internal object OhosNativeDvsync {
         scrollPriorityOrdinal: Int,
         blockKindOrdinal: Int,
     ) {
+        if (!NATIVE_DVSYNC_ENABLED) return
         val ctl = controller.id
         if (scrollPriorityOrdinal != MUTATE_PRIORITY_DEFAULT_ORDINAL) {
             if (LOG_NATIVE_DVSYNC) {
@@ -131,6 +140,25 @@ internal object OhosNativeDvsync {
         }
         val id = nextLifecycleLogId()
         val want = if (active) 1 else 0
+        val depthChanged = synchronized(flingDepthLock) {
+            val prev = flingDepthByRender.getOrPut(r) { 0 }
+            val next = if (active) prev + 1 else (prev - 1).coerceAtLeast(0)
+            flingDepthByRender[r] = next
+            when {
+                prev == 0 && next > 0 -> true
+                prev > 0 && next == 0 -> true
+                else -> false
+            }
+        }
+        if (!depthChanged) {
+            if (LOG_NATIVE_DVSYNC) {
+                kLog.d(
+                    "OhosNativeDvsync:",
+                    "#$id skip nested ctl=$ctl active=$active depth=${flingDepthByRender[r]}",
+                )
+            }
+            return
+        }
         if (LOG_NATIVE_DVSYNC) {
             kLog.i(
                 "OhosNativeDvsync:",
@@ -143,11 +171,15 @@ internal object OhosNativeDvsync {
     }
 
     fun releaseForRender(render: COpaquePointer?) {
+        if (!NATIVE_DVSYNC_ENABLED) return
         if (render == null) {
             if (LOG_NATIVE_DVSYNC) {
                 kLog.d("OhosNativeDvsync:", "releaseForRender: render=null (no-op)")
             }
             return
+        }
+        synchronized(flingDepthLock) {
+            flingDepthByRender.remove(render)
         }
         val id = nextLifecycleLogId()
         if (LOG_NATIVE_DVSYNC) {

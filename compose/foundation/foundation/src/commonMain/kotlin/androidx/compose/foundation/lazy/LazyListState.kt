@@ -19,6 +19,7 @@
 package androidx.compose.foundation.lazy
 
 import androidx.annotation.IntRange as AndroidXIntRange
+import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.ScrollIndicatorState
@@ -39,6 +40,7 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
 import androidx.compose.foundation.lazy.layout.LazyLayoutScrollDeltaBetweenPasses
 import androidx.compose.foundation.lazy.layout.ObservableScopeInvalidator
 import androidx.compose.foundation.lazy.layout.animateScrollToItem
+import androidx.compose.ui.platform.LazyListVisibleRangeTrace
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.annotation.FrequentlyChangingValue
@@ -294,6 +296,7 @@ constructor(
     /** Only used for testing to disable prefetching when needed to test the main logic. */
     /*@VisibleForTesting*/
     internal var prefetchingEnabled: Boolean = true
+        get() = field && ComposeFoundationFlags.isLazyLayoutPrefetchEnabled
 
     /**
      * The [Remeasurement] object associated with our layout. It allows us to remeasure
@@ -663,8 +666,16 @@ constructor(
     private fun traceVisibleItems(measureResult: LazyListMeasureResult) {
         val firstVisibleItem = measureResult.visibleItemsInfo.firstOrNull()
         val lastVisibleItem = measureResult.visibleItemsInfo.lastOrNull()
-        traceValue("firstVisibleItem:index", firstVisibleItem?.index?.toLong() ?: -1L)
-        traceValue("lastVisibleItem:index", lastVisibleItem?.index?.toLong() ?: -1L)
+        val firstIndex = firstVisibleItem?.index ?: -1
+        val lastIndex = lastVisibleItem?.index ?: -1
+        LazyListVisibleRangeTrace.onVisibleRangeChanged(
+            firstIndex,
+            lastIndex,
+            measureResult.firstVisibleItemScrollOffset,
+        )
+        traceValue("firstVisibleItem:index", firstIndex.toLong())
+        traceValue("lastVisibleItem:index", lastIndex.toLong())
+        traceValue("firstVisibleItem:scroll_offset", measureResult.firstVisibleItemScrollOffset.toLong())
         if (!LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) return
         val cacheWindow = prefetchStrategy as? CacheWindowLogic
         val previous = traceVisibleItems ?: mutableMapOf()

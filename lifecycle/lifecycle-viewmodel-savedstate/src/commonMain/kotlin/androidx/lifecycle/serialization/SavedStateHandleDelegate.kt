@@ -14,7 +14,12 @@
  * limitations under the License.
  */
 
-@file:Suppress("FacadeClassJvmName") // Cannot be updated, the Kt name has been released
+@file:Suppress(
+    "FacadeClassJvmName",
+    //region ohos
+    "OPTIONAL_DECLARATION_USAGE_IN_NON_COMMON_SOURCE",
+    //endregion
+) // Cannot be updated, the Kt name has been released
 
 package androidx.lifecycle.serialization
 

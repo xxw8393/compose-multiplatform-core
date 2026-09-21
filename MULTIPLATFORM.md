@@ -84,15 +84,24 @@ Compose Multiplatform core libraries can be published to local Maven with the fo
    `-Pjetbrains.publication.version.CORE_BUNDLE`,
    `-Pjetbrains.publication.version.CORE_URI`,
    `-Pjetbrains.publication.version.COMPOSE`,
+   `-Pjetbrains.publication.version.COMPOSE_MATERIAL3`,
    `-Pjetbrains.publication.version.COMPOSE_MATERIAL3_ADAPTIVE`,
    `-Pjetbrains.publication.version.LIFECYCLE`,
    `-Pjetbrains.publication.version.NAVIGATION`,
    `-Pjetbrains.publication.version.NAVIGATION_3`,
    `-Pjetbrains.publication.version.NAVIGATION_EVENT`,
    `-Pjetbrains.publication.version.SAVEDSTATE`,
+   `-Pjetbrains.publication.version.ANNOTATION`,
+   `-Pjetbrains.publication.version.COLLECTION`,
+   `-Pjetbrains.publication.version.RUNTIME_ANNOTATION`,
+   `-Pjetbrains.publication.version.GRAPHICS`,
    `-Pjetbrains.publication.version.WINDOW`,
 
-   The default value for the version is `0.0.0-SNAPSHOT`
+   Every registered library must have an explicit version. Defaults live in the root
+   `gradle.properties`; command-line properties can override individual libraries for local builds.
+   OHOS publication versions use the upstream `x.y.z` plus an independent adaptation suffix (for
+   example, upstream `1.11.0-rc01` is published as `1.11.0-0.1.0-01`). Upstream dependency and
+   redirection versions, including prerelease qualifiers, remain in `redirectversions.toml`.
 
    And library groups:
    `-Pjetbrains.publication.libraries=COMPOSE,COMPOSE_MATERIAL3_ADAPTIVE,LIFECYCLE,NAVIGATION,NAVIGATION_3,NAVIGATION_EVENT,SAVEDSTATE,WINDOW`

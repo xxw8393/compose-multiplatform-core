@@ -17,10 +17,12 @@
 package androidx.compose.foundation.cupertino
 
 import androidx.compose.animation.core.FloatDecayAnimationSpec
+import androidx.compose.runtime.ComposeTabService
 import kotlin.math.abs
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToLong
+import platform.UIKit.UIScrollViewDecelerationRateFast
 import platform.UIKit.UIScrollViewDecelerationRateNormal
 
 /**
@@ -31,7 +33,12 @@ import platform.UIKit.UIScrollViewDecelerationRateNormal
  * Default value is equal to one used by default UIScrollView behavior.
  */
 internal class CupertinoScrollDecayAnimationSpec(
-    private val decelerationRate: Float = UIScrollViewDecelerationRateNormal.toFloat()
+    // region Tencent Code Modify
+    private val decelerationRate: Float = ComposeTabService.iOSFlingConfig.decelerationRate?.coerceIn(
+        UIScrollViewDecelerationRateFast.toFloat(),
+        UIScrollViewDecelerationRateNormal.toFloat()
+    ) ?: UIScrollViewDecelerationRateNormal.toFloat()
+    // endregion
 ) : FloatDecayAnimationSpec {
 
     private val coefficient: Float = 1000f * ln(decelerationRate)

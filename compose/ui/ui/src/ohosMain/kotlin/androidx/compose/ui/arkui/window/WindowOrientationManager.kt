@@ -1,5 +1,5 @@
 /*
- * Copyright 2025-2025 Huawei Technologies Co., Ltd. and Kotlin Programming Language contributors.
+ * Copyright 2025-2025 Huawei Device Co., Ltd. and Kotlin Programming Language contributors.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
@@ -116,6 +116,19 @@ object WindowOrientationManager {
     fun getPreferredOrientation(): WindowOrientation {
         val manager = WindowStageManager.activeManagerOrNull() ?: return _preferredOrientation.value
         return manager.getPreferredOrientation()
+    }
+
+    /**
+     * Gets current physical display orientation from display.getDefaultDisplaySync().
+     *
+     * Display orientation values:
+     * 0 = PORTRAIT, 1 = LANDSCAPE, 2 = PORTRAIT_INVERTED, 3 = LANDSCAPE_INVERTED
+     *
+     * @return display orientation value, or 0 (PORTRAIT) on failure
+     */
+    fun getDisplayOrientation(): Int {
+        val manager = WindowStageManager.activeManagerOrNull() ?: return 0
+        return manager.getDisplayOrientation()
     }
 
     internal fun consumePendingPreferredOrientation(): WindowOrientation? {

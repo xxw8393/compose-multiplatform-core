@@ -52,7 +52,9 @@ internal abstract class TypedInteropViewHolder<T : InteropView>(
     compositeKeyHashCode,
 ) {
     @Suppress("INAPPLICABLE_JVM_NAME")
-    @get:JvmName("interopView")
+    //region ohos
+    // @get:JvmName("interopView")
+    //endregion
     override val interopView: T = factory()
 
     /**

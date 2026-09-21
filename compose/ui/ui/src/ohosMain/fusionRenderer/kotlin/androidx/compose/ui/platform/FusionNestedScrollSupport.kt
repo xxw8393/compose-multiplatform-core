@@ -1,5 +1,5 @@
 /*
- * Copyright 2025-2025 Huawei Technologies Co., Ltd. and Kotlin Programming Language contributors.
+ * Copyright 2025-2025 Huawei Device Co., Ltd. and Kotlin Programming Language contributors.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
@@ -18,6 +18,7 @@ import androidx.compose.ui.arkui.nestedscroll.ChildScrollBridgeKey
 import androidx.compose.ui.arkui.nestedscroll.childScrollBridge
 import androidx.compose.ui.arkui.nestedscroll.parentScrollBridge
 import androidx.compose.ui.arkui.rememberFusionParentNestedScrollConnection
+import androidx.compose.ui.arkui.rememberFusionC2AOuterNestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -80,6 +81,10 @@ internal class FusionNestedScrollSupport : NestedScrollSupport {
         rememberFusionParentNestedScrollConnection(controller.parentScrollBridge)
 
     @Composable
+    override fun rememberC2AOuterNestedScrollConnection(): NestedScrollConnection =
+        rememberFusionC2AOuterNestedScrollConnection()
+
+    @Composable
     override fun ChildScrollSinkEffect(
         controller: ArkUIViewController,
         dispatchRawDelta: (Float) -> Float
@@ -90,10 +95,16 @@ internal class FusionNestedScrollSupport : NestedScrollSupport {
         controller: ArkUIViewController,
         density: Float,
     ): CApiOuterNestedScrollHook {
-        val install = installCApiOuterNestedScroll(outerHandle, controller.childScrollBridge, density)
+        // The native install binds a bridge per-item. Two entry points feed it:
+        //  - trackComposeItem (single-inner, original API): every item uses the install-time
+        //    `controller`'s bridge — same behavior as before multi-inner support.
+        //  - trackComposeItemForInner (multi-inner): each item supplies its own controller.
+        val install = installCApiOuterNestedScroll(outerHandle, density)
         return CApiOuterNestedScrollHook(
-            trackComposeItem = { install.trackComposeItem(it) },
+            trackComposeItem = { handle -> install.trackComposeItem(handle, controller.childScrollBridge) },
+            trackComposeItemForInner = { handle, itemController -> install.trackComposeItem(handle, itemController.childScrollBridge) },
             trackOuterItem = { install.trackOuterItem(it) },
+            untrackItem = { install.untrackItem(it) },
             dispose = { install.dispose() },
         )
     }

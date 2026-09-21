@@ -17,13 +17,14 @@
 package androidx.compose.ui.text
 
 import kotlin.concurrent.Volatile
-import kotlin.concurrent.thread
+import kotlin.native.concurrent.ObsoleteWorkersApi
+import kotlin.native.concurrent.Worker
 import kotlin.native.runtime.GC
 import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
-@OptIn(NativeRuntimeApi::class)
+@OptIn(NativeRuntimeApi::class, ObsoleteWorkersApi::class)
 class WeakKeysCacheConcurrentTest {
 
     data class MyKey(val v: Int)
@@ -37,9 +38,10 @@ class WeakKeysCacheConcurrentTest {
         val iterations = 1000
         val keySpace = 30
 
-        val threads =
-            (0 until threadCount).map { tid ->
-                thread(isDaemon = true) {
+        val workers = List(threadCount) { Worker.start() }
+        try {
+            workers.forEachIndexed { tid, worker ->
+                worker.executeAfter {
                     try {
                         repeat(iterations) { i ->
                             val key = MyKey((i + tid * 73) % keySpace)
@@ -52,7 +54,10 @@ class WeakKeysCacheConcurrentTest {
                     }
                 }
             }
-        threads.forEach { it.join() }
+        } finally {
+            val terminations = workers.map { it.requestTermination(processScheduledJobs = true) }
+            terminations.forEach { it.result }
+        }
 
         assertTrue(!hasError, "Concurrent get with GC should not throw CME")
     }
@@ -62,9 +67,10 @@ class WeakKeysCacheConcurrentTest {
         val cache = WeakKeysCache<MyKey, Int>()
 
         for (round in 0 until 5) {
-            val threads =
-                (0 until 4).map { tid ->
-                    thread(isDaemon = true) {
+            val workers = List(4) { Worker.start() }
+            try {
+                workers.forEachIndexed { tid, worker ->
+                    worker.executeAfter {
                         try {
                             repeat(300) { i ->
                                 val key = MyKey(round * 100 + (i + tid * 37) % 20)
@@ -75,7 +81,10 @@ class WeakKeysCacheConcurrentTest {
                         }
                     }
                 }
-            threads.forEach { it.join() }
+            } finally {
+                val terminations = workers.map { it.requestTermination(processScheduledJobs = true) }
+                terminations.forEach { it.result }
+            }
             GC.collect()
         }
 

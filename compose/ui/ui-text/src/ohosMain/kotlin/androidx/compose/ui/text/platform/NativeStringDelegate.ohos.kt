@@ -17,6 +17,7 @@
 
 package androidx.compose.ui.text.platform
 
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.text.PlatformStringDelegate
 import androidx.compose.ui.text.intl.Locale
 
@@ -25,44 +26,60 @@ internal class NativeStringDelegate : PlatformStringDelegate {
 
     override fun toUpperCase(string: String, locale: Locale): String {
         val provider = OhosTextPlatformProviderRegistry.getTextPlatformProvider()
-        return if (provider != null) {
-            provider.toUpperCase(string, locale.toLanguageTag())
+        val result = if (provider != null) {
+            val value = provider.toUpperCase(string, locale.toLanguageTag())
+            value
         } else {
-            string.uppercase()
+            val fallback = string.uppercase()
+            kLog.d("NativeStringDelegate.toUpperCase: provider not found, fallback, result.length=${fallback.length}")
+            fallback
         }
+        return result
     }
 
     override fun toLowerCase(string: String, locale: Locale): String {
         val provider = OhosTextPlatformProviderRegistry.getTextPlatformProvider()
-        return if (provider != null) {
-            provider.toLowerCase(string, locale.toLanguageTag())
+        val result = if (provider != null) {
+            val value = provider.toLowerCase(string, locale.toLanguageTag())
+            value
         } else {
-            string.lowercase()
+            val fallback = string.lowercase()
+            kLog.d("NativeStringDelegate.toLowerCase: provider not found, fallback, result.length=${fallback.length}")
+            fallback
         }
+        return result
     }
 
     override fun capitalize(string: String, locale: Locale): String {
         if (string.isEmpty()) return string
         val provider = OhosTextPlatformProviderRegistry.getTextPlatformProvider()
-        return if (provider != null) {
-            provider.capitalize(string, locale.toLanguageTag())
+        val result = if (provider != null) {
+            val value = provider.capitalize(string, locale.toLanguageTag())
+            value
         } else {
-            string.replaceFirstChar { ch ->
+            val fallback = string.replaceFirstChar { ch ->
                 if (ch.isLowerCase()) ch.titlecase() else ch.toString()
             }
+            kLog.d("NativeStringDelegate.capitalize: provider not found, fallback, result.length=${fallback.length}")
+            fallback
         }
+        return result
     }
 
     override fun decapitalize(string: String, locale: Locale): String {
         if (string.isEmpty()) return string
         val provider = OhosTextPlatformProviderRegistry.getTextPlatformProvider()
-        return if (provider != null) {
-            provider.decapitalize(string, locale.toLanguageTag())
+        val result = if (provider != null) {
+            val value = provider.decapitalize(string, locale.toLanguageTag())
+            value
         } else {
-            string.replaceFirstChar { ch ->
+            val fallback = string.replaceFirstChar { ch ->
                 if (ch.isUpperCase()) ch.lowercase() else ch.toString()
             }
+            kLog.d("NativeStringDelegate.decapitalize: provider not found, fallback, result.length=${fallback.length}")
+            fallback
         }
+        return result
     }
 }
 

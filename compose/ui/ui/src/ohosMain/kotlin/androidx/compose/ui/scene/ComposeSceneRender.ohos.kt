@@ -20,12 +20,14 @@ package androidx.compose.ui.scene
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.internal.identityHashCode
 import androidx.compose.ui.interop.OhosTrace
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import org.jetbrains.skia.BackendRenderTarget
 import org.jetbrains.skia.Color
 import org.jetbrains.skia.ColorSpace
 import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.Picture
 import org.jetbrains.skia.PictureRecorder
 import org.jetbrains.skia.PixelGeometry
 import org.jetbrains.skia.Rect
@@ -35,8 +37,11 @@ import org.jetbrains.skia.SurfaceOrigin
 import org.jetbrains.skia.SurfaceProps
 
 class ComposeSceneRender(
-    val onDraw: (canvas: Canvas, timestamp: Long) -> Unit
+    private val controllerId: String,
+    private val skiaParallelRendering: Boolean = false,
+    val onDraw: (canvas: Canvas, timestamp: Long) -> Unit,
 ) {
+    private val skiaSession by lazy { OhosSkiaDirectContextRegistry.sessionFor(controllerId) }
     private var directContext: DirectContext? = null
     private var renderTarget: BackendRenderTarget? = null
     private var surface: Surface? = null
@@ -57,9 +62,8 @@ class ComposeSceneRender(
     }
 
     fun resetSurface() {
-        clearSurface()
+        releaseGpuResourcesOnOwnerThread(bumpGeneration = false)
         clearRecorder()
-        disposeDirectContext()
     }
 
     fun draw(timestamp: Long) {
@@ -92,17 +96,82 @@ class ComposeSceneRender(
         flush()
     }
 
-    fun close() {
-        clearSurface()
-        clearRecorder()
-        disposeDirectContext()
+    fun recordPicture(timestamp: Long): Picture {
+        ensureRecorder()
+        val recorderCanvas = pictureRecorder!!.beginRecording(renderRect)
+        recorderCanvas.clear(Color.TRANSPARENT)
+        recorderCanvas.resetMatrix()
+        onDraw(recorderCanvas.asComposeCanvas(), timestamp)
+        return pictureRecorder!!.finishRecordingAsPicture()
     }
 
-    private fun ensureSurface() {
-        if (directContext == null) {
-            directContext = DirectContext.makeGL()
-            OhosSkiaDirectContextRegistry.update(directContext)
+    fun renderPicture(picture: Picture) {
+        ensureSurface()
+        surface?.canvas?.apply {
+            clear(Color.TRANSPARENT)
+            resetMatrix()
+            drawPicture(picture)
         }
+        flush()
+    }
+
+    fun close() {
+        releaseGpuResourcesOnOwnerThread(bumpGeneration = true)
+        clearRecorder()
+    }
+
+    /**
+     * Releases GPU objects on their current GL owner thread without touching the main-thread recorder.
+     * The caller must prevent concurrent GPU access while ownership is being released.
+     */
+    fun releaseGpuResourcesOnOwnerThread(bumpGeneration: Boolean) {
+        clearSurface()
+        disposeDirectContext(bumpGeneration)
+    }
+
+    fun peekDirectContext(): DirectContext? = directContext
+
+    /**
+     * Ensures EGL is current ([prepareGl]) and Skia [DirectContext] (and optionally full surface) exist.
+     *
+     * @param directContextOnly when true, only creates [DirectContext] (enough for DMA import);
+     *   when false, also creates backend render target and [Surface] for compose draw.
+     */
+    fun ensureGpuSessionReady(
+        prepareGl: () -> Boolean,
+        directContextOnly: Boolean = false,
+    ): DirectContext? {
+        if (!skiaSession.isEglReady) {
+            kLog.d("Skia render[$controllerId]: skip DirectContext creation, EGL not ready")
+            return null
+        }
+        if (!prepareGl()) {
+            return null
+        }
+        if (directContext == null) {
+            val context = DirectContext.makeGL()
+            directContext = context
+            if (skiaParallelRendering) {
+                skiaSession.onSkiaParallelDirectContextCreated()
+            } else {
+                skiaSession.onDirectContextCreated(context)
+            }
+            kLog.d(
+                "Skia render[$controllerId]: DirectContext created, generationId=${skiaSession.currentGeneration()}"
+            )
+        }
+        if (!directContextOnly) {
+            ensureRenderTargetAndSurface()
+        }
+        return directContext
+    }
+
+    fun ensureSurface() {
+        // prepareDraw is already invoked in ArkUIViewController.onFrameInner before onDraw reaches here.
+        ensureGpuSessionReady(prepareGl = { true }, directContextOnly = false)
+    }
+
+    private fun ensureRenderTargetAndSurface() {
         if (renderTarget == null) {
             // NOTE:
             // We don't currently query the real EGL surface stencil bits from the OHOS XComponent.
@@ -113,7 +182,7 @@ class ComposeSceneRender(
         }
         if (surface == null) {
             surface = Surface.makeFromBackendRenderTarget(
-                directContext!!, // Safe: only accessed from main thread
+                directContext!!, // Safe: confined to the active rendering owner thread.
                 renderTarget!!,
                 // Self-render (XComponent/GL) uses OpenGL backend where the framebuffer origin is bottom-left.
                 // Using TOP_LEFT here will flip the output vertically (appears rotated/inverted on screen).
@@ -128,9 +197,20 @@ class ComposeSceneRender(
         }
     }
 
-    private fun disposeDirectContext() {
-        OhosSkiaDirectContextRegistry.update(null)
-        directContext?.abandon()
+    private fun disposeDirectContext(bumpGeneration: Boolean = true) {
+        val context = directContext
+        if (context != null) {
+            if (skiaParallelRendering) {
+                skiaSession.onSkiaParallelDirectContextDisposed(
+                    bumpGeneration = bumpGeneration,
+                    contextIdentity = identityHashCode(context),
+                )
+            } else {
+                skiaSession.onDirectContextDisposed(bumpGeneration)
+            }
+            kLog.d("Skia render[$controllerId]: DirectContext disposed")
+        }
+        context?.abandon()
         directContext = null
     }
 
@@ -155,8 +235,12 @@ class ComposeSceneRender(
 
     private fun flush() {
         val ctx = directContext ?: return
-        OhosTrace.traceSync("ui", "frame", "direct_context_flush") {
+        OhosTrace.traceSync("ComposeSceneRender:directContextFlush") {
             ctx.flush()
         }
+        // Do not drain per-frame — races with live no-copy ImageBitmaps on screen (multi-image
+        // white flash). Drain via [SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases]:
+        // [ComposeArkUIViewContainer.onSurfaceHide], [releaseHideCleanup] (onHideCleanup),
+        // [OhosDeferredNoCopySkiaImageRelease] after reload close; route-back trim on automem branch.
     }
 }

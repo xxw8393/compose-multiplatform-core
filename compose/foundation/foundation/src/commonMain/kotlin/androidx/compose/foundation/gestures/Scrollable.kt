@@ -60,8 +60,11 @@ import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.dispatchOnScrollChanged
 import androidx.compose.ui.node.requireDensity
+import androidx.compose.ui.platform.FlingPerformanceHook
 import androidx.compose.ui.platform.InspectorInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.ScrollDeltaPerformanceHook
+import androidx.compose.ui.platform.ScrollDragPerformanceHook
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -351,6 +354,30 @@ internal class ScrollableNode(
         dispatchOnScrollChanged(delta)
     }
 
+    private var isDragPerformanceTraceActive = false
+
+    override fun onDragStarted(startedPosition: Offset) {
+        stopDragPerformanceTrace(Velocity.Zero)
+        isDragPerformanceTraceActive = true
+        ScrollDragPerformanceHook.onDragStarted(
+            if (scrollLogic.isVertical()) Vertical.ordinal else Horizontal.ordinal,
+            startedPosition.x,
+            startedPosition.y,
+        )
+    }
+
+    private fun stopDragPerformanceTrace(velocity: Velocity) {
+        if (isDragPerformanceTraceActive) {
+            isDragPerformanceTraceActive = false
+            ScrollDragPerformanceHook.onDragStopped(velocity.x, velocity.y)
+        }
+    }
+
+    override fun onDetach() {
+        stopDragPerformanceTrace(Velocity.Zero)
+        super.onDetach()
+    }
+
     override suspend fun drag(
         forEachDelta: suspend ((dragDelta: DragEvent.DragDelta) -> Unit) -> Unit
     ) {
@@ -372,6 +399,7 @@ internal class ScrollableNode(
     }
 
     override fun onDragStopped(event: DragEvent.DragStopped) {
+        stopDragPerformanceTrace(event.velocity)
         if (isClearNestedScrollCoroutineScopeFixEnabled && !isAttached) return
         nestedScrollDispatcher.coroutineScope.launch {
             // Indirect pointer Events should be reverted to account for the reverse we
@@ -412,6 +440,7 @@ internal class ScrollableNode(
             enabled = enabled,
             overscrollEffect = overscrollEffect,
             flingBehavior = flingBehavior,
+            orientation = orientation,
         )
 
         // a new fling behavior was set, change the resolved one.
@@ -715,7 +744,27 @@ internal class ScrollingLogic(
                 deltaAvailableAfterScroll,
                 source,
             )
-        return consumedByPreScroll + consumedBySelfScroll + consumedByPostScroll
+        val totalConsumed = consumedByPreScroll + consumedBySelfScroll + consumedByPostScroll
+        val deltaMag = delta.toFloat().absoluteValue
+        val consumedMag = totalConsumed.toFloat().absoluteValue
+        if (deltaMag > 0f) {
+            ScrollDeltaPerformanceHook.onScrollDelta(
+                deltaMag,
+                consumedMag,
+                nestedScrollSourceTraceOrdinal(source),
+            )
+        }
+        val preMag = consumedByPreScroll.toFloat().absoluteValue
+        val selfMag = consumedBySelfScroll.toFloat().absoluteValue
+        val postMag = consumedByPostScroll.toFloat().absoluteValue
+        if (preMag > 0f || selfMag > 0f || postMag > 0f) {
+            ScrollDeltaPerformanceHook.onNestedScroll(
+                preMag,
+                selfMag,
+                postMag,
+            )
+        }
+        return totalConsumed
     }
 
     private val shouldDispatchOverscroll
@@ -751,8 +800,11 @@ internal class ScrollingLogic(
 
             val velocityLeft = doFlingAnimation(available)
 
-            val consumedPost =
+            val consumedPost = try {
                 nestedScrollDispatcher.dispatchPostFling((available - velocityLeft), velocityLeft)
+            } catch (exception: CancellationException) {
+                Velocity.Zero
+            }
             val totalLeft = velocityLeft - consumedPost
             velocity - totalLeft
         }
@@ -772,42 +824,45 @@ internal class ScrollingLogic(
         var releaseUiDvsync: (() -> Unit)? = null
         try {
             releaseUiDvsync = acquireUiDvsyncForFling()
-            scroll(scrollPriority = MutatePriority.Default) {
-                val nestedScrollScope = this
-                val reverseScope =
-                    object : ScrollScope {
-                        override fun scrollBy(pixels: Float): Float {
-                            // Fling has hit the bounds or node left composition,
-                            // cancel it to allow continuation. This will conclude this node's
-                            // fling,
-                            // allowing the onPostFling signal to be called
-                            // with the leftover velocity from the fling animation. Any nested
-                            // scroll
-                            // node above will be able to pick up the left over velocity and
-                            // continue
-                            // the fling.
-                            if (
-                                pixels.absoluteValue != 0.0f && !isScrollableNodeAttached.invoke()
-                            ) {
-                                throw FlingCancellationException()
-                            }
+            withContext(ScrollGestureBlockKindContext(ScrollGestureBlockKind.VelocityFling)) {
+                scroll(scrollPriority = MutatePriority.Default) {
+                    val nestedScrollScope = this
+                    val reverseScope =
+                        object : ScrollScope {
+                            override fun scrollBy(pixels: Float): Float {
+                                // Fling has hit the bounds or node left composition,
+                                // cancel it to allow continuation. This will conclude this node's
+                                // fling,
+                                // allowing the onPostFling signal to be called
+                                // with the leftover velocity from the fling animation. Any nested
+                                // scroll
+                                // node above will be able to pick up the left over velocity and
+                                // continue
+                                // the fling.
+                                if (
+                                    pixels.absoluteValue != 0.0f &&
+                                        !isScrollableNodeAttached.invoke()
+                                ) {
+                                    throw FlingCancellationException()
+                                }
 
-                            return nestedScrollScope
-                                .scrollByWithOverscroll(
-                                    offset = pixels.toOffset().reverseIfNeeded(),
-                                    source = SideEffect,
-                                )
-                                .toFloat()
-                                .reverseIfNeeded()
-                        }
-                    }
-                with(reverseScope) {
-                    with(flingBehavior) {
-                        result =
-                            result.update(
-                                performFling(available.toFloat().reverseIfNeeded())
+                                return nestedScrollScope
+                                    .scrollByWithOverscroll(
+                                        offset = pixels.toOffset().reverseIfNeeded(),
+                                        source = SideEffect,
+                                    )
+                                    .toFloat()
                                     .reverseIfNeeded()
-                            )
+                            }
+                        }
+                    with(reverseScope) {
+                        with(flingBehavior) {
+                            result =
+                                result.update(
+                                    performFling(available.toFloat().reverseIfNeeded())
+                                        .reverseIfNeeded()
+                                )
+                        }
                     }
                 }
             }
@@ -933,6 +988,7 @@ internal class DefaultFlingBehavior(
 
     override suspend fun ScrollScope.performFling(initialVelocity: Float): Float {
         lastAnimationCycleCount = 0
+        FlingPerformanceHook.onFlingStarted(initialVelocity)
         // come up with the better threshold, but we need it since spline curve gives us NaNs
         return withContext(motionDurationScale) {
             if (abs(initialVelocity) > 1f) {
@@ -954,8 +1010,10 @@ internal class DefaultFlingBehavior(
                 } catch (exception: CancellationException) {
                     velocityLeft = animationState.velocity
                 }
+                FlingPerformanceHook.onFlingEnded(velocityLeft, lastAnimationCycleCount)
                 velocityLeft
             } else {
+                FlingPerformanceHook.onFlingEnded(initialVelocity, 0)
                 initialVelocity
             }
         }
@@ -996,14 +1054,16 @@ internal interface NestedScrollScope {
  */
 private suspend fun ScrollingLogic.semanticsScrollBy(offset: Offset): Offset {
     var previousValue = 0f
-    scroll(scrollPriority = MutatePriority.Default) {
-        animate(0f, offset.toFloat()) { currentValue, _ ->
-            val delta = currentValue - previousValue
-            val consumed =
-                scrollBy(offset = delta.reverseIfNeeded().toOffset(), source = UserInput)
-                    .toFloat()
-                    .reverseIfNeeded()
-            previousValue += consumed
+    withContext(ScrollGestureBlockKindContext(ScrollGestureBlockKind.SemanticsAnimated)) {
+        scroll(scrollPriority = MutatePriority.Default) {
+            animate(0f, offset.toFloat()) { currentValue, _ ->
+                val delta = currentValue - previousValue
+                val consumed =
+                    scrollBy(offset = delta.reverseIfNeeded().toOffset(), source = UserInput)
+                        .toFloat()
+                        .reverseIfNeeded()
+                previousValue += consumed
+            }
         }
     }
     return previousValue.toOffset()
@@ -1015,5 +1075,14 @@ internal class FlingCancellationException :
 internal interface OnScrollChangedDispatcher {
     fun dispatchScrollDeltaInfo(delta: Offset)
 }
+
+@Suppress("DEPRECATION")
+private fun nestedScrollSourceTraceOrdinal(source: NestedScrollSource): Int =
+    when (source) {
+        NestedScrollSource.UserInput -> 1
+        NestedScrollSource.SideEffect -> 2
+        NestedScrollSource.Relocate -> 3
+        else -> 0
+    }
 
 private const val VerticalAxisThresholdAngle = PI / 4

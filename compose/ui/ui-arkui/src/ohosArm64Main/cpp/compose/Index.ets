@@ -23,7 +23,9 @@ export { ScrollerNestedScrollInterop, ScrollerNestedScrollOptions } from './src/
 export { SwiperNestedScrollInterop, SwiperNestedScrollOptions } from './src/main/ets/compose/SwiperNestedScrollInterop'
 export { MediaQueryProxy } from './src/main/ets/compose/mediaquery/MediaQueryProxy'
 
-export { RenderFrameManager, ComposeChildRenderNode, NodeStatusModify } from './src/main/ets/compose/ComposeNode'
+export { ComposeNodeController, RenderFrameManager, ComposeChildRenderNode, NodeStatusModify } from './src/main/ets/compose/ComposeNode'
+
+export { PreCompose, DisposePreCompose, getPreComposedEntry } from './src/main/ets/compose/PreCompose'
 
 export { ArkUIViewController, LifecycleLimitHandle } from 'libcompose_arkui_utils.so'
 

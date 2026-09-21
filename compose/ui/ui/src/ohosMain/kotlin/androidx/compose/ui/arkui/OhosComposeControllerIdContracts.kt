@@ -1,3 +1,17 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 package androidx.compose.ui.arkui
 
 import kotlinx.atomicfu.atomic
@@ -20,6 +34,17 @@ internal object OhosComposeControllerIdContracts {
 
     /** 自动 id 前缀；与 ArkTS 模板 `` `Compose_${index}` `` 一致。 */
     const val AUTO_GENERATED_CONTROLLER_ID_PREFIX: String = "Compose_"
+
+    /**
+     * 仅接受内部自增分配器可生成的规范格式：`` Compose_0 ``、`` Compose_1 ``、…。
+     * 前导零会被视为非法，避免同一个数字出现多种文本形式。
+     */
+    fun isValidControllerId(id: String): Boolean {
+        if (!id.startsWith(AUTO_GENERATED_CONTROLLER_ID_PREFIX)) return false
+        val suffix = id.substring(AUTO_GENERATED_CONTROLLER_ID_PREFIX.length)
+        if (suffix.isEmpty() || suffix.any { it !in '0'..'9' }) return false
+        return suffix == "0" || suffix.first() != '0'
+    }
 
     init {
         require(AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID == AUTO_GENERATED_CONTROLLER_ID_PREFIX + "0") {

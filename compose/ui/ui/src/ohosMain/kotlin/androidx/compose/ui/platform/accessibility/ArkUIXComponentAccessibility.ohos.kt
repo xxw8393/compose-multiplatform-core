@@ -40,7 +40,11 @@ import kotlinx.cinterop.ptr
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.runBlocking
 import kotlin.collections.ArrayDeque
@@ -102,7 +106,7 @@ internal class SemanticsOwnerListenerImpl(
 
     private val instanceId = "CMP_${this.hashCode()}"
     private var nativeInstanceId: CPointer<ByteVar>? = null
-
+    
     // Zero Ambiguity: Use FQN for struct allocation to ensure correct ABI layout
     private val callbacks = nativeHeap.alloc<platform.ArkUI.ArkUI_Accessibility.ArkUI_AccessibilityProviderCallbacksWithInstance> {
         findAccessibilityNodeInfosById = FindAccessibilityNodeInfosById
@@ -203,12 +207,12 @@ internal class SemanticsOwnerListenerImpl(
                 existingBeforeAppend.drop(1).asReversed().forEach { it.forceClearFocus() }
             }
         }
-
+        
         // If there's already a mediator in this instance, the new one is an overlay (Dialog/Popup)
         val isOverlay = existingBeforeAppend.isNotEmpty() ||
                         semanticsOwner.rootSemanticsNode.config.contains(androidx.compose.ui.semantics.SemanticsProperties.IsPopup) ||
                         semanticsOwner.rootSemanticsNode.config.contains(androidx.compose.ui.semantics.SemanticsProperties.IsDialog)
-
+        
         val mediator = AccessibilityMediator(
             semanticsOwner,
             currentProvider,
@@ -219,17 +223,17 @@ internal class SemanticsOwnerListenerImpl(
             accessibilityManager = accessibilityManager,
         )
         registerMediator(instanceId, mediator)
-
+        
         // Messenger 可能在 Mediator 创建之前已 setEnabled(true)（此时 map 为空）。
         // 新 mediator 需要补上 per-mediator 开关，否则 Find*/Execute* 回调因
         // accessibilityEnabled==false 在 mediator 内部提前 return，首帧树不可见。
         if (accessibilitySessionEnabled) {
             mediator.setAccessibilityEnabled(true)
         }
-
+        
         // 跨 XComponent 启发式 owner（见 [OhosComposeControllerIdContracts]），避免多主场景并行抢默认焦点。
         // reconcileNavigationWinnerFlags 已废弃，现由 shouldEmitPageNavigationAccessibilitySignalsToHost 动态判定。
-
+        
         mediator.onSemanticsOwnerAppended(semanticsOwner)
         if (COMPOSE_A11Y_PLATFORM_TRACE) {
             kLog.d("ComposeA11y:", "onSemanticsOwnerAppended", "rootId=", semanticsOwner.rootSemanticsNode.id)
@@ -258,7 +262,7 @@ internal class SemanticsOwnerListenerImpl(
                 }
             }
         }
-        // P0 FIX: Restore focus BEFORE disposing the mediator.
+        // P0 FIX: Restore focus BEFORE disposing the mediator. 
         // If we dispose first, the native XComponent removal triggers an ArkUI "focus loss" storm
         // that ignores our subsequent restoration signals.
         if (accessibilitySessionEnabled) {
@@ -273,7 +277,7 @@ internal class SemanticsOwnerListenerImpl(
         removedMediator?.emitOverlayPageCloseBeforeUnregister()
 
         unregisterMediator(instanceId, semanticsOwner)?.dispose()
-
+        
         if (accessibilitySessionEnabled) {
             notifyMediatorsAfterPeerSemanticsOwnerRemoved()
         }
@@ -286,7 +290,7 @@ internal class SemanticsOwnerListenerImpl(
 
     internal companion object ArkUIXComponentAccessibility {
         private val AccessibilityMediatorsByInstance = mutableMapOf<String, MutableList<AccessibilityMediator>>()
-
+        
         internal val mediatorCount: Int get() = AccessibilityMediatorsByInstance.values.sumOf { it.size }
 
         /** ArkUI 桥接层常规 trace；默认关闭，避免 Find* Execute* 热路径刷屏。 */
@@ -299,14 +303,14 @@ internal class SemanticsOwnerListenerImpl(
             val list = AccessibilityMediatorsByInstance.getOrPut(id) { mutableListOf() }
             list.add(mediator)
         }
-
+        
         internal fun unregisterAllMediators(id: String) {
             if (COMPOSE_A11Y_PLATFORM_TRACE) {
                 kLog.d("ComposeA11y:", "Unregistering all mediators for instanceId $id")
             }
             AccessibilityMediatorsByInstance.remove(id)?.forEach { it.dispose() }
         }
-
+        
         internal fun unregisterMediator(id: String, semanticsOwner: SemanticsOwner): AccessibilityMediator? {
             if (COMPOSE_A11Y_PLATFORM_TRACE) {
                 kLog.d("ComposeA11y:", "Unregistering mediator for instanceId $id")
@@ -321,7 +325,7 @@ internal class SemanticsOwnerListenerImpl(
             }
             return removed
         }
-
+        
         internal fun findMediatorByInstanceId(id: String, semanticsOwner: SemanticsOwner): AccessibilityMediator? {
             return AccessibilityMediatorsByInstance[id]?.find { it.semanticsOwner == semanticsOwner }
         }
@@ -404,10 +408,10 @@ internal class SemanticsOwnerListenerImpl(
             if (mediator.isOverlayMediator) return true
             val mains = mainSceneMediatorsPerOhosInstance()
             if (mains.size <= 1) return true
-
+            
             // P3 FIX: Prioritize the mediator that is actually navigating.
             activeNavigationMediator?.let { return mediator === it }
-
+            
             // Fallback: If no navigation is active, use the global heuristic winner (typically the first main scene).
             val winner = computeGlobalNavigationWinnerMain(heuristicPageFocusOwnerControllerId())
             return mediator === winner
@@ -427,13 +431,24 @@ internal class SemanticsOwnerListenerImpl(
         internal var accessibilitySessionEnabled = false
             private set
 
+        /** 热路径异步满启是否在途。 */
+        @Volatile
+        private var asyncFullEnablePending = false
+
+        /** 递增以作废已排队的异步满启（关读屏 / 改为同步满启）。 */
+        @Volatile
+        private var asyncFullEnableSeq = 0
+
+        private val accessibilityBootstrapScope =
+            CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
         internal fun markAccessibilitySessionEnabled(enabled: Boolean) {
             accessibilitySessionEnabled = enabled
         }
 
         /**
          * 与 [ClearFocusedFocusAccessibilityNode] 一致：优先取最上层仍持无障碍焦点的 Mediator 的虚拟 id。
-         *
+         * 
          * 多实例优化：如果没有任何实例持有焦点，则默认返回「主 Mediator」对应的值。
          */
         internal fun peekGlobalAccessibilityFocusVirtualId(): Int {
@@ -483,12 +498,12 @@ internal class SemanticsOwnerListenerImpl(
             val primaryRoot = primary?.semanticsOwner?.rootSemanticsNode?.id ?: -1
             if (primaryRoot > 0) {
                 // P0 FIX: Before falling back to root (which often defaults focus to the "Back" button),
-                // check if there is an active input field in the primary mediator.
+                // check if there is an active input field in the primary mediator. 
                 // This handles cases where accessibility focus was lost during overlay churn (Handles/Menu)
                 // but the user is still actively typing in a TextField.
                 val activeInputId = primary?.semanticsOwner?.findFocusedInputSemanticsNodeWithAdjustedBounds()?.semanticsNode?.id ?: -1
                 val targetId = if (activeInputId > 0) activeInputId else primaryRoot
-
+                
                 if (COMPOSE_A11Y_PLATFORM_TRACE) {
                     kLog.d("ComposeA11y:", "resolveNotifyPageChangedTargetAfterOverlayDismissed: fallback to targetId=$targetId (input=$activeInputId root=$primaryRoot)")
                 }
@@ -497,7 +512,7 @@ internal class SemanticsOwnerListenerImpl(
             }
             return -1
         }
-
+        
         internal fun notifyMediatorsAfterPeerSemanticsOwnerRemoved() {
             if (!accessibilitySessionEnabled) return
             AccessibilityMediatorsByInstance.values.flatten().forEach { it.onSemanticsChange() }
@@ -524,9 +539,13 @@ internal class SemanticsOwnerListenerImpl(
                     mediatorCount,
                 )
             }
-            val sessionWasAlreadyEnabled = accessibilitySessionEnabled
+            if (!enabled) {
+                // 关闭时作废热路径排队的异步满启，避免关读屏后仍把 session 拉起来
+                asyncFullEnableSeq++
+                asyncFullEnablePending = false
+            }
             markAccessibilitySessionEnabled(enabled)
-            AccessibilityMediatorsByInstance.values.flatten().forEach {
+            AccessibilityMediatorsByInstance.values.flatten().forEach { 
                 it.setAccessibilityEnabled(
                     enabled = enabled,
                     screenReaderEnabled = screenReaderEnabled,
@@ -662,6 +681,8 @@ internal class SemanticsOwnerListenerImpl(
                 val tid = instanceId?.toKString() ?: "null"
                 // kLog.d("ComposeA11y", "FindById instanceId=$tid id=$elementId mode=$mode req=$requestId")
                 withMainThread {
+                    // Hover / FindById 热路径：禁止同步满血 enable（易 AppFreeze）
+                    ensureAccessibilitySessionActive(allowSyncFullEnable = false)
                     val mediator = findAccessibilityMediator(tid, elementId)
                     val result = mediator?.findAccessibilityNodeInfosById(
                         elementId.toInt(), mode, requestId, elementList
@@ -675,6 +696,7 @@ internal class SemanticsOwnerListenerImpl(
                 val tid = instanceId?.toKString() ?: "null"
                 val searchText = text?.toKString() ?: ""
                 withMainThread {
+                    ensureAccessibilitySessionActive(allowSyncFullEnable = false)
                     val mediator = findAccessibilityMediator(tid, elementId)
                     val result = mediator?.findAccessibilityNodeInfosByText(
                         searchText, elementId.toInt(), requestId, elementList
@@ -693,6 +715,8 @@ internal class SemanticsOwnerListenerImpl(
                     )
                 }
                 withMainThread {
+                    // 用户显式焦点查询：允许同步拉起（频率低）
+                    ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val result = mediator?.findFocusedAccessibilityNode(
@@ -712,6 +736,8 @@ internal class SemanticsOwnerListenerImpl(
                     )
                 }
                 withMainThread {
+                    // FocusMove 也可能较密，与 FindById 同走异步满启
+                    ensureAccessibilitySessionActive(allowSyncFullEnable = false)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val result = mediator?.findNextFocusAccessibilityNode(
@@ -731,6 +757,7 @@ internal class SemanticsOwnerListenerImpl(
                     )
                 }
                 withMainThread {
+                    ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val result = mediator?.executeAccessibilityAction(
@@ -744,6 +771,7 @@ internal class SemanticsOwnerListenerImpl(
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, requestId: Int, index: CPointer<IntVar>? ->
                 val tid = instanceId?.toKString() ?: "null"
                 withMainThread {
+                    ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val pos = mediator?.getAccessibilityNodeCursorPosition(elementId.toInt(), requestId) ?: -1
@@ -759,11 +787,59 @@ internal class SemanticsOwnerListenerImpl(
         internal val ClearFocusedFocusAccessibilityNode = staticCFunction { instanceId: CPointer<ByteVar>? ->
             val tid = instanceId?.toKString() ?: "null"
             withMainThread {
+                ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                 val mediator = findAccessibilityMediator(tid, -1L)
 
                 val result = mediator?.clearFocusedFocusAccessibilityNode() ?: false
-                if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL
+                if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL 
                 else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
+            }
+        }
+
+        /**
+         * Native 回调兜底拉起会话。
+         *
+         * - [allowSyncFullEnable]=false（FindById/Hover/FindText/FindNext）：只闩 session 闸，
+         *   [yield] 后异步 [setAccessibilityEnabledGlobally]，避免在查询栈同步满血 enable → AppFreeze。
+         * - [allowSyncFullEnable]=true（Execute/FindFocused/Cursor/Clear）：频率低，允许同步满启。
+         * 稳态（ArkTS 已 sync、session 已开且无 pending）接近空操作。
+         */
+        private fun ensureAccessibilitySessionActive(allowSyncFullEnable: Boolean) {
+            if (accessibilitySessionEnabled && !asyncFullEnablePending) return
+
+            if (allowSyncFullEnable) {
+                asyncFullEnableSeq++
+                asyncFullEnablePending = false
+                if (!accessibilitySessionEnabled) {
+                    kLog.w("ComposeA11y:", "Accessibility session sync-activated by native callback")
+                }
+                setAccessibilityEnabledGlobally(true)
+                return
+            }
+
+            if (asyncFullEnablePending) return
+
+            if (!accessibilitySessionEnabled) {
+                // 先开门闩，让后续 layout/semantics 监听不再被总闸拦死；mediator 仍需异步满启。
+                markAccessibilitySessionEnabled(true)
+                kLog.w(
+                    "ComposeA11y:",
+                    "Accessibility session latched by hot native callback; scheduling async full enable",
+                )
+            }
+            val seq = ++asyncFullEnableSeq
+            asyncFullEnablePending = true
+            accessibilityBootstrapScope.launch {
+                try {
+                    // 离开当前 FindById/Hover 栈后再满启（即便 Main.immediate 也不会嵌进本次查询）
+                    yield()
+                    if (seq != asyncFullEnableSeq) return@launch
+                    setAccessibilityEnabledGlobally(true)
+                } finally {
+                    if (seq == asyncFullEnableSeq) {
+                        asyncFullEnablePending = false
+                    }
+                }
             }
         }
 

@@ -20,9 +20,15 @@ import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.internal.requirePreconditionNotNull
 import androidx.compose.foundation.text.DefaultMinLines
+import androidx.compose.foundation.text.modifiers.TextPrefetchSupport.runTextPrefetchIfAbsent
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorProducer
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
@@ -54,6 +60,7 @@ import androidx.compose.ui.semantics.showTextSubstitution
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.semantics.textSubstitution
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.Paragraph
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -399,7 +406,7 @@ internal class TextStringSimpleNode(
             val didChangeLayout = layoutCache.layoutWithConstraints(constraints, layoutDirection)
             // ensure measure restarts when hasStaleResolvedFonts by reading in measure
             layoutCache.observeFontChanges
-            val paragraph = layoutCache.paragraph!!
+            val paragraph = layoutCache.ensureParagraph()!!
             val layoutSize = layoutCache.layoutSize
 
             if (didChangeLayout) {
@@ -454,20 +461,27 @@ internal class TextStringSimpleNode(
     ): Int = getLayoutCacheForMeasure().intrinsicHeight(width, layoutDirection)
 
     override fun collectPrefetchCandidateHint(): TextPrefetchCandidateHint? {
-        if (!isAttached || text.isEmpty()) return null
+        if (!isAttached) return null
+        if (text.isEmpty()) return null
         if (text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0) return null
         if (maxLines != 1 && maxLines != Int.MAX_VALUE) return null
-        val priority = if (maxLines == 1) 10_000 + text.length else text.length
-        return TextPrefetchCandidateHint(priority)
+        val priority = when {
+            maxLines == 1 -> 10_000 + text.length
+            else -> text.length
+        }
+        return TextPrefetchCandidateHint(priority = priority)
     }
 
     override fun schedulePrefetchLayout(constraints: Constraints): TextPrefetchKey? {
-        if (!isAttached) return null
+        if (!isAttached) {
+            return null
+        }
         val density = requireDensity()
         val layoutDirection = requireLayoutDirection()
         val prefetchStyle = resolvedInheritedStyle ?: style
         layoutCache.density = density
-        return scheduleTextPrefetchNow(
+        val key =
+            scheduleTextPrefetchNow(
             text = text,
             style = prefetchStyle,
             density = density,
@@ -479,6 +493,7 @@ internal class TextStringSimpleNode(
             minLines = minLines,
             constraints = constraints,
         )
+        return key
     }
 
     override fun capturePrefetchContext(): Pair<Density, LayoutDirection>? {
@@ -494,7 +509,7 @@ internal class TextStringSimpleNode(
     ) {
         if (!isAttached) return
         val prefetchStyle = resolvedInheritedStyle ?: style
-        TextPrefetchSupport.runTextPrefetchIfAbsent(
+        runTextPrefetchIfAbsent(
             key = key,
             text = text,
             resolvedStyle = resolveDefaults(prefetchStyle, layoutDirection),
@@ -505,17 +520,19 @@ internal class TextStringSimpleNode(
             softWrap = softWrap,
             maxLines = maxLines,
             minLines = minLines,
-            constraints = constraints,
+            constraints = constraints
         )
     }
 
     override fun buildTextPrefetchKey(constraints: Constraints): TextPrefetchKey? {
-        if (!isAttached) return null
+        if (!isAttached) {
+            return null
+        }
         val density = requireDensity()
         val layoutDirection = requireLayoutDirection()
         val prefetchStyle = resolvedInheritedStyle ?: style
         layoutCache.density = density
-        return TextPrefetchSupport.buildTextPrefetchKey(
+        val key = TextPrefetchSupport.buildTextPrefetchKey(
             text = text,
             style = prefetchStyle,
             density = density,
@@ -527,6 +544,7 @@ internal class TextStringSimpleNode(
             minLines = minLines,
             constraints = constraints,
         )
+        return key
     }
 
     /** Optimized Text draw. */
@@ -538,11 +556,12 @@ internal class TextStringSimpleNode(
 
         val layoutCache = getLayoutCache()
         val localParagraph =
-            requirePreconditionNotNull(layoutCache.paragraph) {
+            requirePreconditionNotNull(layoutCache.ensureParagraph()) {
                 "Internal Error: ParagraphLayoutCache could not provide a Paragraph during the draw phase. Please report this bug on the official Issue Tracker with the following diagnostic information: (layoutCache=$_layoutCache, textSubstitution=$textSubstitution)"
             }
 
         drawIntoCanvas { canvas ->
+           
             val willClip = layoutCache.didOverflow
             if (willClip) {
                 val width = layoutCache.layoutSize.width.toFloat()
@@ -595,4 +614,5 @@ internal class TextStringSimpleNode(
             }
         }
     }
+
 }

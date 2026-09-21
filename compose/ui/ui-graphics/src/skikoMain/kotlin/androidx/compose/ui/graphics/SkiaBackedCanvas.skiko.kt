@@ -23,6 +23,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.util.fastForEach
+import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Canvas as SkCanvas
 import org.jetbrains.skia.ClipMode as SkClipMode
 import org.jetbrains.skia.CubicResampler
@@ -42,8 +43,53 @@ import org.jetbrains.skia.impl.use
 )
 actual typealias NativeCanvas = SkCanvas
 
+/**
+ * Ensures we log at most once per process when [ActualCanvas] must copy a no-copy [ImageBitmap].
+ * Misuse is rare (OHOS DMA display uses [Image] / drawImage, not [Canvas] on the bitmap).
+ */
+private var noCopyCanvasFallbackLogged = false
+
+/**
+ * [ImageBitmap] created via [toComposeImageBitmapNoCopy] wraps a Skia [Image] without a CPU
+ * [Bitmap] backing store (zero-copy / DMA path on OHOS).
+ *
+ * **Intended use:** read-only display — [androidx.compose.foundation.Image], [drawImage], etc.
+ * **Not intended:** [Canvas](image) to paint into the bitmap (offscreen editing, Border cache, etc.).
+ *
+ * Historical behavior called [Image.toBitmap] here, which silently allocated a full CPU copy
+ * (defeating zero-copy) while still not updating the original [Image] — misleading semantics.
+ *
+ * Policy:
+ * - **Debug** ([KLogConfig.MIN_LOG_LEVEL] allows [KLogLevel.DEBUG]): fail fast so misuse is caught
+ *   during development.
+ * - **Release:** degrade to [Image.toBitmap] + one [kLog.w] per process — avoids crashing production
+ *   if app code passes a no-copy bitmap to [Canvas]; prefer [ImageBitmap](w,h) or
+ *   [toComposeImageBitmap] when a mutable drawing surface is required.
+ */
+private fun bitmapForCanvasFromNoCopyImage(noCopy: SkiaBackedImageBitmapFromImage): Bitmap {
+    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG.value) {
+        throw UnsupportedOperationException(
+            "Cannot draw on no-copy ImageBitmap (read-only Skia Image). " +
+                "Use ImageBitmap(width, height) for offscreen drawing, " +
+                "toComposeImageBitmap() if a copy is acceptable, or drawImage() for display."
+        )
+    }
+    if (!noCopyCanvasFallbackLogged) {
+        noCopyCanvasFallbackLogged = true
+        kLog.w(
+            "SkiaBackedCanvas: Canvas(no-copy ImageBitmap) forces Image.toBitmap() copy; " +
+                "zero-copy is lost and strokes do not update the original Image. " +
+                "Use ImageBitmap(w,h) or drawImage() instead."
+        )
+    }
+    return noCopy.image.toBitmap()
+}
+
 internal actual fun ActualCanvas(image: ImageBitmap): Canvas {
-    val skiaBitmap = image.asSkiaBitmap()
+    val skiaBitmap = when (image) {
+        is SkiaBackedImageBitmapFromImage -> bitmapForCanvasFromNoCopyImage(image)
+        else -> image.asSkiaBitmap()
+    }
     require(!skiaBitmap.isImmutable) {
         "Cannot draw on immutable ImageBitmap"
     }
@@ -78,10 +124,12 @@ val Canvas.nativeCanvas: SkCanvas
 // This was added for internal usage from old render layers (another submodule),
 // but wasn't properly marked as internal. Keep it as deprecated for some time to be safe.
 @InternalComposeApi
-@Deprecated(
-    level = DeprecationLevel.ERROR,
-    message = "This API is not supposed to be used outside of Compose UI package"
-)
+//region Ohos Code
+//@Deprecated(
+//    level = DeprecationLevel.ERROR,
+//    message = "This API is not supposed to be used outside of Compose UI package"
+//)
+//endregion
 var Canvas.alphaMultiplier: Float
     get() = (this as SkiaBackedCanvas).alphaMultiplier
     set(value) { (this as SkiaBackedCanvas).alphaMultiplier = value }
@@ -293,8 +341,13 @@ internal class SkiaBackedCanvas(
         dstBottom: Float,
         paint: Paint
     ) {
-        val directImage = image.asSkiaImageOrNull()
+        // OHOS installs the gate hooks at runtime. On other Skiko targets this returns [image]
+        // unchanged, so the normal bitmap-backed path below remains identical to upstream.
+        //region ohos
+        val drawTarget = GpuImageBitmapDrawGate.resolveForNoCopyDrawOrNull(image) ?: return
+        val directImage = drawTarget.asSkiaImageOrNull()
         if (directImage != null) {
+            DmaCompatProbeHook.recordNoCopyDraw()
             internalSkiaCanvas.drawImageRect(
                 image = directImage,
                 srcLeft = srcLeft,
@@ -309,26 +362,26 @@ internal class SkiaBackedCanvas(
                 paint = paint.asSkiaPaintWithAppliedAlphaMultiplier(),
                 strict = true,
             )
-            return
+        } else {
+            val bitmap = drawTarget.asSkiaBitmap()
+            Image.makeFromBitmap(bitmap).use { fallbackImage ->
+                internalSkiaCanvas.drawImageRect(
+                    image = fallbackImage,
+                    srcLeft = srcLeft,
+                    srcTop = srcTop,
+                    srcRight = srcRight,
+                    srcBottom = srcBottom,
+                    dstLeft = dstLeft,
+                    dstTop = dstTop,
+                    dstRight = dstRight,
+                    dstBottom = dstBottom,
+                    samplingMode = paint.filterQuality.toSkia(),
+                    paint = paint.asSkiaPaintWithAppliedAlphaMultiplier(),
+                    strict = true,
+                )
+            }
         }
-
-        val bitmap = image.asSkiaBitmap()
-        Image.makeFromBitmap(bitmap).use { skiaImage ->
-            internalSkiaCanvas.drawImageRect(
-                image = skiaImage,
-                srcLeft = srcLeft,
-                srcTop = srcTop,
-                srcRight = srcRight,
-                srcBottom = srcBottom,
-                dstLeft = dstLeft,
-                dstTop = dstTop,
-                dstRight = dstRight,
-                dstBottom = dstBottom,
-                samplingMode = paint.filterQuality.toSkia(),
-                paint = paint.asSkiaPaintWithAppliedAlphaMultiplier(),
-                strict = true,
-            )
-        }
+        //endregion
     }
 
     override fun drawPoints(pointMode: PointMode, points: List<Offset>, paint: Paint) {

@@ -15,7 +15,15 @@
 package androidx.compose.ui.platform
 
 internal object OhosLtpoDiagnostics {
-    /** Debug-only; default false so release DCEs all LTPO diagnostic strings/logs. */
-    const val LOG_ENABLED: Boolean = false
-    const val TRACE_ENABLED: Boolean = false
+    /**
+     * Build-time generated from Gradle properties.
+     *
+     * Master switches: `androidx.kLogLevel` / `androidx.ohosTraceEnabled`.
+     * Incremental gate: `androidx.ohosLtpoDiagnostics` (LTPO-only; default false).
+     *
+     * - LOG_ENABLED   = ohosLtpoDiagnostics && kLogLevel==DEBUG
+     * - TRACE_ENABLED = ohosLtpoDiagnostics && ohosTraceEnabled
+     */
+    const val LOG_ENABLED: Boolean = OhosLtpoDiagnosticsConfig.LOG_ENABLED
+    const val TRACE_ENABLED: Boolean = OhosLtpoDiagnosticsConfig.TRACE_ENABLED
 }

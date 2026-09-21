@@ -42,6 +42,7 @@ import kotlin.math.sign
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * Configure touch scrolling and flinging for the UI element in both XY orientations.
@@ -358,30 +359,35 @@ internal class ScrollingLogic2D(
 
         isFlinging = true
         try {
-            scroll(scrollPriority = MutatePriority.Default) {
-                val nestedScrollScope = this
-                val flingScope =
-                    object : ScrollScope {
-                        override fun scrollBy(pixels: Float): Float {
-                            val pixelsOffset = pixels.toDecomposedOffset()
+            withContext(ScrollGestureBlockKindContext(ScrollGestureBlockKind.VelocityFling)) {
+                scroll(scrollPriority = MutatePriority.Default) {
+                    val nestedScrollScope = this
+                    val flingScope =
+                        object : ScrollScope {
+                            override fun scrollBy(pixels: Float): Float {
+                                val pixelsOffset = pixels.toDecomposedOffset()
 
-                            if (pixelsOffset != Offset.Zero && !isScrollableNodeAttached.invoke()) {
-                                throw FlingCancellationException()
+                                if (
+                                    pixelsOffset != Offset.Zero &&
+                                        !isScrollableNodeAttached.invoke()
+                                ) {
+                                    throw FlingCancellationException()
+                                }
+
+                                val consumedOffset =
+                                    nestedScrollScope.scrollByWithOverscroll(
+                                        offset = pixelsOffset,
+                                        source = SideEffect,
+                                    )
+
+                                return consumedOffset.toMagnitudeFloat()
                             }
-
-                            val consumedOffset =
-                                nestedScrollScope.scrollByWithOverscroll(
-                                    offset = pixelsOffset,
-                                    source = SideEffect,
-                                )
-
-                            return consumedOffset.toMagnitudeFloat()
                         }
-                    }
-                with(flingScope) {
-                    with(flingBehavior) {
-                        val resultVelocity = performFling(available.magnitude)
-                        result = resultVelocity.toDecomposedVelocity()
+                    with(flingScope) {
+                        with(flingBehavior) {
+                            val resultVelocity = performFling(available.magnitude)
+                            result = resultVelocity.toDecomposedVelocity()
+                        }
                     }
                 }
             }
@@ -433,11 +439,13 @@ private val NoOpScrollScope: Scroll2DScope =
 
 private suspend fun ScrollingLogic2D.semanticsScrollBy(offset: Offset): Offset {
     var previousValue = Offset.Zero
-    scroll(scrollPriority = MutatePriority.Default) {
-        animate(Offset.VectorConverter, Offset.Zero, offset) { currentValue, _ ->
-            val delta = currentValue - previousValue
-            val consumed = scrollBy(offset = delta, source = UserInput)
-            previousValue += consumed
+    withContext(ScrollGestureBlockKindContext(ScrollGestureBlockKind.SemanticsAnimated)) {
+        scroll(scrollPriority = MutatePriority.Default) {
+            animate(Offset.VectorConverter, Offset.Zero, offset) { currentValue, _ ->
+                val delta = currentValue - previousValue
+                val consumed = scrollBy(offset = delta, source = UserInput)
+                previousValue += consumed
+            }
         }
     }
     return previousValue

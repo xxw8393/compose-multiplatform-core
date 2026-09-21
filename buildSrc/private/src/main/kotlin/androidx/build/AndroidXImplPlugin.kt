@@ -146,15 +146,6 @@ abstract class AndroidXImplPlugin @Inject constructor() : Plugin<Project> {
     override fun apply(project: Project) {
         if (project.isRoot)
             throw Exception("Root project should use AndroidXRootImplPlugin instead")
-
-        // OHOS-only builds do not create an Android target, so AGP never creates the lint
-        // dependency configurations referenced by some module build scripts. The standalone
-        // lint plugin applied after evaluation reuses these configurations.
-        if (project.enableOhos() && !project.enableJvm()) {
-            project.configurations.maybeCreate("lintChecks")
-            project.configurations.maybeCreate("lintPublish")
-        }
-
         val androidXExtension = initializeAndroidXExtension(project)
 
         val androidXKmpExtension =

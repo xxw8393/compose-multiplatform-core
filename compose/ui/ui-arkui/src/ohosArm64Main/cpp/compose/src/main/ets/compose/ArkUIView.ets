@@ -17,7 +17,7 @@
 
 import { BuilderNode, UIContext } from '@kit.ArkUI'
 import { LayoutConstraint } from '@ohos.arkui.node'
-import { holderBuilder, Holder } from './ArkUIHolder'
+import { ArkUIViewBinding, holderBuilder, Holder } from './ArkUIHolder'
 import { ArkUINode } from './ArkUINode'
 import { offsetTouchEventLocalPosition, transformTouchEvent } from './TouchEventUtils'
 
@@ -37,7 +37,9 @@ export class ArkUIView extends ArkUINode {
   name: string
   parameter: Object
   builder: ArkUIBuilder
-  builderNode: BuilderNode<Object[]>
+  builderNode: BuilderNode<[Holder]>
+  private binding: ArkUIViewBinding
+  private disposed = false
   constraint: LayoutConstraint | null = null
 
 
@@ -64,7 +66,8 @@ export class ArkUIView extends ArkUINode {
     // WrappedBuilder & wrapBuilder are accessible in ets.
     const builder = wrapBuilder<[Holder]>(holderBuilder)
     const builderNode = new BuilderNode<[Holder]>(context)
-    builderNode.build(builder, this)
+    this.binding = new ArkUIViewBinding(this)
+    builderNode.build(builder, this.binding)
 
     this.appendChild(builderNode.getFrameNode())
     this.builderNode = builderNode
@@ -81,6 +84,7 @@ export class ArkUIView extends ArkUINode {
   }
 
   onTouchEvent(e: TouchEvent) {
+    if (this.disposed) return false
     const offset = this.getPositionToParent()
     const event = transformTouchEvent(e, vp2px)
     offsetTouchEventLocalPosition(event, { x: -vp2px(offset.x), y: -vp2px(offset.y) })
@@ -138,7 +142,31 @@ export class ArkUIView extends ArkUINode {
   }
 
   dispose() {
-    super.dispose()
-    this.builderNode.dispose()
+    // Idempotency guard: on the skia path ets dispose() is invoked twice — once from
+    // ArkUIRootView.removeSubView (etsView.dispose()) and once from the Kotlin ArkUIView.dispose()
+    // (jsArkUIViewRef.call("dispose")). Re-running the teardown would touch an already-disposed
+    // BuilderNode; bail out on the second call.
+    if (this.disposed) {
+      return
+    }
+    this.disposed = true
+
+    try {
+      // Cut retain cycles: callback closures (→ ArkUIHolder → ArkUIView) and build-arg binding.
+      this.arkUIParameterUpdater = null
+      this.composeParameterUpdater = null
+      this.onMeasured = undefined
+      this.onRequestDisallowInterceptTouchEvent = undefined
+
+      // Detach before dispose so the @Component is reclaimed synchronously, not deferred to GC.
+      const built = this.builderNode.getFrameNode()
+      if (built != null) {
+        this.removeChild(built)
+      }
+      this.builderNode.dispose()
+      this.binding.clear()
+    } finally {
+      super.dispose()
+    }
   }
 }

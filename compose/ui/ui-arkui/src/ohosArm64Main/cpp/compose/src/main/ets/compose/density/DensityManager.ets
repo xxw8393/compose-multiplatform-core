@@ -21,35 +21,45 @@ import common from '@ohos.app.ability.common';
 import { Configuration } from '@ohos.app.ability.Configuration';
 import { BusinessError } from '@ohos.base';
 import { ConfigurationConstant } from '@kit.AbilityKit';
-import { uiObserver } from '@kit.ArkUI';
+import { display, uiObserver } from '@kit.ArkUI';
 
 const DOMAIN = 0x8001
 const TAG = 'DensityManager'
+// Sync with Kotlin: RootColumnOverflowReporter.MinScaleFactor,
+// RowColumnMeasurePolicy.MinRootColumnOverflowScale, DensityManager.kt.MinDensityScale.
+const MIN_DPI_SCALE = 0.85
+const MAX_DPI_SCALE = 1.0
 
 interface ConfigurationWithWeight {
   fontWeightScale?: number;
   fontSizeScale?: number;
-  boldText?: boolean | number;
 }
 
 export class DensityManager {
   private messenger: Messenger
   private uiCtx: UIContext
   private densityUpdateCallback: ((info: uiObserver.DensityInfo) => void) | null = null
+  private displayChangeCallback: (() => void) | null = null
   private applicationContext: common.ApplicationContext | null = null
   private environmentCallbackId: number = -1
   private disposed: boolean = false
+  /** Optional ArkTS-side listener (e.g. Fusion RenderNode refresh); backends register via host. */
+  private onDensityNotified: (() => void) | null = null
 
   private lastConfig: ConfigurationWithWeight | null = null
+  /** Last density ratio (vp2px(1)) that triggered a Kotlin sync; skips LTPO refresh-rate-only display.change. */
+  private lastNotifiedDensity: number = -1
+  private dpiScale: number = MAX_DPI_SCALE
 
-  constructor(messenger: Messenger, uiCtx: UIContext) {
+  constructor(messenger: Messenger, uiCtx: UIContext, onDensityNotified?: () => void) {
     this.messenger = messenger
     this.uiCtx = uiCtx
+    this.onDensityNotified = onDensityNotified ?? null
     this.messenger.onReceive("compose.ui:Density.getDensity", () => this.getDensity())
     this.messenger.onReceive("compose.ui:Density.getFontScale", () => this.getFontScale())
     this.messenger.onReceive("compose.ui:Density.getFontWeightScale", () => this.getFontWeightScale())
-    this.messenger.onReceive("compose.ui:Density.getBoldTextEnabled", () => this.getBoldTextEnabled())
     this.messenger.onReceive("compose.ui:Density.getColorMode", () => this.getColorMode())
+    this.messenger.onReceive("compose.ui:Density.updateDpiScale", (scale: string) => this.updateDpiScale(scale))
     this.messenger.onReceive("compose.ui:Density.onConfigurationUpdate", (configStr: string) => {
       // 收到通知后清空缓存，下次读取时会从 context 重新获取最新值
       this.lastConfig = null
@@ -58,14 +68,21 @@ export class DensityManager {
 
     const that = this
     this.densityUpdateCallback = (_info: uiObserver.DensityInfo) => {
-      hilog.info(DOMAIN, TAG, 'densityUpdate: display density changed');
-      that.lastConfig = null
-      that.messenger.send("compose.ui:Density.onConfigurationUpdate", "")
+      that.notifyDensityChanged('densityUpdate')
     }
     try {
       uiObserver.on('densityUpdate', this.uiCtx, this.densityUpdateCallback)
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'densityUpdate observer register error');
+    }
+
+    this.displayChangeCallback = () => {
+      that.notifyDensityChanged('display.change')
+    }
+    try {
+      display.on('change', this.displayChangeCallback)
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'display.on(change) register error');
     }
 
     try {
@@ -75,13 +92,37 @@ export class DensityManager {
         onConfigurationUpdated(config: Configuration) {
           hilog.info(DOMAIN, TAG, 'FONT DensityManager receive onConfigurationUpdated from ApplicationContext');
           that.updateConfig(config)
-          that.messenger.send("compose.ui:Density.onConfigurationUpdate", "")
+          that.notifyDensityChanged('environment')
         },
         onMemoryLevel(level: number) {}
       })
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'FONT DensityManager subscribe environment error');
     }
+  }
+
+  private notifyDensityChanged(source: string): void {
+    const density = vp2px(1)
+    const densityOnlySource = source === 'display.change' || source === 'densityUpdate'
+    if (densityOnlySource && this.lastNotifiedDensity === density) {
+      hilog.debug(DOMAIN, TAG, 'notifyDensityChanged skipped source=%{public}s vp2px(1)=%{public}f unchanged',
+        source, density)
+      return
+    }
+    this.lastConfig = null
+    this.lastNotifiedDensity = density
+    hilog.info(DOMAIN, TAG, 'notifyDensityChanged source=%{public}s vp2px(1)=%{public}f', source, density)
+    // Kotlin updates scene.density / LocalDensity; ArkTS backends may refresh native mapping separately.
+    this.messenger.send("compose.ui:Density.onConfigurationUpdate", density.toString())
+    try {
+      this.onDensityNotified?.()
+    } catch (e) {
+      hilog.error(DOMAIN, TAG, 'onDensityNotified failed: %{public}s', String(e))
+    }
+  }
+
+  public onDestroy(): void {
+    this.dispose()
   }
 
   public dispose(): void {
@@ -93,22 +134,32 @@ export class DensityManager {
     if (this.densityUpdateCallback) {
       try {
         uiObserver.off('densityUpdate', this.uiCtx, this.densityUpdateCallback)
-      } catch (_e) {
+      } catch (e) {
         hilog.error(DOMAIN, TAG, 'densityUpdate observer unregister error');
       }
       this.densityUpdateCallback = null
+    }
+
+    if (this.displayChangeCallback) {
+      try {
+        display.off('change', this.displayChangeCallback)
+      } catch (e) {
+        hilog.error(DOMAIN, TAG, 'display.off(change) unregister error');
+      }
+      this.displayChangeCallback = null
     }
 
     try {
       if (this.applicationContext && this.environmentCallbackId >= 0) {
         this.applicationContext.off('environment', this.environmentCallbackId)
       }
-    } catch (_e) {
+    } catch (e) {
       hilog.error(DOMAIN, TAG, 'FONT DensityManager unsubscribe environment error');
     }
     this.environmentCallbackId = -1
     this.applicationContext = null
     this.lastConfig = null
+    this.onDensityNotified = null
   }
 
   public updateConfig(config: Configuration) {
@@ -116,8 +167,19 @@ export class DensityManager {
   }
 
   private getDensity(): string {
-    const density = vp2px(1)
+    const density = vp2px(1) * this.dpiScale
     return density.toString()
+  }
+
+  private updateDpiScale(scale: string): string {
+    const requestedScale = Number(scale)
+    if (Number.isNaN(requestedScale)) {
+      hilog.error(DOMAIN, TAG, 'updateDpiScale invalid scale: %{public}s', scale)
+      return this.dpiScale.toString()
+    }
+    this.dpiScale = Math.min(MAX_DPI_SCALE, Math.max(MIN_DPI_SCALE, requestedScale))
+    hilog.info(DOMAIN, TAG, 'updateDpiScale result: %{public}s', this.dpiScale.toString())
+    return this.dpiScale.toString()
   }
 
   private getFontScale(): string {
@@ -129,7 +191,7 @@ export class DensityManager {
         const context = getContext(this) as common.UIAbilityContext
         config = context.config as ConfigurationWithWeight
       }
-
+      
       if (config && config.fontSizeScale !== undefined && config.fontSizeScale !== null) {
         scale = config.fontSizeScale
         source = "context_config"
@@ -157,7 +219,7 @@ export class DensityManager {
         const context = getContext(this) as common.UIAbilityContext
         config = context.config as ConfigurationWithWeight
       }
-
+      
       if (config && config.fontWeightScale !== undefined && config.fontWeightScale !== null) {
         weightScale = config.fontWeightScale
         source = "context_config"
@@ -168,41 +230,6 @@ export class DensityManager {
       hilog.error(DOMAIN, TAG, 'FONT getFontWeightScale error: %{public}s', err.message || err.name)
     }
     return weightScale.toString()
-  }
-
-  private getBoldTextEnabled(): string {
-    let boldTextEnabled: boolean = false;
-    let source: string = "initial";
-    try {
-      let config = this.lastConfig
-      if (!config) {
-        const context = getContext(this) as common.UIAbilityContext
-        config = context.config as ConfigurationWithWeight
-      }
-
-      if (config) {
-        // 1. 尝试直接读取 boldText (如果未来系统 API 支持)
-        if (config.boldText !== undefined && config.boldText !== null) {
-          boldTextEnabled = (typeof config.boldText === 'number') ? (config.boldText === 1) : !!config.boldText
-          source = "context_config_boldText"
-        }
-        // 2. 兼容性逻辑：在某些鸿蒙版本中，粗体是通过 fontWeightScale 表现的
-        // 如果系统没有显式的 boldText 字段，但 fontWeightScale > 1.0，
-        // 在 Compose 侧我们需要将其识别为 bold 以触发 interceptFontWeight 中的基准加重 (+200)
-        else if (config.fontWeightScale !== undefined && config.fontWeightScale > 1.0) {
-          boldTextEnabled = true
-          source = "compat_fontWeightScale"
-        }
-
-        // 打印所有 key 以便持续观察系统差异
-        hilog.info(DOMAIN, TAG, 'FONT getBoldTextEnabled result: %{public}s, source: %{public}s, keys: %{public}s',
-          boldTextEnabled.toString(), source, Object.keys(config).join(','))
-      }
-    } catch (e) {
-      const err = e as BusinessError
-      hilog.error(DOMAIN, TAG, 'FONT getBoldTextEnabled error: %{public}s', err.message || err.name)
-    }
-    return boldTextEnabled.toString()
   }
 
   /**

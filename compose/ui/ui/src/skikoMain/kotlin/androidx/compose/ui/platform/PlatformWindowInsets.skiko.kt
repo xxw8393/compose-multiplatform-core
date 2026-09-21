@@ -22,6 +22,8 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.jvm.JvmInline
 
@@ -64,6 +66,15 @@ interface PlatformWindowInsets {
     val systemGestures: PlatformInsets get() = PlatformInsets.Zero
     val tappableElement: PlatformInsets get() = PlatformInsets.Zero
     val waterfall: PlatformInsets get() = PlatformInsets.Zero
+    //region ohos
+    /** Returns insets adjusted to the bounds of content hosted inside a platform split pane. */
+    fun forContentBounds(
+        offset: IntOffset,
+        size: IntSize,
+        isSplitPaneRoot: Boolean,
+    ): PlatformWindowInsets = this
+
+    //endregion
     fun excluding(
         safeInsets: Boolean = true,
         ime: Boolean = true

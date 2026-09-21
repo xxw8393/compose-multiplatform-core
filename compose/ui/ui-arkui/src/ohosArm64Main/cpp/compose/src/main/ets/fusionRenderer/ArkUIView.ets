@@ -16,10 +16,39 @@
 
 import { BuilderNode, NodeContent, UIContext } from '@kit.ArkUI'
 import { FrameNode, RenderNode } from '@ohos.arkui.node'
+import { deviceInfo } from '@kit.BasicServicesKit'
 import { ArkUIView } from '../compose/ArkUIView'
 import { ArkUINode } from '../compose/ArkUINode'
+import { getRendererBackendId, FUSION_BACKEND_ID } from '../compose/RendererBackendState'
 
 const FULL_SIZE = '100%'
+
+// [API17 compat] Nested scroll uses Scroller.contentSize() (@since 22). Below this API the feature
+// is turned off so the HAR compiles on lower SDKs and low-end devices fall back to native ArkUI
+// scrolling (= behaviour before the nested-scroll feature).
+// Set to 23: although contentSize() is nominally @since 22, some early API 22 SDK builds ship
+// without it, so 22 is not safe. 23 keeps the feature on for API 23+ (incl. current test devices)
+// while guarding 22-and-below.
+const MIN_NESTED_SCROLL_API: number = 23
+
+// Runtime renderer backend id for fusion-renderer (see RendererBackendState). The nested-scroll
+// driver (consumeOuterScroll / scroller.scrollBy) is fusion-only; under skia it is a NoOp.
+
+/**
+ * [API17 compat] Whether the fusion nested-scroll feature is enabled on this device. Single source
+ * of truth for the gate on the ETS side — apps that must configure their own inner scrollable (e.g.
+ * `enableScrollInteraction(false)` for C→A, a component attribute the core can't reach) should
+ * consult this instead of hardcoding, so the inner keeps native scrolling when the feature is off.
+ *
+ * **Backend-aware**: the fusion nested-scroll driver is a NoOp under skia, so gating (disabling the
+ * inner's native scroll interaction) only makes sense on the fusion backend. Under skia
+ * (backendId === 0) or before the backend is known (-1, no Compose engine attached yet) this returns
+ * false, so the inner ArkTS scrollable keeps its native scroll and is not frozen. Mirrors the Kotlin
+ * `isNestedScrollEnabledByApi()` plus the runtime backend check.
+ */
+export function isFusionNestedScrollEnabledByApi(): boolean {
+  return getRendererBackendId() === FUSION_BACKEND_ID && deviceInfo.sdkApiVersion >= MIN_NESTED_SCROLL_API
+}
 
 type MapFrameNodePosFn = (rootNodeId: number, extNodeId: number, x: number, y: number) => number[]
 
@@ -54,6 +83,60 @@ export class FusionInteropArkUIView extends ArkUIView {
   private nestedScrollViewHeight: number = -1
   private nestedScrollExpectedY: number = -1
 
+  // [C→A driver] Registered inner ArkTS Scroller. The outer Compose LazyColumn drives it per-frame
+  // via [driveInnerScroll] (called from the Kotlin NestedScrollConnection.onPreScroll). The inner
+  // List must set enableScrollInteraction(false) so it neither self-scrolls nor edge-damps; the
+  // outer Compose owns the gesture + fling and feeds the un-damped delta here.
+  private nsDriverScroller: Scroller | null = null
+
+  /** Register the inner ArkTS Scroller. viewHeight in vp (for canConsume edge math). */
+  setNestedScrollDriver(scroller: Scroller, viewHeight: number): void {
+    // [API17 compat] Feature off below MIN_NESTED_SCROLL_API: leave the driver unregistered so
+    // driveInnerScroll never touches contentSize() (@since 22). Defensive — the outer connection is
+    // also NoOp below the gate, so driveInnerScroll wouldn't be reached anyway.
+    if (deviceInfo.sdkApiVersion < MIN_NESTED_SCROLL_API) return
+    this.nsDriverScroller = scroller
+    if (viewHeight >= 0) this.nestedScrollViewHeight = viewHeight
+  }
+
+  /**
+   * Drive the inner scroller by [dyVp] (un-damped, from the outer Compose's onPreScroll), inner-first:
+   * scroll only what the inner can consume in this direction, return that consumed amount (vp).
+   * The outer LazyColumn scrolls the remainder (available − consumed).
+   *
+   * Sign convention: [composeDyVp] is in **Compose's onPreScroll convention** (positive = content
+   * moves toward top / finger swipes down). ArkUI Scroller / handleNestedScroll use the OPPOSITE
+   * (positive offset = content pushed up / finger up), so we negate at the boundary: convert in,
+   * compute canConsume in ArkUI convention, scrollBy, and negate the consumed back to Compose
+   * convention for the return value (so the connection's remainder math stays consistent).
+   */
+  driveInnerScroll(composeDyVp: number): number {
+    const scroller = this.nsDriverScroller
+    if (scroller == null) return 0
+    const arkDy: number = -composeDyVp  // Compose → ArkUI offset convention
+    const currentY: number = scroller.currentOffset().yOffset
+    // contentSize() is @since 22; access via ESObject so the typed reference doesn't break ArkTS
+    // compilation on < 22 SDKs (mirrors handleNestedScroll). driveInnerScroll is only reached when the
+    // outer C2A connection is active, which itself is API-gated (>= MIN_NESTED_SCROLL_API), so this is
+    // never invoked at runtime on a device below the gate.
+    const dynScroller: ESObject = scroller
+    const contentHeight: number = dynScroller.contentSize().height
+    const vh: number = this.nestedScrollViewHeight
+    let canConsume: number = arkDy
+    if (arkDy > 0) {
+      if (vh >= 0) {
+        const maxScrollOffset: number = contentHeight - vh
+        canConsume = Math.min(arkDy, Math.max(0, maxScrollOffset - currentY))
+      }
+    } else if (arkDy < 0) {
+      canConsume = Math.max(arkDy, -currentY)
+    }
+    if (Math.abs(canConsume) > 0.001) {
+      scroller.scrollBy(0, canConsume)
+    }
+    return -canConsume  // ArkUI → Compose convention for the onPreScroll return
+  }
+
   constructor(context: UIContext, name: string, parameter: Object) {
     super(context, name, parameter)
     this.outerFrameNode = new FrameNode(context)
@@ -77,8 +160,16 @@ export class FusionInteropArkUIView extends ArkUIView {
    * to-edge precise from the start.
    */
   handleNestedScroll(scroller: Scroller, offsetY: number, viewHeight: number = -1): NestedScrollFrameResult {
+    // [API17 compat] Feature off below MIN_NESTED_SCROLL_API: pass the whole frame to the outer
+    // scrollable (native scroll), and never reach contentSize() (@since 22) at runtime.
+    if (deviceInfo.sdkApiVersion < MIN_NESTED_SCROLL_API) {
+      return { offsetRemain: offsetY }
+    }
     const currentY: number = scroller.currentOffset().yOffset
-    const contentHeight: number = scroller.contentSize().height
+    // contentSize() is @since 22; access via ESObject so the typed reference doesn't break ArkTS
+    // compilation on SDKs whose Scroller.d.ts predates it (the gate above guards the runtime call).
+    const dynScroller: ESObject = scroller
+    const contentHeight: number = dynScroller.contentSize().height
 
     if (viewHeight >= 0) {
       this.nestedScrollViewHeight = viewHeight
@@ -129,6 +220,32 @@ export class FusionInteropArkUIView extends ArkUIView {
 
   getFrameNode(): FrameNode {
     return this.outerFrameNode ?? this
+  }
+
+  /**
+   * Fusion wraps the base ArkUIView in [outerFrameNode] (see constructor). The base class only
+   * knows how to tear down itself + its BuilderNode; it never touches this wrapper. Without this
+   * override the `outerFrameNode -> this` edge (and `this.outerFrameNode` field) keeps the whole
+   * ArkUIView -> builderNode -> @Component subtree alive after dispose(), so the embedded
+   * @Component's aboutToDisappear only fires on a later GC (seconds after onRelease).
+   *
+   * Detach this from the wrapper and drop fusion-specific NAPI callbacks first, then run the base
+   * teardown (which cuts the @Component reference cycles and disposes the BuilderNode), so the
+   * @Component is reclaimed synchronously here instead of "much later".
+   */
+  dispose() {
+    this.outerFrameNode?.removeChild(this)
+
+    // NAPI callbacks registered by Kotlin (FusionNestedScrollSupport / touch projection). Clearing
+    // them removes any closure that could keep this instance reachable.
+    this.mapFrameNodePos = null
+    this.onNestedPreScroll = undefined
+    this.onNestedPostScroll = undefined
+    this.nsDriverScroller = null
+
+    super.dispose()
+
+    this.outerFrameNode = null
   }
 }
 
@@ -204,6 +321,7 @@ export class FusionNativeArkUIView extends ArkUINode {
   }
 
   dispose() {
+    this.outerFrameNode?.removeChild(this)
     super.dispose()
     this.nativeBuilderNode.dispose()
   }
@@ -212,10 +330,11 @@ export class FusionNativeArkUIView extends ArkUINode {
 function mapTouchEventToFrameNodePos(
   e: TouchEvent, rootNodeId: number, extNodeId: number, mapFn: MapFrameNodePosFn
 ): void {
-  // BuilderNode.postTouchEvent forwards the complete TouchEvent across the ArkTS/native
-  // boundary. Keep touches and changedTouches in the same coordinate space so native
-  // consumers such as Lynx receive a consistent action pointer and indexed pointer set
-  // for hit testing.
+  // BuilderNode.postTouchEvent rebuilds the native ArkUI_UIInputEvent from the full
+  // touches array, while some ArkUI recognizers consume changedTouches. Mapping only
+  // changedTouches therefore gives those two consumers different coordinate spaces:
+  // ordinary ArkUI controls can still click, but native consumers such as Lynx perform
+  // hit testing with the unprojected touches coordinates and never acquire a target.
   //
   // A TouchObject can be shared by both arrays, so track object identity to avoid
   // projecting the same point twice.

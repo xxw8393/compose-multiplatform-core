@@ -30,6 +30,9 @@ plugins {
 }
 
 androidXMultiplatform {
+    //region ohos
+    ohos()
+    //endregion
     androidLibrary {
         compileSdk = 36
         namespace = "androidx.navigationevent.testing"
@@ -41,8 +44,6 @@ androidXMultiplatform {
     watchos()
     tvos()
     mingwX64()
-    ohosArm64()
-    ohosX64()
     js()
     wasmJs()
 
@@ -50,13 +51,10 @@ androidXMultiplatform {
 
     sourceSets {
         commonMain.dependencies {
+            //region ohos
             implementation(project(":navigationevent:navigationevent"))
+            //endregion
         }
-
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
     }
 }
 

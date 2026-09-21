@@ -176,7 +176,10 @@ internal class LegacyRenderNodeLayer(
 
         val x = position.x
         val y = position.y
-        val outline = outline ?: return true
+        //region ohos
+        val outline = outline
+            ?: return 0f <= x && x < size.width && 0f <= y && y < size.height
+        //endregion
 
         return isInOutline(outline, x, y)
     }

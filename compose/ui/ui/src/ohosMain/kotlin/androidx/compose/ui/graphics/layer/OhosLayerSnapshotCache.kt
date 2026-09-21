@@ -18,6 +18,8 @@ package androidx.compose.ui.graphics.layer
 
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.ui.InternalComposeUiApi
+import kotlinx.atomicfu.locks.SynchronizedObject
+import kotlinx.atomicfu.locks.synchronized
 import org.jetbrains.skia.Image
 
 /**
@@ -29,54 +31,58 @@ import org.jetbrains.skia.Image
 @OptIn(InternalComposeUiApi::class, InternalComposeApi::class)
 @InternalComposeUiApi
 internal class OhosLayerSnapshotCache : LayerSnapshotCache {
+    // Recording/invalidation may run on the OHOS recording worker while another owner draws.
+    private val lock = SynchronizedObject()
     private val keyToEntry = mutableMapOf<Any, OhosEntry>()
     private val entryToKey = mutableMapOf<OhosEntry, Any>()
 
     private class OhosEntry(val budgetEntry: OhosOffscreenSnapshotBudget.Entry) : LayerSnapshotCacheEntry
 
-    override fun get(key: Any): LayerSnapshotCacheEntry? = keyToEntry[key]
+    override fun get(key: Any): LayerSnapshotCacheEntry? = synchronized(lock) { keyToEntry[key] }
 
-    override fun put(key: Any, image: Image, widthPx: Int, heightPx: Int): LayerSnapshotCacheEntry {
-        keyToEntry.remove(key)?.let { replacedEntry ->
-            entryToKey.remove(replacedEntry)
-            OhosOffscreenSnapshotBudget.release(replacedEntry.budgetEntry)
+    override fun put(key: Any, image: Image, widthPx: Int, heightPx: Int): LayerSnapshotCacheEntry =
+        synchronized(lock) {
+            keyToEntry.remove(key)?.let { replacedEntry ->
+                entryToKey.remove(replacedEntry)
+                OhosOffscreenSnapshotBudget.release(replacedEntry.budgetEntry)
+            }
+            val budgetEntry = OhosOffscreenSnapshotBudget.register(image, widthPx, heightPx)
+            val entry = OhosEntry(budgetEntry)
+            keyToEntry[key] = entry
+            entryToKey[entry] = key
+            return@synchronized entry
         }
-        val budgetEntry = OhosOffscreenSnapshotBudget.register(image, widthPx, heightPx)
-        val entry = OhosEntry(budgetEntry)
-        keyToEntry[key] = entry
-        entryToKey[entry] = key
-        return entry
-    }
 
-    override fun release(entry: LayerSnapshotCacheEntry) {
-        val ohosEntry = entry as? OhosEntry ?: return
-        val key = entryToKey.remove(ohosEntry)
-        if (key != null) keyToEntry.remove(key)
-        OhosOffscreenSnapshotBudget.release(ohosEntry.budgetEntry)
-    }
-
-    override fun use(entry: LayerSnapshotCacheEntry, block: (Image) -> Unit): Boolean {
-        val ohosEntry = entry as? OhosEntry ?: return false
-        val result = OhosOffscreenSnapshotBudget.use(ohosEntry.budgetEntry) { image ->
-            block(image)
+    override fun release(entry: LayerSnapshotCacheEntry) =
+        synchronized(lock) {
+            val ohosEntry = entry as? OhosEntry ?: return@synchronized
+            val key = entryToKey.remove(ohosEntry)
+            if (key != null) keyToEntry.remove(key)
+            OhosOffscreenSnapshotBudget.release(ohosEntry.budgetEntry)
         }
-        return result != null
-    }
 
-    fun clearAll() {
-        keyToEntry.values.forEach { OhosOffscreenSnapshotBudget.release(it.budgetEntry) }
-        keyToEntry.clear()
-        entryToKey.clear()
-    }
-
-    fun pruneReleasedEntries(): Int {
-        val releasedEntries = entryToKey.keys.filter { it.budgetEntry.imageOrNull == null }
-        releasedEntries.forEach { entry ->
-            entryToKey.remove(entry)?.let(keyToEntry::remove)
+    override fun use(entry: LayerSnapshotCacheEntry, block: (Image) -> Unit): Boolean =
+        synchronized(lock) {
+            val ohosEntry = entry as? OhosEntry ?: return@synchronized false
+            val result =
+                OhosOffscreenSnapshotBudget.use(ohosEntry.budgetEntry) { image -> block(image) }
+            return@synchronized result != null
         }
-        return releasedEntries.size
-    }
+
+    fun clearAll() =
+        synchronized(lock) {
+            keyToEntry.values.forEach { OhosOffscreenSnapshotBudget.release(it.budgetEntry) }
+            keyToEntry.clear()
+            entryToKey.clear()
+        }
+
+    fun pruneReleasedEntries(): Int =
+        synchronized(lock) {
+            val releasedEntries = entryToKey.keys.filter { it.budgetEntry.imageOrNull == null }
+            releasedEntries.forEach { entry -> entryToKey.remove(entry)?.let(keyToEntry::remove) }
+            return@synchronized releasedEntries.size
+        }
 
     val entryCount: Int
-        get() = keyToEntry.size
+        get() = synchronized(lock) { keyToEntry.size }
 }

@@ -21,6 +21,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <ace/xcomponent/native_interface_xcomponent.h>
+#include <atomic>
 #include <string>
 
 typedef void (*OH_NativeXComponent_OnFrameCallback)(OH_NativeXComponent *component, uint64_t timestamp,
@@ -38,7 +39,10 @@ public:
     bool EglFinishDraw() const;
 
     bool IsEglReady() const;
-    void ReleaseEGL();
+    /** Light hide: drain GPU work and destroy EGLSurface; context/display unchanged. */
+    void InvalidateEglSurface();
+    /** @return true when the shared EGL display was terminated (no renders remain). */
+    bool ReleaseEGL();
     void TerminateEGL();
 
     void RegisterFrameCallback();
@@ -62,9 +66,19 @@ private:
     OH_NativeXComponent_MouseEvent_Callback mouseCallback;
     /** OH_NativeVSync* for DVSync; opaque to header consumers. */
     void *dvsyncNative_ = nullptr;
+    /**
+     * Set to true before any EGL teardown (InvalidateEglSurface / releaseEGL / terminateEGL);
+     * cleared only on successful EglInit. Draw hot-path checks this without holding the mutex
+     * so it can skip one frame rather than contend on the lock.
+     */
+    std::atomic<bool> teardownPending_{false};
 
-    void releaseEGL();
+    bool releaseEGL();
     void terminateEGL();
+    /** Binds this render's surface/context, drains GPU work, then unbinds. */
+    void DrainEglGpuWorkBeforeSurfaceTeardown();
+    /** Destroys a stale EGLSurface after GPU work has drained (show rebind / heavy cleanup). */
+    void DestroyStaleEglSurface();
 };
 } // namespace androidx::compose::ui::arkui::utils
 

@@ -76,6 +76,13 @@ public fun rememberNavigationEventDispatcherOwner(
 
     LaunchedEffect(enabled) { localDispatcher.isEnabled = enabled }
 
+    // region OHOS
+    // Attach the platform back input to a root dispatcher.
+    if (parent == null) {
+        PlatformNavigationEventInput(localDispatcher)
+    }
+    // endregion
+
     // Clean up the dispatcher on dispose to prevent memory leaks.
     DisposableEffect(localDispatcher) { onDispose { localDispatcher.dispose() } }
 

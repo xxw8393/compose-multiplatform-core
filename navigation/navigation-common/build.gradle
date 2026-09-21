@@ -30,24 +30,27 @@ plugins {
 }
 
 androidXMultiplatform {
-    androidLibrary {
-        namespace = "androidx.navigation.common"
-        androidResources.enable = true
+    //region ohos
+    ohos()
+    //endregion
+    redirect("androidx.navigation") {
+        androidLibrary {
+            namespace = "org.jetbrains.androidx.navigation.common"
+        }
+        desktop()
+        linux()
+        mac()
+        watchos()
+        tvos()
+        js()
+        wasmJs()
     }
-    desktop()
-    linux()
-    mac()
-    watchos()
-    tvos()
     ios()
-    js()
-    wasmJs()
-    ohosArm64()
-    ohosX64()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
     sourceSets {
+        //region ohos
         configureEach {
             languageSettings.optIn("kotlin.contracts.ExperimentalContracts")
         }
@@ -62,60 +65,11 @@ androidXMultiplatform {
             implementation(project(":collection:collection"))
             implementation(libs.kotlinSerializationCore)
         }
-        commonTest.dependencies {
-            implementation(libs.kotlinTest)
-            implementation(libs.kotlinCoroutinesTest)
-            implementation(project(":kruth:kruth"))
-            implementation(project(":navigation:navigation-testing"))
-        }
-
-        androidMain.dependencies {
-            api("androidx.savedstate:savedstate-ktx:1.5.0")
-            implementation("androidx.core:core-ktx:1.1.0")
-            implementation("androidx.profileinstaller:profileinstaller:1.4.0")
-        }
-
-        androidHostTest.dependencies {
-            implementation("androidx.arch.core:core-testing:2.2.0")
-            implementation(libs.junit)
-            implementation(libs.mockitoCore4)
-            implementation(libs.truth)
-            implementation(libs.kotlinCoroutinesCore)
-            implementation(libs.kotlinCoroutinesTest)
-            runtimeOnly(libs.kotlinTestJunit)
-            runtimeOnly(libs.testCore)
-        }
-
-        androidDeviceTest.dependencies {
-            implementation(libs.junit)
-            implementation(libs.testExtJunit)
-            implementation(libs.testRunner)
-            implementation(libs.truth)
-            implementation(libs.mockitoCore)
-            implementation(libs.dexmakerMockito)
-        }
-
-        create("androidTest").dependsOn(jvmAndAndroidTest)
-        androidDeviceTest.dependsOn(androidTest)
-        androidHostTest.dependsOn(androidTest)
 
         create("nonAndroidMain").dependsOn(commonMain)
-        desktopMain.dependsOn(nonAndroidMain)
-        nativeMain.dependsOn(nonAndroidMain)
-        def ohosMain = maybeCreate("ohosMain")
-        ohosMain.dependsOn(nativeMain)
-        ohosArm64Main.dependsOn(ohosMain)
-        ohosX64Main.dependsOn(ohosMain)
-        webMain.dependsOn(nonAndroidMain)
-
-        create("nonAndroidTest").dependsOn(commonTest)
-        desktopTest.dependsOn(nonAndroidTest)
-        nativeTest.dependsOn(nonAndroidTest)
-        def ohosTest = maybeCreate("ohosTest")
-        ohosTest.dependsOn(nativeTest)
-        ohosArm64Test.dependsOn(ohosTest)
-        ohosX64Test.dependsOn(ohosTest)
-        webTest.dependsOn(nonAndroidTest)
+        // Share non-Android declarations with Native and the JS common-metadata carrier.
+        nonJvmMain.dependsOn(nonAndroidMain)
+//endregion
     }
 }
 

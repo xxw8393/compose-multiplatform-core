@@ -175,7 +175,6 @@ internal fun OhosTextConfig.asJSValue(): napi_value? {
         JsEnv.createInt32(capitalizeMode.value)
     )
 
-    debugDumpOnce(inputMethod, inputAttribute, textConfig)
     return textConfig
 }
 
@@ -224,32 +223,4 @@ private fun createTextConfig(inputMethodModule: napi_value?, inputAttribute: nap
         JsEnv.callFunction(inputMethodModule, factory)?.let { return it }
     }
     return fallback
-}
-
-// ---- Debug helpers (only prints once; keep mytag for easy grep) ----
-private const val DEBUG_IME_TYPE = true
-private var dumped = false
-
-private fun debugDumpOnce(inputMethod: napi_value?, inputAttribute: napi_value?, textConfig: napi_value?) {
-    if (!DEBUG_IME_TYPE || dumped) return
-    dumped = true
-
-    fun typeOf(v: napi_value?): String = JsEnv.getType(v)?.toString() ?: "null"
-    fun ctorNameOf(obj: napi_value?): String? {
-        val ctor = JsEnv.getProperty(obj, "constructor".nApiValue()) ?: return null
-        val name = JsEnv.getProperty(ctor, "name".nApiValue()) ?: return null
-        return JsEnv.getValueStringUtf8(name)
-    }
-
-    val keys = JsEnv.getAllPropertyNames(inputMethod)
-    val keyCount = JsEnv.getArrayLength(keys)
-    val sampleKeys = buildString {
-        val n = minOf(50, keyCount)
-        for (i in 0 until n) {
-            val k = JsEnv.getElement(keys, i)
-            val s = JsEnv.getValueStringUtf8(k) ?: continue
-            if (isNotEmpty()) append(",")
-            append(s)
-        }
-    }
 }

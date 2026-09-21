@@ -23,7 +23,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewParent
 import androidx.compose.ui.graphics.Canvas
-import androidx.compose.ui.graphics.R
+import org.jetbrains.androidx.compose.ui.graphics.R
 import androidx.compose.ui.graphics.layer.ViewLayer
 import androidx.compose.ui.graphics.nativeCanvas
 

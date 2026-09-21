@@ -1,5 +1,5 @@
 /*
- * Copyright 2025-2025 Huawei Technologies Co., Ltd. and Kotlin Programming Language contributors.
+ * Copyright 2025-2025 Huawei Device Co., Ltd. and Kotlin Programming Language contributors.
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
@@ -38,6 +38,19 @@ import androidx.compose.ui.platform.nestedScrollSupport
 fun rememberParentNestedScrollConnection(
     controller: ArkUIViewController
 ): NestedScrollConnection = nestedScrollSupport().rememberParentNestedScrollConnection(controller)
+
+/**
+ * C→A same-axis (outer Compose + inner ArkTS): a [NestedScrollConnection] to attach to the **outer
+ * Compose scrollable** (e.g. the outer `LazyColumn`). It makes the outer Compose the single driver —
+ * on each scroll frame (drag and fling) it drives the inner ArkTS scroller first, then scrolls the
+ * outer with the remainder. Pair with `Modifier.arkUINestedScroll(...)` on the inner ArkUIView2 and
+ * `enableScrollInteraction(false)` on the inner ArkTS List.
+ *
+ * Fusion: real driver connection. Skia: empty connection (no-op).
+ */
+@Composable
+fun rememberC2AOuterNestedScrollConnection(): NestedScrollConnection =
+    nestedScrollSupport().rememberC2AOuterNestedScrollConnection()
 
 /**
  * Registers a dispatchRawDelta function on the inner child-scroll bridge of [controller] so

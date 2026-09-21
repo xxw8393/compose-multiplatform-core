@@ -175,6 +175,13 @@ internal interface Owner : PositionCalculator {
     /** `true` when layout should draw debug bounds. */
     var showLayoutBounds: Boolean
 
+    //region Ohos
+    // Two-step parallel recording (OHOS): a per-owner [DrawPhase] delegate carries the recording/
+    // replay state machine out of NodeCoordinator.draw. Null on non-OHOS owners → the draw walk
+    // stays at upstream baseline (no recording-pass state involved at all).
+    val drawPhase: DrawPhase? get() = null
+    fun setTopLayerInvalid(invalid: Boolean) {}
+    //endregion
     /**
      * Called by [LayoutNode] to request the Owner a new measurement+layout. [forceRequest] defines
      * whether the node should bypass the logic that would reject measure requests, and therefore
@@ -410,3 +417,22 @@ internal interface Owner : PositionCalculator {
         fun onLayoutComplete()
     }
 }
+
+//region Ohos
+/**
+ * OHOS two-step parallel recording delegate. Carries the "recording vs replay" pass state out of
+ * [NodeCoordinator.draw] so the common traversal stays mode-agnostic. Implemented only on OHOS;
+ * [Owner.drawPhase] is null on other platforms, leaving the draw walk at upstream behavior.
+ */
+internal interface DrawPhase {
+    /** Before drawing [layer]: pushes the current pass onto it and claims the owner's top layer if
+     *  not yet claimed. Returns true if this call claimed it (so [endLayerDraw] resets the claim). */
+    fun beginLayerDraw(layer: OwnedLayer): Boolean
+
+    fun endLayerDraw(layer: OwnedLayer, claimedTopLayer: Boolean)
+
+    /** True during the recording pass before the top layer is found: descend into draw modifiers
+     *  without applying this coordinator's position translate. */
+    fun shouldRecurseWithoutTranslate(): Boolean
+}
+//endregion

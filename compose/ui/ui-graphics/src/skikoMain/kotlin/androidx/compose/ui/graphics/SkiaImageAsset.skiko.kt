@@ -39,14 +39,17 @@ fun Bitmap.asComposeImageBitmap(): ImageBitmap = SkiaBackedImageBitmap(this)
 fun Image.toComposeImageBitmap(): ImageBitmap = SkiaBackedImageBitmap(toBitmap())
 
 /**
- * Wraps [Image] as [ImageBitmap] without copying its pixels into a CPU [Bitmap].
+ * Wraps [Image] as [ImageBitmap] without copying pixels into a CPU [Bitmap].
+ * Drawing uses the Skia [Image] path; [readPixels] falls back to [toBitmap] for the requested region.
  *
- * The wrapped image remains owned by the returned [ImageBitmap]. Callers must not close the
- * original [Image] while the bitmap is still in use.
+ * @param gpuSessionBinding when non-null, draw-time validation may reject stale GPU textures (**OHOS**
+ *   DMA path via [androidx.compose.ui.graphics.GpuImageBitmapDrawGate]; null on other targets).
  */
-fun Image.toComposeImageBitmapNoCopy(): ImageBitmap = SkiaBackedImageBitmapFromImage(this)
+fun Image.toComposeImageBitmapNoCopy(
+    gpuSessionBinding: GpuImageBitmapSessionBinding? = null,
+): ImageBitmap = SkiaBackedImageBitmapFromImage(image = this, gpuSessionBinding = gpuSessionBinding)
 
-/** Returns the backing Skia [Image] for no-copy image bitmaps. */
+/** Returns the backing Skia [Image] when [this] was created with [toComposeImageBitmapNoCopy], else null. */
 fun ImageBitmap.asSkiaImageOrNull(): Image? =
     (this as? SkiaBackedImageBitmapFromImage)?.image
 
@@ -75,14 +78,47 @@ internal actual fun ActualImageBitmap(
 /**
  * Obtain a reference to the [org.jetbrains.skia.Bitmap]
  *
- * @Throws UnsupportedOperationException if this [ImageBitmap] is not backed by an
- * org.jetbrains.skia.Image
+ * @throws UnsupportedOperationException if this [ImageBitmap] was created with
+ * [toComposeImageBitmapNoCopy] (Skia [Image] only) or otherwise does not wrap a [Bitmap].
  */
 fun ImageBitmap.asSkiaBitmap(): Bitmap =
     when (this) {
         is SkiaBackedImageBitmap -> bitmap
-        else -> throw UnsupportedOperationException("Unable to obtain org.jetbrains.skia.Image")
+        else -> throw UnsupportedOperationException("Unable to obtain org.jetbrains.skia.Bitmap")
     }
+
+private fun readSkiaBitmapRegionIntoBuffer(
+    bitmap: Bitmap,
+    bitmapWidth: Int,
+    bitmapHeight: Int,
+    buffer: IntArray,
+    startX: Int,
+    startY: Int,
+    width: Int,
+    height: Int,
+    bufferOffset: Int,
+    stride: Int
+) {
+    // similar to https://cs.android.com/android/platform/superproject/+/42c50042d1f05d92ecc57baebe3326a57aeecf77:frameworks/base/graphics/java/android/graphics/Bitmap.java;l=2007
+    val lastScanline: Int = bufferOffset + (height - 1) * stride
+    require(startX >= 0 && startY >= 0)
+    require(width > 0 && startX + width <= bitmapWidth)
+    require(height > 0 && startY + height <= bitmapHeight)
+    require(abs(stride) >= width)
+    require(bufferOffset >= 0 && bufferOffset + width <= buffer.size)
+    require(lastScanline >= 0 && lastScanline + width <= buffer.size)
+
+    // similar to https://cs.android.com/android/platform/superproject/+/9054ca2b342b2ea902839f629e820546d8a2458b:frameworks/base/libs/hwui/jni/Bitmap.cpp;l=898;bpv=1
+    val colorInfo = ColorInfo(
+        ColorType.BGRA_8888,
+        ColorAlphaType.UNPREMUL,
+        org.jetbrains.skia.ColorSpace.sRGB
+    )
+    val imageInfo = ImageInfo(colorInfo, width, height)
+    val bytesPerPixel = 4
+    val bytes = bitmap.readPixels(imageInfo, stride * bytesPerPixel, startX, startY)!!
+    bytes.putBytesInto(buffer, bufferOffset, bytes.size / bytesPerPixel)
+}
 
 private class SkiaBackedImageBitmap(val bitmap: Bitmap) : ImageBitmap {
     override val colorSpace = bitmap.colorSpace.toComposeColorSpace()
@@ -101,29 +137,17 @@ private class SkiaBackedImageBitmap(val bitmap: Bitmap) : ImageBitmap {
         bufferOffset: Int,
         stride: Int
     ) {
-        // similar to https://cs.android.com/android/platform/superproject/+/42c50042d1f05d92ecc57baebe3326a57aeecf77:frameworks/base/graphics/java/android/graphics/Bitmap.java;l=2007
-        val lastScanline: Int = bufferOffset + (height - 1) * stride
-        require(startX >= 0 && startY >= 0)
-        require(width > 0 && startX + width <= this.width)
-        require(height > 0 && startY + height <= this.height)
-        require(abs(stride) >= width)
-        require(bufferOffset >= 0 && bufferOffset + width <= buffer.size)
-        require(lastScanline >= 0 && lastScanline + width <= buffer.size)
-
-        // similar to https://cs.android.com/android/platform/superproject/+/9054ca2b342b2ea902839f629e820546d8a2458b:frameworks/base/libs/hwui/jni/Bitmap.cpp;l=898;bpv=1
-        val colorInfo = ColorInfo(
-            ColorType.BGRA_8888,
-            ColorAlphaType.UNPREMUL,
-            org.jetbrains.skia.ColorSpace.sRGB
+        readSkiaBitmapRegionIntoBuffer(
+            bitmap, bitmap.width, bitmap.height,
+            buffer, startX, startY, width, height, bufferOffset, stride
         )
-        val imageInfo = ImageInfo(colorInfo, width, height)
-        val bytesPerPixel = 4
-        val bytes = bitmap.readPixels(imageInfo, stride * bytesPerPixel, startX, startY)!!
-        bytes.putBytesInto(buffer, bufferOffset, bytes.size / bytesPerPixel)
     }
 }
 
-private class SkiaBackedImageBitmapFromImage(val image: Image) : ImageBitmap {
+internal class SkiaBackedImageBitmapFromImage(
+    val image: Image,
+    internal val gpuSessionBinding: GpuImageBitmapSessionBinding? = null,
+) : ImageBitmap {
     private val skiaColorInfo: ColorInfo = image.imageInfo.colorInfo
     override val colorSpace = skiaColorInfo.colorSpace.toComposeColorSpace()
     override val config = skiaColorInfo.colorType.toComposeConfig()
@@ -143,47 +167,14 @@ private class SkiaBackedImageBitmapFromImage(val image: Image) : ImageBitmap {
     ) {
         val bitmap = image.toBitmap()
         try {
-            bitmap.readPixelsInto(
-                buffer = buffer,
-                startX = startX,
-                startY = startY,
-                width = width,
-                height = height,
-                bufferOffset = bufferOffset,
-                stride = stride,
+            readSkiaBitmapRegionIntoBuffer(
+                bitmap, image.width, image.height,
+                buffer, startX, startY, width, height, bufferOffset, stride
             )
         } finally {
             bitmap.close()
         }
     }
-}
-
-private fun Bitmap.readPixelsInto(
-    buffer: IntArray,
-    startX: Int,
-    startY: Int,
-    width: Int,
-    height: Int,
-    bufferOffset: Int,
-    stride: Int,
-) {
-    val lastScanline = bufferOffset + (height - 1) * stride
-    require(startX >= 0 && startY >= 0)
-    require(width > 0 && startX + width <= this.width)
-    require(height > 0 && startY + height <= this.height)
-    require(abs(stride) >= width)
-    require(bufferOffset >= 0 && bufferOffset + width <= buffer.size)
-    require(lastScanline >= 0 && lastScanline + width <= buffer.size)
-
-    val colorInfo = ColorInfo(
-        ColorType.BGRA_8888,
-        ColorAlphaType.UNPREMUL,
-        org.jetbrains.skia.ColorSpace.sRGB
-    )
-    val imageInfo = ImageInfo(colorInfo, width, height)
-    val bytesPerPixel = 4
-    val bytes = readPixels(imageInfo, stride * bytesPerPixel, startX, startY)!!
-    bytes.putBytesInto(buffer, bufferOffset, bytes.size / bytesPerPixel)
 }
 
 internal expect fun ByteArray.putBytesInto(array: IntArray, offset: Int, length: Int)

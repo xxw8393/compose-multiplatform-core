@@ -20,6 +20,9 @@
 package androidx.compose.foundation.layout
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.LocalSplitPaneContentOffset
+import androidx.compose.ui.LocalSplitPaneContentSize
+import androidx.compose.ui.LocalSplitPaneRootInsets
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.platform.LocalPlatformWindowInsets
@@ -33,61 +36,71 @@ import kotlin.jvm.JvmName
 
 // TODO: https://youtrack.jetbrains.com/issue/CMP-9379
 
+//region ohos
 actual val WindowInsets.Companion.captionBar: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.captionBar.toWindowInsets()
+    get() = currentPlatformWindowInsets().captionBar.toWindowInsets()
 
 actual val WindowInsets.Companion.displayCutout: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.displayCutout.toWindowInsets()
+    get() = currentPlatformWindowInsets().displayCutout.toWindowInsets()
 
 actual val WindowInsets.Companion.ime: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.ime.toWindowInsets()
+    get() = currentPlatformWindowInsets().ime.toWindowInsets()
 
 actual val WindowInsets.Companion.mandatorySystemGestures: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.mandatorySystemGestures.toWindowInsets()
+    get() = currentPlatformWindowInsets().mandatorySystemGestures.toWindowInsets()
 
 actual val WindowInsets.Companion.navigationBars: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.navigationBars.toWindowInsets()
+    get() = currentPlatformWindowInsets().navigationBars.toWindowInsets()
 
 actual val WindowInsets.Companion.statusBars: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.statusBars.toWindowInsets()
+    get() = currentPlatformWindowInsets().statusBars.toWindowInsets()
 
 actual val WindowInsets.Companion.systemBars: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.systemBars.toWindowInsets()
+    get() = currentPlatformWindowInsets().systemBars.toWindowInsets()
 
 actual val WindowInsets.Companion.systemGestures: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.systemGestures.toWindowInsets()
+    get() = currentPlatformWindowInsets().systemGestures.toWindowInsets()
 
 actual val WindowInsets.Companion.tappableElement: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.tappableElement.toWindowInsets()
+    get() = currentPlatformWindowInsets().tappableElement.toWindowInsets()
 
 actual val WindowInsets.Companion.cutoutPath: Path?
     @Composable
-    get() = LocalPlatformWindowInsets.current.cutoutPath
+    get() = currentPlatformWindowInsets().cutoutPath
 
 actual val WindowInsets.Companion.waterfall: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.waterfall.toWindowInsets()
+    get() = currentPlatformWindowInsets().waterfall.toWindowInsets()
 
 actual val WindowInsets.Companion.safeDrawing: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.safeDrawing.toWindowInsets()
+    get() = currentPlatformWindowInsets().safeDrawing.toWindowInsets()
 
 actual val WindowInsets.Companion.safeGestures: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.safeGestures.toWindowInsets()
+    get() = currentPlatformWindowInsets().safeGestures.toWindowInsets()
 
 actual val WindowInsets.Companion.safeContent: WindowInsets
     @Composable
-    get() = LocalPlatformWindowInsets.current.safeContent.toWindowInsets()
+    get() = currentPlatformWindowInsets().safeContent.toWindowInsets()
+
+@Composable
+private fun currentPlatformWindowInsets() =
+    LocalPlatformWindowInsets.current.forContentBounds(
+        offset = LocalSplitPaneContentOffset.current,
+        size = LocalSplitPaneContentSize.current,
+        isSplitPaneRoot = LocalSplitPaneRootInsets.current,
+    )
+//endregion
 
 internal fun PlatformInsets.toWindowInsets(): WindowInsets = object : WindowInsets {
     override fun getLeft(density: Density, layoutDirection: LayoutDirection): Int = left
