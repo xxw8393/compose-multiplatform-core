@@ -116,7 +116,9 @@ androidXMultiplatform {
             dependencies {
                 api(libs.skiko)
                 implementation(libs.atomicFu)
+                //region ohos
                 implementation(libs.datetime)
+                //endregion
             }
         }
 

@@ -376,11 +376,25 @@ export function initLocaleAndStringProviders(
 
     __locale_setApplicationLanguageTag: (languageTag: string): void => {
       try {
-        if (isFollowSystemAppLanguage(languageTag)) {
-          if (typeof i18n.System.setAppPreferredLanguage === 'function') {
-            i18n.System.setAppPreferredLanguage('default');
+        if (typeof i18n.System.setAppPreferredLanguage !== 'function') {
+          ComposeLogger.w(TAG, '__locale_setApplicationLanguageTag: setAppPreferredLanguage unavailable');
+        } else if (isFollowSystemAppLanguage(languageTag)) {
+          let sys = '';
+          try {
+            sys = convertLocaleIdentifierToLanguageTag(i18n.getSystemLocale() || '');
+          } catch (e) {
+            ComposeLogger.w(TAG, `getSystemLocale for HAR rematch failed: ${JSON.stringify(e)}`);
           }
-        } else if (typeof i18n.System.setAppPreferredLanguage === 'function') {
+          if (!isFollowSystemAppLanguage(sys)) {
+            i18n.System.setAppPreferredLanguage(sys);
+          }
+          i18n.System.setAppPreferredLanguage('default');
+          try {
+            systemLocale = i18n.System.getSystemLocaleInstance();
+          } catch (e) {
+            ComposeLogger.w(TAG, `reset systemLocale after follow-system failed: ${JSON.stringify(e)}`);
+          }
+        } else {
           i18n.System.setAppPreferredLanguage(languageTag);
         }
         refreshEffectiveLocale();

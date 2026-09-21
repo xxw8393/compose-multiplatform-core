@@ -503,7 +503,9 @@ internal class ComposeArkUIViewContainer(
             fontWeightScaleState.value = newFontWeightScale
             OHOSResolveInterceptor.fontWeightScale = newFontWeightScale
         }
+        val prevLayoutDirection = layoutDirection
         val localeChanged = syncLocaleState()
+        val directionChanged = layoutDirection != prevLayoutDirection
         val themeChanged = syncSystemThemeState()
         // Resolver rebuild picks up density / font-weight / locale (font family resolution depends
         // on all three). Theme does not affect the resolver.
@@ -513,7 +515,7 @@ internal class ComposeArkUIViewContainer(
 
         // Backend SurfaceLifecycleHandler owns native density sync (Fusion) or no-op (Skia).
         mediator?.onConfigurationUpdate()
-        if (densityChanged || fontWeightScaleChanged || localeChanged || themeChanged) {
+        if (densityChanged || fontWeightScaleChanged || localeChanged || themeChanged || directionChanged) {
             requestSyncRefresh()
         }
     }
@@ -535,21 +537,26 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Updates [OhosAppLocaleHolder.localeState] from refreshed platform locale after configuration updates.
+     * Updates [OhosAppLocaleHolder.localeState] and [layoutDirection] from the refreshed platform locale.
      * Returns true if the locale actually changed (caller may use this to gate resolver rebuild / refresh).
+     *
+     * Layout direction must be updated even when the locale changes: [setApplicationLanguageTag]
+     * delivers [onConfigurationUpdate] synchronously before [OhosAppLocaleHolder] is rewritten, so
+     * skipping the direction update on that path leaves RTL/LTR stale until a later no-op sync.
      */
     internal fun syncLocaleState(): Boolean {
         try {
             OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
             val fresh = Locale.current
-            if (OhosAppLocaleHolder.localeState.value != fresh) {
+            val changed = OhosAppLocaleHolder.localeState.value != fresh
+            if (changed) {
                 androidx.compose.ui.graphics.kLog.d(
                     "syncLocaleState: ${OhosAppLocaleHolder.localeState.value.toLanguageTag()} -> ${fresh.toLanguageTag()}"
                 )
                 OhosAppLocaleHolder.localeState.value = fresh
-                return true
             }
             updateLayoutDirectionForLocale(fresh)
+            return changed
         } catch (e: Exception) {
             androidx.compose.ui.graphics.kLog.e("syncLocaleState failed: ${e.message}")
         }

@@ -120,7 +120,10 @@ internal object OhosIcuTextPlatformHelper {
 
     fun capitalize(string: String, languageTag: String): String {
         if (string.isEmpty()) return string
-        return memScoped { transformCase(string, languageTag, CaseOp.TITLE) }
+        // Compose/iOS/Android: titlecase only the first Char, not whole-string Title Case.
+        val first = string.first().toString()
+        val rest = string.drop(1)
+        return memScoped { transformCase(first, languageTag, CaseOp.TITLE) + rest }
     }
 
     fun decapitalize(string: String, languageTag: String): String {
