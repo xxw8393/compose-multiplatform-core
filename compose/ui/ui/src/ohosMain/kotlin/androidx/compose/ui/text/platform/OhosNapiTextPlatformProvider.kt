@@ -509,8 +509,7 @@ private inline fun <T> tieredNullable(
     return napi()
 }
 
-private fun capitalizeForDegradation(string: String): String {
-    val first = string.first()
-    val rest = string.drop(1)
-    return first.uppercaseChar().toString() + rest.lowercase()
-}
+private fun capitalizeForDegradation(string: String): String =
+    string.replaceFirstChar { ch ->
+        if (ch.isLowerCase()) ch.titlecase() else ch.toString()
+    }
