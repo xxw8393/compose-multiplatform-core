@@ -25,11 +25,6 @@ const MOUSE_ACTION_PRESS: number = 1;
 const MOUSE_ACTION_RELEASE: number = 2;
 const MOUSE_ACTION_MOVE: number = 3;
 
-/** ArkTS `MouseAction`: Press=0, Release=1, Move=2. */
-const ARKUI_MOUSE_ACTION_PRESS: number = 0;
-const ARKUI_MOUSE_ACTION_RELEASE: number = 1;
-const ARKUI_MOUSE_ACTION_MOVE: number = 2;
-
 /** Payload for Kotlin `dispatchComposeMouseEvent` / NAPI (field names match Kotlin reader). */
 export interface ComposeMouseDispatchPayload {
   action: number;
@@ -69,35 +64,31 @@ export function shouldSkipTouchDispatchForCompose(e: object): boolean {
   return typeof s === 'number' && !isNaN(s) && s === SOURCE_TYPE_MOUSE;
 }
 
-/** ArkTS `MouseButton` 0–4 → Compose bitmask 1,2,4,8,16. */
-function ohSequentialButtonToComposeBit(button: number): number {
+/** Maps ArkUI mouse buttons to Compose's primary, secondary, middle, back and forward bits. */
+function mouseButtonToComposeBit(button: number): number {
   switch (button) {
-    case 0:
+    case MouseButton.Left:
       return 1;
-    case 1:
+    case MouseButton.Right:
       return 2;
-    case 2:
+    case MouseButton.Middle:
       return 4;
-    case 3:
+    case MouseButton.Back:
       return 8;
-    case 4:
+    case MouseButton.Forward:
       return 16;
     default:
       return 0;
   }
 }
 
-function mouseButtonToComposeBit(button: number): number {
-  return ohSequentialButtonToComposeBit(button);
-}
-
 function mouseActionToComposeAction(action: number): number {
   switch (action) {
-    case ARKUI_MOUSE_ACTION_PRESS:
+    case MouseAction.Press:
       return MOUSE_ACTION_PRESS;
-    case ARKUI_MOUSE_ACTION_RELEASE:
+    case MouseAction.Release:
       return MOUSE_ACTION_RELEASE;
-    case ARKUI_MOUSE_ACTION_MOVE:
+    case MouseAction.Move:
       return MOUSE_ACTION_MOVE;
     default:
       return MOUSE_ACTION_MOVE;
@@ -118,9 +109,9 @@ function readOptionalBool(v: boolean | undefined): boolean {
  */
 export function buildComposeMouseDispatchPayload(event: object): ComposeMouseDispatchPayload {
   const m = event as ArkUIMouseLike;
-  const btnRaw = readOptionalNumber(m.button, 0);
+  const btnRaw = readOptionalNumber(m.button, MouseButton.None);
   const buttonBit = mouseButtonToComposeBit(btnRaw);
-  const actionRaw = readOptionalNumber(m.action, ARKUI_MOUSE_ACTION_MOVE);
+  const actionRaw = readOptionalNumber(m.action, MouseAction.Move);
   const action = mouseActionToComposeAction(actionRaw);
   const wx = readOptionalNumber(m.windowX, readOptionalNumber(m.x, 0));
   const wy = readOptionalNumber(m.windowY, readOptionalNumber(m.y, 0));
