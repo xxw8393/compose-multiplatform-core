@@ -1,4 +1,4 @@
-import { i18n } from '@kit.LocalizationKit';
+import { i18n, intl } from '@kit.LocalizationKit';
 import {
   common,
   Want,
@@ -228,6 +228,11 @@ export interface LocaleAndStringProvider {
 export interface WeekdayNamesResult {
   full: string[];
   short: string[];
+}
+
+/** LocalizationKit i18n date APIs require intl.Locale, not a tag string or ECMAScript Intl.Locale. */
+function toKitLocale(localeTag: string): intl.Locale {
+  return new intl.Locale(localeTag || 'zh-CN');
 }
 
 /**
@@ -731,8 +736,7 @@ export function initLocaleAndStringProviders(
     __date_format: (utcMillis: number, pattern: string, localeTag: string): string => {
       try {
         if (typeof i18n.getSimpleDateTimeFormatByPattern === 'function') {
-          const locale = new Intl.Locale(localeTag || 'zh-CN');
-          const formatter = i18n.getSimpleDateTimeFormatByPattern(pattern, locale);
+          const formatter = i18n.getSimpleDateTimeFormatByPattern(pattern, toKitLocale(localeTag));
           const date = new Date(utcMillis);
           return formatter.format(date);
         }
@@ -758,8 +762,7 @@ export function initLocaleAndStringProviders(
     __date_formatSkeleton: (utcMillis: number, skeleton: string, localeTag: string): string => {
       try {
         if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
-          const locale = new Intl.Locale(localeTag || 'zh-CN');
-          const formatter = i18n.getSimpleDateTimeFormatBySkeleton(skeleton, locale);
+          const formatter = i18n.getSimpleDateTimeFormatBySkeleton(skeleton, toKitLocale(localeTag));
           const date = new Date(utcMillis);
           return formatter.format(date);
         }
@@ -790,8 +793,7 @@ export function initLocaleAndStringProviders(
     __date_getShortDatePattern: (localeTag: string): string => {
       try {
         if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
-          const locale = new Intl.Locale(localeTag || 'zh-CN');
-          const formatter = i18n.getSimpleDateTimeFormatBySkeleton('yMd', locale);
+          const formatter = i18n.getSimpleDateTimeFormatBySkeleton('yMd', toKitLocale(localeTag));
           const sample = formatter.format(new Date(2024, 0, 2));
           if (sample.includes('/')) {
             return 'yyyy/MM/dd';
@@ -841,8 +843,7 @@ export function initLocaleAndStringProviders(
       }
       try {
         if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
-          const locale = new Intl.Locale(localeTag || 'zh-CN');
-          const formatter = i18n.getSimpleDateTimeFormatBySkeleton('j', locale);
+          const formatter = i18n.getSimpleDateTimeFormatBySkeleton('j', toKitLocale(localeTag));
           const sample = formatter.format(new Date(2024, 0, 1, 14, 0, 0));
           return !sample.includes('PM') && !sample.includes('AM') &&
             !sample.includes('上午') && !sample.includes('下午');
