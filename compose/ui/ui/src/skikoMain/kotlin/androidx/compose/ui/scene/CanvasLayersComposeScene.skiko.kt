@@ -284,7 +284,7 @@ private class CanvasLayersComposeSceneImpl(
 
     override fun hitTestInteropView(position: Offset): InteropView? {
         forEachLayerReversed { layer ->
-            if (layer.contains(position)) {
+            if (layer.containsLocalPosition(position)) {
                 return layer.owner.hitTestInteropView(position)
             } else if (layer.consumePointerInputOutside) {
                 return null
@@ -360,7 +360,7 @@ private class CanvasLayersComposeSceneImpl(
      */
     private fun hoveredOwner(event: PointerInputEvent): RootNodeOwner {
         val position = event.pointers.first().position
-        return layers.fastLastOrNull { it.contains(position) }?.owner ?: mainOwner
+        return layers.fastLastOrNull { it.containsLocalPosition(position) }?.owner ?: mainOwner
     }
 
     /**
@@ -410,7 +410,7 @@ private class CanvasLayersComposeSceneImpl(
         forEachLayerReversed { layer ->
 
             // If the position is in bounds of the owner - send event to it and stop processing
-            if (layer.contains(position)) {
+            if (layer.containsLocalPosition(position)) {
                 // The layer doesn't have any offset from [mainOwner], so we don't need to
                 // convert event coordinates here.
                 val result = layer.owner.onPointerInput(event)
@@ -734,6 +734,10 @@ private class CanvasLayersComposeSceneImpl(
             val localPosition = platformContext.convertWindowToLocalPosition(positionInWindow.toOffset())
             return if (localPosition.isSpecified) localPosition.round() else positionInWindow
         }
+
+        fun containsLocalPosition(position: Offset): Boolean =
+            IntRect(calculateLocalPosition(boundsInWindow.topLeft), boundsInWindow.size)
+                .contains(position.round())
 
         fun onOutsidePointerEvent(event: PointerInputEvent) {
             if (!event.isMouseOrSingleTouch()) {

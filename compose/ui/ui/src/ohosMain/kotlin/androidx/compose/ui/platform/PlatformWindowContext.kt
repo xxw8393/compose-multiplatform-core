@@ -17,8 +17,14 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.round
 
 /**
  * PlatformWindowContext
@@ -30,7 +36,18 @@ internal class PlatformWindowContext {
     private val _windowInfo = WindowInfoImpl()
     val windowInfo: WindowInfo get() = _windowInfo
 
-    var positionInWindow: Offset = Offset.Unspecified
+    private var hostSize by mutableStateOf(IntSize.Zero)
+    private var windowSize: IntSize? = null
+
+    val hostBoundsInWindow: IntRect?
+        get() =
+            if (positionInWindow.isSpecified && hostSize.width > 0 && hostSize.height > 0) {
+                IntRect(positionInWindow.round(), hostSize)
+            } else {
+                null
+            }
+
+    var positionInWindow by mutableStateOf(Offset.Unspecified)
         private set
 
     var positionOnScreen: Offset = Offset.Unspecified
@@ -41,9 +58,16 @@ internal class PlatformWindowContext {
     }
 
     fun setContainerSize(size: IntSize) {
-        if (_windowInfo.containerSize != size) {
-            _windowInfo.containerSize = size
-        }
+        hostSize = size
+        // Surface callbacks report the host size, not the containing window's size.
+        if (windowSize == null) _windowInfo.containerSize = size
+    }
+
+    fun setWindowSize(size: IntSize): Boolean {
+        if (size.width <= 0 || size.height <= 0 || windowSize == size) return false
+        windowSize = size
+        _windowInfo.containerSize = size
+        return true
     }
 
     fun setCoordinateOffsets(positionInWindow: Offset, positionOnScreen: Offset): Boolean {

@@ -51,7 +51,7 @@ import org.jetbrains.skia.Surface
 class CanvasLayersComposeSceneTest {
 
     @Test
-    fun popupPositioningUsesSceneCoordinatesForEmbeddedWindow() = runTest(StandardTestDispatcher()) {
+    fun popupPositioningUsesWindowCoordinatesForEmbeddedWindow() = runTest(StandardTestDispatcher()) {
         val frameRecomposer = FrameRecomposer(coroutineContext)
         var windowOffset = Offset(40f, 30f)
         val convertedWindowPositions = mutableListOf<Offset>()
@@ -105,9 +105,9 @@ class CanvasLayersComposeSceneTest {
             Snapshot.sendApplyNotifications()
             testScheduler.runCurrent()
             scene.measureAndLayout()
-            assertEquals(IntOffset(100, 20), recordedAnchorBounds.last().topLeft)
+            assertEquals(IntOffset(140, 50), recordedAnchorBounds.last().topLeft)
             assertEquals(IntSize(300, 300), recordedWindowSizes.last())
-            assertEquals(Offset(90f, 50f), convertedWindowPositions.last())
+            assertEquals(Offset(50f, 50f), convertedWindowPositions.last())
 
             windowOffset = Offset(80f, 60f)
             scene.invalidatePositionInWindow()
@@ -116,11 +116,11 @@ class CanvasLayersComposeSceneTest {
             scene.measureAndLayout()
 
             assertEquals(
-                IntOffset(100, 20),
+                IntOffset(180, 80),
                 recordedAnchorBounds.last().topLeft,
                 "recordedAnchorBounds=$recordedAnchorBounds",
             )
-            assertEquals(Offset(130f, 80f), convertedWindowPositions.last())
+            assertEquals(Offset(50f, 80f), convertedWindowPositions.last())
         }
         frameRecomposer.close()
     }

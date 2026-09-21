@@ -85,7 +85,14 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     }
   }
   private windowSizeChangeCallback: Callback<window.Size> = (size: window.Size) => {
+    this.reportWindowSize(size.width, size.height)
     this.updateRefreshRate()
+  }
+
+  private reportWindowSize(width: number, height: number): void {
+    if (!this.disposed && width > 0 && height > 0) {
+      this.messenger.send("compose.ui:WindowSize.update", `${width},${height}`)
+    }
   }
 
   /**
@@ -323,7 +330,12 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       return
     }
     try {
-      const id = windowObj.getWindowProperties().id
+      const properties = windowObj.getWindowProperties()
+      this.reportWindowSize(properties.windowRect.width, properties.windowRect.height)
+      if (this.disposed) {
+        return
+      }
+      const id = properties.id
       if (Number.isInteger(id) && id >= 0) {
         this.cachedWindowId = id
         ComposeLogger.d(TAG, `WindowStageManager: cached windowId=${id}`)

@@ -25,6 +25,7 @@ export function properties(id: number = 31): window.WindowProperties {
 class WindowPropertiesDouble {
   readonly id: number;
   readonly displayRefreshRate: number = 120;
+  readonly windowRect: window.Rect = { left: 0, top: 0, width: 1080, height: 1920 };
   constructor(id: number) { this.id = id; }
 }
 
