@@ -124,9 +124,6 @@ object OhosLocaleDateTables {
             skeleton.contains('M') && skeleton.contains('d', ignoreCase = true) -> "MM-dd"
             else ->
                 skeleton
-                    .replace('y', 'y')
-                    .replace('M', 'M')
-                    .replace('d', 'd')
                     .ifEmpty { shortDatePattern(localeTag) }
         }
     }
