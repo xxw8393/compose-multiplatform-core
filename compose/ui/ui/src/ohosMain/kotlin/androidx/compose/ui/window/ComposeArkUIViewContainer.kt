@@ -116,6 +116,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformInsetsHolder
 import androidx.compose.ui.platform.PlatformWindowContext
@@ -368,6 +369,23 @@ internal class ComposeArkUIViewContainer(
     internal val windowContext = PlatformWindowContext().apply {
         setWindowFocused(true)
     }
+    internal val popupHostBoundsInWindow: IntRect?
+        get() = if (configuration.platformLayers) null else windowContext.hostBoundsInWindow
+
+    init {
+        messenger.onReceive("compose.ui:WindowSize.update") { message ->
+            val dimensions = message.split(",")
+            val width = dimensions.getOrNull(0)?.toIntOrNull()
+            val height = dimensions.getOrNull(1)?.toIntOrNull()
+            if (
+                !surfaceCallbacksClosed && dimensions.size == 2 && width != null && height != null
+            ) {
+                if (windowContext.setWindowSize(IntSize(width, height))) invalidate()
+            }
+            ""
+        }
+    }
+
     internal val interopContext: ArkUIInteropContext by lazy {
         ArkUIInteropContext(requestRedraw = { invalidate() })
     }
@@ -1142,6 +1160,7 @@ internal fun ProvideContainerCompositionLocals(
         LocalSemanticsOwner provides currentSemanticsOwner(),
         LocalNapiEnv provides requiredEnv,
         LocalContext provides context,
+        LocalPopupHostBounds provides popupHostBoundsInWindow,
         LocalOhosSkiaDirectContext provides ohosSkiaDirectContext,
         LocalOhosSkiaDirectContextGeneration provides ohosSkiaDirectContextGeneration,
         LocalOhosComposeControllerId provides composeContainer.id,
