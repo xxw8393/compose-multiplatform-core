@@ -20,12 +20,7 @@ pluginManagement {
             }
             //region ohos
             maven {
-                url = "https://maven.eazytec-cloud.com/nexus/repository/maven-inner/"
-                content { includeGroupByRegex("org\\.jetbrains\\.kotlin.*") }
-            }
-            maven {
                 url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public/"
-                content { includeGroupByRegex("org\\.jetbrains\\.kotlin.*") }
             }
             //endregion
         }

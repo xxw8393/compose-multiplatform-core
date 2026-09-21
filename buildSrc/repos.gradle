@@ -77,19 +77,10 @@ def addMavenRepositories(RepositoryHandler handler) {
         handler.mavenCentral {
             url = "https://cache-redirector.jetbrains.com/maven-central"
         }
-        // These repositories carry the custom Kotlin compiler build. Keep their scope narrow so
-        // normal dependencies (and especially local OHOS Skiko) never wait on the private mirror.
+        // Custom Kotlin and OHOS dependencies are available through the public Maven group.
         //region ohos
         handler.maven {
-            url = "https://maven.eazytec-cloud.com/nexus/repository/maven-inner/"
-            content {
-                includeGroupByRegex("org\\.jetbrains\\.kotlin.*")
-                includeGroup("org.jetbrains.skiko")
-            }
-        }
-        handler.maven {
             url = "https://maven.eazytec-cloud.com/nexus/repository/maven-public/"
-            content { includeGroupByRegex("org\\.jetbrains\\.kotlin.*") }
         }
         //endregion
         handler.maven {
