@@ -460,12 +460,14 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
             if (DEBUG) {
                 log(TAG, "$DEBUG_CLASS.setPreviewText text=$text range=$rangeStart..$rangeEnd")
             }
-            val commands = mutableListOf<EditCommand>()
             if (rangeStart != rangeEnd) {
-                commands.add(SetComposingRegionCommand(rangeStart, rangeEnd))
+                sendEditCommand(
+                    SetComposingRegionCommand(rangeStart, rangeEnd),
+                    SetComposingTextCommand(text, 1),
+                )
+            } else {
+                sendEditCommand(SetComposingTextCommand(text, 1))
             }
-            commands.add(SetComposingTextCommand(text, 1))
-            sendEditCommand(*commands.toTypedArray())
         }
 
         override fun finishTextPreview() {
