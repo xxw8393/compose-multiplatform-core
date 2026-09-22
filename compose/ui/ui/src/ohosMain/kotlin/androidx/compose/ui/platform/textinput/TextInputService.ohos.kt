@@ -318,9 +318,6 @@ internal class TextInputService : PlatformTextInputService {
             input.textConfig.value = newValue
             _tempCursorPos = null
         }
-        if (selectionChanged) {
-            InputMethodManager.notifySelectionChange(newValue)
-        }
     }
 
     fun onPreviewKeyEvent(event: KeyEvent): Boolean {

@@ -23,6 +23,7 @@
 )
 package androidx.compose.ui.platform
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.kLog
@@ -33,11 +34,15 @@ import androidx.compose.ui.platform.textinput.OhosTextConfig
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
 import androidx.compose.ui.text.input.EditCommand
+import androidx.compose.ui.text.input.EditProcessor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PlatformTextInputService
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 
 /**
  * PlatformContextImpl
@@ -98,14 +103,21 @@ internal class PlatformContextImpl(
         // On OHOS we bridge it to inputMethod.getController().attach(...) and translate events back
         // to Compose via request.onEditCommand / request.onImeAction.
 
+        val initialValue = runCatching { request.value() }.getOrElse { TextFieldValue() }
+        val editProcessor = EditProcessor().apply { reset(initialValue, null) }
+
+        fun applyImeCommands(commands: List<EditCommand>) {
+            editProcessor.apply(commands)
+            request.onEditCommand(commands)
+        }
+
         val inputConnection = object : InputConnection {
             override fun insertText(text: String) {
-                val cmds: List<EditCommand> = listOf(CommitTextCommand(text, 1))
-                request.onEditCommand(cmds)
+                applyImeCommands(listOf(CommitTextCommand(text, 1)))
             }
 
             override fun deleteBackward() {
-                request.onEditCommand(listOf(BackspaceCommand()))
+                applyImeCommands(listOf(BackspaceCommand()))
             }
 
             override fun performEditorAction(editorAction: Int): Boolean {
@@ -113,7 +125,7 @@ internal class PlatformContextImpl(
                     // TODO(OHOS-IME): Consolidate newline submission into a single path.
                     // Some IMEs may send both insertText("\n") and performEditorAction(NEWLINE)
                     // for one Enter press, which can cause duplicate newlines.
-                    request.onEditCommand(listOf(CommitTextCommand("\n", 1)))
+                    applyImeCommands(listOf(CommitTextCommand("\n", 1)))
                     return true
                 }
                 // Best-effort mapping: OHOS sends EnterKeyType values.
@@ -132,12 +144,26 @@ internal class PlatformContextImpl(
             }
         }
 
-        val textConfig = OhosTextConfig(request.imeOptions)
+        val textConfig = OhosTextConfig(request.imeOptions, initialValue)
         val token = InputMethodManager.showSoftKeyboard(textConfig, inputConnection)
         kLog.e("CMP_IME_DIAG PlatformContextImpl startInputMethod token=$token")
 
         try {
-            awaitCancellation()
+            coroutineScope {
+                launch {
+                    snapshotFlow { request.value() }.collect { value ->
+                        val internal = editProcessor.toTextFieldValue()
+                        val selectionChanged =
+                            internal.text != value.text || internal.selection != value.selection
+                        editProcessor.reset(value, null)
+                        InputMethodManager.updateEditorSnapshot(value)
+                        if (selectionChanged) {
+                            InputMethodManager.notifySelectionChange(value)
+                        }
+                    }
+                }
+                awaitCancellation()
+            }
         } finally {
             kLog.e("CMP_IME_DIAG PlatformContextImpl finishInputMethod token=$token")
             InputMethodManager.hideSoftKeyboard(token)

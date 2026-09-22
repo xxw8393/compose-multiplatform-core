@@ -25,7 +25,6 @@ import androidx.compose.ui.napi.nApiValue
 import androidx.compose.ui.window.clearNapiException
 import androidx.compose.ui.text.input.TextFieldValue
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
-import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Runnable
 
@@ -36,6 +35,7 @@ internal object InputMethodManager {
     private const val EVENT_DELETE_LEFT = "deleteLeft"
     private const val EVENT_SEND_FUNCTION_KEY = "sendFunctionKey"
     private const val EVENT_SEND_KEYBOARD_STATUS = "sendKeyboardStatus"
+    private const val EVENT_GET_LEFT_TEXT = "getLeftTextOfCursor"
 
     /**
      * Session token to guard against out-of-order async callbacks when switching focus quickly.
@@ -54,6 +54,8 @@ internal object InputMethodManager {
     private var onDeleteLeftCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onSendFunctionKeyCallback: JsFunction<InputMethodManager, Boolean?>? = null
     private var onSendKeyboardStatusCallback: JsFunction<InputMethodManager, Unit?>? = null
+    private var onGetLeftTextCallback: JsFunction<InputMethodManager, String>? = null
+    private var currentEditorValue: TextFieldValue = TextFieldValue()
 
     /**
      * @return token representing this show request; pass it to [hideSoftKeyboard] to avoid
@@ -64,6 +66,7 @@ internal object InputMethodManager {
         val previousToken = activeToken
         activeToken = token
         activeTextConfig = textConfig
+        currentEditorValue = textConfig?.value ?: TextFieldValue()
 
         log(TAG, "showSoftKeyboard token=$token previousToken=$previousToken")
 
@@ -139,6 +142,11 @@ internal object InputMethodManager {
 
     fun hasActiveSession(): Boolean = inputConnection != null
 
+    fun updateEditorSnapshot(value: TextFieldValue) {
+        currentEditorValue = value
+        activeTextConfig?.value = value
+    }
+
     /**
      * Notifies the OHOS IME of text/selection changes so delete, replace, and prediction work correctly.
      */
@@ -156,6 +164,14 @@ internal object InputMethodManager {
             JsEnv.createInt32(selectionStart),
             JsEnv.createInt32(selectionEnd),
         )
+    }
+
+    private fun textLeftOfCursor(length: Int): String {
+        val text = currentEditorValue.text
+        val cursor = minOf(currentEditorValue.selection.start, currentEditorValue.selection.end)
+            .coerceIn(0, text.length)
+        val start = (cursor - length.coerceAtLeast(0)).coerceAtLeast(0)
+        return text.substring(start, cursor)
     }
 
     internal fun currentListenedToken(): Long = listenedToken
@@ -277,6 +293,12 @@ internal object InputMethodManager {
         return controller
     }
 
+    private fun bindGetLeftTextListener(controller: napi_value?) {
+        onGetLeftTextCallback = jsFunction<InputMethodManager, Int, String>(this) { length ->
+            textLeftOfCursor(length ?: 0)
+        }.apply { bindListener(controller, EVENT_GET_LEFT_TEXT, jsValue) }
+    }
+
     private fun bindListener(controller: napi_value?, event: String, callback: napi_value?) {
         // controller.on(event, callback)
         val onFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("on"))
@@ -350,6 +372,9 @@ internal object InputMethodManager {
         }.apply {
             bindListener(controller, EVENT_SEND_KEYBOARD_STATUS, jsValue)
         }
+
+        bindGetLeftTextListener(controller)
+        notifySelectionChange(currentEditorValue)
     }
 
     private fun unregisterListeners(token: Long, notifySessionEnd: Boolean) {
@@ -378,6 +403,11 @@ internal object InputMethodManager {
             unbindListener(controller, EVENT_SEND_KEYBOARD_STATUS, jsValue)
             dispose()
             onSendKeyboardStatusCallback = null
+        }
+        onGetLeftTextCallback?.apply {
+            unbindListener(controller, EVENT_GET_LEFT_TEXT, jsValue)
+            dispose()
+            onGetLeftTextCallback = null
         }
     }
 }
