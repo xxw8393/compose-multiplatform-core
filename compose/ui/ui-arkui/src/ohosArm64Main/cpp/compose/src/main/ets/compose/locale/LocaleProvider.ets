@@ -235,6 +235,20 @@ function toKitLocale(localeTag: string): intl.Locale {
   return new intl.Locale(localeTag || 'zh-CN');
 }
 
+/** Intl fallback when getSimpleDateTimeFormatBySkeleton is unavailable (e.g. API 17). */
+function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOptions {
+  const hasTime = /[Hhjmksa]/.test(skeleton);
+  const hasDate = /[yYuUMdD]/.test(skeleton);
+  // Match i18n path: formatter.format(date) uses system default timezone (no UTC override).
+  const opts: Intl.DateTimeFormatOptions = {};
+  if (hasTime && !hasDate) {
+    opts.timeStyle = 'short';
+  } else {
+    opts.dateStyle = 'short';
+  }
+  return opts;
+}
+
 /**
  * Initialize and return the Locale and string provider object.
  * Does not use globalThis (ArkTS compliant). Caller must pass the returned
@@ -787,7 +801,7 @@ export function initLocaleAndStringProviders(
       }
       try {
         const date = new Date(utcMillis);
-        return new Intl.DateTimeFormat(localeTag || 'zh-CN', { dateStyle: 'short', timeZone: 'UTC' }).format(date);
+        return new Intl.DateTimeFormat(localeTag || 'zh-CN', skeletonToIntlOptions(skeleton)).format(date);
       } catch (e2) {
         const msg = e2 instanceof Error ? e2.message : String(e2);
         ComposeLogger.w(TAG, `__date_formatSkeleton Intl failed locale=${localeTag} skeleton=${skeleton} error=${msg}, fallback=utcMillis string`);
