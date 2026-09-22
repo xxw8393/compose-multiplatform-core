@@ -35,6 +35,9 @@ internal fun translationFor(localeTag: String) = when(localeTag) {
     "be" -> Translations.be()
     "bg" -> Translations.bg()
     "bn" -> Translations.bn()
+    //region ohos
+    "bo" -> Translations.bo()
+    //endregion
     "bs" -> Translations.bs()
     "ca" -> Translations.ca()
     "cs" -> Translations.cs()
@@ -100,6 +103,9 @@ internal fun translationFor(localeTag: String) = when(localeTag) {
     "th" -> Translations.th()
     "tl" -> Translations.tl()
     "tr" -> Translations.tr()
+    //region ohos
+    "ug" -> Translations.ug()
+    //endregion
     "uk" -> Translations.uk()
     "ur" -> Translations.ur()
     "uz" -> Translations.uz()
@@ -120,5 +126,9 @@ internal fun translationFor(localeTag: String) = when(localeTag) {
     "zh-CN" -> Translations.zhCN()
     "zh-HK" -> Translations.zhHK()
     "zh-TW" -> Translations.zhTW()
+    //region ohos
+    "ug-CN" -> Translations.ug()
+    "bo-CN" -> Translations.bo()
+    //endregion
     else -> null
 }

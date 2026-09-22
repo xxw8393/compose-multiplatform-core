@@ -20,8 +20,6 @@ import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.graphics.kLog
-import androidx.compose.ui.napi.JsEnv
-import androidx.compose.ui.text.platform.OhosNapiTextPlatformProvider
 import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 import androidx.compose.ui.text.platform.TextPlatformFontCache
 import androidx.compose.ui.text.platform.TextPlatformLayoutCache
@@ -174,10 +172,6 @@ private fun clearTextAndImageCachesForCompositionRefresh(controllerId: String) {
     TextPlatformLayoutCache.clear()
     TextPlatformFontCache.clearGlobalTypefaceCache()
     TextPlatformFontCache.clearFontLoadCaches()
-    if (JsEnv.isOnNapiOwnerThread() && JsEnv.getLocaleProvider() != null) {
-        OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
-    } else {
-        OhosNapiTextPlatformProvider.clear()
-    }
+    OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
     OhosImageCache.clearForController(controllerId)
 }

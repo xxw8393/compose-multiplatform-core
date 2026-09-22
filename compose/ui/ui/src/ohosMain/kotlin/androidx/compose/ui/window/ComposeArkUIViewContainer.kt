@@ -76,6 +76,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalApiVersion
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLayoutMargins
 import androidx.compose.ui.platform.LocalSafeArea
 import androidx.compose.ui.platform.PlatformInsets
@@ -151,6 +152,7 @@ import kotlinx.coroutines.Dispatchers
 import androidx.compose.ui.text.font.OHOSResolveInterceptor
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.platform.OhosAppLocaleHolder
+import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 import androidx.compose.ui.arkui.density.DensityManager
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skiko.SystemTheme as SkikoSystemTheme
@@ -501,7 +503,9 @@ internal class ComposeArkUIViewContainer(
             fontWeightScaleState.value = newFontWeightScale
             OHOSResolveInterceptor.fontWeightScale = newFontWeightScale
         }
+        val prevLayoutDirection = layoutDirection
         val localeChanged = syncLocaleState()
+        val directionChanged = layoutDirection != prevLayoutDirection
         val themeChanged = syncSystemThemeState()
         // Resolver rebuild picks up density / font-weight / locale (font family resolution depends
         // on all three). Theme does not affect the resolver.
@@ -511,7 +515,7 @@ internal class ComposeArkUIViewContainer(
 
         // Backend SurfaceLifecycleHandler owns native density sync (Fusion) or no-op (Skia).
         mediator?.onConfigurationUpdate()
-        if (densityChanged || fontWeightScaleChanged || localeChanged || themeChanged) {
+        if (densityChanged || fontWeightScaleChanged || localeChanged || themeChanged || directionChanged) {
             requestSyncRefresh()
         }
     }
@@ -533,19 +537,26 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Updates [OhosAppLocaleHolder.localeState] from refreshed platform locale after configuration updates.
+     * Updates [OhosAppLocaleHolder.localeState] and [layoutDirection] from the refreshed platform locale.
      * Returns true if the locale actually changed (caller may use this to gate resolver rebuild / refresh).
+     *
+     * Layout direction must be updated even when the locale changes: [setApplicationLanguageTag]
+     * delivers [onConfigurationUpdate] synchronously before [OhosAppLocaleHolder] is rewritten, so
+     * skipping the direction update on that path leaves RTL/LTR stale until a later no-op sync.
      */
     internal fun syncLocaleState(): Boolean {
         try {
+            OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
             val fresh = Locale.current
-            if (OhosAppLocaleHolder.localeState.value != fresh) {
+            val changed = OhosAppLocaleHolder.localeState.value != fresh
+            if (changed) {
                 androidx.compose.ui.graphics.kLog.d(
                     "syncLocaleState: ${OhosAppLocaleHolder.localeState.value.toLanguageTag()} -> ${fresh.toLanguageTag()}"
                 )
                 OhosAppLocaleHolder.localeState.value = fresh
-                return true
             }
+            updateLayoutDirectionForLocale(fresh)
+            return changed
         } catch (e: Exception) {
             androidx.compose.ui.graphics.kLog.e("syncLocaleState failed: ${e.message}")
         }
@@ -986,6 +997,8 @@ internal class ComposeArkUIViewContainer(
         // Update font configuration to the interceptor singleton
         OHOSResolveInterceptor.fontWeightScale = this.fontWeightScale
 
+        updateLayoutDirectionForLocale(Locale.current)
+
         val composeDensity = Density(this.density, this.fontScale)
         composeDensityState.value = composeDensity
         androidx.compose.ui.graphics.kLog.d("FONT ComposeArkUIViewContainer createComposeScene density=${composeDensity.density}, fontScale=${composeDensity.fontScale}, fontWeightScale=${this.fontWeightScale}")
@@ -1137,6 +1150,7 @@ internal fun ProvideContainerCompositionLocals(
         LocalMediaQueryManager provides mediaQueryManager,
         LocalWindowDecorManager provides windowDecorManager,
         LocalSafeArea provides deriveSafeAreaFromInsets(insetsHolder, windowDecorManager.isImmersiveLayout),
+        LocalLayoutDirection provides composeContainer.layoutDirection,
         LocalLayoutMargins provides PlatformInsets.Zero,
     ) {
         DisposableEffect(composeContainer) {
