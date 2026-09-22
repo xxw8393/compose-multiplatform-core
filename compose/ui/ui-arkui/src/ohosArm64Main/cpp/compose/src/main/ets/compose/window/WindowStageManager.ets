@@ -91,7 +91,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
 
   private reportWindowSize(width: number, height: number): void {
     if (!this.disposed && width > 0 && height > 0) {
-      this.messenger.send("compose.ui:WindowSize.update", `${width},${height}`)
+      this.messenger.send('compose.ui:WindowSize.update', `${width},${height}`)
     }
   }
 
