@@ -555,8 +555,6 @@ internal class AccessibilityMediator(
         return false
     }
 
-    private val SemanticsNode.replacedChildren: List<SemanticsNode> get() = children.filter { (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake }
-
     private val allSemanticsNodes: Map<Int, SemanticsNodeWithAdjustedBounds>
         get() {
             if (currentSemanticsNodesInvalidated || _allSemanticsNodes == null) {
@@ -3208,6 +3206,8 @@ internal class AccessibilityMediator(
         
         fun fillChildList(node: SemanticsNodeWithAdjustedBounds): LongArray {
             val childIds = node.semanticsNode.replacedChildren
+                // Match subtree traversal: measurement-only nodes must not leave dangling child IDs.
+                .filter { (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake }
                 .filter { it.isVisible }
                 .map { it.id }
             if (tempChildIds.size < childIds.size) {
