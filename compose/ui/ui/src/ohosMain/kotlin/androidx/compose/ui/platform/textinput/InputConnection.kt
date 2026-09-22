@@ -30,7 +30,11 @@ internal interface InputConnection {
 
     fun insertText(text: String)
 
-    fun deleteBackward()
+    fun deleteBackward(length: Int = 1)
+
+    fun setPreviewText(text: String, rangeStart: Int, rangeEnd: Int)
+
+    fun finishTextPreview()
 
     fun sendKeyEvent(event: KeyEvent)
 

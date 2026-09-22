@@ -30,11 +30,15 @@ import androidx.compose.ui.platform.textinput.TextInputService.TextInputCommand.
 import androidx.compose.ui.platform.textinput.TextInputService.TextInputCommand.StopInput
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
+import androidx.compose.ui.text.input.DeleteSurroundingTextCommand
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.EditProcessor
+import androidx.compose.ui.text.input.FinishComposingTextCommand
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.PlatformTextInputService
+import androidx.compose.ui.text.input.SetComposingRegionCommand
+import androidx.compose.ui.text.input.SetComposingTextCommand
 import androidx.compose.ui.text.input.SetSelectionCommand
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.time.Duration
@@ -440,15 +444,35 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
          * Remove the character just before the cursor from your class’s backing store and redisplay the text.
          * https://developer.apple.com/documentation/uikit/uikeyinput/1614572-deletebackward
          */
-        override fun deleteBackward() {
+        override fun deleteBackward(length: Int) {
             if (DEBUG) {
-                log(TAG, "$DEBUG_CLASS.deleteBackward")
+                log(TAG, "$DEBUG_CLASS.deleteBackward length=$length")
             }
-            // Before this function calls, iOS changes selection in setSelectedTextRange.
-            // All needed characters should be allready selected, and we can just remove them.
-            sendEditCommand(
-                BackspaceCommand()
-            )
+            if (length <= 0) return
+            if (length == 1) {
+                sendEditCommand(BackspaceCommand())
+            } else {
+                sendEditCommand(DeleteSurroundingTextCommand(length, 0))
+            }
+        }
+
+        override fun setPreviewText(text: String, rangeStart: Int, rangeEnd: Int) {
+            if (DEBUG) {
+                log(TAG, "$DEBUG_CLASS.setPreviewText text=$text range=$rangeStart..$rangeEnd")
+            }
+            val commands = mutableListOf<EditCommand>()
+            if (rangeStart != rangeEnd) {
+                commands.add(SetComposingRegionCommand(rangeStart, rangeEnd))
+            }
+            commands.add(SetComposingTextCommand(text, 1))
+            sendEditCommand(*commands.toTypedArray())
+        }
+
+        override fun finishTextPreview() {
+            if (DEBUG) {
+                log(TAG, "$DEBUG_CLASS.finishTextPreview")
+            }
+            sendEditCommand(FinishComposingTextCommand())
         }
 
         override fun performEditorAction(editorAction: Int): Boolean {

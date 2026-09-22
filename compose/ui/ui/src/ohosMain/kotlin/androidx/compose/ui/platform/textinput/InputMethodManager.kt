@@ -33,6 +33,8 @@ internal object InputMethodManager {
     private const val TAG = "InputMethodManager"
     private const val EVENT_INSERT_TEXT = "insertText"
     private const val EVENT_DELETE_LEFT = "deleteLeft"
+    private const val EVENT_SET_PREVIEW_TEXT = "setPreviewText"
+    private const val EVENT_FINISH_TEXT_PREVIEW = "finishTextPreview"
     private const val EVENT_SEND_FUNCTION_KEY = "sendFunctionKey"
     private const val EVENT_SEND_KEYBOARD_STATUS = "sendKeyboardStatus"
     private const val EVENT_GET_LEFT_TEXT = "getLeftTextOfCursor"
@@ -49,6 +51,7 @@ internal object InputMethodManager {
     private var nextToken: Long = 1
     private var activeToken: Long = 0
     private var listenedToken: Long = 0
+    private var previewListenedToken: Long = 0
     private var activeTextConfig: OhosTextConfig? = null
     private var inputConnection: InputConnection? = null
     private var pendingHideToken: Long = 0
@@ -57,6 +60,8 @@ internal object InputMethodManager {
 
     private var onInsertTextCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onDeleteLeftCallback: JsFunction<InputMethodManager, Unit?>? = null
+    private var onSetPreviewTextCallback: JsFunction<InputMethodManager, Unit?>? = null
+    private var onFinishTextPreviewCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onSendFunctionKeyCallback: JsFunction<InputMethodManager, Boolean?>? = null
     private var onSendKeyboardStatusCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onGetLeftTextCallback: JsFunction<InputMethodManager, String>? = null
@@ -79,6 +84,9 @@ internal object InputMethodManager {
         currentEditorValue = textConfig?.value ?: TextFieldValue()
 
         log(TAG, "showSoftKeyboard token=$token previousToken=$previousToken")
+
+        // setPreviewText / finishTextPreview must be subscribed before attach (API 17+).
+        registerPreviewTextListeners(token)
 
         // controller.attach()
         val controller = getController()
@@ -378,9 +386,9 @@ internal object InputMethodManager {
         }
 
         // controller.on('deleteLeft', callback)
-        onDeleteLeftCallback = jsFunction<InputMethodManager, Int, Unit?>(this) { _: Int? ->
+        onDeleteLeftCallback = jsFunction<InputMethodManager, Int, Unit?>(this) { length: Int? ->
             if (token != listenedToken) return@jsFunction
-            inputConnection?.deleteBackward()
+            inputConnection?.deleteBackward(length ?: 1)
             null
         }.apply {
             bindListener(controller, EVENT_DELETE_LEFT, jsValue)
@@ -438,11 +446,56 @@ internal object InputMethodManager {
         notifySelectionChange(currentEditorValue)
     }
 
+    private fun registerPreviewTextListeners(token: Long) {
+        if (previewListenedToken != 0L && previewListenedToken != token) {
+            unregisterPreviewTextListeners(previewListenedToken)
+        }
+        previewListenedToken = token
+        val controller = getController()
+
+        onSetPreviewTextCallback =
+            jsFunction<InputMethodManager, String, JsObject, Unit?>(this) {
+                    text: String?,
+                    range: JsObject? ->
+                    if (token != activeToken) return@jsFunction
+                    val rangeStart = JsEnv.getValueInt32(range?.get("start")) ?: 0
+                    val rangeEnd = JsEnv.getValueInt32(range?.get("end")) ?: rangeStart
+                    text?.let { inputConnection?.setPreviewText(it, rangeStart, rangeEnd) }
+                    null
+                }
+                .apply { bindListener(controller, EVENT_SET_PREVIEW_TEXT, jsValue) }
+
+        onFinishTextPreviewCallback =
+            jsFunction<InputMethodManager, Unit?>(this) {
+                    if (token != activeToken) return@jsFunction
+                    inputConnection?.finishTextPreview()
+                    null
+                }
+                .apply { bindListener(controller, EVENT_FINISH_TEXT_PREVIEW, jsValue) }
+    }
+
+    private fun unregisterPreviewTextListeners(token: Long) {
+        if (previewListenedToken != token) return
+        previewListenedToken = 0L
+        val controller = getController()
+        onSetPreviewTextCallback?.apply {
+            unbindListener(controller, EVENT_SET_PREVIEW_TEXT, jsValue)
+            dispose()
+            onSetPreviewTextCallback = null
+        }
+        onFinishTextPreviewCallback?.apply {
+            unbindListener(controller, EVENT_FINISH_TEXT_PREVIEW, jsValue)
+            dispose()
+            onFinishTextPreviewCallback = null
+        }
+    }
+
     private fun unregisterListeners(token: Long, notifySessionEnd: Boolean) {
         if (token != listenedToken) {
             return
         }
         listenedToken = 0L
+        unregisterPreviewTextListeners(token)
         OhosImeVisibilityCoordinator.onImeSessionUnsubscribed(token, notifySessionEnd)
         val controller = getController()
         onInsertTextCallback?.apply {
