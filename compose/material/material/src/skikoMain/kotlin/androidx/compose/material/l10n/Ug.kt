@@ -22,11 +22,11 @@ import androidx.compose.material.Translations
 @Suppress("UnusedReceiverParameter", "DuplicatedCode")
 internal fun Translations.ug() = mapOf(
     Strings.NavigationMenu to "يول باشلاش تىزىملىكى",
-    Strings.ExposedDropdownMenu to "ئاچقۇچلۇق تىزىملىك",
+    Strings.ExposedDropdownMenu to "چۈشۈرۈش تىزىملىكى",
     Strings.CloseDrawer to "يول باشلاش تىزىملىكىنى تاقاش",
-    Strings.CloseSheet to "جەدۋەلنى تاقاش",
+    Strings.CloseSheet to "تاختىنى تاقاش",
     Strings.DefaultErrorMessage to "ياراقسىز كىرگۈزۈش",
-    Strings.SliderRangeStart to "رايون باشلىنىشى",
-    Strings.SliderRangeEnd to "رايون ئاخىرى",
+    Strings.SliderRangeStart to "دائىرە باشلىنىشى",
+    Strings.SliderRangeEnd to "دائىرە ئاخىرى",
     Strings.SnackbarPaneTitle to "ئاگاھلاندۇرۇش",
 )
