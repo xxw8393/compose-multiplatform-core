@@ -22,11 +22,11 @@ import androidx.compose.material.Translations
 @Suppress("UnusedReceiverParameter", "DuplicatedCode")
 internal fun Translations.bo() = mapOf(
     Strings.NavigationMenu to "འགྲིམ་འགྲུལ་དཀར་ཆག",
-    Strings.ExposedDropdownMenu to "གཤམ་གྱི་རེའུ་མིག།",
+    Strings.ExposedDropdownMenu to "གཤམ་གྱི་དཀར་ཆག",
     Strings.CloseDrawer to "འགྲིམ་འགྲུལ་དཀར་ཆག་ཁ་རྒྱབ།",
     Strings.CloseSheet to "ཤོག་བུ་ཁ་རྒྱག་པ།",
     Strings.DefaultErrorMessage to "ནང་འཇུག་ནུས་མེད་པ།",
-    Strings.SliderRangeStart to "ཁྱབ་ཁོངས་འགོ་འཛུགས།",
+    Strings.SliderRangeStart to "ཁྱབ་ཁོངས་ཀྱི་འགོ་བ",
     Strings.SliderRangeEnd to "ཁྱབ་ཁོངས་མཇུག",
     Strings.SnackbarPaneTitle to "དྲན་སྐུལ",
 )
