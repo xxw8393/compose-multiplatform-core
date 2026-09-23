@@ -48,6 +48,7 @@ import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponen
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isEglReady
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.SelfRenderBackendHooks
+import androidx.compose.ui.platform.isFusionRenderer
 import androidx.compose.ui.res.internal.OhosAssetReader
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_prepareDraw
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_releaseEGL
@@ -1277,13 +1278,14 @@ abstract class BasicArkUIViewController(
         val releaseEgl: () -> Boolean = {
             render?.let { androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(it) } ?: false
         }
-        val hook = SelfRenderBackendHooks.releaseHideCleanup
+        // mode=both Core registers Skia hooks globally, but Fusion runtime has no Skia
+        // DirectContext — drainOhosSurfaceBufferReleases during hide cleanup SIGSEGVs.
+        val hook =
+            if (isFusionRenderer()) null else SelfRenderBackendHooks.releaseHideCleanup
         try {
             if (hook != null) {
                 hook.invoke(id, releaseEgl)
             } else {
-                // Fusion-only build: no Skia session to manage; release EGL directly so the
-                // 2-second deferred cleanup does not leak the EGL surface.
                 releaseEgl()
             }
             hideCleanupDone = true
