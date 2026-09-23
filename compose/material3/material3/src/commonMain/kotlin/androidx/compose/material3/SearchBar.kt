@@ -3419,9 +3419,16 @@ private fun DockedSearchBarLayoutImpl(
                     )
                 )
             val looseConstraints = constraints.copy(minWidth = 0, minHeight = 0)
+            // Keep the expanded input field as wide as the collapsed search bar.
+            val inputFieldConstraints =
+                if (state.collapsedCoords != null) {
+                    looseConstraints.copy(minWidth = looseConstraints.maxWidth)
+                } else {
+                    looseConstraints
+                }
 
             val inputFieldPlaceables =
-                inputFieldMeasurables.fastMap { it.measure(looseConstraints) }
+                inputFieldMeasurables.fastMap { it.measure(inputFieldConstraints) }
             val inputFieldWidth = inputFieldPlaceables.fastMaxOfOrNull { it.width } ?: 0
             val inputFieldHeight = inputFieldPlaceables.fastMaxOfOrNull { it.height } ?: 0
 

@@ -89,7 +89,11 @@ object WindowOrientationManager {
     private val _preferredOrientation = mutableStateOf(WindowOrientation.UNSPECIFIED)
     private var pendingPreferredOrientation: WindowOrientation? = null
     val preferredOrientation: State<WindowOrientation>
-        get() = WindowStageManager.activeManagerOrNull()?.preferredOrientationState ?: _preferredOrientation
+        get() = currentManager()?.preferredOrientationState ?: _preferredOrientation
+
+    // Reads follow the request recipient. If nobody participates, keep window queries available.
+    private fun currentManager(): WindowStageManager? =
+        WindowStageManager.rotationManagerOrNull() ?: WindowStageManager.activeManagerOrNull()
 
     /**
      * Sets preferred window orientation.
@@ -97,7 +101,7 @@ object WindowOrientationManager {
      * @param orientation target orientation
      */
     fun setPreferredOrientation(orientation: WindowOrientation) {
-        val manager = WindowStageManager.activeManagerOrNull()
+        val manager = WindowStageManager.rotationManagerOrNull()
         if (manager == null) {
             _preferredOrientation.value = orientation
             pendingPreferredOrientation = orientation
@@ -114,7 +118,7 @@ object WindowOrientationManager {
      * @return current orientation, or [WindowOrientation.UNSPECIFIED] on failure
      */
     fun getPreferredOrientation(): WindowOrientation {
-        val manager = WindowStageManager.activeManagerOrNull() ?: return _preferredOrientation.value
+        val manager = currentManager() ?: return _preferredOrientation.value
         return manager.getPreferredOrientation()
     }
 
@@ -127,7 +131,7 @@ object WindowOrientationManager {
      * @return display orientation value, or 0 (PORTRAIT) on failure
      */
     fun getDisplayOrientation(): Int {
-        val manager = WindowStageManager.activeManagerOrNull() ?: return 0
+        val manager = currentManager() ?: return 0
         return manager.getDisplayOrientation()
     }
 

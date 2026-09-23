@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.textinput.EnterKeyType
 import androidx.compose.ui.platform.textinput.InputConnection
 import androidx.compose.ui.platform.textinput.InputMethodManager
 import androidx.compose.ui.platform.textinput.OhosTextConfig
-import androidx.compose.ui.platform.textinput.TextInputService
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
 import androidx.compose.ui.text.input.EditCommand
@@ -133,8 +132,6 @@ internal class PlatformContextImpl(
             }
         }
 
-        val automationInputService = textInputService as? TextInputService
-        automationInputService?.bindAutomationInputConnection(inputConnection)
         val textConfig = OhosTextConfig(request.imeOptions)
         val token = InputMethodManager.showSoftKeyboard(textConfig, inputConnection)
         kLog.e("CMP_IME_DIAG PlatformContextImpl startInputMethod token=$token")
@@ -143,7 +140,6 @@ internal class PlatformContextImpl(
             awaitCancellation()
         } finally {
             kLog.e("CMP_IME_DIAG PlatformContextImpl finishInputMethod token=$token")
-            automationInputService?.unbindAutomationInputConnection(inputConnection)
             InputMethodManager.hideSoftKeyboard(token)
         }
     }

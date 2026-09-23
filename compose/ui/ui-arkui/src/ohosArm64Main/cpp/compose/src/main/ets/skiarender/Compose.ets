@@ -130,6 +130,7 @@ export struct SkiaRenderCompose {
   public onBackPressed: (() => boolean) | undefined;
   public lifecycleMode: ComposeLifecycleMode = ComposeLifecycleMode.RouterPageAuto;
   @Prop private bgColor: string | undefined = undefined;
+  @Prop @Watch('onRotationParticipantChanged') public rotationParticipant: boolean = true;
   // SkiaRender-specific: XComponent dimensions driven by EGL surface size via ComposeSizeProxy
   @State private xComponentWidth: number = 0;
   @State private xComponentHeight: number = 0;
@@ -177,6 +178,10 @@ export struct SkiaRenderCompose {
     return "native-small-int";
   }
 
+  private onRotationParticipantChanged(): void {
+    this.host.msgService.windowStateManager?.setRotationParticipant(this.rotationParticipant);
+  }
+
   aboutToAppear(): void {
     if (this.hostInitialized) {
       return;
@@ -195,7 +200,9 @@ export struct SkiaRenderCompose {
       this.lifecycleMode,
       this.onBackPressed,
       (params) => { this.textToolbarParams.update(params); },
-      () => { this.textToolbarParams.reset(); }
+      () => { this.textToolbarParams.reset(); },
+      false,
+      () => this.queryRouterPageInfo()
     );
 
     this.frameMgr = new RenderFrameManager(this.getUIContext(), displaySync.create());
@@ -225,6 +232,7 @@ export struct SkiaRenderCompose {
     this.foldDisplayHandler = new FoldDisplayHandler(this.host.msgService.messenger);
 
     this.host.registerScreenChange(this, ctrl);
+    this.onRotationParticipantChanged();
     this.host.startKeyboard(abilityCtx, ctrl);
 
     this.accessibilityStateManager = new AccessibilityStateManager(this.host.msgService.messenger, this.host.lifecycle, abilityCtx.abilityInfo.bundleName);
@@ -242,10 +250,15 @@ export struct SkiaRenderCompose {
     this.xComponentHeight = px2vp(size.height);
   }
 
+  onDidBuild(): void {
+    this.host.syncRouterPage();
+  }
+
   aboutToDisappear(): void {
     if (!this.hostInitialized) {
       return;
     }
+    this.host.msgService.windowStateManager?.aboutToDisappear();
     const ctrl = this.requireController();
     this.frameMgr?.onDispose();
     this.frameMgr = undefined;

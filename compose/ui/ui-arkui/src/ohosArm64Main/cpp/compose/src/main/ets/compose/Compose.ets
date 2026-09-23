@@ -48,6 +48,8 @@ export struct Compose {
   // SkiaRenderer-specific: XComponent native library name
   public libraryName: string | undefined = undefined
   public onBackPressed: (() => boolean) | undefined
+  /** Whether this Host may receive process-global direction requests; independent of rendering. */
+  @Prop public rotationParticipant: boolean = true
   // Opt-in cross-axis nested-scroll gate: inner scroll axis 'horizontal'|'vertical'; undefined = gate off (no behavior change)
   public nestedScrollInnerAxis: string | undefined = undefined
   public nestedScroll: NestedScrollInterop | undefined = undefined
@@ -76,6 +78,7 @@ export struct Compose {
         nestedScroll: this.nestedScroll,
         lifecycleMode: this.lifecycleMode,
         bgColor: this.bgColor,
+        rotationParticipant: this.rotationParticipant,
         nestedScrollInnerAxis: this.nestedScrollInnerAxis,
       })
     } else {
@@ -86,6 +89,7 @@ export struct Compose {
         onBackPressed: this.onBackPressed,
         lifecycleMode: this.lifecycleMode,
         bgColor: this.bgColor,
+        rotationParticipant: this.rotationParticipant,
       })
     }
   }

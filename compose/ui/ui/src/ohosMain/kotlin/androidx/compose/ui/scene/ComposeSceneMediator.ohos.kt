@@ -308,20 +308,6 @@ internal class ComposeSceneMediator(
         }
     }
 
-    internal fun installFusionAutomationInputHandlers() {
-        textInputService.enableAutomationInput()
-        controller.messenger.onReceive(FUSION_AUTOMATION_INPUT_INSERT_TEXT) { text ->
-            val hasFocusedTextInput = scene.focusManager.hasFocusedTextInput(currentSemanticsOwner())
-            val accepted = hasFocusedTextInput && textInputService.insertAutomationText(text)
-            if (accepted) "1" else "0"
-        }
-        controller.messenger.onReceive(FUSION_AUTOMATION_INPUT_DELETE_BACKWARD) {
-            val hasFocusedTextInput = scene.focusManager.hasFocusedTextInput(currentSemanticsOwner())
-            val accepted = hasFocusedTextInput && textInputService.deleteAutomationTextBackward()
-            if (accepted) "1" else "0"
-        }
-    }
-
     /** Eager-init IME visibility listener before sendKeyboardStatus; may initialize [scene]. */
     private fun ensureKeyboardVisibilityListener() {
         if (!dispose) keyboardVisibilityListener
@@ -859,9 +845,6 @@ internal class ComposeSceneMediator(
     fun getViewHeight():Int = scene.size?.height ?: 0
 
     companion object {
-        private const val FUSION_AUTOMATION_INPUT_INSERT_TEXT = "compose.ui:AutomationInput.insertText"
-        private const val FUSION_AUTOMATION_INPUT_DELETE_BACKWARD = "compose.ui:AutomationInput.deleteBackward"
-
         internal fun nextNestedScrollWheelSeq(): Long =
             OhosNapiMultiDeviceInputReader.nextNestedScrollWheelSeq()
 

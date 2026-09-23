@@ -343,6 +343,14 @@ abstract class BasicArkUIViewController(
         internal fun getControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.size }
 
+        /** Conservative experiment gate: at least one Compose page is still visible. */
+        internal fun hasVisiblePageForConfigurationRefresh(): Boolean =
+            synchronized(controllerMapLock) {
+                controllerMap.values.any {
+                    it.isActive() && it.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+                }
+            }
+
         /** Active (onPageShow && !onPageHide) controllers; used for multi-surface Vsync retention. */
         internal fun getActiveControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.values.count { it.isActive() } }
@@ -838,15 +846,13 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun aboutToDisappear() {
+        // Retire routing before lifecycle observers can issue reentrant orientation requests.
+        WindowStageManager.clearActiveManager(windowStageManager)
         detachNavigationEventInput()
         fallbackBackHandler.remove()
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
         detachRootColumnOverflowReporter()
-        // Clear the global activeManager reference when this controller is destroyed,
-        // but only if it still points to our own instance (guard against multi-page scenarios
-        // where a newer controller may have already replaced it).
-        WindowStageManager.clearActiveManager(windowStageManager)
         lifecycleDestroyed = true
         hostLifecycleState = Lifecycle.State.DESTROYED
         lifecycleLimits.clear()
@@ -860,6 +866,7 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun onPageShow() {
+        windowStageManager.setPageVisible(true)
         cleanupJob?.cancel()
         hideCleanupDone = false
         deferredHeavyCleanupNeeded = false
@@ -892,6 +899,7 @@ abstract class BasicArkUIViewController(
     @CallSuper
     @MainThread
     override fun onPageHide() {
+        windowStageManager.setPageVisible(false)
         OhosPageLifecycleTrace.onPageHide(id, active = false)
         detachNavigationEventInput()
         isPageVisible = false
