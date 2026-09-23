@@ -86,12 +86,10 @@ internal class TextInputService : PlatformTextInputService {
      * parts correctly. However, the methods of UITextInputDelegateProtocol reset this state, resulting in
      * incorrect input. (e.g., 컴포즈 becomes ㅋㅓㅁㅍㅗㅈㅡ when not handled properly)
      *
-     * @see _tempCurrentInputSession holds the same text and selection of the current input. It is used
-     * instead of the old value passed to updateState. When the current value change is due to the
-     * user input, updateState is not effective because _tempCurrentInputSession holds the same value.
-     * However, when the current value change is due to the change of the user selection or to the
-     * state change in the Compose side, updateState calls the 4 methods because the new value holds
-     * these changes.
+     * @see _tempCurrentInputSession holds the same text and selection of the current input. It is
+     * reset in [updateState] to keep the legacy session buffer in sync with Compose-side changes.
+     * IME selection sync for the standard BasicTextField path is handled by
+     * [androidx.compose.ui.platform.PlatformContextImpl.startInputMethod].
      */
     private var _tempCurrentInputSession: EditProcessor? = null
 
@@ -308,10 +306,6 @@ internal class TextInputService : PlatformTextInputService {
         if (DEBUG) {
             log(TAG, "$DEBUG_CLASS.updateState called: $oldValue -> $newValue")
         }
-        val internalOldValue = _tempCurrentInputSession?.toTextFieldValue()
-        val textChanged = internalOldValue == null || internalOldValue.text != newValue.text
-        val selectionChanged =
-            textChanged || internalOldValue == null || internalOldValue.selection != newValue.selection
         _tempCurrentInputSession?.reset(newValue, null)
         currentInput?.let { input ->
             input.value = newValue
