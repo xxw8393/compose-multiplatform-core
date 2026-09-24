@@ -35,7 +35,6 @@ import androidx.compose.ui.platform.textinput.InputMethodManager
 import androidx.compose.ui.platform.textinput.OhosTextConfig
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
-import androidx.compose.ui.text.input.DeleteSurroundingTextCommand
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.FinishComposingTextCommand
 import androidx.compose.ui.text.input.ImeAction
@@ -132,20 +131,20 @@ internal class PlatformContextImpl(
 
             override fun deleteBackward(length: Int) {
                 if (length <= 0) return
-                if (length == 1) {
-                    applyImeCommands(listOf(BackspaceCommand()))
-                } else {
-                    applyImeCommands(listOf(DeleteSurroundingTextCommand(length, 0)))
-                }
+                applyImeCommands(List(length) { BackspaceCommand() })
             }
 
             override fun setPreviewText(text: String, rangeStart: Int, rangeEnd: Int) {
-                val commands = mutableListOf<EditCommand>()
                 if (rangeStart != rangeEnd) {
-                    commands.add(SetComposingRegionCommand(rangeStart, rangeEnd))
+                    applyImeCommands(
+                        listOf(
+                            SetComposingRegionCommand(rangeStart, rangeEnd),
+                            SetComposingTextCommand(text, 1),
+                        )
+                    )
+                } else {
+                    applyImeCommands(listOf(SetComposingTextCommand(text, 1)))
                 }
-                commands.add(SetComposingTextCommand(text, 1))
-                applyImeCommands(commands)
             }
 
             override fun finishTextPreview() {

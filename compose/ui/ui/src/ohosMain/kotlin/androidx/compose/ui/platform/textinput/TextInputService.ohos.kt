@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.textinput.TextInputService.TextInputCommand.
 import androidx.compose.ui.platform.textinput.TextInputService.TextInputCommand.StopInput
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
-import androidx.compose.ui.text.input.DeleteSurroundingTextCommand
 import androidx.compose.ui.text.input.EditCommand
 import androidx.compose.ui.text.input.EditProcessor
 import androidx.compose.ui.text.input.FinishComposingTextCommand
@@ -357,12 +356,15 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
         // This prevents two characters from being removed for one hardware backspace key press.
         event.type == KeyEventType.KeyDown
 
-    private fun sendEditCommand(vararg commands: EditCommand) {
-        val commandList = commands.toList()
-        _tempCurrentInputSession?.apply(commandList)
+    private fun sendEditCommand(commands: List<EditCommand>) {
+        _tempCurrentInputSession?.apply(commands)
         currentInput?.let { input ->
-            input.onEditCommand(commandList)
+            input.onEditCommand(commands)
         }
+    }
+
+    private fun sendEditCommand(vararg commands: EditCommand) {
+        sendEditCommand(commands.toList())
     }
 
     private fun getCursorPos(): Int? {
@@ -449,11 +451,7 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
                 log(TAG, "$DEBUG_CLASS.deleteBackward length=$length")
             }
             if (length <= 0) return
-            if (length == 1) {
-                sendEditCommand(BackspaceCommand())
-            } else {
-                sendEditCommand(DeleteSurroundingTextCommand(length, 0))
-            }
+            sendEditCommand(List(length) { BackspaceCommand() })
         }
 
         override fun setPreviewText(text: String, rangeStart: Int, rangeEnd: Int) {

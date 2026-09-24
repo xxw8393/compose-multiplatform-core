@@ -97,10 +97,12 @@ internal object InputMethodManager {
         // listeners for an old session.
         val attachCallback = jsFunction(this) { error: JsObject? ->
             if (token != activeToken) {
+                unregisterPreviewTextListeners(token)
                 return@jsFunction
             }
             if (error != null && !JsEnv.isUndefined(error.jsValue)) {
                 log(TAG, "Failed to show softKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                unregisterPreviewTextListeners(token)
                 return@jsFunction
             }
             registerListeners(token)
@@ -218,10 +220,18 @@ internal object InputMethodManager {
      * torn the keyboard down.
      */
     fun invalidateExternalSession() {
-        if (activeToken == 0L && inputConnection == null && pendingHideToken == 0L) {
+        if (
+            activeToken == 0L &&
+            inputConnection == null &&
+            pendingHideToken == 0L &&
+            previewListenedToken == 0L
+        ) {
             return
         }
         log(TAG, "invalidateExternalSession")
+        if (previewListenedToken != 0L) {
+            unregisterPreviewTextListeners(previewListenedToken)
+        }
         activeToken = 0
         pendingHideToken = 0
         inputConnection = null
@@ -235,7 +245,12 @@ internal object InputMethodManager {
      */
     fun endIdleImeSession(reason: String) {
         val listened = listenedToken
-        if (listened == 0L && activeToken == 0L && inputConnection == null) {
+        if (
+            listened == 0L &&
+            activeToken == 0L &&
+            inputConnection == null &&
+            previewListenedToken == 0L
+        ) {
             return
         }
         log(
@@ -250,6 +265,9 @@ internal object InputMethodManager {
 
         if (listened != 0L) {
             unregisterListeners(listened, notifySessionEnd = true)
+        }
+        if (previewListenedToken != 0L) {
+            unregisterPreviewTextListeners(previewListenedToken)
         }
 
         runCatching {
@@ -289,13 +307,13 @@ internal object InputMethodManager {
         val controller = getController()
         val detachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("detach"))
         val detachCallback = jsFunction(this) { error: JsObject? ->
-            if (token == listenedToken) {
-                // Only unregister if this token is still the listened one.
-                if (error != null && !JsEnv.isUndefined(error.jsValue)) {
-                    log(TAG, "Failed to hide softKeyboard: ${JsEnv.stringify(error.jsValue)}")
-                    return@jsFunction
-                }
-                unregisterListeners(token, notifySessionEnd = true)
+            if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                log(TAG, "Failed to hide softKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                return@jsFunction
+            }
+            when {
+                token == listenedToken -> unregisterListeners(token, notifySessionEnd = true)
+                token == previewListenedToken -> unregisterPreviewTextListeners(token)
             }
         }
         JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
