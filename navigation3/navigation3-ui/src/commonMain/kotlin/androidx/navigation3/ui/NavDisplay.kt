@@ -770,8 +770,18 @@ public fun <T : Any> NavDisplay(
     } else {
         LaunchedEffect(scene) {
             if (transitionState.currentState != scene) {
-                // We are animating to the final state for regular navigate forward and regular pop
-                transitionState.animateTo(scene)
+                val currentContentKey =
+                    transitionState.currentState::class to transitionState.currentState.key
+                val targetContentKey = scene::class to scene.key
+                if (currentContentKey == targetContentKey) {
+                    // Same AnimatedContent slot: update scene data immediately. Split mode keeps
+                    // the scene key anchored to the home pane so detail changes do not recreate the
+                    // left pane; animating this state would unnecessarily delay rapid retargeting.
+                    transitionState.snapTo(scene)
+                } else {
+                    // We are animating to the final state for regular navigate forward and regular pop
+                    transitionState.animateTo(scene)
+                }
             } else {
                 // Predictive Back has either been completed or cancelled
                 // so now we need to seekTo+snapTo the final state
