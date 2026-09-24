@@ -28,6 +28,7 @@
 #include <EGL/eglext.h>
 #include <native_vsync/native_vsync.h>
 #include <native_window/external_window.h>
+#include <atomic>
 #include <cstdlib>
 #include <cstring>
 #include <dlfcn.h>
@@ -110,6 +111,10 @@ EGLConfig XComponentRender::eglConfig = EGL_NO_CONFIG_KHR;
 
 static int isNewRenderer = -1;
 
+// SR003 / Mac ARM log tests: stable substrings for cold-start first VSync (see sr003_vsync_utils.py).
+static std::atomic<bool> gFirstVsyncRequestedLogged{false};
+static std::atomic<bool> gFirstVsyncCallbackLogged{false};
+
 static bool newRenderer() {
     if (isNewRenderer < 0) {
         auto renderer = (const char *)glGetString(GL_RENDERER);
@@ -122,6 +127,9 @@ static bool newRenderer() {
 }
 
 static void OnFrameCallbackCB(OH_NativeXComponent *component, uint64_t timestamp, uint64_t targetTimestamp) {
+    if (!gFirstVsyncCallbackLogged.exchange(true)) {
+        LOGI("VsyncCallbackInner: First vsync has come back");
+    }
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
     if (controller == nullptr) {
         LOGE("XComponentRender: OnFrameCallbackCB: controller is null for component %{public}p", component);
@@ -775,6 +783,9 @@ bool XComponentRender::releaseEGL() {
 }
 
 void XComponentRender::RegisterFrameCallback() {
+    if (!gFirstVsyncRequestedLogged.exchange(true)) {
+        LOGI("RequestVsync: First vsync has requested");
+    }
     OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCallbackCB);
 }
 
