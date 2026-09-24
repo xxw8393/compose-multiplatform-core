@@ -604,9 +604,12 @@ private fun PopupLayout(
     layer.setKeyEventListener(onPreviewKeyEvent, onKeyEvent)
     layer.setOutsidePointerEventListener(onOutsidePointerEvent)
     layer.Content {
-        val platformInsets = properties.platformInsets
         val containerSize = LocalWindowInfo.current.containerSize
         val hostBoundsInWindow = LocalPopupHostBounds.current
+        val usePlatformInsets =
+            properties.usePlatformInsets &&
+                (hostBoundsInWindow == null || properties.clippingEnabled)
+        val platformInsets = if (usePlatformInsets) properties.platformInsets else PlatformInsets.Zero
         val layoutDirection = LocalLayoutDirection.current
         val measurePolicy = rememberPopupMeasurePolicy(
             layer = layer,
@@ -620,13 +623,13 @@ private fun PopupLayout(
         )
         // TODO: remove exclude in favor of excludeWindowInsets https://youtrack.jetbrains.com/issue/CMP-9379
         LocalPlatformWindowInsets.current.exclude(
-            properties.usePlatformInsets,
+            usePlatformInsets,
             false
         ) {
             Layout(
                 content = currentContent,
                 modifier = modifier
-                    .excludeWindowInsets(properties.usePlatformInsets, false),
+                    .excludeWindowInsets(usePlatformInsets, false),
                 measurePolicy = measurePolicy
             )
         }
@@ -671,6 +674,8 @@ private fun rememberPopupMeasurePolicy(
     parentBoundsInWindow,
     hostBoundsInWindow,
 ) {
+    // OHOS hosts may occupy only part of the window; unclipped popups still use window bounds.
+    val allowOverflow = hostBoundsInWindow != null && !properties.clippingEnabled
     val contentBounds = hostBoundsInWindow ?: IntRect(IntOffset.Zero, containerSize)
     val contentInsets = if (hostBoundsInWindow == null) {
         platformInsets
@@ -692,7 +697,8 @@ private fun rememberPopupMeasurePolicy(
     ComposeSceneLayerMeasurePolicy(
         platformInsets = contentInsets,
         usePlatformDefaultWidth = properties.usePlatformDefaultWidth,
-        containerSize = hostBoundsInWindow?.size,
+        containerSize = if (allowOverflow) containerSize else hostBoundsInWindow?.size,
+        allowOverflow = allowOverflow,
     ) { contentSize ->
         // The provider's input and result both use window coordinates, including system bars.
         val requestedPositionInWindow = popupPositionProvider.calculatePosition(
