@@ -184,6 +184,10 @@ internal object InputMethodManager {
             JsEnv.createInt32(selectionStart),
             JsEnv.createInt32(selectionEnd),
         )
+        val errMsg = clearNapiException()
+        if (errMsg != null) {
+            log(TAG, "notifySelectionChange napi exception: $errMsg")
+        }
     }
 
     private fun textLeftOfCursor(length: Int): String {
