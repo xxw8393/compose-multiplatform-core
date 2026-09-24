@@ -35,6 +35,7 @@ internal fun ComposeSceneLayerMeasurePolicy(
     platformInsets: PlatformInsets,
     usePlatformDefaultWidth: Boolean,
     containerSize: IntSize? = null,
+    allowOverflow: Boolean = false,
     calculatePosition: MeasureScope.(contentSize: IntSize) -> IntOffset,
 ) = MeasurePolicy { measurables, constraints ->
     val contentConstraints =
@@ -43,9 +44,13 @@ internal fun ComposeSceneLayerMeasurePolicy(
         } else {
             constraints.copy(
                 minWidth = minOf(constraints.minWidth, containerSize.width),
-                maxWidth = minOf(constraints.maxWidth, containerSize.width),
+                maxWidth =
+                    if (allowOverflow) containerSize.width
+                    else minOf(constraints.maxWidth, containerSize.width),
                 minHeight = minOf(constraints.minHeight, containerSize.height),
-                maxHeight = minOf(constraints.maxHeight, containerSize.height),
+                maxHeight =
+                    if (allowOverflow) containerSize.height
+                    else minOf(constraints.maxHeight, containerSize.height),
             )
         }
     val platformConstraints =
