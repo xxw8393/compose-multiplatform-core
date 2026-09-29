@@ -18,7 +18,8 @@
 @file:OptIn(
     androidx.compose.ui.InternalComposeUiApi::class,
     androidx.compose.ui.ExperimentalComposeUiApi::class,
-    androidx.compose.runtime.InternalComposeApi::class
+    androidx.compose.runtime.InternalComposeApi::class,
+    kotlinx.cinterop.ExperimentalForeignApi::class
 )
 package androidx.compose.ui.platform.accessibility
 
@@ -87,8 +88,9 @@ internal class FrameNodeAccessibilityProviderHost(
     private val composeId: String,
 ) : AccessibilityProviderHost {
     override fun obtainProvider(): ArkUIAccessibilityProvider {
-        return androidx_compose_ui_arkui_utils_accessibilityProviderFromComposeId(composeId)
-            ?.reinterpret<cnames.structs.ArkUI_AccessibilityProvider>()
+        return memScoped {
+            androidx_compose_ui_arkui_utils_accessibilityProviderFromComposeId(composeId.cstr.ptr)
+        }?.reinterpret<cnames.structs.ArkUI_AccessibilityProvider>()
     }
 }
 
@@ -121,10 +123,18 @@ internal class SemanticsOwnerListenerImpl(
     private var provider: ArkUIAccessibilityProvider = null
 
     init {
+        val controllerId = controller?.id
+        if (!controllerId.isNullOrEmpty()) {
+            ListenersByControllerId[controllerId] = this
+        }
         ensureProviderRegistered("init")
     }
 
     fun dispose() {
+        val controllerId = controller?.id
+        if (!controllerId.isNullOrEmpty() && ListenersByControllerId[controllerId] === this) {
+            ListenersByControllerId.remove(controllerId)
+        }
         // 必须始终注销 native provider；会话关闭时 session 可能为 false，跳过会导致泄漏与幽灵回调。
         provider?.let { currentProvider ->
             val unregisterCode = platform.ArkUI.ArkUI_Accessibility.OH_ArkUI_AccessibilityProviderRegisterCallbackWithInstance(
@@ -141,6 +151,14 @@ internal class SemanticsOwnerListenerImpl(
         }
         unregisterAllMediators(instanceId)
         nativeHeap.free(callbacks)
+    }
+
+    /**
+     * Skia: XComponent FrameNode may arrive after mediator init. Re-try Provider obtain so
+     * callbacks bind to the same NodeHandle used as ExportTree Bind owner.
+     */
+    fun onAccessibilityOwnerFrameNodeReady() {
+        ensureProviderRegistered("ownerFrameNodeReady")
     }
 
     private fun ensureProviderRegistered(reason: String): Boolean {
@@ -179,12 +197,14 @@ internal class SemanticsOwnerListenerImpl(
 
 
     override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) {
-        if (!ensureProviderRegistered("onSemanticsOwnerAppended")) return
-        val currentProvider = provider ?: return
         semanticsOwners.remove(semanticsOwner)
         semanticsOwners.add(semanticsOwner)
 
         controller?.semanticsOwner = semanticsOwner
+
+        if (!accessibilitySessionEnabled) return
+        if (!ensureProviderRegistered("onSemanticsOwnerAppended")) return
+        val currentProvider = provider ?: return
 
         val mediatorsInInstance = AccessibilityMediatorsByInstance[instanceId]
         val existingBeforeAppend = mediatorsInInstance?.toList() ?: emptyList()
@@ -290,6 +310,13 @@ internal class SemanticsOwnerListenerImpl(
 
     internal companion object ArkUIXComponentAccessibility {
         private val AccessibilityMediatorsByInstance = mutableMapOf<String, MutableList<AccessibilityMediator>>()
+        /** Skia owner FrameNode ready → rebind Provider to same NodeHandle as ExportTree Bind. */
+        private val ListenersByControllerId = mutableMapOf<String, SemanticsOwnerListenerImpl>()
+
+        internal fun notifyOwnerFrameNodeReady(controllerId: String) {
+            if (controllerId.isEmpty()) return
+            ListenersByControllerId[controllerId]?.onAccessibilityOwnerFrameNodeReady()
+        }
         
         internal val mediatorCount: Int get() = AccessibilityMediatorsByInstance.values.sumOf { it.size }
 
@@ -327,7 +354,12 @@ internal class SemanticsOwnerListenerImpl(
         }
         
         internal fun findMediatorByInstanceId(id: String, semanticsOwner: SemanticsOwner): AccessibilityMediator? {
-            return AccessibilityMediatorsByInstance[id]?.find { it.semanticsOwner == semanticsOwner }
+            val list = AccessibilityMediatorsByInstance[id] ?: return null
+            if (list.size == 1) {
+                val first = list[0]
+                if (first.semanticsOwner == semanticsOwner) return first
+            }
+            return list.find { it.semanticsOwner == semanticsOwner }
         }
 
         internal fun findPrimaryMediator(): AccessibilityMediator? {
@@ -431,6 +463,10 @@ internal class SemanticsOwnerListenerImpl(
         internal var accessibilitySessionEnabled = false
             private set
 
+        internal fun markAccessibilitySessionEnabled(enabled: Boolean) {
+            accessibilitySessionEnabled = enabled
+        }
+
         /** 热路径异步满启是否在途。 */
         @Volatile
         private var asyncFullEnablePending = false
@@ -441,10 +477,6 @@ internal class SemanticsOwnerListenerImpl(
 
         private val accessibilityBootstrapScope =
             CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-        internal fun markAccessibilitySessionEnabled(enabled: Boolean) {
-            accessibilitySessionEnabled = enabled
-        }
 
         /**
          * 与 [ClearFocusedFocusAccessibilityNode] 一致：优先取最上层仍持无障碍焦点的 Mediator 的虚拟 id。
@@ -540,14 +572,27 @@ internal class SemanticsOwnerListenerImpl(
                 )
             }
             if (!enabled) {
-                // 关闭时作废热路径排队的异步满启，避免关读屏后仍把 session 拉起来
+                // Soft-off: stop Full hot path (session + mediator Full), keep Inspect latch so
+                // UI Viewer / hidumper still get CMP ElementInfo while system a11y is OFF.
                 asyncFullEnableSeq++
                 asyncFullEnablePending = false
+                markAccessibilitySessionEnabled(false)
+                AccessibilityMediatorsByInstance.values.flatten().forEach {
+                    it.setAccessibilityEnabled(
+                        enabled = false,
+                        screenReaderEnabled = screenReaderEnabled,
+                        animationReduceEnabled = animationReduceEnabled,
+                        touchMode = touchMode,
+                        seniorModeEnabled = seniorModeEnabled,
+                    )
+                    it.setStructureQueryEnabled(true)
+                }
+                return
             }
-            markAccessibilitySessionEnabled(enabled)
+            markAccessibilitySessionEnabled(true)
             AccessibilityMediatorsByInstance.values.flatten().forEach { 
                 it.setAccessibilityEnabled(
-                    enabled = enabled,
+                    enabled = true,
                     screenReaderEnabled = screenReaderEnabled,
                     animationReduceEnabled = animationReduceEnabled,
                     touchMode = touchMode,
@@ -679,14 +724,21 @@ internal class SemanticsOwnerListenerImpl(
         internal val FindAccessibilityNodeInfosById =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, mode: UInt, requestId: Int, elementList: ArkUIAccessibilityElementInfoList ->
                 val tid = instanceId?.toKString() ?: "null"
-                // kLog.d("ComposeA11y", "FindById instanceId=$tid id=$elementId mode=$mode req=$requestId")
+                // 三方走焦 = FocusMoveSearchWithCondition，回切靠 FindById 拉 parent/childIds，不一定进 FindNextFocus。
+                kLog.w(
+                    "ComposeA11y:",
+                    "FindById instanceId=$tid id=$elementId mode=$mode req=$requestId",
+                )
                 withMainThread {
-                    // Hover / FindById 热路径：禁止同步满血 enable（易 AppFreeze）
                     ensureAccessibilitySessionActive(allowSyncFullEnable = false)
                     val mediator = findAccessibilityMediator(tid, elementId)
                     val result = mediator?.findAccessibilityNodeInfosById(
                         elementId.toInt(), mode, requestId, elementList
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "FindById result=$result id=$elementId mode=$mode",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -708,20 +760,22 @@ internal class SemanticsOwnerListenerImpl(
         internal val FindFocusedAccessibilityNode =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, type: platform.arkui.ArkUI_AccessibilityFocusType, requestId: Int, info: ArkUIAccessibilityElementInfo ->
                 val tid = instanceId?.toKString() ?: "null"
-                if (COMPOSE_A11Y_PLATFORM_TRACE) {
-                    kLog.d(
-                        "ComposeA11y:",
-                        "FindFocused instanceId=$tid id=$elementId type=$type",
-                    )
-                }
+                // Always WARN while diagnosing reverse: silence means host never entered child tree.
+                kLog.w(
+                    "ComposeA11y:",
+                    "FindFocused instanceId=$tid id=$elementId type=$type",
+                )
                 withMainThread {
-                    // 用户显式焦点查询：允许同步拉起（频率低）
                     ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val result = mediator?.findFocusedAccessibilityNode(
                         elementId.toInt(), type, requestId, info
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "FindFocused result=$result id=$elementId type=$type",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -729,20 +783,22 @@ internal class SemanticsOwnerListenerImpl(
         internal val FindNextFocusAccessibilityNode =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, direction: platform.arkui.ArkUI_AccessibilityFocusMoveDirection, requestId: Int, info: ArkUIAccessibilityElementInfo ->
                 val tid = instanceId?.toKString() ?: "null"
-                if (COMPOSE_A11Y_PLATFORM_TRACE) {
-                    kLog.d(
-                        "ComposeA11y:",
-                        "FindNextFocus instanceId=$tid id=$elementId dir=$direction",
-                    )
-                }
+                // Always WARN: reverse swipe often never hits this (host Sinking); silence = not called.
+                kLog.w(
+                    "ComposeA11y:",
+                    "FindNextFocus instanceId=$tid id=$elementId dir=$direction",
+                )
                 withMainThread {
-                    // FocusMove 也可能较密，与 FindById 同走异步满启
                     ensureAccessibilitySessionActive(allowSyncFullEnable = false)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val result = mediator?.findNextFocusAccessibilityNode(
                         elementId.toInt(), direction, requestId, info
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "FindNextFocus result=$result id=$elementId dir=$direction",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -750,12 +806,10 @@ internal class SemanticsOwnerListenerImpl(
         internal val ExecuteAccessibilityAction =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, action: platform.arkui.ArkUI_Accessibility_ActionType, actionArguments: ArkUIAccessibilityActionArguments, requestId: Int ->
                 val tid = instanceId?.toKString() ?: "null"
-                if (COMPOSE_A11Y_PLATFORM_TRACE) {
-                    kLog.d(
-                        "ComposeA11y:",
-                        "ExecuteAction instanceId=$tid id=$elementId action=$action",
-                    )
-                }
+                kLog.w(
+                    "ComposeA11y:",
+                    "ExecuteAction instanceId=$tid id=$elementId action=$action",
+                )
                 withMainThread {
                     ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                     val mediator = findAccessibilityMediator(tid, elementId)
@@ -763,6 +817,10 @@ internal class SemanticsOwnerListenerImpl(
                     val result = mediator?.executeAccessibilityAction(
                         elementId.toInt(), action, actionArguments, requestId
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "ExecuteAction result=$result id=$elementId action=$action",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -799,15 +857,15 @@ internal class SemanticsOwnerListenerImpl(
         /**
          * Native 回调兜底拉起会话。
          *
-         * - [allowSyncFullEnable]=false（FindById/Hover/FindText/FindNext）：只闩 session 闸，
-         *   [yield] 后异步 [setAccessibilityEnabledGlobally]，避免在查询栈同步满血 enable → AppFreeze。
-         * - [allowSyncFullEnable]=true（Execute/FindFocused/Cursor/Clear）：频率低，允许同步满启。
-         * 稳态（ArkTS 已 sync、session 已开且无 pending）接近空操作。
+         * - FindById/FindText/FindNext：Inspect 闩（structureQuery），不开 Full session。
+         *   系统无障碍 OFF 时 UI Viewer 仍可读 CMP ElementInfo；避免 Full-enable 与 ArkTS
+         *   setEnabled(false) 竞态把树又清空。
+         * - Execute/FindFocused/Cursor/Clear：同步 Full-enable（焦点/事件热路径）。
+         * - Soft-off（setEnabled(false)）：关 session + Full，保留 Inspect 闩。
          */
         private fun ensureAccessibilitySessionActive(allowSyncFullEnable: Boolean) {
-            if (accessibilitySessionEnabled && !asyncFullEnablePending) return
-
             if (allowSyncFullEnable) {
+                // Execute / FindFocused / Cursor: Full session (events + sync).
                 asyncFullEnableSeq++
                 asyncFullEnablePending = false
                 if (!accessibilitySessionEnabled) {
@@ -817,29 +875,26 @@ internal class SemanticsOwnerListenerImpl(
                 return
             }
 
-            if (asyncFullEnablePending) return
-
-            if (!accessibilitySessionEnabled) {
-                // 先开门闩，让后续 layout/semantics 监听不再被总闸拦死；mediator 仍需异步满启。
-                markAccessibilitySessionEnabled(true)
+            // FindById / FindText / FindNext: Inspect latch only.
+            // UI Viewer works with system a11y OFF — must NOT Full-enable (ArkTS would race
+            // setEnabled(false) and empty the tree again). Structure dump only.
+            val mediators = AccessibilityMediatorsByInstance.values.flatten()
+            if (mediators.isEmpty()) {
+                kLog.w("ComposeA11y:", "Find* Inspect: no mediators yet")
+                return
+            }
+            var newly = 0
+            for (m in mediators) {
+                if (!m.isProviderQueryEnabled) {
+                    m.setStructureQueryEnabled(true)
+                    newly++
+                }
+            }
+            if (newly > 0) {
                 kLog.w(
                     "ComposeA11y:",
-                    "Accessibility session latched by hot native callback; scheduling async full enable",
+                    "Find* Inspect: structureQuery enabled count=$newly (CMP tree visible without a11y service)",
                 )
-            }
-            val seq = ++asyncFullEnableSeq
-            asyncFullEnablePending = true
-            accessibilityBootstrapScope.launch {
-                try {
-                    // 离开当前 FindById/Hover 栈后再满启（即便 Main.immediate 也不会嵌进本次查询）
-                    yield()
-                    if (seq != asyncFullEnableSeq) return@launch
-                    setAccessibilityEnabledGlobally(true)
-                } finally {
-                    if (seq == asyncFullEnableSeq) {
-                        asyncFullEnablePending = false
-                    }
-                }
             }
         }
 

@@ -93,6 +93,9 @@ interface InternalFrameNode {
 
 interface InternalUIContext {
   getFrameNodeByUniqueId(id: number): FrameNode | null;
+  /** ExportTree Bind owner：XComponent attach 后解析其 FrameNode（API 视 SDK 而定） */
+  getAttachedFrameNodeById?(id: string): FrameNode | null | undefined;
+  getFrameNodeById?(id: string): FrameNode | null | undefined;
 }
 
 /**
@@ -155,6 +158,8 @@ export struct SkiaRenderCompose {
   private hostInitialized: boolean = false;
   /** 已知有效的原生节点 ID 缓存，用于加速 Fallback 扫描 */
   private knownNativeIds: Set<number> = new Set();
+  /** ExportTree Bind owner（XComponent FrameNode）是否已写入 g_nodeHandles */
+  private accessibilityOwnerFrameNodeRegistered: boolean = false;
 
   private composeA11yHitDebugLog(message: string): void {
     if (!COMPOSE_A11Y_HIT_DEBUG_ENABLED) {
@@ -260,6 +265,7 @@ export struct SkiaRenderCompose {
     }
     this.host.msgService.windowStateManager?.aboutToDisappear();
     const ctrl = this.requireController();
+    this.accessibilityOwnerFrameNodeRegistered = false;
     this.frameMgr?.onDispose();
     this.frameMgr = undefined;
     ctrl.aboutToDisappear();
@@ -290,14 +296,23 @@ export struct SkiaRenderCompose {
           .clipShape(new RectShape({ width: this.xComponentWidth, height: this.xComponentHeight }))
 
         // SkiaRender: compose layer via XComponent (EGL/GL surface)
+        // SkiaRender: compose layer via XComponent (EGL/GL surface)
+        // NOTE: constructor `id` is OH_NativeXComponent surface id; ArkUI FrameNode lookup
+        // for ExportTree owner requires the universal attribute `.id()` (see OH napi-xcomponent guidelines).
         XComponent({
           id: this.componentId,
           type: XComponentType.TEXTURE,
           libraryname: this.requireLibraryName(),
         })
+          .id(this.componentId)
           .backgroundColor('#00000000')
           .size({ width: '100%', height: '100%' })
           .renderFit(RenderFit.TOP_LEFT)
+          .onAttach(() => {
+            // ExportTree Bind needs owner in g_nodeHandles; Skia Provider 走 XComponent 直取，
+            // 但 BindExportTree 仍依赖 composeId → FrameNode 登记，否则恒 -10002 进不了 OS。
+            this.registerAccessibilityOwnerFrameNode('onAttach');
+          })
           .onAreaChange((oldArea: Area, newArea: Area) => {
             // Synchronize global window offset to CMP for correct accessibility bounds mapping.
             // This is critical for mixed "sandwich" layouts where XComponent is not at (0,0).
@@ -306,6 +321,10 @@ export struct SkiaRenderCompose {
             this.host.reportCoordinateOffsets(this.componentId);
 
             this.host.msgService.messenger.send("compose.ui:WindowInsets.refreshAll", "");
+            // Fallback: some SDKs resolve FrameNode only after first layout.
+            if (!this.accessibilityOwnerFrameNodeRegistered) {
+              this.registerAccessibilityOwnerFrameNode('onAreaChange');
+            }
           })
           .focusable(true) // Must set to true to allow XComponent to receive focus; otherwise, keyboard events cannot be listened to
           .defaultFocus(true)
@@ -570,6 +589,53 @@ export struct SkiaRenderCompose {
       throw new Error('libraryName is undefined');
     }
     return this.libraryName;
+  }
+
+  /**
+   * Register XComponent FrameNode as ExportTree Bind owner (composeId → NodeHandle).
+   * Must run after XComponent attach; otherwise bindAccessibilityExportTree returns -10002
+   * and never enters OH_ArkUI_Accessibility_BindExportTree.
+   */
+  private registerAccessibilityOwnerFrameNode(source: string): void {
+    if (this.accessibilityOwnerFrameNodeRegistered) {
+      return;
+    }
+    try {
+      const ctrl = this.requireController();
+      const ctx = this.getUIContext() as InternalUIContext;
+      const attached = ctx.getAttachedFrameNodeById?.(this.componentId) ?? null;
+      const byId = attached == null ? (ctx.getFrameNodeById?.(this.componentId) ?? null) : null;
+      const frameNode = attached ?? byId;
+      if (frameNode == null) {
+        console.warn(
+          `ComposeA11y: ExportTree owner FrameNode missing id=${this.componentId} ` +
+            `source=${source} hasAttachedApi=${ctx.getAttachedFrameNodeById != null} ` +
+            `hasByIdApi=${ctx.getFrameNodeById != null}`
+        );
+        return;
+      }
+      const ok = ctrl.setAccessibilityFrameNode(frameNode);
+      if (!ok) {
+        console.warn(
+          `ComposeA11y: ExportTree owner setAccessibilityFrameNode returned false ` +
+            `id=${this.componentId} source=${source}`
+        );
+        return;
+      }
+      this.accessibilityOwnerFrameNodeRegistered = true;
+      this.host.msgService.messenger?.send(
+        'compose.ui:Accessibility.ownerFrameNodeReady',
+        this.componentId
+      );
+      console.info(
+        `ComposeA11y: ExportTree owner registered id=${this.componentId} source=${source} ` +
+          `via=${attached != null ? 'getAttachedFrameNodeById' : 'getFrameNodeById'}`
+      );
+    } catch (e) {
+      console.warn(
+        `ComposeA11y: ExportTree owner register failed id=${this.componentId} source=${source} err=${e}`
+      );
+    }
   }
 
   /** Used only as drag CustomBuilder targets — must stay struct @Builder; see block comment on setupDragBuilders. */

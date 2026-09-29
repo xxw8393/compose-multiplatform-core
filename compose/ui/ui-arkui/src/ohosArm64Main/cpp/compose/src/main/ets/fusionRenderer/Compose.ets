@@ -8,7 +8,7 @@ import { ArkUIViewController, InternalArkUIViewController } from 'libcompose_ark
 import { TextToolbarOverlay, TextToolbarParams } from '../compose/texttoolbar/TextToolbar';
 import { ComposeNodeController, ComposeChildRenderNode, NodeStatusModify, RenderFrameManager } from '../compose/ComposeNode';
 import { FusionRenderFrameManager } from './ComposeNode';
-import { NodeContent } from '@kit.ArkUI';
+import { FrameNode, NodeContent } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { displaySync } from '@kit.ArkGraphics2D';
 import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeComponentHost';
@@ -47,6 +47,13 @@ const arkTsRenderNodeInterop: boolean = !capiRenderNodeSupported;
 // Cross-axis nested-scroll gate: distance (px) the dominant axis must lead by before the gate
 // locks the gesture to that axis until touch-up (anti-flicker near the 45° boundary). See gateAllowsInner.
 const XAXIS_GATE_CONFIRM_PX: number = 8;
+
+interface InternalUIContext {
+  getFrameNodeByUniqueId(id: number): FrameNode | null;
+  /** ExportTree Bind owner：宿主 attach 后解析其 FrameNode（API 视 SDK 而定） */
+  getAttachedFrameNodeById?(id: string): FrameNode | null | undefined;
+  getFrameNodeById?(id: string): FrameNode | null | undefined;
+}
 
 @Component
 export struct FusionRendererCompose {
@@ -104,6 +111,8 @@ export struct FusionRendererCompose {
   private mediaQueryProxy: MediaQueryProxy | null = null;
   private foldDisplayHandler: FoldDisplayHandler | null = null;
   private hostInitialized: boolean = false;
+  /** ExportTree Bind owner（宿主 FrameNode）是否已写入 g_nodeHandles */
+  private accessibilityOwnerFrameNodeRegistered: boolean = false;
   // Opt-in cross-axis nested-scroll gate, passed through from the public Compose (see gateAllowsInner).
   public nestedScrollInnerAxis: string | undefined = undefined;
   private gatePhase: string = 'idle';   // 'detect' | 'inner' | 'outer'
@@ -230,6 +239,7 @@ export struct FusionRendererCompose {
     }
     this.host.msgService.windowStateManager?.aboutToDisappear();
     const ctrl = this.requireController();
+    this.accessibilityOwnerFrameNodeRegistered = false;
     ctrl.setNestedScrollInterop(undefined);
     this.frameMgr?.onDispose();               // FusionRenderer-specific: dispose frame manager first
     ctrl.aboutToDisappear();
@@ -252,8 +262,17 @@ export struct FusionRendererCompose {
   }
 
   private requestInputFocus(): void {
-    // The rendering host owns native keyboard focus; Compose owns the focused editor.
-    this.getUIContext().getFocusController().requestFocus(this.componentId);
+    if (!this.componentId) {
+      return;
+    }
+    try {
+      // The rendering host owns native keyboard focus; Compose owns the focused editor.
+      this.getUIContext().getFocusController().requestFocus(this.componentId);
+    } catch (e) {
+      // 150003: The component doesn't exist, is currently invisible, or has been disabled.
+      hilog.warn(0x0000, 'FusionRendererCompose',
+        'requestInputFocus ignored id=%{public}s: %{public}s', this.componentId, `${e}`);
+    }
   }
 
   build() {
@@ -292,6 +311,10 @@ export struct FusionRendererCompose {
             this.applySurfaceSizeFromArea(widthVp, heightVp);
             this.host.reportCoordinateOffsets(this.componentId);
             this.host.msgService.messenger.send("compose.ui:WindowInsets.refreshAll", "");
+            // Fallback: some SDKs resolve FrameNode only after first layout.
+            if (!this.accessibilityOwnerFrameNodeRegistered) {
+              this.registerAccessibilityOwnerFrameNode('onAreaChange');
+            }
            }).backgroundColor(Color.Transparent)
 
         if (stackedInteropLayout) {
@@ -334,6 +357,10 @@ export struct FusionRendererCompose {
         }
       }.backgroundColor(this.bgColor)
       .id(this.componentId)
+      .onAttach(() => {
+        // ExportTree Bind needs owner in g_nodeHandles; register composeId -> FrameNode
+        this.registerAccessibilityOwnerFrameNode('onAttach');
+      })
       // A clickable scope can hold focus itself when its Compose content has no native focus node.
       // Register before focusable: ArkUI otherwise keeps the scope dependent on child focus.
       .onClick(() => { this.requestInputFocus(); })
@@ -589,6 +616,53 @@ export struct FusionRendererCompose {
       throw new Error('controller is undefined');
     }
     return this.controller as InternalArkUIViewController;
+  }
+
+  /**
+   * Register host FrameNode as ExportTree Bind owner (composeId → NodeHandle).
+   * Must run after host attach; otherwise bindAccessibilityExportTree returns -10002
+   * and never enters OH_ArkUI_Accessibility_BindExportTree.
+   */
+  private registerAccessibilityOwnerFrameNode(source: string): void {
+    if (this.accessibilityOwnerFrameNodeRegistered) {
+      return;
+    }
+    try {
+      const ctrl = this.requireController();
+      const ctx = this.getUIContext() as InternalUIContext;
+      const attached = ctx.getAttachedFrameNodeById?.(this.componentId) ?? null;
+      const byId = attached == null ? (ctx.getFrameNodeById?.(this.componentId) ?? null) : null;
+      const frameNode = attached ?? byId;
+      if (frameNode == null) {
+        console.warn(
+          `ComposeA11y: ExportTree owner FrameNode missing id=${this.componentId} ` +
+            `source=${source} hasAttachedApi=${ctx.getAttachedFrameNodeById != null} ` +
+            `hasByIdApi=${ctx.getFrameNodeById != null}`
+        );
+        return;
+      }
+      const ok = ctrl.setAccessibilityFrameNode(frameNode);
+      if (!ok) {
+        console.warn(
+          `ComposeA11y: ExportTree owner setAccessibilityFrameNode returned false ` +
+            `id=${this.componentId} source=${source}`
+        );
+        return;
+      }
+      this.accessibilityOwnerFrameNodeRegistered = true;
+      this.host.msgService.messenger?.send(
+        'compose.ui:Accessibility.ownerFrameNodeReady',
+        this.componentId
+      );
+      console.info(
+        `ComposeA11y: ExportTree owner registered id=${this.componentId} source=${source} ` +
+          `via=${attached != null ? 'getAttachedFrameNodeById' : 'getFrameNodeById'}`
+      );
+    } catch (e) {
+      console.warn(
+        `ComposeA11y: ExportTree owner register failed id=${this.componentId} source=${source} err=${e}`
+      );
+    }
   }
 
   /** Used only as drag CustomBuilder targets — must stay struct @Builder; see block comment on setupDragBuilders. */

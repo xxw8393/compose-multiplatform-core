@@ -113,7 +113,7 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
 
   onSurfaceDestroyed(): void
 
-  setAccessibilityFrameNode(frameNode: Object): void
+  setAccessibilityFrameNode(frameNode: Object): boolean
 
   onFrame(timeStamp: number): void
 

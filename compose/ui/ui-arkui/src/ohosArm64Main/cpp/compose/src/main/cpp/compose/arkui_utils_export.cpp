@@ -115,6 +115,46 @@ GetRenderNodeHandleFn ResolveGetRenderNodeHandle() {
     return org_jetbrains_skia_RenderNode__1nRenderNodeGetNodeHandle;
 }
 
+// OH_ArkUI_Accessibility_BindExportTree / UnbindExportTree (native_interface_accessibility.h).
+enum {
+    kExportTreeBindUnsupported = -10001,
+    kExportTreeBindNoOwner = -10002,
+    kExportTreeBindInvalidArg = -10003,
+};
+
+// Matches OH_ArkUI_Accessibility_BindExportTree(owner, bindId, exportedRoot).
+using BindAccessibilityExportTreeFn = int32_t (*)(
+    ArkUI_NodeHandle owner,
+    int64_t bindId,
+    ArkUI_NodeHandle exportedRoot);
+// Matches OH_ArkUI_Accessibility_UnbindExportTree(owner, bindId).
+using UnbindAccessibilityExportTreeFn = int32_t (*)(
+    ArkUI_NodeHandle owner,
+    int64_t bindId);
+using GetNodeHandleFromNapiValueFn = int32_t (*)(napi_env env, napi_value frameNode, ArkUI_NodeHandle *handle);
+
+BindAccessibilityExportTreeFn ResolveBindAccessibilityExportTree() {
+    static BindAccessibilityExportTreeFn fn = []() -> BindAccessibilityExportTreeFn {
+        return ResolveAceLibSymbol<BindAccessibilityExportTreeFn>("OH_ArkUI_Accessibility_BindExportTree");
+    }();
+    return fn;
+}
+
+UnbindAccessibilityExportTreeFn ResolveUnbindAccessibilityExportTree() {
+    static UnbindAccessibilityExportTreeFn fn = []() -> UnbindAccessibilityExportTreeFn {
+        return ResolveAceLibSymbol<UnbindAccessibilityExportTreeFn>("OH_ArkUI_Accessibility_UnbindExportTree");
+    }();
+    return fn;
+}
+
+GetNodeHandleFromNapiValueFn ResolveGetNodeHandleFromNapiValue() {
+    static GetNodeHandleFromNapiValueFn fn = []() -> GetNodeHandleFromNapiValueFn {
+        return ResolveAceLibSymbol<GetNodeHandleFromNapiValueFn>("OH_ArkUI_GetNodeHandleFromNapiValue");
+    }();
+    return fn;
+}
+
+
 const char *NodeHandleSourceName(int source) {
     switch (source) {
         case NODE_HANDLE_SOURCE_ARKTS_FRAME_NODE:
@@ -2111,6 +2151,120 @@ void ARKUI_UTILS_EXPORT(clearPageDpiWindowId)() {
 
 int ARKUI_UTILS_EXPORT(isPageDpiAvailable)() {
     return androidx::compose::ui::arkui::utils::PageDpiNotifier_isAvailable() ? 1 : 0;
+}
+
+int ARKUI_UTILS_EXPORT(accessibilityExportTreeSupported)(void) {
+    return (ResolveBindAccessibilityExportTree() != nullptr &&
+            ResolveUnbindAccessibilityExportTree() != nullptr)
+        ? 1
+        : 0;
+}
+
+int ARKUI_UTILS_EXPORT(bindAccessibilityExportTree)(
+    const char *composeId,
+    long long bindId,
+    void *exportedRoot) {
+    if (composeId == nullptr || exportedRoot == nullptr || bindId <= 0) {
+        LOGW("bindAccessibilityExportTree invalid args composeId=%{public}p bindId=%{public}lld",
+             composeId, bindId);
+        return kExportTreeBindInvalidArg;
+    }
+    auto bindFn = ResolveBindAccessibilityExportTree();
+    auto unbindFn = ResolveUnbindAccessibilityExportTree();
+    if (bindFn == nullptr || unbindFn == nullptr) {
+        LOGD("bindAccessibilityExportTree unsupported (OS symbols missing)");
+        return kExportTreeBindUnsupported;
+    }
+    void *ownerPtr = FindNodeHandle(composeId);
+    if (ownerPtr == nullptr) {
+        LOGW("bindAccessibilityExportTree no owner composeId=%{public}s", composeId);
+        return kExportTreeBindNoOwner;
+    }
+    auto owner = reinterpret_cast<ArkUI_NodeHandle>(ownerPtr);
+    auto root = reinterpret_cast<ArkUI_NodeHandle>(exportedRoot);
+    // Probe only: never CreateFallbackProvider here — that attaches a second provider on Skia
+    // XComponent FrameNode and breaks CMP focus (callbacks live on NativeXComponent provider).
+    ArkUiAccessibilityProvider *ownerProvider = GetNativeProvider(composeId, owner);
+    if (ownerProvider == nullptr) {
+        ownerProvider = FindFallbackProvider(composeId);
+    }
+    LOGW(
+        "bindAccessibilityExportTree calling OS composeId=%{public}s bindId=%{public}lld "
+        "owner=%{public}p exportedRoot=%{public}p ownerProvider=%{public}p",
+        composeId,
+        bindId,
+        ownerPtr,
+        exportedRoot,
+        ownerProvider);
+    if (ownerProvider == nullptr) {
+        LOGW(
+            "bindAccessibilityExportTree owner FrameNode has no Provider via GetNative "
+            "composeId=%{public}s (Skia CMP focus uses NativeXComponent provider; OS Bind may "
+            "still reject owner — needs OS-side accept XComponent FrameNode or shared handle)",
+            composeId);
+    }
+    int32_t result = bindFn(owner, static_cast<int64_t>(bindId), root);
+    if (result != 0) {
+        LOGW(
+            "bindAccessibilityExportTree failed composeId=%{public}s bindId=%{public}lld "
+            "code=%{public}d owner=%{public}p exportedRoot=%{public}p",
+            composeId,
+            bindId,
+            result,
+            ownerPtr,
+            exportedRoot);
+        return result;
+    }
+    LOGD(
+        "bindAccessibilityExportTree ok composeId=%{public}s bindId=%{public}lld",
+        composeId,
+        bindId);
+    return 0;
+}
+
+int ARKUI_UTILS_EXPORT(unbindAccessibilityExportTree)(
+    const char *composeId,
+    long long bindId) {
+    if (composeId == nullptr || bindId <= 0) {
+        return kExportTreeBindInvalidArg;
+    }
+    auto unbindFn = ResolveUnbindAccessibilityExportTree();
+    if (unbindFn == nullptr) {
+        LOGD("unbindAccessibilityExportTree unsupported (OS symbols missing)");
+        return kExportTreeBindUnsupported;
+    }
+    void *ownerPtr = FindNodeHandle(composeId);
+    if (ownerPtr == nullptr) {
+        LOGW("unbindAccessibilityExportTree no owner composeId=%{public}s", composeId);
+        return kExportTreeBindNoOwner;
+    }
+    auto owner = reinterpret_cast<ArkUI_NodeHandle>(ownerPtr);
+    int32_t result = unbindFn(owner, static_cast<int64_t>(bindId));
+    if (result != 0) {
+        LOGW(
+            "unbindAccessibilityExportTree failed composeId=%{public}s bindId=%{public}lld code=%{public}d",
+            composeId,
+            bindId,
+            result);
+    }
+    return result;
+}
+
+void *ARKUI_UTILS_EXPORT(nodeHandleFromNapiValue)(napi_env env, napi_value frameNode) {
+    if (env == nullptr || frameNode == nullptr) {
+        return nullptr;
+    }
+    auto fn = ResolveGetNodeHandleFromNapiValue();
+    if (fn == nullptr) {
+        return nullptr;
+    }
+    ArkUI_NodeHandle handle = nullptr;
+    int32_t result = fn(env, frameNode, &handle);
+    if (result != 0 || handle == nullptr) {
+        LOGW("nodeHandleFromNapiValue failed code=%{public}d", result);
+        return nullptr;
+    }
+    return handle;
 }
 
 EXTERN_C_END
