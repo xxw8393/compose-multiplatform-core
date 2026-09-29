@@ -580,6 +580,9 @@ export class ComposeNodeController extends NodeController {
       const rootFrameNode = this.nodeBuilder.getFrameNode()
       if (rootFrameNode !== null) {
         this.controller?.setFusionRendererRootNode(rootFrameNode, uiContext)
+        // Prefer ArkTS FrameNode as ExportTree Bind owner (higher priority than RenderNode handle).
+        this.controller?.setAccessibilityFrameNode(rootFrameNode)
+        this.controller?.sendMessage('compose.ui:Accessibility.ownerFrameNodeReady', '')
       }
       return rootFrameNode
     }
@@ -591,6 +594,7 @@ export class ComposeNodeController extends NodeController {
       rootRenderNode.appendChild(this.composeNode as ComposeJsRenderNode);
     }
     this.controller?.setAccessibilityFrameNode(this.rootNode)
+    this.controller?.sendMessage('compose.ui:Accessibility.ownerFrameNodeReady', '')
     return this.rootNode
   }
 

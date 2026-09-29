@@ -14,9 +14,12 @@ import androidx.compose.ui.interop.OhosTrace
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.call
 import androidx.compose.ui.napi.nApiValue
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeBindingManager
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.staticCFunction
 import org.jetbrains.skia.impl.SkikoOverlayExports
 import org.jetbrains.skiko.ArkTsContext
@@ -202,6 +205,7 @@ internal class FusionRendererContext(
         }
     }
 
+    @OptIn(ExperimentalForeignApi::class)
     private fun registerAccessibilityRootNode(cRenderNode: CRenderNode?) {
         if (accessibilityRootNodeRegistered) return
         val nodePtr = cRenderNode?.ptr?.toLong()
@@ -209,12 +213,16 @@ internal class FusionRendererContext(
             kLog.w("FusionAccessibility:", "root node unavailable", container.id)
             return
         }
-        androidx_compose_ui_arkui_utils_registerFusionAccessibilityRenderNode(
-            container.id,
-            nodePtr
-        )
+        memScoped {
+            androidx_compose_ui_arkui_utils_registerFusionAccessibilityRenderNode(
+                container.id.cstr.ptr,
+                nodePtr
+            )
+        }
         accessibilityRootNodeRegistered = true
         kLog.d("FusionAccessibility:", "root node registered", container.id, cRenderNode.id)
+        // Owner may appear after ExportTree already tried Bind (-10002); retry pending records.
+        AccessibilityExportTreeBindingManager.retryPendingBinds(container.id)
     }
 
     @OptIn(ExperimentalForeignApi::class)
@@ -247,13 +255,16 @@ internal class FusionRendererContext(
         }
     }
 
+    @OptIn(ExperimentalForeignApi::class)
     fun onSurfaceDestroyed() {
         uiDvsyncLease.dispose()
         frameMgr?.onDispose()
         frameMgr = null
         FUSION_RENDERER_VIEW_MAP.remove(renderNode?.id)
         if (accessibilityRootNodeRegistered) {
-            androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(container.id)
+            memScoped {
+                androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(container.id.cstr.ptr)
+            }
             kLog.d("FusionAccessibility:", "root node unregistered", container.id)
         }
         accessibilityRootNodeRegistered = false

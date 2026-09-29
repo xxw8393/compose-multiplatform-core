@@ -32,7 +32,11 @@ import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollDispatcher
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.interop.LocalArkUIInteropContext
+import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.interop.InteropViewPainter
+import androidx.compose.ui.platform.LocalArkUIViewController
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeInterop
+import androidx.compose.ui.platform.accessibility.nextAccessibilityExportTreeInstanceId
 import androidx.compose.ui.interop.nextExtNodeId
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.napi.JsEnv
@@ -177,6 +181,9 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
         }
     }
     val nativeViewRef = remember { requireNotNull(JsEnv.createReference(frameMgr.buildNativeView())) }
+    val composeId = (LocalArkUIViewController.current as? InternalArkUIViewController)?.id ?: ""
+    val exportTreeInstanceId = remember { nextAccessibilityExportTreeInstanceId() }
+    val exportTreeModifier = AccessibilityExportTreeInterop.placeholderSemanticsModifier(exportTreeInstanceId)
     val extNodeId = remember { nextExtNodeId() }
     remember(nativeViewRef, enableCApi, rootNodeId, extNodeId) {
         ExternalRenderNode.mountHandleToNodeContent(
@@ -200,6 +207,13 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
         if (stopPropagation) {
             nativeViewRef.call("setStopPropagation")
         }
+        if (exportTreeInstanceId >= 0L) {
+            AccessibilityExportTreeInterop.registerExportedRootFromArkUIView(
+                composeId = composeId,
+                interopInstanceId = exportTreeInstanceId,
+                jsArkUIViewRef = nativeViewRef,
+            )
+        }
         node
     }
     val jsMapFrameNodePos = remember(nativeViewRef, externalRenderNode) {
@@ -221,7 +235,7 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
         ArkUINativeViewPainter(externalRenderNode)
     }
 
-    Layout({}, modifier = modifier
+    Layout({}, modifier = modifier.then(exportTreeModifier)
         .let { mod ->
             if (nestedScrollConnection != null && nestedScrollDispatcher != null) {
                 mod.nestedScroll(nestedScrollConnection, nestedScrollDispatcher)
@@ -273,6 +287,9 @@ internal fun <T : ArkUINativeView> ArkUINativeViewRenderNode(
         // This block only handles lifecycle dispose.
 
         onDispose {
+            if (exportTreeInstanceId >= 0L) {
+                AccessibilityExportTreeInterop.release(exportTreeInstanceId)
+            }
             nestedScrollHook?.dispose()
             nativeViewRef["mapFrameNodePos"] = null
             jsMapFrameNodePos.dispose()

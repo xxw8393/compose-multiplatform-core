@@ -1,3 +1,9 @@
+noStringConversion = \
+    androidx_compose_ui_arkui_utils_accessibilityExportTreeSupported \
+    androidx_compose_ui_arkui_utils_bindAccessibilityExportTree \
+    androidx_compose_ui_arkui_utils_unbindAccessibilityExportTree \
+    androidx_compose_ui_arkui_utils_nodeHandleFromNapiValue
+
 package = androidx.compose.ui.arkui.utils
 headers = arkui_utils_export.h
 

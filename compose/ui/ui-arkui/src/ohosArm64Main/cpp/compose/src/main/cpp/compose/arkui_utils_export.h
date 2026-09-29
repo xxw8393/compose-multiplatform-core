@@ -274,6 +274,20 @@ void ARKUI_UTILS_EXPORT(clearPageDpiWindowId)();
 /** Returns 1 if OH_AbilityRuntime CAPI is available (API 23+), 0 otherwise. */
 int ARKUI_UTILS_EXPORT(isPageDpiAvailable)();
 
+/**
+ * Compatibility Bind/Unbind for OH_ArkUI_Accessibility_BindExportTree /
+ * OH_ArkUI_Accessibility_UnbindExportTree (owner + bindId; no opaque handle).
+ */
+int ARKUI_UTILS_EXPORT(accessibilityExportTreeSupported)(void);
+int ARKUI_UTILS_EXPORT(bindAccessibilityExportTree)(
+    const char *composeId,
+    long long bindId,
+    void *exportedRoot);
+int ARKUI_UTILS_EXPORT(unbindAccessibilityExportTree)(
+    const char *composeId,
+    long long bindId);
+void *ARKUI_UTILS_EXPORT(nodeHandleFromNapiValue)(napi_env env, napi_value frameNode);
+
 EXTERN_C_END
 
 #undef ARKUI_UTILS_EXPORT

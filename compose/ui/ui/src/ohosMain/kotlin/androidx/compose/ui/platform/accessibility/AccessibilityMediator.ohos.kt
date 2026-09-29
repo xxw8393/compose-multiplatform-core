@@ -24,6 +24,7 @@ package androidx.compose.ui.platform.accessibility
 
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.platform.AccessibilityManager
+import androidx.compose.ui.platform.OhosRouteSurfaceSignatures
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsConfiguration
@@ -55,7 +56,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.yield
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_CLICK
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_COPY
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_CUT
@@ -207,6 +207,12 @@ internal class AccessibilityMediator(
 
     @Volatile
     private var accessibilityEnabled = false
+    /**
+     * Inspect latch: allow FindById/FindText/FindNext structure dump without Full a11y session
+     * (no focus events / sync). UI Viewer / hidumper need this while system a11y is OFF.
+     */
+    @Volatile
+    private var structureQueryEnabled = false
     private var isNavigationPending = false
     private var isFocusPreLocked = false
     private var lastNavigationLandingTime: Long = 0
@@ -563,45 +569,98 @@ internal class AccessibilityMediator(
                     if (COMPOSE_A11Y_INTERNAL_DIAG) {
                         kLog.d("ComposeA11y:", "allSemanticsNodes skipFullMap cap=$TREE_SIZE_CAP_FOR_INCREMENTAL actual=$count")
                     }
-                    return semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
+                    // Still sync ExportTree bindIds; skipping the cache must not skip Bind wiring.
+                    val ephemeral = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
+                    syncExportTreePlaceholders(ephemeral)
+                    return ephemeral
                 } else {
-                    _allSemanticsNodes = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap().toMutableMap()
+                    adoptSemanticsNodesSnapshot(
+                        semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap(),
+                    )
                 }
             }
             return _allSemanticsNodes!!
         }
 
+    /**
+     * Publish a full semantics snapshot used by Provider queries and keep ExportTree
+     * placeholders (ArkUIView bindId) in sync with [AccessibilityExportTreeBindingManager].
+     */
+    private fun adoptSemanticsNodesSnapshot(map: Map<Int, SemanticsNodeWithAdjustedBounds>) {
+        _allSemanticsNodes = map.toMutableMap()
+        syncExportTreePlaceholders(map)
+    }
+
+    private fun syncExportTreePlaceholders(map: Map<Int, SemanticsNodeWithAdjustedBounds>) {
+        val composeId = hostArkUIViewControllerId
+        if (composeId.isEmpty()) return
+        map.values.forEach { wrapper ->
+            val token = wrapper.semanticsNode.unmergedConfig.getOrNull(AccessibilityExportTreeTokenKey)
+                ?: wrapper.semanticsNode.config.getOrNull(AccessibilityExportTreeTokenKey)
+            if (token != null) {
+                AccessibilityExportTreeBindingManager.syncPlaceholderFromSemantics(
+                    composeId = composeId,
+                    interopInstanceId = token.interopInstanceId,
+                    bindId = wrapper.semanticsNode.id,
+                    mediator = this,
+                )
+            }
+        }
+        AccessibilityExportTreeBindingManager.retryPendingBinds(composeId)
+    }
+
+    internal fun onAccessibilityExportTreeBindingChanged(bindId: Int, bound: Boolean) {
+        if (COMPOSE_A11Y_INTERNAL_DIAG) {
+            kLog.d("ComposeA11y:", "ExportTree bindingChanged bindId=$bindId bound=$bound")
+        }
+        sortedNodesPool = null
+        currentSemanticsNodesInvalidated = true
+        if (accessibilityEnabled) {
+            sendEvent(
+                semanticsOwner.rootSemanticsNode.id,
+                platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE,
+            )
+        }
+    }
+
+    private fun SemanticsNode.exportTreeTokenOrNull(): AccessibilityExportTreeToken? =
+        unmergedConfig.getOrNull(AccessibilityExportTreeTokenKey)
+            ?: config.getOrNull(AccessibilityExportTreeTokenKey)
+
+    private fun shouldHandoffForBoundExportTree(fromId: Int, nextId: Int): Boolean {
+        val composeId = hostArkUIViewControllerId
+        val boundIds = AccessibilityExportTreeBindingManager.boundBindIds(composeId)
+        if (boundIds.isEmpty()) return false
+        val ordered = allSemanticsNodes.keys.toList()
+        val fromIdx = ordered.indexOf(fromId)
+        val nextIdx = ordered.indexOf(nextId)
+        if (fromIdx < 0 || nextIdx < 0 || fromIdx == nextIdx) return false
+        val lo = minOf(fromIdx, nextIdx)
+        val hi = maxOf(fromIdx, nextIdx)
+        return ordered.subList(lo + 1, hi).any { it in boundIds }
+    }
+
     private fun getSemanticsNode(id: Int): SemanticsNodeWithAdjustedBounds? {
-        // O(1) 缓存命中。motion defer（见 onLayoutChange）会丢弃 map，避免陈旧几何；
-        // GAIN/sticky / createNodeInfo 对焦点与 dirty 窗口另用 live 裁剪作双保险。
-        _allSemanticsNodes?.get(id)?.let { return it }
+        // 滚动/布局常只局部更新 map（见 onLayoutChange），或未置 invalidated。
+        // 缓存里的 adjustedBounds 可能与 live boundsInWindow 脱节（adjusted 仍非空、win 已 0×0），
+        // 宿主 FocusMove 会按陈旧矩形 GAIN 到屏外节点 → 绿框/朗读错位。命中缓存时一律按 live 节点重算裁剪矩形。
+        if (!currentSemanticsNodesInvalidated) {
+            _allSemanticsNodes?.get(id)?.let { cached ->
+                val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
+                if (fresh.adjustedBounds != cached.adjustedBounds) {
+                    _allSemanticsNodes?.put(id, fresh)
+                }
+                return fresh
+            }
+        } else {
+            // dirty：走 allSemanticsNodes 重建（未超 cap 时写入 _allSemanticsNodes）
+            allSemanticsNodes[id]?.let { return it }
+        }
         val primary = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = false)
         if (primary != null) return primary
         val soft = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = true)
         if (soft != null) return soft
         return null
-    }
-
-    /**
-     * defer / soft-invalidate 后 map 为空或仅 dirty：在非 motion 路径上受控重建，
-     * 避免长时间依赖 O(N) findSemanticsNode…（Hover/FindById 易拖主线程）。
-     */
-    private fun warmSemanticsMapIfNeeded(reason: String) {
-        if (_allSemanticsNodes != null && !currentSemanticsNodesInvalidated) return
-        val count = semanticsOwner.countSemanticsNodesInHierarchy()
-        if (count > TREE_SIZE_CAP_FOR_INCREMENTAL) {
-            // 超大树不强制落全量 map，保持按需 find；仅清 dirty 标记避免反复 warm。
-            currentSemanticsNodesInvalidated = false
-            if (COMPOSE_A11Y_INTERNAL_DIAG) {
-                kLog.d("ComposeA11y:", "warmSemanticsMap skipFullMap reason=$reason cap=$TREE_SIZE_CAP_FOR_INCREMENTAL actual=$count")
-            }
-            return
-        }
-        _allSemanticsNodes = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap().toMutableMap()
-        currentSemanticsNodesInvalidated = false
-        if (COMPOSE_A11Y_INTERNAL_DIAG) {
-            kLog.d("ComposeA11y:", "warmSemanticsMap rebuilt reason=$reason size=${_allSemanticsNodes?.size}")
-        }
     }
 
     /**
@@ -1193,6 +1252,26 @@ internal class AccessibilityMediator(
         return current
     }
 
+    /** True when Provider Find* may return ElementInfo (Full session OR Inspect latch). */
+    internal val isProviderQueryEnabled: Boolean
+        get() = accessibilityEnabled || structureQueryEnabled
+
+    /**
+     * Inspect-only: open structure queries without Full enable (events/focus hot path stay off).
+     * Soft-disable of system a11y keeps this true so UI Viewer still sees CMP nodes.
+     */
+    internal fun setStructureQueryEnabled(enabled: Boolean) {
+        if (structureQueryEnabled == enabled) return
+        structureQueryEnabled = enabled
+        if (enabled) {
+            // Drop stale empty cache from prior Full-off so next Find* rebuilds from live tree.
+            currentSemanticsNodesInvalidated = true
+            if (COMPOSE_A11Y_INTERNAL_DIAG) {
+                kLog.d("ComposeA11y:", "structureQueryEnabled=true (Inspect latch)")
+            }
+        }
+    }
+
     internal fun setAccessibilityEnabled(
         enabled: Boolean,
         screenReaderEnabled: Boolean = false,
@@ -1210,7 +1289,30 @@ internal class AccessibilityMediator(
 
         if (accessibilityEnabled == enabled) return
         accessibilityEnabled = enabled
-        if (enabled) onAccessibilityEnabled()
+        if (enabled) {
+            onAccessibilityEnabled()
+            // Owner / FrameNode may have been ready while a11y was off; retry ExportTree binds.
+            val composeId = hostArkUIViewControllerId
+            if (composeId.isNotEmpty()) {
+                AccessibilityExportTreeBindingManager.retryPendingBinds(composeId)
+            }
+            if (accessibilityExportTreeBindDebugMode) {
+                kLog.w(
+                    "ComposeA11y:",
+                    "ExportTree DEBUG mode ON platformSupported=" +
+                        "${AccessibilityExportTreeBindingManager.isPlatformBindSupported()} " +
+                        "focusablePlaceholder=$accessibilityExportTreeDebugFocusablePlaceholder " +
+                        "(set accessibilityExportTreeBindDebugMode=false after real OS Bind)",
+                )
+            }
+            currentSemanticsNodesInvalidated = true
+            // Late enable (settings toggle without process restart): OS/Inspector may have
+            // cached an empty Provider tree from FindById while disabled — force re-query.
+            sendEvent(
+                semanticsOwner.rootSemanticsNode.id,
+                ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE,
+            )
+        }
         if (!enabled) {
             _allSemanticsNodes = null
             _previousSemanticsNodes = null
@@ -1227,9 +1329,8 @@ internal class AccessibilityMediator(
         requestId: Int,
         elementList: ArkUIAccessibilityElementInfoList
     ): Boolean {
-        if (!accessibilityEnabled) return false
-        // kLog.d("ComposeA11y:", "findNodeById id=$elementId mode=$mode req=$requestId")
-        
+        // Full OR Inspect: UI Viewer FindById must work with system a11y OFF.
+        if (!isProviderQueryEnabled) return false
         return try {
             var found = false
             if (mode == ARKUI_ACCESSIBILITY_NATIVE_SEARCH_MODE_PREFETCH_RECURSIVE_CHILDREN) {
@@ -1274,7 +1375,7 @@ internal class AccessibilityMediator(
         requestId: Int,
         elementList: ArkUIAccessibilityElementInfoList
     ): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!isProviderQueryEnabled) return false
         return try {
             var found = false
             var matches = 0
@@ -1670,7 +1771,7 @@ internal class AccessibilityMediator(
         requestId: Int,
         info: ArkUIAccessibilityElementInfo
     ): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!isProviderQueryEnabled) return false
         if (COMPOSE_A11Y_HOTPATH_TRACE) {
             kLog.d("ComposeA11y:", "findNextFocus elementId=$elementId direction=$direction focus=$accessibilityFocusedId useVisualOrder=$useVisualSpatialOrder")
         }
@@ -1730,6 +1831,17 @@ internal class AccessibilityMediator(
         if (nextIndex >= 0 && nextIndex < nodes.size) {
             val nextNode = nodes[nextIndex]
             val nextId = nextNode.semanticsNode.id
+            // Cross ExportTree bindId: yield to OHOS unified traversal instead of skipping native subtree.
+            if (shouldHandoffForBoundExportTree(elementId, nextId)) {
+                if (COMPOSE_A11Y_HOTPATH_TRACE) {
+                    kLog.d(
+                        "ComposeA11y:",
+                        "findNext ExportTree handoff from=$elementId nextCmp=$nextId dir=$direction",
+                    )
+                }
+                sortedNodesPool = null
+                return false
+            }
             // 在读屏真正 GAIN 下一项之前先按「下一项」几何 ScrollBy，减轻 Lazy 未 placed / 绿框滞后（依赖 Kit 先 findNext 再 execute）。
             if (COMPOSE_A11Y_HOTPATH_TRACE) {
                 kLog.d("ComposeA11y:", "findNext: triggering prefetch for nextId=$nextId before returning")
@@ -1943,11 +2055,16 @@ internal class AccessibilityMediator(
                     success
                 }
                 ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_GAIN_ACCESSIBILITY_FOCUS -> {
-                    // P0 Fix: Reject focus for nodes that are physically invisible (e.g. recycled or far off-screen).
-                    if (node.adjustedBounds.width <= 0f || node.adjustedBounds.height <= 0f) {
-                        if (COMPOSE_A11Y_HOTPATH_TRACE) {
-                            kLog.w("ComposeA11y:", "executeAction GAIN_FOCUS rejected: Node $elementId is invisible (bounds=${node.adjustedBounds})")
-                        }
+                    // P0: 拒绝不可见节点。必须用 live 裁剪矩形：缓存 adjusted 可能仍非空而 win 已 0×0
+                    //（例如 CLEAR 可见 Tab 后 GAIN 到屏外 Lazy 项 → 朗读与绿框错位）。
+                    val liveClipped = node.semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds
+                    if (liveClipped.width <= 0f || liveClipped.height <= 0f) {
+                        kLog.w(
+                            "ComposeA11y:",
+                            "executeAction GAIN_FOCUS rejected: Node $elementId not visible " +
+                                "liveClipped=$liveClipped cachedAdj=${node.adjustedBounds} " +
+                                "win=${node.semanticsNode.boundsInWindow.roundToIntRect()}",
+                        )
                         return false
                     }
 
@@ -2310,6 +2427,18 @@ internal class AccessibilityMediator(
                     } else if (!isHorizontal && tryMoveEditableCursorOnVerticalScroll(elementId, forward = true)) {
                         success = true
                     }
+                    if (!success) {
+                        logScrollActionFailure(
+                            elementId = elementId,
+                            forward = true,
+                            hasScrollBy = scrollByAction != null,
+                            hasPage = pageDownAction != null,
+                            canScroll = canScrollFwd,
+                            isHorizontal = isHorizontal,
+                            vRange = vRange,
+                            hRange = hRange,
+                        )
+                    }
                     success
                 }
                 ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_BACKWARD -> {
@@ -2344,6 +2473,18 @@ internal class AccessibilityMediator(
                         sendEvent(elementId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_SCROLLED)
                     } else if (!isHorizontal && tryMoveEditableCursorOnVerticalScroll(elementId, forward = false)) {
                         success = true
+                    }
+                    if (!success) {
+                        logScrollActionFailure(
+                            elementId = elementId,
+                            forward = false,
+                            hasScrollBy = scrollByAction != null,
+                            hasPage = pageUpAction != null,
+                            canScroll = canScrollBwd,
+                            isHorizontal = isHorizontal,
+                            vRange = vRange,
+                            hRange = hRange,
+                        )
                     }
                     success
                 }
@@ -2436,6 +2577,47 @@ internal class AccessibilityMediator(
             }
         }
         return null
+    }
+
+    /**
+     * Host FindPrev 常在跨行时先对滚动祖先发 SCROLL_BACKWARD；失败则整次走焦中止（1.log：id=17 action=512）。
+     * 常开 WARN 区分：无 ScrollBy / range 顶死 / invoke 返回 false。
+     */
+    private fun logScrollActionFailure(
+        elementId: Int,
+        forward: Boolean,
+        hasScrollBy: Boolean,
+        hasPage: Boolean,
+        canScroll: Boolean,
+        isHorizontal: Boolean,
+        vRange: androidx.compose.ui.semantics.ScrollAxisRange?,
+        hRange: androidx.compose.ui.semantics.ScrollAxisRange?,
+    ) {
+        val dir = if (forward) "FORWARD" else "BACKWARD"
+        val v =
+            if (vRange != null) {
+                "v=${vRange.value()}/${vRange.maxValue()}"
+            } else {
+                "v=null"
+            }
+        val h =
+            if (hRange != null) {
+                "h=${hRange.value()}/${hRange.maxValue()}"
+            } else {
+                "h=null"
+            }
+        val reason =
+            when {
+                !hasScrollBy && !hasPage -> "no_ScrollBy_or_Page"
+                !canScroll -> "range_blocks_dir"
+                else -> "ScrollBy_or_Page_returned_false"
+            }
+        kLog.w(
+            "ComposeA11y:",
+            "scrollFail id=$elementId dir=$dir reason=$reason " +
+                "hasScrollBy=$hasScrollBy hasPage=$hasPage canScroll=$canScroll " +
+                "horizontal=$isHorizontal $v $h focus=$accessibilityFocusedId",
+        )
     }
 
     /**
@@ -2982,9 +3164,7 @@ internal class AccessibilityMediator(
 
         // Sticky Bounds: 为焦点节点维护最后一次有效 bounds，避免 LazyGrid/LazyList 竞态导致
         // ArkUI 在 FOCUSED 事件后回查时拿到 0x0 坐标并触发内置焦点恢复（默认落到 Title）。
-        // 始终使用 live 裁剪坐标 (semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds)，
-        // 确保双指滑动/滚动屏后，返回给系统的 bounds 永远是当前视口内的最新实时物理坐标，防止绿框/触控点坐标偏移。
-        val rawBounds = semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds
+        val rawBounds = semanticsNodeWithAdjustedBounds.adjustedBounds
         val effectiveAdjustedBounds: androidx.compose.ui.geometry.Rect = if (virtualViewId == accessibilityFocusedId) {
             val nowMs = nowMs
             if (rawBounds.width > 1f && rawBounds.height > 1f) {
@@ -3022,7 +3202,9 @@ internal class AccessibilityMediator(
             info.setAccessibilityGroup(false)
         }
 
-        logAccessibilityBoundsDiagnostics(virtualViewId, semanticsNode, boundsForArkUi, finalScreenRect)
+        if (COMPOSE_A11Y_BOUNDS_DIAG) {
+            logAccessibilityBoundsDiagnostics(virtualViewId, semanticsNode, boundsForArkUi, finalScreenRect)
+        }
         semanticsNode.populateArkUIAccessibilityElementInfo(
             info,
             boundsForArkUi,
@@ -3042,16 +3224,18 @@ internal class AccessibilityMediator(
         adjustedBoundsForArkUi: androidx.compose.ui.geometry.Rect,
         setScreenRectInt: androidx.compose.ui.unit.IntRect,
     ) {
-        if (COMPOSE_A11Y_BOUNDS_DIAG) {
-            val win = semanticsNode.boundsInWindow
-            val rootSem = semanticsNode.boundsInRoot
-            val winInt = win.roundToIntRect()
-            val rootInt = rootSem.roundToIntRect()
-            kLog.i(
-                "ComposeA11y:",
-                "BOUNDS_DIAG id=$virtualViewId setScreenRect=$setScreenRectInt adjusted=${adjustedBoundsForArkUi.left.toInt()},${adjustedBoundsForArkUi.top.toInt()}..${adjustedBoundsForArkUi.right.toInt()},${adjustedBoundsForArkUi.bottom.toInt()}"
-            )
-        }
+        val win = semanticsNode.boundsInWindow
+        val rootSem = semanticsNode.boundsInRoot
+        val winInt = win.roundToIntRect()
+        val rootInt = rootSem.roundToIntRect()
+        kLog.w(
+            "ComposeA11y:",
+            "BOUNDS_DIAG id=$virtualViewId setScreenRect=$setScreenRectInt " +
+                "adjusted=${adjustedBoundsForArkUi.left.toInt()},${adjustedBoundsForArkUi.top.toInt()}.." +
+                "${adjustedBoundsForArkUi.right.toInt()},${adjustedBoundsForArkUi.bottom.toInt()} " +
+                "win=$winInt root=$rootInt placed=${semanticsNode.layoutNode.isPlaced} " +
+                "focus=$accessibilityFocusedId",
+        )
         if (lastBoundsDiagFocusId == virtualViewId && lastBoundsDiagSetScreenRect != null && lastBoundsDiagSetScreenRect != setScreenRectInt) {
             kLog.w(
                 "ComposeA11y:",
@@ -3189,10 +3373,20 @@ internal class AccessibilityMediator(
         val actions = mutableListOf<Pair<ArkUI_Accessibility_ActionType, String?>>()
         
         fun fillChildList(node: SemanticsNodeWithAdjustedBounds): LongArray {
+            val composeId = hostArkUIViewControllerId
             val childIds = node.semanticsNode.replacedChildren
                 // Match subtree traversal: measurement-only nodes must not leave dangling child IDs.
                 .filter { (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake }
                 .filter { it.isVisible }
+                .filter { child ->
+                    val token = child.exportTreeTokenOrNull()
+                    if (token == null) {
+                        true
+                    } else {
+                        // Only expose bindId after platform Bind succeeds.
+                        AccessibilityExportTreeBindingManager.isBoundBindId(composeId, child.id)
+                    }
+                }
                 .map { it.id }
             if (tempChildIds.size < childIds.size) {
                 tempChildIds = LongArray(maxOf(childIds.size * 2, 16))
@@ -3203,22 +3397,36 @@ internal class AccessibilityMediator(
             return tempChildIds.sliceArray(0 until childIds.size)
         }
 
-        // Refined Scroll mapping (aligned with standard Compose actions)
-        if (
+        // Refined Scroll mapping (aligned with standard Compose actions).
+        // Only advertise directions that can actually move — at scroll top, declaring
+        // SCROLL_BACKWARD makes FocusStrategy try scroll-ancestor first; execute then
+        // fails (scrollFail range_blocks_dir v=0) and never hand off to TopBar title.
+        val vRangeForActions =
+            config.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+                ?: unmergedConfig.getOrNull(SemanticsProperties.VerticalScrollAxisRange)
+        val hRangeForActions =
+            config.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
+                ?: unmergedConfig.getOrNull(SemanticsProperties.HorizontalScrollAxisRange)
+        val canScrollForwardAction =
+            (vRangeForActions != null && vRangeForActions.value() < vRangeForActions.maxValue()) ||
+                (hRangeForActions != null && hRangeForActions.value() < hRangeForActions.maxValue())
+        val canScrollBackwardAction =
+            (vRangeForActions != null && vRangeForActions.value() > 0f) ||
+                (hRangeForActions != null && hRangeForActions.value() > 0f)
+        val hasScrollByOrPageDown =
             config.contains(SemanticsActions.ScrollBy) ||
-            config.contains(SemanticsActions.PageDown) ||
-            unmergedConfig.contains(SemanticsActions.ScrollBy) ||
-            unmergedConfig.contains(SemanticsActions.PageDown)
-        ) {
+                config.contains(SemanticsActions.PageDown) ||
+                unmergedConfig.contains(SemanticsActions.ScrollBy) ||
+                unmergedConfig.contains(SemanticsActions.PageDown)
+        val hasScrollByOrPageUp =
+            config.contains(SemanticsActions.ScrollBy) ||
+                config.contains(SemanticsActions.PageUp) ||
+                unmergedConfig.contains(SemanticsActions.ScrollBy) ||
+                unmergedConfig.contains(SemanticsActions.PageUp)
+        if (hasScrollByOrPageDown && canScrollForwardAction) {
             actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD to null)
         }
-
-        if (
-            config.contains(SemanticsActions.ScrollBy) ||
-            config.contains(SemanticsActions.PageUp) ||
-            unmergedConfig.contains(SemanticsActions.ScrollBy) ||
-            unmergedConfig.contains(SemanticsActions.PageUp)
-        ) {
+        if (hasScrollByOrPageUp && canScrollBackwardAction) {
             actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_BACKWARD to null)
         }
 
@@ -3234,6 +3442,7 @@ internal class AccessibilityMediator(
                 (config.contains(SemanticsActions.SetSelection) || unmergedConfig.contains(SemanticsActions.SetSelection)) &&
                 (config.contains(SemanticsProperties.EditableText) || unmergedConfig.contains(SemanticsProperties.EditableText))
         if (canEditableVerticalScroll && !hasScrollBySemantics) {
+            // TextField cursor traverse: keep both directions (no ScrollAxisRange gate).
             actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD to null)
             actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_BACKWARD to null)
         }
@@ -3512,7 +3721,9 @@ internal class AccessibilityMediator(
             info.setSelectedTextStart(it.start)
             info.setSelectedTextEnd(it.end)
         }
-        // 与原生可调进度条一致：标为可滚动，便于读屏将单指竖滑映射为 SCROLL_*（不调 description/hint）。
+        // 与原生可调进度条一致：有滚动轴即标 scrollable（1.9 同构）。
+        // 勿按 canScroll* 收窄：双指滚屏后 range 瞬时边沿会导致 setScrollable 翻转，宿主丢焦/无法续切。
+        // 顶边交出 Title 只靠下方「不导出 SCROLL_BACKWARD action」，不靠关掉 scrollable。
         info.setScrollable(
             config.contains(SemanticsProperties.VerticalScrollAxisRange) ||
                 config.contains(SemanticsProperties.HorizontalScrollAxisRange) ||
@@ -3635,9 +3846,17 @@ internal class AccessibilityMediator(
         // via ANNOUNCE_FOR_ACCESSIBILITY event. No per-node metadata needed here.
         // HideFromAccessibility：仍导出完整元素树（visible/childIds）供 Inspector；读屏侧 focusable=false。
         // API 22 及以下另由 level/hitTest 阻断探索命中；API 23+ 保持历史 focusable-only。
+        val isExportTreePlaceholder = exportTreeTokenOrNull() != null
+        val debugFocusableExportSlot =
+            AccessibilityExportTreeBindingManager.isDebugFocusablePlaceholder(
+                composeId = hostArkUIViewControllerId,
+                semanticsNodeId = id,
+                hasToken = isExportTreePlaceholder,
+            )
         val isA11yFocusable =
-            !hidesFromAccessibility &&
-                (isActionable || isFocusableForAccessibility) &&
+            (!isExportTreePlaceholder || debugFocusableExportSlot) &&
+                !hidesFromAccessibility &&
+                (isActionable || isFocusableForAccessibility || debugFocusableExportSlot) &&
                 !isMergedIntoAncestor() &&
                 physicallyVisible
         
@@ -3743,6 +3962,12 @@ internal class AccessibilityMediator(
     }
 
     internal fun onSemanticsChange() {
+        // Inspect-only: keep Find* cache fresh without Full event/focus hot path.
+        if (structureQueryEnabled && !accessibilityEnabled) {
+            currentSemanticsNodesInvalidated = true
+            sortedNodesPool = null
+            return
+        }
         if (!accessibilityEnabled) return
         
         lastLayoutActivityTimeMs = nowMs
@@ -3812,7 +4037,7 @@ internal class AccessibilityMediator(
         
         if (_previousSemanticsNodes == null) {
             val snapshot = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
-            _allSemanticsNodes = snapshot.toMutableMap()
+            adoptSemanticsNodesSnapshot(snapshot)
             _previousSemanticsNodes = snapshot
             currentSemanticsNodesInvalidated = false
 
@@ -4057,24 +4282,15 @@ internal class AccessibilityMediator(
             if (removedIds.isNotEmpty()) {
                 transientSnackBarTrackedSemanticsIds.removeAll(removedIds)
             }
-            _allSemanticsNodes = newTree.toMutableMap()
+            adoptSemanticsNodesSnapshot(newTree)
             _previousSemanticsNodes = newTree
             currentSemanticsNodesInvalidated = false
             return
         }
 
         // 1. Precise route detection: IsRouteNode + optional NavBackStackEntry id (stable across id reuse)
-        fun routeSurfaceSignatures(nodes: Map<Int, SemanticsNodeWithAdjustedBounds>): Set<String> =
-            nodes.values
-                .filter { it.semanticsNode.unmergedConfig.contains(SemanticsProperties.IsRouteNode) }
-                .map { w ->
-                    val entryId = w.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.NavigationBackStackEntryId)
-                    if (entryId != null) "entry:$entryId" else "id:${w.semanticsNode.id}"
-                }
-                .toSet()
-
-        val oldRouteSigs = routeSurfaceSignatures(previousSemanticsSnapshot)
-        val newRouteSigs = routeSurfaceSignatures(newTree)
+        val oldRouteSigs = OhosRouteSurfaceSignatures.fromAccessibilityTree(previousSemanticsSnapshot)
+        val newRouteSigs = OhosRouteSurfaceSignatures.fromAccessibilityTree(newTree)
         val routeNodesChanged =
             oldRouteSigs != newRouteSigs && (oldRouteSigs.isNotEmpty() || newRouteSigs.isNotEmpty())
         
@@ -4197,7 +4413,7 @@ internal class AccessibilityMediator(
                             "(hostArkUIViewControllerId=$hostArkUIViewControllerId, authorized=false)",
                     )
                 }
-                _allSemanticsNodes = newTree.toMutableMap()
+                adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
                 skipInitialFocusOnNextScan = true
@@ -4257,7 +4473,7 @@ internal class AccessibilityMediator(
             
             // CRITICAL: Synchronize the snapshots IMMEDIATELY so any subsequent 
             // findNodeById or search calls from NDK hit the new tree.
-            _allSemanticsNodes = newTree.toMutableMap()
+            adoptSemanticsNodesSnapshot(newTree)
             _previousSemanticsNodes = newTree
             currentSemanticsNodesInvalidated = false
             
@@ -4421,7 +4637,7 @@ internal class AccessibilityMediator(
                     kLog.d("ComposeA11y:", "PAGE_CONTENT_DIAG emit branch=transient_only_snackbar_add PAGE_CONTENT on focus subtree only")
                 }
                 transientSnackBarTrackedSemanticsIds.addAll(addedIds)
-                _allSemanticsNodes = newTree.toMutableMap()
+                adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
                 if (keepFocusId > 0) {
@@ -4442,7 +4658,7 @@ internal class AccessibilityMediator(
                             "PAGE_CONTENT id=$keepFocusId only (no root 2048), removedIds=$removedIds",
                     )
                 }
-                _allSemanticsNodes = newTree.toMutableMap()
+                adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
                 sendEvent(keepFocusId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = keepFocusId)
@@ -4459,7 +4675,7 @@ internal class AccessibilityMediator(
                 // 重点修复：用户刚点击过组件（如双击 Switch），本地重绘引起的 changedRoots 极易触发 ArkUI 的整页焦点清除机制（自动聚焦 TopBar Back）。
                 // 为了保住焦点，在保护期内拦截对长辈节点的广播，直接只向当前焦点发送更新即可。
                 // CRITICAL: Update cache BEFORE sending events
-                _allSemanticsNodes = newTree.toMutableMap()
+                adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
                 
@@ -4471,7 +4687,7 @@ internal class AccessibilityMediator(
                 }
                 // 纯边界微调，完全不向长辈节点派发 PAGE_CONTENT
                 // CRITICAL: Update cache BEFORE sending events
-                _allSemanticsNodes = newTree.toMutableMap()
+                adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
                 
@@ -4493,7 +4709,7 @@ internal class AccessibilityMediator(
                     // Focused item scrolled off screen. Find nearest visible alternative
                     // within the same scroll container using spatial proximity.
                     // CRITICAL: Update cache BEFORE sending events
-                    _allSemanticsNodes = newTree.toMutableMap()
+                    adoptSemanticsNodesSnapshot(newTree)
                     _previousSemanticsNodes = newTree
                     currentSemanticsNodesInvalidated = false
                     
@@ -4550,7 +4766,7 @@ internal class AccessibilityMediator(
                                     "skip incremental PAGE_CONTENT (avoid root requestFocus on recycled id)",
                             )
                         }
-                        _allSemanticsNodes = newTree.toMutableMap()
+                        adoptSemanticsNodesSnapshot(newTree)
                         _previousSemanticsNodes = newTree
                         currentSemanticsNodesInvalidated = false
                     } else {
@@ -4580,7 +4796,7 @@ internal class AccessibilityMediator(
                         }
                         // 1.log：root 2048(-1)+子树 2048+FOCUSED 后仍 CLEAR(103)→GAIN(10)。根级整页刷新与对焦点再发 FOCUSED
                         // 会诱发宿主重算焦点；仅子树 2048 一条与 transient tracked snackbar dismiss 一致。
-                        _allSemanticsNodes = newTree.toMutableMap()
+                        adoptSemanticsNodesSnapshot(newTree)
                         _previousSemanticsNodes = newTree
                         currentSemanticsNodesInvalidated = false
                         val largeIncReqFocus =
@@ -4600,7 +4816,7 @@ internal class AccessibilityMediator(
                         }
                         // Normal path: focused node has valid bounds, assert focus normally.
                         // CRITICAL: Update cache BEFORE sending events to ensure getSemanticsNode returns fresh bounds
-                        _allSemanticsNodes = newTree.toMutableMap()
+                        adoptSemanticsNodesSnapshot(newTree)
                         _previousSemanticsNodes = newTree
                         currentSemanticsNodesInvalidated = false
 
@@ -4646,7 +4862,7 @@ internal class AccessibilityMediator(
                     "PAGE_CONTENT_DIAG skip_incremental changedRoots empty (无 diffSemanticsTrees 根变更，不发根级 2048)，同步缓存状态",
                 )
             }
-            _allSemanticsNodes = newTree.toMutableMap()
+            adoptSemanticsNodesSnapshot(newTree)
             _previousSemanticsNodes = newTree
             currentSemanticsNodesInvalidated = false
         }
@@ -4716,7 +4932,7 @@ internal class AccessibilityMediator(
                             "(keep newTree cache; subtree PAGE_CONTENT+FOCUSED only; skip null cache & multi root 2048)",
                     )
                 }
-                _allSemanticsNodes = newTree.toMutableMap()
+                adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
                 accessibilityFocusedId = -1
@@ -5018,8 +5234,6 @@ internal class AccessibilityMediator(
         val now = nowMs
         lastLayoutActivityTimeMs = now
         sortedNodesPool = null // CRITICAL: Invalidate navigation cache
-        // defer 结束后首帧：若 map 仍空/dirty，先受控热起来，再做局部子树刷新。
-        warmSemanticsMapIfNeeded("onLayoutChange_after_defer_or_dirty")
         val root = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(nodeId, allowUnplaced = true)
             ?: return
         _allSemanticsNodes?.let { map ->
@@ -5047,6 +5261,7 @@ internal class AccessibilityMediator(
     }
 
     fun dispose() {
+        AccessibilityExportTreeBindingManager.clearMediator(this)
         val rootId = semanticsOwner.rootSemanticsNode.id
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d("ComposeA11y:", "AccessibilityMediator.dispose id=$rootId")
@@ -5079,6 +5294,7 @@ internal class AccessibilityMediator(
         }
 
         accessibilityEnabled = false
+        structureQueryEnabled = false
         _previousSemanticsNodes = null
         transientSnackBarTrackedSemanticsIds.clear()
         sortedNodesPool = null
@@ -5975,25 +6191,11 @@ internal class AccessibilityMediator(
             sendEvent(oldId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED)
         }
         
-        // Step 2: Soft-invalidate semantics cache.
-        // Keep existing map for O(1) FindById during page_show Hover storm; mark dirty so
-        // createNodeInfo uses live clip and the next warm/rebuild refreshes geometry.
-        // Dropping the map here forced O(N) finds × Hover depth → AppFreeze.
+        // Step 2: Invalidate semantics cache to force rebuild
         currentSemanticsNodesInvalidated = true
-        if (!COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP) {
-            _allSemanticsNodes = null
-        }
+        _allSemanticsNodes = null
         _previousSemanticsNodes = null
         transientSnackBarTrackedSemanticsIds.clear()
-
-        // 异步热 map：不在 FindById/Hover 栈里同步全量重建，下一拍清 dirty。
-        if (COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP) {
-            coroutineScope.launch {
-                yield()
-                if (!accessibilityEnabled) return@launch
-                warmSemanticsMapIfNeeded("identity_refresh_async")
-            }
-        }
         
         // Step 3: Mark that we need initial focus on next semantics update
         needsInitialFocus = true
@@ -6010,8 +6212,7 @@ internal class AccessibilityMediator(
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d(
                 "ComposeA11y:",
-                "requestIdentityRefresh scheduled (needsInitialFocus=$needsInitialFocus, focusId=$requestFocusId, " +
-                    "keepMap=$COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP)",
+                "requestIdentityRefresh scheduled (needsInitialFocus=$needsInitialFocus, focusId=$requestFocusId)",
             )
         }
     }
@@ -6184,26 +6385,27 @@ internal class AccessibilityMediator(
         /**
          * 为 true：在 [createNodeInfo] 中通过 [logAccessibilityBoundsDiagnostics] 打印 setScreenRect 与 boundsInWindow 等对比，
          * 并检测 RECT_CHANGED_AFTER_PREV。与 [COMPOSE_A11Y_BOUNDS_ATTRS_DIAG] 独立。
+         * 默认 false；Lazy 跨行回切排查时临时打开。
          */
         private const val COMPOSE_A11Y_BOUNDS_DIAG = false
         /** 为 true：在 [populateArkUIAccessibilityElementInfo] 对每个节点打印一行 A11Y_ATTRS（量极大）。 */
         private const val COMPOSE_A11Y_BOUNDS_ATTRS_DIAG = false
-        /** overlay / pageShow 回焦纠偏相关日志。 */
-        private const val COMPOSE_A11Y_TRACE_FOCUS_RESTORE = true
+        /** overlay / pageShow 回焦纠偏相关日志。默认 false。 */
+        private const val COMPOSE_A11Y_TRACE_FOCUS_RESTORE = false
         /** Find / Execute / sendEvent 等 NDK 热路径 debug。 */
         private const val COMPOSE_A11Y_HOTPATH_TRACE = false
         /** 语义扫描、导航 stableScan、旋转、dispose、边界 handoff 等非热路径 debug。 */
-        private const val COMPOSE_A11Y_INTERNAL_DIAG = true
+        private const val COMPOSE_A11Y_INTERNAL_DIAG = false
         /**
          * 为 true：打印 [maybeEnsureVisibleAfterGainAccessibilityFocus] / [ensureVisible] 跳过原因、是否滚动、二次 pass 等。
-         * 与 [COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS] 独立，仅影响日志。
+         * 与 [COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS] 独立，仅影响日志。默认 false。
          */
-        private const val COMPOSE_A11Y_ENSURE_VISIBLE_DIAG = true
+        private const val COMPOSE_A11Y_ENSURE_VISIBLE_DIAG = false
         /**
          * 为 true：打印 `PAGE_CONTENT_DIAG`（added/removed/changedRoots 与各 emit 分支）。
-         * Toast/Snackbar 与 [PAGE_CONTENT_UPDATE] 判定排查用。
+         * Toast/Snackbar 与 [PAGE_CONTENT_UPDATE] 判定排查用。默认 false。
          */
-        private const val COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG = true
+        private const val COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG = false
 
         // ---------------------------------------------------------------------------
         // 无障碍标准时间档位 (A11y Time Tiers)
@@ -6557,12 +6759,6 @@ internal class AccessibilityMediator(
         private const val MAX_RECURSIVE_PREFETCH_NODES = 256
         private const val MAX_TEXT_SEARCH_RESULTS = 48
         private const val ENABLE_INCREMENTAL_PAGE_CONTENT_UPDATE = true
-
-        /**
-         * identity refresh 时保留旧 map（只标 dirty），避免 page_show 后 FindById 全树 O(N)。
-         * dirty 期间 [createNodeInfo] 对节点用 live 裁剪；随后 onLayoutChange warm 重建。
-         */
-        private const val COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP = true
 
         // ---------------------------------------------------------------------------
         // Lazy / 焦点空间恢复：首项索引推算、等距带宽、STICKY 0×0 宽限窗

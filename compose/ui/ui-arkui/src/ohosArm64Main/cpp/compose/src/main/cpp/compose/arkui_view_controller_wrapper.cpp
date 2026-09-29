@@ -1019,15 +1019,26 @@ static napi_value SetAccessibilityFrameNode(napi_env env, napi_callback_info inf
 
     ArkUI_NodeHandle nodeHandle = nullptr;
     int32_t result = OH_ArkUI_GetNodeHandleFromNapiValue(env, argv[0], &nodeHandle);
-    LOGD(
-        "SetAccessibilityFrameNode composeId=%{public}s result=%{public}d nodeHandle=%{public}p",
-        composeId.c_str(),
-        result,
-        nodeHandle);
-    if (result == 0 && nodeHandle != nullptr) {
-        androidx_compose_ui_arkui_utils_registerAccessibilityNodeHandle(composeId.c_str(), nodeHandle);
+    napi_value jsResult = nullptr;
+    if (result != 0 || nodeHandle == nullptr) {
+        LOGW(
+            "SetAccessibilityFrameNode FAILED composeId=%{public}s result=%{public}d nodeHandle=%{public}p",
+            composeId.c_str(),
+            result,
+            nodeHandle);
+        napi_get_boolean(env, false, &jsResult);
+        return jsResult;
     }
-    return nullptr;
+    LOGD(
+        "SetAccessibilityFrameNode ok composeId=%{public}s nodeHandle=%{public}p",
+        composeId.c_str(),
+        nodeHandle);
+    androidx_compose_ui_arkui_utils_registerAccessibilityNodeHandle(composeId.c_str(), nodeHandle);
+    // Do NOT call accessibilityProviderFromComposeId here: on Skia it may CreateFallbackProvider
+    // on the XComponent FrameNode and steal system focus away from the NativeXComponent provider
+    // that already has CMP callbacks registered.
+    napi_get_boolean(env, true, &jsResult);
+    return jsResult;
 }
 
 static void bindFunction(napi_env env, napi_value object, const char *functionName, napi_callback functionCallback) {

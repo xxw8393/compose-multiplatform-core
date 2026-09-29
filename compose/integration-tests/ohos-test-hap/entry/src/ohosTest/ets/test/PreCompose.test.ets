@@ -68,7 +68,7 @@ class FakePreComposeController {
   onSurfaceCreated(width: number, height: number): void {}
   onSurfaceChanged(width: number, height: number): void {}
   onSurfaceDestroyed(): void { this.onSurfaceDestroyedCalled = true }
-  setAccessibilityFrameNode(frameNode: Object): void {}
+  setAccessibilityFrameNode(frameNode: Object): boolean { return true }
   onFrame(timeStamp: number): void {}
   onIdle(timeLeft: number): void {}
   draw(canvas: Object): void {}
