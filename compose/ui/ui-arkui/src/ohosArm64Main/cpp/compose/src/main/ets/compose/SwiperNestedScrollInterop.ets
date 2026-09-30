@@ -20,8 +20,21 @@ const AXIS_PENDING = 0
 const AXIS_HORIZONTAL = 1
 const AXIS_VERTICAL = 2
 
+/**
+ * Fake-drag surface used by [SwiperNestedScrollInterop].
+ *
+ * HarmonyOS ships these on [SwiperController] from API 23+. Compile SDKs that do not yet
+ * declare them would fail if this file referenced [SwiperController] directly, so hosts
+ * pass an adapter (or the real controller when their SDK types include FakeDrag).
+ */
+export interface SwiperFakeDragController {
+  startFakeDrag(): boolean
+  fakeDragBy(offset: number): boolean
+  stopFakeDrag(): boolean
+}
+
 export interface SwiperNestedScrollOptions {
-  parentSwiperController: SwiperController
+  parentSwiperController: SwiperFakeDragController
   currentIndex: () => number
   pageCount: number
   loop?: boolean
@@ -95,7 +108,7 @@ export class SwiperNestedScrollInterop implements NestedScrollInterop {
       if (!this.fakeDragging) return ZERO
     }
 
-    const consumed = this.options.parentSwiperController.fakeDragBy(deltaX)
+    const consumed: boolean = this.options.parentSwiperController.fakeDragBy(deltaX)
     return consumed ? { consumedX: deltaX, consumedY: 0 } : ZERO
   }
 
@@ -127,7 +140,7 @@ export class SwiperNestedScrollInterop implements NestedScrollInterop {
 
   private finishFakeDrag(reason: string): void {
     if (!this.fakeDragging) return
-    const stopped = this.options.parentSwiperController.stopFakeDrag()
+    const stopped: boolean = this.options.parentSwiperController.stopFakeDrag()
     console.log(`ComposeOHOS SwiperNestedScrollInterop stopFakeDrag reason=${reason} success=${stopped}`)
     this.fakeDragging = false
   }
