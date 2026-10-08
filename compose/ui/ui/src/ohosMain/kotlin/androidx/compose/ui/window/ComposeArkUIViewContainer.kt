@@ -378,9 +378,14 @@ internal class ComposeArkUIViewContainer(
             val width = dimensions.getOrNull(0)?.toIntOrNull()
             val height = dimensions.getOrNull(1)?.toIntOrNull()
             if (
-                !surfaceCallbacksClosed && dimensions.size == 2 && width != null && height != null
+                !surfaceCallbacksClosed &&
+                    dimensions.size == 2 &&
+                    width != null &&
+                    height != null &&
+                    width > 0 &&
+                    height > 0
             ) {
-                if (windowContext.setWindowSize(IntSize(width, height))) invalidate()
+                windowContext.windowSize = IntSize(width, height)
             }
             ""
         }
@@ -1178,6 +1183,7 @@ internal fun ProvideContainerCompositionLocals(
         LocalNapiEnv provides requiredEnv,
         LocalContext provides context,
         LocalPopupHostBounds provides popupHostBoundsInWindow,
+        LocalPopupWindowSize provides windowContext.windowSize,
         LocalOhosSkiaDirectContext provides ohosSkiaDirectContext,
         LocalOhosSkiaDirectContextGeneration provides ohosSkiaDirectContextGeneration,
         LocalOhosComposeControllerId provides composeContainer.id,
