@@ -545,6 +545,9 @@ internal class ComposeArkUIViewContainer(
         mediator?.onConfigurationUpdate()
         if (densityChanged || fontWeightScaleChanged || localeChanged || themeChanged || directionChanged) {
             requestSyncRefresh()
+            if (localeChanged && !frameDispatcher.requiresPostDrawFlush()) {
+                invalidate()
+            }
         }
     }
 
@@ -562,6 +565,19 @@ internal class ComposeArkUIViewContainer(
     private fun shouldDeferConfigurationUntilSkiaGpuReady(): Boolean {
         if (!frameDispatcher.requiresPostDrawFlush()) return false
         return SelfRenderBackendHooks.isSkiaDirectContextReadyForComposition?.invoke(id) != true
+    }
+
+    /**
+     * Fusion: when [onConfigurationUpdate] did not run (no deferred config), re-read OS locale on
+     * foreground and refresh only if [syncLocaleState] reports a change.
+     */
+    private fun resyncLocaleForFusionAfterForeground() {
+        if (frameDispatcher.requiresPostDrawFlush()) return
+        OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
+        if (!syncLocaleState()) return
+        fontFamilyResolver = createFontFamilyResolver()
+        requestSyncRefresh()
+        invalidate()
     }
 
     /**
@@ -934,6 +950,7 @@ internal class ComposeArkUIViewContainer(
         surfaceHandler.applyPendingSurfaceChangeIfNeeded()
         applyDeferredConfigurationUpdateIfNeeded()
         if (!hadDeferredConfiguration) {
+            resyncLocaleForFusionAfterForeground()
             surfaceHandler.reapplyCachedSurfaceSizeIfNeeded()
         }
         mediator?.onPageShow()
