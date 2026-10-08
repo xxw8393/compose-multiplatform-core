@@ -810,8 +810,8 @@ export class NodeStatusModify {
         corners: {
           topLeft: { x: this.numberArray[this.numberIndex++], y: this.numberArray[this.numberIndex++] },
           topRight: { x: this.numberArray[this.numberIndex++], y: this.numberArray[this.numberIndex++] },
-          bottomLeft: { x: this.numberArray[this.numberIndex++], y: this.numberArray[this.numberIndex++] },
-          bottomRight: { x: this.numberArray[this.numberIndex++], y: this.numberArray[this.numberIndex++] }
+          bottomRight: { x: this.numberArray[this.numberIndex++], y: this.numberArray[this.numberIndex++] },
+          bottomLeft: { x: this.numberArray[this.numberIndex++], y: this.numberArray[this.numberIndex++] }
         }
       }
     }
