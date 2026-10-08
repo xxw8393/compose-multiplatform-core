@@ -18,6 +18,7 @@ package androidx.compose.ui.window
 
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureScope
+import androidx.compose.ui.node.MeasurePassDelegate
 import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -68,6 +69,11 @@ internal fun ComposeSceneLayerMeasurePolicy(
     layout(width, height) {
         val position = calculatePosition(contentSize)
         placeables.fastForEach {
+            if (allowOverflow) {
+                // An OHOS popup can stay at the window origin while its anchor moves.
+                // Re-run content placement so anchor-relative offsets are refreshed.
+                (it as? MeasurePassDelegate)?.markLayoutPending()
+            }
             it.place(position.x, position.y)
         }
     }
