@@ -604,7 +604,7 @@ private fun PopupLayout(
     layer.setKeyEventListener(onPreviewKeyEvent, onKeyEvent)
     layer.setOutsidePointerEventListener(onOutsidePointerEvent)
     layer.Content {
-        val containerSize = LocalWindowInfo.current.containerSize
+        val containerSize = LocalPopupWindowSize.current ?: LocalWindowInfo.current.containerSize
         val hostBoundsInWindow = LocalPopupHostBounds.current
         val usePlatformInsets =
             properties.usePlatformInsets &&
@@ -644,6 +644,7 @@ private fun PopupLayout(
 
 // Canvas-backed hosts can only draw inside their own area of the window.
 internal val LocalPopupHostBounds = compositionLocalOf<IntRect?> { null }
+internal val LocalPopupWindowSize = compositionLocalOf<IntSize?> { null }
 
 private val PopupProperties.platformInsets: PlatformInsets
     @Composable get() {

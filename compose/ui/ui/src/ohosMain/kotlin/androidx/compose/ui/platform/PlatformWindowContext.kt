@@ -36,16 +36,17 @@ internal class PlatformWindowContext {
     private val _windowInfo = WindowInfoImpl()
     val windowInfo: WindowInfo get() = _windowInfo
 
-    private var hostSize by mutableStateOf(IntSize.Zero)
-    private var windowSize: IntSize? = null
+    var windowSize by mutableStateOf<IntSize?>(null)
 
     val hostBoundsInWindow: IntRect?
-        get() =
-            if (positionInWindow.isSpecified && hostSize.width > 0 && hostSize.height > 0) {
-                IntRect(positionInWindow.round(), hostSize)
+        get() {
+            val size = _windowInfo.containerSize
+            return if (positionInWindow.isSpecified && size.width > 0 && size.height > 0) {
+                IntRect(positionInWindow.round(), size)
             } else {
                 null
             }
+        }
 
     var positionInWindow by mutableStateOf(Offset.Unspecified)
         private set
@@ -58,16 +59,9 @@ internal class PlatformWindowContext {
     }
 
     fun setContainerSize(size: IntSize) {
-        hostSize = size
-        // Surface callbacks report the host size, not the containing window's size.
-        if (windowSize == null) _windowInfo.containerSize = size
-    }
-
-    fun setWindowSize(size: IntSize): Boolean {
-        if (size.width <= 0 || size.height <= 0 || windowSize == size) return false
-        windowSize = size
-        _windowInfo.containerSize = size
-        return true
+        if (_windowInfo.containerSize != size) {
+            _windowInfo.containerSize = size
+        }
     }
 
     fun setCoordinateOffsets(positionInWindow: Offset, positionOnScreen: Offset): Boolean {
