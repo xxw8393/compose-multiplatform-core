@@ -10,7 +10,8 @@ import {
   PreCompose,
   DisposePreCompose,
   getPreComposedEntry,
-  ArkUIViewController
+  ArkUIViewController,
+  LifecycleLimitHandle
 } from '@cpf-kmp-cmp/compose'
 
 interface PreComposeSize { width: number; height: number }
@@ -32,10 +33,14 @@ class FakePreComposeController {
   // ArkUIViewController
   onPageShow(): void {}
   onPageHide(): void {}
+  acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle {
+    return { dispose: () => {} }
+  }
   onSurfaceShow(): void {}
   onSurfaceHide(): void {}
   onBackPress(): boolean { return false }
   setParentScrollBridge(scroller: Object): void {}
+  setNestedScrollInterop(interop: Object | undefined): void {}
   consumeOuterScroll(offsetVp: number, sourceInt: number): number { return 0 }
 
   // InternalArkUIViewController

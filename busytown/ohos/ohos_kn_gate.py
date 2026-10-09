@@ -195,14 +195,14 @@ def run_kn_gate(serial: str, args) -> List[OhosTestCaseResult]:
             # Konan-first, GTest-fallback: parse the Konan summary from this
             # PID's Konan_main hilog first; only when it is None (no Konan
             # `finished:` marker) do we fall back to a GoogleTest final summary
-            # parsed from the remote shell stdout. A ValueError from either
+            # parsed from remote shell stdout or PID-scoped hilog. A ValueError from either
             # parser propagates unchanged (a well-formed-looking but internally
             # inconsistent summary is not a silent None). Once a clean summary
             # exists, record executed/failed IMMEDIATELY, before the rc check,
             # so a later rc!=0 FAIL case always carries the parsed counts.
             summary = _parse_konan_summary(hilog)
             if summary is None:
-                summary = _parse_gtest_summary(run_output)
+                summary = _parse_gtest_summary(run_output, hilog)
             if summary is not None:
                 executed, failed = summary
             if rc_int != 0:
@@ -277,7 +277,7 @@ def run_kn_gate(serial: str, args) -> List[OhosTestCaseResult]:
         except Exception as exc:
             # Fallback safe parse: if this module produced a Konan summary in
             # its hilog, use it; otherwise try a GoogleTest summary from the
-            # remote stdout. A parse ValueError here MUST NOT overwrite the
+            # remote stdout or hilog. A parse ValueError here MUST NOT overwrite the
             # original exception; only a clean (N, M) is preserved on the FAIL
             # case. run_output is captured before this except, so it is safe to
             # reuse here.
@@ -288,7 +288,7 @@ def run_kn_gate(serial: str, args) -> List[OhosTestCaseResult]:
                     parsed = None
                 if parsed is None:
                     try:
-                        parsed = _parse_gtest_summary(run_output)
+                        parsed = _parse_gtest_summary(run_output, hilog)
                     except Exception:
                         parsed = None
                 if parsed is not None:
@@ -404,8 +404,8 @@ def _parse_konan_summary(hilog: str) -> tuple[int, int] | None:
     return combos[-1]
 
 
-def _parse_gtest_summary(stdout: str) -> tuple[int, int] | None:
-    """Parse a GoogleTest final summary from remote shell stdout.
+def _parse_gtest_summary(stdout: str, hilog: str = "") -> tuple[int, int] | None:
+    """Parse a GoogleTest final summary from stdout or PID-scoped Konan_main hilog.
 
     Only the final ``[==========] N tests from S test cases ran. (...)`` line
     is the authoritative total; the leading ``Running`` preamble is ignored
@@ -419,7 +419,8 @@ def _parse_gtest_summary(stdout: str) -> tuple[int, int] | None:
     ValueError. Returns ``(N, F)`` (total, failed). Returns ``None`` when
     no final total is present.
     """
-    lines = stdout.splitlines()
+    hilog_payload = re.sub(r"^.*?\bKonan_main:[ \t]*", "", hilog, flags=re.MULTILINE)
+    lines = (stdout + "\n" + hilog_payload).splitlines()
     totals: List[int] = []
     for line in lines:
         m = _GTEST_TOTAL_RE.match(line)

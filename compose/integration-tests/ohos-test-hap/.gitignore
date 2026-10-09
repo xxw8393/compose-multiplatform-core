@@ -11,6 +11,7 @@ entry/src/main/cpp/include/libkn_api.h
 # OHOS module cache
 oh_modules/
 entry/oh_modules/
+entry/oh-package-lock.json5
 node_modules/
 
 # IDE
