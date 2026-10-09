@@ -492,6 +492,15 @@ internal class SkiaParagraph(
         var correctedGlyphPosition = glyphPosition
 
         if (position.x <= leftX) { // when clicked to the left of a text line
+            outsideLineRtlLeftCaretOverride(
+                positionX = position.x,
+                glyphPosition = glyphPosition,
+                lineLeft = expectedLine.left.toFloat(),
+                lineRight = expectedLine.right.toFloat(),
+                lineEndIndex = expectedLine.endIndex,
+                textLength = text.length,
+                paragraphIsRtl = paragraphIntrinsics.textDirection == ResolvedTextDirection.Rtl,
+            )?.let { return it }
             correctedGlyphPosition = paragraph.getGlyphPositionAtCoordinate(leftX + 1f, position.y).position
         } else if (position.x >= rightX) { // when clicked to the right of a text line
             correctedGlyphPosition = paragraph.getGlyphPositionAtCoordinate(rightX - 1f, position.y).position
