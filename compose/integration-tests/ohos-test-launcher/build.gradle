@@ -188,6 +188,9 @@ kotlin {
             api(project(":compose:ui:ui"))
             api(project(":compose:ui:ui-arkui"))
             implementation(project(":compose:foundation:foundation"))
+            if (rendererBackend == "fusion-renderer") {
+                implementation("org.jetbrains.skiko:skiko-ohosarm64-api:$ohosSkikoVersion")
+            }
         }
     }
 }

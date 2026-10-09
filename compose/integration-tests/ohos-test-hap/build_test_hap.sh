@@ -34,6 +34,8 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # ohos-test-hap/ is at: compose/integration-tests/ohos-test-hap/
 # core root is:         compose_multiplatform_core/
 CORE_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"
+ROOT_PROJECT_NAME="$(sed -nE "s/^[[:space:]]*rootProject[.]name[[:space:]]*=[[:space:]]*['\"]([^'\"]+)['\"].*/\1/p" "$CORE_DIR/settings.gradle")"
+: "${ROOT_PROJECT_NAME:?Cannot read rootProject.name from settings.gradle}"
 
 BUILD_TYPE="debug"
 SKIP_CORE=false
@@ -253,7 +255,7 @@ if [ "$SKIP_KN" = false ]; then
     LINK_TASK=":$LAUNCHER_PROJECT:linkInstrumentedTestDebugSharedOhosArm64"
     ./gradlew "$LINK_TASK" -PtestModules="$TEST_MODULES" ${RENDERER_ARGS[@]+"${RENDERER_ARGS[@]}"} ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"} --no-daemon -q
 
-    KN_SO="$CORE_DIR/out/androidx/compose/integration-tests/ohos-test-launcher/build/bin/ohosArm64/instrumentedTestDebugShared/libkn.so"
+    KN_SO="$CORE_DIR/out/$ROOT_PROJECT_NAME/compose/integration-tests/ohos-test-launcher/build/bin/ohosArm64/instrumentedTestDebugShared/libkn.so"
 
     if [ ! -f "$KN_SO" ]; then
         echo "ERROR: libkn.so not found at $KN_SO"
@@ -271,8 +273,8 @@ echo "[3/4] Copying artifacts to HAP entry..."
 
 mkdir -p "$ENTRY_LIBS_DIR"
 
-KN_SO="$CORE_DIR/out/androidx/compose/integration-tests/ohos-test-launcher/build/bin/ohosArm64/instrumentedTestDebugShared/libkn.so"
-KN_API_H="$CORE_DIR/out/androidx/compose/integration-tests/ohos-test-launcher/build/bin/ohosArm64/instrumentedTestDebugShared/libkn_api.h"
+KN_SO="$CORE_DIR/out/$ROOT_PROJECT_NAME/compose/integration-tests/ohos-test-launcher/build/bin/ohosArm64/instrumentedTestDebugShared/libkn.so"
+KN_API_H="$CORE_DIR/out/$ROOT_PROJECT_NAME/compose/integration-tests/ohos-test-launcher/build/bin/ohosArm64/instrumentedTestDebugShared/libkn_api.h"
 KN_API_INCLUDE_DIR="$SCRIPT_DIR/entry/src/main/cpp/include"
 
 mkdir -p "$KN_API_INCLUDE_DIR"
