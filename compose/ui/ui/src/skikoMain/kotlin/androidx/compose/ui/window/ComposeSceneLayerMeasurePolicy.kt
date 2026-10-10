@@ -16,6 +16,7 @@
 
 package androidx.compose.ui.window
 
+import androidx.compose.runtime.State
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.node.MeasurePassDelegate
@@ -23,6 +24,7 @@ import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.dp
@@ -36,7 +38,8 @@ internal fun ComposeSceneLayerMeasurePolicy(
     platformInsets: PlatformInsets,
     usePlatformDefaultWidth: Boolean,
     containerSize: IntSize? = null,
-    allowOverflow: Boolean = false,
+    clippingEnabled: Boolean = true,
+    parentBoundsInWindow: State<IntRect>? = null,
     calculatePosition: MeasureScope.(contentSize: IntSize) -> IntOffset,
 ) = MeasurePolicy { measurables, constraints ->
     val contentConstraints =
@@ -46,12 +49,12 @@ internal fun ComposeSceneLayerMeasurePolicy(
             constraints.copy(
                 minWidth = minOf(constraints.minWidth, containerSize.width),
                 maxWidth =
-                    if (allowOverflow) containerSize.width
-                    else minOf(constraints.maxWidth, containerSize.width),
+                    if (clippingEnabled) minOf(constraints.maxWidth, containerSize.width)
+                    else containerSize.width,
                 minHeight = minOf(constraints.minHeight, containerSize.height),
                 maxHeight =
-                    if (allowOverflow) containerSize.height
-                    else minOf(constraints.maxHeight, containerSize.height),
+                    if (clippingEnabled) minOf(constraints.maxHeight, containerSize.height)
+                    else containerSize.height,
             )
         }
     val platformConstraints =
@@ -66,12 +69,15 @@ internal fun ComposeSceneLayerMeasurePolicy(
     // preferred size to be measured
     val width = if (constraints.hasBoundedWidth) constraints.maxWidth else contentSize.width
     val height = if (constraints.hasBoundedHeight) constraints.maxHeight else contentSize.height
+    var lastAnchorBounds: IntRect? = null
     layout(width, height) {
         val position = calculatePosition(contentSize)
+        val anchorBounds = parentBoundsInWindow?.value
+        val relayoutContent = anchorBounds != null && anchorBounds != lastAnchorBounds
+        lastAnchorBounds = anchorBounds
         placeables.fastForEach {
-            if (allowOverflow) {
-                // An OHOS popup can stay at the window origin while its anchor moves.
-                // Re-run content placement so anchor-relative offsets are refreshed.
+            if (relayoutContent) {
+                // An OHOS popup can stay at the origin while its anchor moves.
                 (it as? MeasurePassDelegate)?.markLayoutPending()
             }
             it.place(position.x, position.y)

@@ -399,7 +399,34 @@ private class DialogAppearanceController(
 private val DialogProperties.platformInsets: PlatformInsets
     @Composable get() {
         val safeInsets = if (usePlatformInsets) {
-            LocalPlatformWindowInsets.current.systemBars
+            val systemBars = LocalPlatformWindowInsets.current.systemBars
+            val hostBounds = LocalPopupHostBounds.current
+            val windowSize = LocalPopupWindowSize.current
+            if (hostBounds != null && windowSize != null) {
+                // OHOS hosts only avoid the system bars that overlap their bounds.
+                PlatformInsets(
+                    getLeft = {
+                        (systemBars.left - hostBounds.left).coerceIn(0, hostBounds.width)
+                    },
+                    getTop = {
+                        (systemBars.top - hostBounds.top).coerceIn(0, hostBounds.height)
+                    },
+                    getRight = {
+                        (systemBars.right - (windowSize.width - hostBounds.right)).coerceIn(
+                            0,
+                            hostBounds.width,
+                        )
+                    },
+                    getBottom = {
+                        (systemBars.bottom - (windowSize.height - hostBounds.bottom)).coerceIn(
+                            0,
+                            hostBounds.height,
+                        )
+                    },
+                )
+            } else {
+                systemBars
+            }
         } else {
             PlatformInsets.Zero
         }
@@ -421,31 +448,33 @@ private fun rememberDialogMeasurePolicy(
     splitPaneContainerOffset: IntOffset,
 ): MeasurePolicy {
     val windowSize = LocalWindowInfo.current.containerSize
+    val hostOffset = LocalPopupHostBounds.current?.topLeft ?: IntOffset.Zero
     val paneSize = splitPaneContainerSize.takeIf { it.width > 0 && it.height > 0 }
     val containerSize = paneSize ?: windowSize
-    val containerOffset = if (paneSize != null) splitPaneContainerOffset else IntOffset.Zero
+    val containerOffset = if (paneSize != null) splitPaneContainerOffset else hostOffset
+    val paneOffset = containerOffset - hostOffset
     val windowInsets = properties.platformInsets
-    return remember(layer, properties, paneSize, containerOffset, windowSize, windowInsets) {
-        // The layer's insets are in window coordinates; only their overlap with the pane applies.
+    return remember(layer, properties, paneSize, containerOffset, paneOffset, windowSize, windowInsets) {
+        // Insets apply to the host; convert the pane's window position before finding their overlap.
         val platformInsets =
             if (paneSize == null) {
                 windowInsets
             } else {
                 PlatformInsets(
                     getLeft = {
-                        (windowInsets.left - containerOffset.x).coerceIn(0, paneSize.width)
+                        (windowInsets.left - paneOffset.x).coerceIn(0, paneSize.width)
                     },
                     getTop = {
-                        (windowInsets.top - containerOffset.y).coerceIn(0, paneSize.height)
+                        (windowInsets.top - paneOffset.y).coerceIn(0, paneSize.height)
                     },
                     getRight = {
                         (windowInsets.right -
-                                (windowSize.width - containerOffset.x - paneSize.width))
+                                (windowSize.width - paneOffset.x - paneSize.width))
                             .coerceIn(0, paneSize.width)
                     },
                     getBottom = {
                         (windowInsets.bottom -
-                                (windowSize.height - containerOffset.y - paneSize.height))
+                                (windowSize.height - paneOffset.y - paneSize.height))
                             .coerceIn(0, paneSize.height)
                     },
                 )
