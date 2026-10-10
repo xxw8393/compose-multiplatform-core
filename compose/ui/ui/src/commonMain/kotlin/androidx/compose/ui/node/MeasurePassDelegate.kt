@@ -28,6 +28,7 @@ import androidx.compose.ui.node.LayoutNode.Companion.NotPlacedPlaceOrder
 import androidx.compose.ui.node.LayoutNode.LayoutState
 import androidx.compose.ui.platform.LazyPrefetchItemMeasureTraceContext
 import androidx.compose.ui.platform.LazyPrefetchTrace
+import androidx.compose.ui.platform.LazyPrefetchTraceLevel
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -529,19 +530,23 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
                 val outerPreviousMeasuredSize = outerCoordinator.size
                 measurementConstraints = constraints
                 if (itemTraceContext != null && itemMeasureTraceContext != null) {
-                    LazyPrefetchTrace.section(
+                    // issue#364: non-inline trace wrappers keep the (already large) remeasure
+                    // frame from duplicating the measure body per nested inline section.
+                    LazyPrefetchTrace.sectionNoInline(
                         "item_first_measure",
-                        fields = {
+                        LazyPrefetchTraceLevel.Core,
+                        {
                             "o=${itemTraceContext.ownerId}|" +
                                 "p=${itemTraceContext.precomposeId}|" +
                                 "im=$itemMeasureAttemptId"
                         },
                     ) {
-                        LazyPrefetchTrace.withItemMeasureContext(itemMeasureTraceContext) {
+                        LazyPrefetchTrace.withItemMeasureContextNoInline(itemMeasureTraceContext) {
                             if (premeasureTraceInfo != null) {
-                                LazyPrefetchTrace.section(
+                                LazyPrefetchTrace.sectionNoInline(
                                     "premeasure_remeasure_work",
-                                    fields = {
+                                    LazyPrefetchTraceLevel.Core,
+                                    {
                                         "o=${premeasureTraceInfo.context.ownerId}|" +
                                             "p=${premeasureTraceInfo.context.precomposeId}|" +
                                             "x=${premeasureTraceInfo.placeableIndex}|" +
@@ -588,19 +593,22 @@ internal class MeasurePassDelegate(private val layoutNodeLayoutDelegate: LayoutN
                                 "x=${info.placeableIndex}|m=${info.premeasureAttemptId}"
                         }
                     }
-                    LazyPrefetchTrace.section(
+                    // issue#364: non-inline trace wrappers (see comment above).
+                    LazyPrefetchTrace.sectionNoInline(
                         "item_first_measure",
-                        fields = {
+                        LazyPrefetchTraceLevel.Core,
+                        {
                             "o=${itemTraceContext.ownerId}|" +
                                 "p=${itemTraceContext.precomposeId}|" +
                                 "im=$itemMeasureAttemptId"
                         },
                     ) {
-                        LazyPrefetchTrace.withItemMeasureContext(itemMeasureTraceContext) {
+                        LazyPrefetchTrace.withItemMeasureContextNoInline(itemMeasureTraceContext) {
                             if (premeasureTraceInfo != null) {
-                                LazyPrefetchTrace.section(
+                                LazyPrefetchTrace.sectionNoInline(
                                     "premeasure_reused_subtree_work",
-                                    fields = {
+                                    LazyPrefetchTraceLevel.Core,
+                                    {
                                         "o=${premeasureTraceInfo.context.ownerId}|" +
                                             "p=${premeasureTraceInfo.context.precomposeId}|" +
                                             "x=${premeasureTraceInfo.placeableIndex}|" +

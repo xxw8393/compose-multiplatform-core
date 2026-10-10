@@ -126,10 +126,28 @@ object LazyPrefetchTrace {
         trace(if (suffix.isEmpty()) Prefix + event else Prefix + event + "|" + suffix) {}
     }
 
+    // issue#364: keep the hot measurement path free of inlined trace closures.
+    // The old inline version duplicated the caller's block lambda into two
+    // copies (one for the early-return path, one inside trace{}), which in
+    // un-optimized builds gave MeasurePassDelegate.remeasure a ~68 KB stack
+    // frame and overflowed the ArkJS stack during deep measurement passes.
+    // Callers in remeasure now go through the non-inline sectionNoInline;
+    // this inline variant is kept for call sites outside the measure hot path.
     inline fun <T> section(
         event: String,
         requiredLevel: LazyPrefetchTraceLevel = LazyPrefetchTraceLevel.Core,
-        fields: () -> String = { "" },
+        noinline fields: () -> String = { "" },
+        noinline block: () -> T,
+    ): T {
+        if (!isEnabled(requiredLevel)) return block()
+        return sectionNoInline(event, requiredLevel, fields, block)
+    }
+
+    @PublishedApi
+    internal fun <T> sectionNoInline(
+        event: String,
+        requiredLevel: LazyPrefetchTraceLevel,
+        fields: () -> String,
         block: () -> T,
     ): T {
         if (!isEnabled(requiredLevel)) return block()
@@ -184,7 +202,17 @@ object LazyPrefetchTrace {
         }
     }
 
+    // issue#364: non-inline variant used by the measure hot path (see section comment).
     inline fun <T> withItemMeasureContext(
+        context: LazyPrefetchItemMeasureTraceContext,
+        noinline block: () -> T,
+    ): T {
+        if (level == LazyPrefetchTraceLevel.Off) return block()
+        return withItemMeasureContextNoInline(context, block)
+    }
+
+    @PublishedApi
+    internal fun <T> withItemMeasureContextNoInline(
         context: LazyPrefetchItemMeasureTraceContext,
         block: () -> T,
     ): T {
