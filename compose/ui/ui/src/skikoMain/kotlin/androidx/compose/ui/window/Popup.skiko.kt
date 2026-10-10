@@ -675,8 +675,6 @@ private fun rememberPopupMeasurePolicy(
     parentBoundsInWindow,
     hostBoundsInWindow,
 ) {
-    // OHOS hosts may occupy only part of the window; unclipped popups still use window bounds.
-    val allowOverflow = hostBoundsInWindow != null && !properties.clippingEnabled
     val contentBounds = hostBoundsInWindow ?: IntRect(IntOffset.Zero, containerSize)
     val contentInsets = if (hostBoundsInWindow == null) {
         platformInsets
@@ -698,8 +696,11 @@ private fun rememberPopupMeasurePolicy(
     ComposeSceneLayerMeasurePolicy(
         platformInsets = contentInsets,
         usePlatformDefaultWidth = properties.usePlatformDefaultWidth,
-        containerSize = if (allowOverflow) containerSize else hostBoundsInWindow?.size,
-        allowOverflow = allowOverflow,
+        containerSize =
+            if (properties.clippingEnabled) hostBoundsInWindow?.size
+            else hostBoundsInWindow?.let { containerSize },
+        clippingEnabled = properties.clippingEnabled,
+        parentBoundsInWindow = parentBoundsInWindow.takeIf { hostBoundsInWindow != null },
     ) { contentSize ->
         // The provider's input and result both use window coordinates, including system bars.
         val requestedPositionInWindow = popupPositionProvider.calculatePosition(

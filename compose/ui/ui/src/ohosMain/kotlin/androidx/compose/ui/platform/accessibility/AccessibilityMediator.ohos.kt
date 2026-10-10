@@ -434,8 +434,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Updates the global window offset for this mediator's scene.
-     * Essential for correct coordinate mapping in mixed ArkUI/CMP layouts.
+     * Tracks host movement so ArkUI refreshes its screen-space accessibility focus bounds.
+     * Node bounds remain relative to the Compose root.
      */
     fun updateWindowOffset(offset: IntOffset) {
         if (windowOffset == offset) return
@@ -443,8 +443,7 @@ internal class AccessibilityMediator(
             kLog.d("ComposeA11y:", "updateWindowOffset: $windowOffset -> $offset")
         }
         windowOffset = offset
-        // 坐标仍须随窗口偏移更新，以便再次打开无障碍时 createNodeInfo 映射正确；
-        // 会话关闭时不要调度 semantics job / 不要向宿主发 FOCUS_NODE_UPDATE。
+        // Remember host movement while disabled, without scheduling semantics or focus events.
         if (!accessibilityEnabled) return
         
         lastLayoutActivityTimeMs = nowMs
@@ -813,15 +812,15 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 判定 STICKY 焦点是否仍有几何意义：[adjustedBounds] 为 0×0 时回退 [SemanticsNode.boundsInWindow]，
+     * 判定 STICKY 焦点是否仍有几何意义：[adjustedBounds] 为 0×0 时回退当前根容器内的裁剪坐标，
      * 与历史 [effectiveArkUiScreenRect] 一致；二者皆空则不可再作为「当前焦点」回答 ArkUI，否则绿框锚在空矩形上，
      * 且与 ArkTS [flushPageUpdateEvent] / requestFocus 不同步，表现为焦点乱跳。
      */
     private fun SemanticsNodeWithAdjustedBounds.effectiveRectForAccessibilityFocusSticky(): IntRect {
         val adj = adjustedBounds.roundToIntRect()
         if (adj.width > 0 && adj.height > 0) return adj
-        val win = semanticsNode.boundsInWindow.roundToIntRect()
-        if (win.width > 0 && win.height > 0) return win
+        val rootBounds = semanticsNode.accessibilityBoundsInRoot().roundToIntRect()
+        if (rootBounds.width > 0 && rootBounds.height > 0) return rootBounds
         return adj
     }
 
@@ -3011,24 +3010,9 @@ internal class AccessibilityMediator(
             rawBounds
         }
 
-        val boundsForArkUi =
-            if (COMPOSE_A11Y_FOCUSED_RECT_USE_BOUNDS_IN_WINDOW && virtualViewId == accessibilityFocusedId) {
-                val win = semanticsNode.boundsInWindow
-                if (win.width > 1f && win.height > 1f) win else effectiveAdjustedBounds
-            } else {
-                effectiveAdjustedBounds
-            }
-        val setScreenRectInt = boundsForArkUi.roundToIntRect()
-        
-        // ArkUI mounts virtual accessibility nodes below the already-positioned Compose container.
-        // Compose now reports window-relative bounds, so convert them back to container-local
-        // coordinates before ArkUI applies the container transform.
-        val finalScreenRect = IntRect(
-            left = setScreenRectInt.left - windowOffset.x,
-            top = setScreenRectInt.top - windowOffset.y,
-            right = setScreenRectInt.right - windowOffset.x,
-            bottom = setScreenRectInt.bottom - windowOffset.y,
-        )
+        // Both renderers report clipped root-local bounds; ArkUI applies the host offset.
+        val boundsForArkUi = effectiveAdjustedBounds
+        val finalScreenRect = boundsForArkUi.roundToIntRect()
 
         info.setScreenRect(finalScreenRect)
         
@@ -6490,18 +6474,12 @@ internal class AccessibilityMediator(
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_REFRESH_BOUNDS_AFTER_SCROLL = true
 
         // ---------------------------------------------------------------------------
-        // 上报 ArkUI 的矩形：GAIN 后刷新、优先 boundsInWindow
+        // 上报 ArkUI 的矩形：GAIN 后刷新
         // ---------------------------------------------------------------------------
         /**
          * 为 true：[GAIN_ACCESSIBILITY_FOCUS] 在发送 [ACCESSIBILITY_FOCUSED] 后再发一次 [FOCUS_NODE_UPDATE]，促使宿主用布局后 rect。
          */
         private const val COMPOSE_A11Y_GAIN_FOCUSED_BOUNDS_REFRESH = true
-
-        /**
-         * 为 true：焦点节点对 ArkUI 的 screenRect 优先使用 [SemanticsNode.boundsInWindow]（仍保留 sticky 0x0 兜底），
-         * 降低 touchBounds 口径导致的聚焦框与视觉节点偏移。
-         */
-        private const val COMPOSE_A11Y_FOCUSED_RECT_USE_BOUNDS_IN_WINDOW = true
 
         // ---------------------------------------------------------------------------
         // ensureVisible 二次布局重试；STICKY 路径是否要求 isPlaced

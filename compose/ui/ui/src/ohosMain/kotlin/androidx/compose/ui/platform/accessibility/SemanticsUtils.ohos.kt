@@ -18,7 +18,7 @@
 package androidx.compose.ui.platform.accessibility
 
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
@@ -109,6 +109,16 @@ internal fun SemanticsOwner.findSemanticsNodeWithAdjustedBoundsById(
     return node?.toSemanticsNodeWithAdjustedBounds()
 }
 
+/** Returns host-local bounds, clipped to the Compose root's viewport. */
+internal fun SemanticsNode.accessibilityBoundsInRoot(): Rect {
+    val coordinates = layoutInfo.coordinates
+    if (!coordinates.isAttached) return Rect.Zero
+    val rootSize = coordinates.findRootCoordinates().size
+    val rootBounds = Rect(0f, 0f, rootSize.width.toFloat(), rootSize.height.toFloat())
+    val bounds = boundsInRoot.intersect(rootBounds)
+    return if (bounds.isEmpty) Rect.Zero else bounds
+}
+
 internal fun SemanticsNode.toSemanticsNodeWithAdjustedBounds(): SemanticsNodeWithAdjustedBounds {
     // P0 Fix: If the node itself is not placed, it's invisible.
     // This happens for recycled items in LazyRow/LazyColumn.
@@ -120,18 +130,17 @@ internal fun SemanticsNode.toSemanticsNodeWithAdjustedBounds(): SemanticsNodeWit
         val parentNode = parent
         // use parent bounds for fake node
         if (parentNode?.layoutInfo?.isPlaced == true) {
-            parentNode.boundsInWindow
+            parentNode.accessibilityBoundsInRoot()
         } else {
             DefaultFakeNodeBounds
         }
     } else {
-        // P0 Fix: boundsInRoot is not clipped by scroll containers.
-        // We must manually intersect with all parent bounds to get the actual visible area.
-        var currentBounds = boundsInWindow
+        // Keep the existing parent-bound clipping in the same host-local coordinate space.
+        var currentBounds = accessibilityBoundsInRoot()
         var p = parent
         while (p != null) {
             if (p.layoutNode.isPlaced) {
-                val pr = p.boundsInWindow
+                val pr = p.accessibilityBoundsInRoot()
                 val newL = maxOf(currentBounds.left, pr.left)
                 val newT = maxOf(currentBounds.top, pr.top)
                 val newR = minOf(currentBounds.right, pr.right)
