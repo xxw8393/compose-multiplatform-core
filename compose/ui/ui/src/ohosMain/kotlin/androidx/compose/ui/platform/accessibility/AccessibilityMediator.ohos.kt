@@ -210,9 +210,12 @@ internal class AccessibilityMediator(
     /**
      * Inspect latch: allow FindById/FindText/FindNext structure dump without Full a11y session
      * (no focus events / sync). UI Viewer / hidumper need this while system a11y is OFF.
+     *
+     * 默认由 [accessibilityInspectLatchUnattended] 预开，避免「ArkTS soft-off 早于 Mediator 创建
+     * 且系统 a11y OFF 时不再下发 Find*」导致闩永远不开、UI Viewer 读不到树。
      */
     @Volatile
-    private var structureQueryEnabled = false
+    private var structureQueryEnabled = accessibilityInspectLatchUnattended
     private var isNavigationPending = false
     private var isFocusPreLocked = false
     private var lastNavigationLandingTime: Long = 0
@@ -1255,6 +1258,13 @@ internal class AccessibilityMediator(
     /** True when Provider Find* may return ElementInfo (Full session OR Inspect latch). */
     internal val isProviderQueryEnabled: Boolean
         get() = accessibilityEnabled || structureQueryEnabled
+
+    /**
+     * a11y OFF 但结构查询闩已开：Provider `Find*` 可读树，事件/焦点热路径保持关闭。
+     * 供注册侧判定「UI Viewer 应可见」（现场区分「闩未开」与「查询未到达 Provider」）。
+     */
+    internal val isInspectLatchOnly: Boolean
+        get() = structureQueryEnabled && !accessibilityEnabled
 
     /**
      * Inspect-only: open structure queries without Full enable (events/focus hot path stay off).
@@ -5223,7 +5233,14 @@ internal class AccessibilityMediator(
     private var lastLayoutActivityTimeMs: Long = 0L
 
     internal fun onLayoutChange(nodeId: Int) {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled) {
+            // Inspect-only（a11y OFF + UI Viewer）：只保持 Find* 缓存 dirty，不发事件、不跑焦点热路径。
+            if (structureQueryEnabled) {
+                currentSemanticsNodesInvalidated = true
+                sortedNodesPool = null
+            }
+            return
+        }
         if (MotionFrameOptimizationsConfig.ENABLE_MOTION_A11Y_LAYOUT_DEFER &&
             MotionFrameRuntime.isContinuousMotionFrameForController(hostArkUIViewControllerId)
         ) {

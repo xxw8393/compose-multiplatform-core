@@ -127,6 +127,7 @@ internal class SemanticsOwnerListenerImpl(
         if (!controllerId.isNullOrEmpty()) {
             ListenersByControllerId[controllerId] = this
         }
+        AllListeners.add(this)
         ensureProviderRegistered("init")
     }
 
@@ -135,6 +136,7 @@ internal class SemanticsOwnerListenerImpl(
         if (!controllerId.isNullOrEmpty() && ListenersByControllerId[controllerId] === this) {
             ListenersByControllerId.remove(controllerId)
         }
+        AllListeners.remove(this)
         // 必须始终注销 native provider；会话关闭时 session 可能为 false，跳过会导致泄漏与幽灵回调。
         provider?.let { currentProvider ->
             val unregisterCode = platform.ArkUI.ArkUI_Accessibility.OH_ArkUI_AccessibilityProviderRegisterCallbackWithInstance(
@@ -158,7 +160,10 @@ internal class SemanticsOwnerListenerImpl(
      * callbacks bind to the same NodeHandle used as ExportTree Bind owner.
      */
     fun onAccessibilityOwnerFrameNodeReady() {
-        ensureProviderRegistered("ownerFrameNodeReady")
+        if (!ensureProviderRegistered("ownerFrameNodeReady")) return
+        // Provider 晚于 owner 到达（Fusion/FrameNode 已知竞态）：append 时 Provider 未就绪会早退，
+        // Mediator 从不创建 —— a11y OFF 下闩也无从生效（UI Viewer 全程 Empty）。Provider 就绪后补建。
+        ensureMediatorsForCurrentOwners()
     }
 
     private fun ensureProviderRegistered(reason: String): Boolean {
@@ -190,26 +195,40 @@ internal class SemanticsOwnerListenerImpl(
 
     //region Ohos Code
     override fun onLayoutChange(semanticsOwner: SemanticsOwner, semanticsNodeId: Int) {
-        if (!accessibilitySessionEnabled) return
+        // a11y OFF：仅当本实例存在 Inspect 闩 Mediator（UI Viewer 场景）时才继续，
+        // 其余情况保持原有零开销早退。
+        if (!accessibilitySessionEnabled && !hasInspectLatchMediator(instanceId)) return
         findMediatorByInstanceId(instanceId, semanticsOwner)?.onLayoutChange(semanticsNodeId)
     }
     //endregion
 
 
     override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) {
+        appendSemanticsOwner(semanticsOwner, repairing = false)
+    }
+
+    /**
+     * 首次 append 与「补建」共用的注册流程。二者唯一差别是 overlay 焦点簿记：
+     * 补建发生在 setAccessibilityEnabledGlobally 已置 session=true 之后，若复用簿记会把**跨实例**
+     * 焦点 id 压入共享 preOverlayAccessibilityFocusIdStack，污染弹层关闭后的焦点回退，故 repairing 时跳过。
+     */
+    private fun appendSemanticsOwner(semanticsOwner: SemanticsOwner, repairing: Boolean) {
         semanticsOwners.remove(semanticsOwner)
         semanticsOwners.add(semanticsOwner)
 
         controller?.semanticsOwner = semanticsOwner
 
-        if (!accessibilitySessionEnabled) return
+        // a11y OFF：若预开 Inspect 闩（UI Viewer / hidumper 需读树），仍需注册 Provider 与 Mediator。
+        // 否则 Mediator 从不创建，soft-off 的 setStructureQueryEnabled(true) 落在空列表上，
+        // Provider 回调里 Find* 也永远拿不到 mediator → a11y 关闭时 UI Viewer 看不到 CMP 节点。
+        if (!accessibilitySessionEnabled && !accessibilityInspectLatchUnattended) return
         if (!ensureProviderRegistered("onSemanticsOwnerAppended")) return
         val currentProvider = provider ?: return
 
         val mediatorsInInstance = AccessibilityMediatorsByInstance[instanceId]
         val existingBeforeAppend = mediatorsInInstance?.toList() ?: emptyList()
 
-        if (accessibilitySessionEnabled) {
+        if (!repairing && accessibilitySessionEnabled) {
             // 附加 Dialog/Popup 前记下当前最上层 Mediator 的无障碍虚拟 id，供 overlay 关闭后回退（栈支持嵌套弹层）。
             val allMediators = AccessibilityMediatorsByInstance.values.flatten().toList()
             if (allMediators.isNotEmpty()) {
@@ -249,6 +268,17 @@ internal class SemanticsOwnerListenerImpl(
         // accessibilityEnabled==false 在 mediator 内部提前 return，首帧树不可见。
         if (accessibilitySessionEnabled) {
             mediator.setAccessibilityEnabled(true)
+        }
+
+        // a11y OFF（session 未激活）：闩已在 Mediator 构造时按 [accessibilityInspectLatchUnattended] 预开，
+        // UI Viewer / hidumper 可读树。此日志用于现场区分「闩未开」（无此行）与
+        // 「系统未把 Find* 下发到 Provider」（有此行但 UI Viewer 仍无节点 → 需走 ExportTree 方向）。
+        if (mediator.isInspectLatchOnly) {
+            kLog.w(
+                "ComposeA11y:",
+                "Inspect latch pre-enabled for UI Viewer (a11y OFF) rootId=",
+                semanticsOwner.rootSemanticsNode.id,
+            )
         }
         
         // 跨 XComponent 启发式 owner（见 [OhosComposeControllerIdContracts]），避免多主场景并行抢默认焦点。
@@ -304,8 +334,29 @@ internal class SemanticsOwnerListenerImpl(
     }
 
     override fun onSemanticsChange(semanticsOwner: SemanticsOwner) {
-        if (!accessibilitySessionEnabled) return
+        // 同 onLayoutChange：Inspect 闩（a11y OFF + UI Viewer）时仍需保持 Find* 缓存 dirty 标记。
+        if (!accessibilitySessionEnabled && !hasInspectLatchMediator(instanceId)) return
         findMediatorByInstanceId(instanceId, semanticsOwner)?.onSemanticsChange()
+    }
+
+    /**
+     * 第二道防线：为当前**全部**语义 owner 补建缺失的 Mediator。
+     *
+     * 覆盖三类时序：页面 append 早于 a11y 开启；Provider 晚于 owner 到达（append 早退）；
+     * [accessibilityInspectLatchUnattended] 被置 false 退回惰性语义后 append 发生在 session OFF。
+     * 必须遍历全部 owner 而非只看 lastOrNull：多 owner（主场景 + overlay）时主根节点会漏补，
+     * 之后主根 id 的 Find* 只能落到 overlay Mediator 上。
+     */
+    private fun ensureMediatorsForCurrentOwners() {
+        semanticsOwners.toList().forEach { owner ->
+            if (findMediatorByInstanceId(instanceId, owner) != null) return@forEach
+            kLog.w(
+                "ComposeA11y:",
+                "rebuild missing mediator instanceId=$instanceId rootId=",
+                owner.rootSemanticsNode.id,
+            )
+            appendSemanticsOwner(owner, repairing = true)
+        }
     }
 
     internal companion object ArkUIXComponentAccessibility {
@@ -322,6 +373,29 @@ internal class SemanticsOwnerListenerImpl(
 
         /** ArkUI 桥接层常规 trace；默认关闭，避免 Find* Execute* 热路径刷屏。 */
         private const val COMPOSE_A11Y_PLATFORM_TRACE = false
+
+        /**
+         * 本实例是否存在「仅 Inspect 闩」Mediator（系统 a11y OFF 但 UI Viewer / hidumper 需读树）。
+         * 供热路径回调（onLayoutChange / onSemanticsChange）在 session OFF 时判断是否继续。
+         */
+        internal fun hasInspectLatchMediator(id: String): Boolean =
+            AccessibilityMediatorsByInstance[id]?.any { it.isInspectLatchOnly } == true
+
+        /**
+         * 全部活跃 Listener（用 listener 全量集合，而非按 controller id 索引的
+         * [ListenersByControllerId]，后者在 controller id 为空时不登记）。
+         */
+        private val AllListeners = mutableSetOf<SemanticsOwnerListenerImpl>()
+
+        /**
+         * a11y 由关转开时的补建入口（第二道防线）。
+         *
+         * 覆盖两类时序：页面 append 早于 a11y 开启；或 [accessibilityInspectLatchUnattended]
+         * 被置 false 退回惰性语义后，append 发生在 session OFF。
+         */
+        internal fun ensureMediatorsForKnownOwners() {
+            AllListeners.toList().forEach { it.ensureMediatorsForCurrentOwners() }
+        }
 
         internal fun registerMediator(id: String, mediator: AccessibilityMediator) {
             if (COMPOSE_A11Y_PLATFORM_TRACE) {
@@ -590,6 +664,9 @@ internal class SemanticsOwnerListenerImpl(
                 return
             }
             markAccessibilitySessionEnabled(true)
+            // 第二道防线：页面 append 发生在 a11y OFF 期间不会创建 Mediator，而本函数只遍历「已有」
+            // 列表，补不出缺失项 → 读屏 / UI Viewer 由关转开后首个 Find* 仍会空手而归（Global Count=0）。
+            ensureMediatorsForKnownOwners()
             AccessibilityMediatorsByInstance.values.flatten().forEach { 
                 it.setAccessibilityEnabled(
                     enabled = true,
