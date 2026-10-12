@@ -319,6 +319,15 @@ export function initLocaleAndStringProviders(
       if (typeof i18n.System.getAppPreferredLanguage === 'function') {
         const appLang = i18n.System.getAppPreferredLanguage();
         if (!isFollowSystemAppLanguage(appLang)) {
+          // The docs don't specify what getAppPreferredLanguage (available since API 9)
+          // returns when the app follows the system. Observed on device: instead of
+          // 'default' it may return a system-derived tag (e.g. 'en-Latn'). Matching the
+          // system locale means the app never pinned a language, so keep using the
+          // system preferred language list (which carries the region).
+          const systemDerived = convertLocaleIdentifierToLanguageTag(i18n.getSystemLocale() || '');
+          if (systemDerived && appLang.toLowerCase() === systemDerived.toLowerCase()) {
+            return '';
+          }
           return convertLocaleIdentifierToLanguageTag(appLang);
         }
       }
@@ -330,6 +339,19 @@ export function initLocaleAndStringProviders(
   };
 
   const readSystemLanguageTag = (): string => {
+    // System language comes from the preferred language list (the same source 1.9.2 used for
+    // getPreferredLanguages): entries carry a region (en -> en-US). The system locale
+    // (language + region settings) may have none (en -> en-Latn), which loses the region.
+    try {
+      if (typeof i18n.System.getPreferredLanguageList === 'function') {
+        const languages = i18n.System.getPreferredLanguageList();
+        if (languages && languages.length > 0 && languages[0]) {
+          return languages[0];
+        }
+      }
+    } catch (e) {
+      ComposeLogger.w(TAG, `readSystemLanguageTag: getPreferredLanguageList failed - ${e}`);
+    }
     try {
       if (systemLocale) {
         return systemLocale.toString() || 'zh-CN';
@@ -407,6 +429,14 @@ export function initLocaleAndStringProviders(
       try {
         if (systemLocale && systemLocale.region) {
           return systemLocale.region || 'CN'
+        }
+        // Prefer the system "country/region" setting for the region fallback; the old
+        // split('-')[1] mistook script codes (Latn/Hans) for the region.
+        if (typeof i18n.System.getSystemRegion === 'function') {
+          const sysRegion = i18n.System.getSystemRegion()
+          if (sysRegion) {
+            return sysRegion
+          }
         }
         const locale = i18n.getSystemLocale()
         const parts = locale.split('-')
