@@ -54,3 +54,4 @@ jbdeps
 _*.md
 buildSrc/src/main/resources/build_log_simplifier
 
+.hvigor/
