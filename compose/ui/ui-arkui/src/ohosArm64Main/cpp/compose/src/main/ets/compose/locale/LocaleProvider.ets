@@ -230,6 +230,20 @@ export interface WeekdayNamesResult {
   short: string[];
 }
 
+/**
+ * System locale reads the provider depends on. Injectable so Hypium Local Tests can drive
+ * the follow-system / preferred-language-list paths deterministically; production callers
+ * never pass it and the real i18n module is used. An omitted optional member means the
+ * system API is absent (same meaning as the previous runtime typeof guards).
+ */
+export interface LocaleSystemReads {
+  getAppPreferredLanguage?: () => string;
+  getPreferredLanguageList?: () => string[];
+  getSystemRegion?: () => string;
+  getSystemLocale: () => string;
+  getSystemLocaleInstance: () => Intl.Locale | null;
+}
+
 /** LocalizationKit i18n date APIs require intl.Locale, not a tag string or ECMAScript Intl.Locale. */
 function toKitLocale(localeTag: string): intl.Locale {
   return new intl.Locale(localeTag || 'zh-CN');
@@ -306,9 +320,33 @@ function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, local
 export function initLocaleAndStringProviders(
   context?: common.UIAbilityContext,
   messenger?: Messenger | null,
+  systemReads?: LocaleSystemReads,
 ): LocaleAndStringProvider {
   // Get system locale information
   let systemLocale: Intl.Locale | null = null
+
+  // Test seam: presence is fixed per boot, so the typeof checks run once here.
+  const appPreferredLanguageRead: (() => string) | undefined = systemReads !== undefined
+    ? systemReads.getAppPreferredLanguage
+    : (typeof i18n.System.getAppPreferredLanguage === 'function'
+      ? (): string => i18n.System.getAppPreferredLanguage()
+      : undefined);
+  const preferredLanguageListRead: (() => string[]) | undefined = systemReads !== undefined
+    ? systemReads.getPreferredLanguageList
+    : (typeof i18n.System.getPreferredLanguageList === 'function'
+      ? (): string[] => i18n.System.getPreferredLanguageList()
+      : undefined);
+  const systemRegionRead: (() => string) | undefined = systemReads !== undefined
+    ? systemReads.getSystemRegion
+    : (typeof i18n.System.getSystemRegion === 'function'
+      ? (): string => i18n.System.getSystemRegion()
+      : undefined);
+  const systemLocaleRead: () => string = systemReads !== undefined
+    ? systemReads.getSystemLocale
+    : (): string => i18n.getSystemLocale();
+  const systemLocaleInstanceRead: () => Intl.Locale | null = systemReads !== undefined
+    ? systemReads.getSystemLocaleInstance
+    : (): Intl.Locale | null => i18n.System.getSystemLocaleInstance();
 
   /** HarmonyOS uses "default" (not empty string) to clear app preferred language. */
   const isFollowSystemAppLanguage = (appLang: string): boolean =>
@@ -316,15 +354,15 @@ export function initLocaleAndStringProviders(
 
   const readAppPreferredLanguageTag = (): string => {
     try {
-      if (typeof i18n.System.getAppPreferredLanguage === 'function') {
-        const appLang = i18n.System.getAppPreferredLanguage();
+      if (appPreferredLanguageRead !== undefined) {
+        const appLang = appPreferredLanguageRead();
         if (!isFollowSystemAppLanguage(appLang)) {
           // The docs don't specify what getAppPreferredLanguage (available since API 9)
           // returns when the app follows the system. Observed on device: instead of
           // 'default' it may return a system-derived tag (e.g. 'en-Latn'). Matching the
           // system locale means the app never pinned a language, so keep using the
           // system preferred language list (which carries the region).
-          const systemDerived = convertLocaleIdentifierToLanguageTag(i18n.getSystemLocale() || '');
+          const systemDerived = convertLocaleIdentifierToLanguageTag(systemLocaleRead() || '');
           if (systemDerived && appLang.toLowerCase() === systemDerived.toLowerCase()) {
             return '';
           }
@@ -343,8 +381,8 @@ export function initLocaleAndStringProviders(
     // getPreferredLanguages): entries carry a region (en -> en-US). The system locale
     // (language + region settings) may have none (en -> en-Latn), which loses the region.
     try {
-      if (typeof i18n.System.getPreferredLanguageList === 'function') {
-        const languages = i18n.System.getPreferredLanguageList();
+      if (preferredLanguageListRead !== undefined) {
+        const languages = preferredLanguageListRead();
         if (languages && languages.length > 0 && languages[0]) {
           return languages[0];
         }
@@ -356,7 +394,7 @@ export function initLocaleAndStringProviders(
       if (systemLocale) {
         return systemLocale.toString() || 'zh-CN';
       }
-      return i18n.getSystemLocale() || 'zh-CN';
+      return systemLocaleRead() || 'zh-CN';
     } catch (e) {
       ComposeLogger.w(TAG, '__locale_getLanguageTag failed, using default value');
       return 'zh-CN';
@@ -385,7 +423,7 @@ export function initLocaleAndStringProviders(
   };
 
   try {
-    systemLocale = i18n.System.getSystemLocaleInstance()
+    systemLocale = systemLocaleInstanceRead()
   } catch (e) {
     ComposeLogger.w(TAG, `Failed to get system locale, using default value: ${JSON.stringify(e)}`)
     try {
@@ -432,13 +470,13 @@ export function initLocaleAndStringProviders(
         }
         // Prefer the system "country/region" setting for the region fallback; the old
         // split('-')[1] mistook script codes (Latn/Hans) for the region.
-        if (typeof i18n.System.getSystemRegion === 'function') {
-          const sysRegion = i18n.System.getSystemRegion()
+        if (systemRegionRead !== undefined) {
+          const sysRegion = systemRegionRead()
           if (sysRegion) {
             return sysRegion
           }
         }
-        const locale = i18n.getSystemLocale()
+        const locale = systemLocaleRead()
         const parts = locale.split('-')
         if (parts.length >= 2) {
           return parts[1] || 'CN'
