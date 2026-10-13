@@ -309,7 +309,7 @@ export struct SkiaRenderCompose {
           })
           .focusable(true) // Must set to true to allow XComponent to receive focus; otherwise, keyboard events cannot be listened to
           .defaultFocus(true)
-
+          .id(this.componentId)
 
         NodeContainer(this.host.foreRootView).size({ width: '100%', height: '100%' })
 

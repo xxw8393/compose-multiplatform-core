@@ -11,6 +11,7 @@ pluginManagement {
         }
          */
         if (true /* In JetBrains Fork */) {
+            mavenLocal()
             mavenCentral()
             google()
             maven {

@@ -5,6 +5,70 @@
 
 set -euo pipefail
 
+usage() {
+cat <<'EOF'
+Usage: ./scripts/build-ohos.sh [options]
+
+OHOS / Compose CI build wrapper (publishComposeJbToMavenLocal).
+
+Options (append matching Gradle -P flags for acceptance / diagnostics builds):
+  --ohos-debug-enabled            -Pandroidx.kLogLevel=DEBUG
+  --ohos-trace-enabled            -Pandroidx.ohosTraceEnabled=true
+  --ohos-ltpo-diagnostics-enabled -Pandroidx.ohosLtpoDiagnostics=true
+  -h, --help                      Show this help
+
+Example (all three options):
+  ./scripts/build-ohos.sh \
+    --ohos-debug-enabled \
+    --ohos-trace-enabled \
+    --ohos-ltpo-diagnostics-enabled
+
+Environment:
+  ENABLE_ANDROID, ENABLE_OHOS_ARM64, ENABLE_OHOS_X64, ENABLE_UIKIT,
+  RETRY_MAX_ATTEMPTS, RETRY_DELAY_SECONDS, GRADLE_USER_HOME, JAVA_HOME,
+  ANDROID_HOME, ANDROID_SDK_ROOT
+EOF
+}
+
+OHOS_DEBUG_ENABLED=false
+OHOS_TRACE_ENABLED=false
+OHOS_LTPO_DIAGNOSTICS_ENABLED=false
+
+while [ "$#" -gt 0 ]; do
+case "$1" in
+ --ohos-debug-enabled)
+   OHOS_DEBUG_ENABLED=true
+   shift
+   ;;
+ --ohos-trace-enabled)
+   OHOS_TRACE_ENABLED=true
+   shift
+   ;;
+ --ohos-ltpo-diagnostics-enabled)
+   OHOS_LTPO_DIAGNOSTICS_ENABLED=true
+   shift
+   ;;
+ -h|--help)
+   usage
+   exit 0
+   ;;
+ --)
+   shift
+   break
+   ;;
+ -*)
+   echo "ERROR: Unknown option: $1" >&2
+   usage >&2
+   exit 1
+   ;;
+ *)
+   echo "ERROR: Unexpected argument: $1" >&2
+   usage >&2
+   exit 1
+   ;;
+esac
+done
+
 RETRY_MAX_ATTEMPTS="${RETRY_MAX_ATTEMPTS:-3}"
 RETRY_DELAY_SECONDS="${RETRY_DELAY_SECONDS:-10}"
 ENABLE_ANDROID="${ENABLE_ANDROID:-true}"
@@ -104,5 +168,23 @@ fi
 
 COMPOSE_PLATFORMS_ARG="$(IFS=,; echo "${COMPOSE_PLATFORMS[*]}")"
 
+GRADLE_EXTRA_ARGS=("-Pcompose.platforms=$COMPOSE_PLATFORMS_ARG")
+if [ "$OHOS_DEBUG_ENABLED" = "true" ]; then
+GRADLE_EXTRA_ARGS+=("-Pandroidx.kLogLevel=DEBUG")
+fi
+if [ "$OHOS_TRACE_ENABLED" = "true" ]; then
+GRADLE_EXTRA_ARGS+=("-Pandroidx.ohosTraceEnabled=true")
+fi
+if [ "$OHOS_LTPO_DIAGNOSTICS_ENABLED" = "true" ]; then
+GRADLE_EXTRA_ARGS+=("-Pandroidx.ohosLtpoDiagnostics=true")
+fi
+
+if [ "$OHOS_DEBUG_ENABLED" = "true" ] || [ "$OHOS_TRACE_ENABLED" = "true" ] || [ "$OHOS_LTPO_DIAGNOSTICS_ENABLED" = "true" ]; then
+echo "[build-ohos] OHOS diagnostics Gradle properties:"
+[ "$OHOS_DEBUG_ENABLED" = "true" ] && echo "  -Pandroidx.kLogLevel=DEBUG"
+[ "$OHOS_TRACE_ENABLED" = "true" ] && echo "  -Pandroidx.ohosTraceEnabled=true"
+[ "$OHOS_LTPO_DIAGNOSTICS_ENABLED" = "true" ] && echo "  -Pandroidx.ohosLtpoDiagnostics=true"
+fi
+
 #run_with_dependency_retry "downloadAndroidSdk" ./jbdeps/android-sdk/downloadAndroidSdk
-run_with_dependency_retry "publishComposeJbToMavenLocal" ./gradlew :mpp:publishComposeJbToMavenLocal "-Pcompose.platforms=$COMPOSE_PLATFORMS_ARG"
+run_with_dependency_retry "publishComposeJbToMavenLocal" ./gradlew :mpp:publishComposeJbToMavenLocal "${GRADLE_EXTRA_ARGS[@]}"
