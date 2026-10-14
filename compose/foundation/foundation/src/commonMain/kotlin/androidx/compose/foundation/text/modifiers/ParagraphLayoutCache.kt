@@ -567,12 +567,7 @@ internal class ParagraphLayoutCache(
             trace("compose:text:prefetch:fast_path_miss:layout_direction") {}
             return false
         }
-        val effectiveMaxWidth =
-            when {
-                constraints.maxWidth > 0 && constraints.maxWidth != Constraints.Infinity ->
-                    constraints.maxWidth
-                else -> Constraints.Infinity
-            }
+        val effectiveMaxWidth = constraints.maxWidth
         val prefetchedParagraphWidth = prefetchedLayout.paragraph.width.ceilToIntPx()
         if (
             effectiveMaxWidth != Constraints.Infinity &&
