@@ -35,6 +35,7 @@ import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.arkui.TouchEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -344,6 +345,7 @@ internal class ComposeSceneMediator(
     private val pointerInputRouter by lazy {
         OhosComposePointerInputRouter(
             scene = { scene },
+            inputModeManager = tempPlatformContext.inputModeManager,
             heldModifiers = heldPointerKeyboardModifiers,
             activeChangedPointers = activeChangedPointers,
             suppressGc = ::suppressGCIfNeed,
@@ -353,6 +355,7 @@ internal class ComposeSceneMediator(
     private val keyInputRouter by lazy {
         OhosComposeKeyInputRouter(
             textInputService = textInputService,
+            inputModeManager = tempPlatformContext.inputModeManager,
             scene = { scene },
             heldModifiers = heldPointerKeyboardModifiers,
             pointerInputRouter = pointerInputRouter,
@@ -714,6 +717,9 @@ internal class ComposeSceneMediator(
         if (changedPointers.isEmpty()) {
             return false
         }
+        if (eventType == PointerEventType.Press) {
+            tempPlatformContext.inputModeManager.requestInputMode(InputMode.Touch)
+        }
 
         // remove the inactive touches.
         activeChangedPointers.removeIf { (_, pointer) -> !pointer.pressed }
@@ -779,6 +785,12 @@ internal class ComposeSceneMediator(
                 event.readNumber(AXIS_Y).toFloat() * density,
             )
 
+        if (
+            dispatch.eventType == PointerEventType.Scroll ||
+                dispatch.eventType == PointerEventType.PanStart
+        ) {
+            tempPlatformContext.inputModeManager.requestInputMode(InputMode.Touch)
+        }
         val result =
             scene.sendPointerEvent(
                 eventType = dispatch.eventType,
