@@ -92,6 +92,24 @@ val LocalPlatformInsetsHolder = staticCompositionLocalOf<PlatformInsetsHolder> {
     error("No PlatformInsetsHolder provided")
 }
 
+/**
+ * OHOS-side opt-in for display-cutout side avoidance.
+ *
+ * By default (`false`, the 1.9.2 semantics) raw left/right cutout avoid-rects — e.g. the
+ * fold-out landscape camera hole or status-bar remnants — are clipped at the source and
+ * stay out of every insets consumer ([WindowInsets.displayCutout], safeDrawing,
+ * safeContent), so generic consumers are not pushed aside by machine-specific cutouts.
+ *
+ * Set to `true` if the app explicitly wants to avoid side cutouts (cutout positions vary
+ * per device model and are the app's own adaptation decision). The raw side values then
+ * flow into [WindowInsets.displayCutout] and the derived safe areas again; changes take
+ * effect on the next composition.
+ */
+@InternalComposeApi
+object OhosCutoutSideAvoidance {
+    var enabled: Boolean by mutableStateOf(false)
+}
+
 /** Dynamic Compose 1.12 window-insets view over the OHOS avoid-area holder. */
 @OptIn(InternalComposeUiApi::class)
 internal class OhosPlatformWindowInsets(
@@ -153,9 +171,14 @@ internal class OhosPlatformWindowInsets(
                     )
                 else -> holder.displayCutout
             }
-        return cutoutInsets
+        val afterExclusions = cutoutInsets
             .excludeTopCoveredByStatusBar(holder.statusBars, isImmersiveLayout)
             .excludeBottomCoveredByNavigationBar(holder.navigationBars, isImmersiveLayout)
+        // 1.9.2 semantics (ba0d1f24dbe): safeDrawing unions displayCutout.only(Top). Raw
+        // side cutouts are machine-specific and excluded from all consumers by default;
+        // apps that want to avoid them opt in via OhosCutoutSideAvoidance.
+        return if (OhosCutoutSideAvoidance.enabled) afterExclusions
+        else PlatformInsetsValues(left = 0, top = afterExclusions.top, right = 0, bottom = afterExclusions.bottom)
     }
 
     override val captionBar: PlatformInsets = dynamic {
