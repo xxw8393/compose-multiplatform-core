@@ -3703,36 +3703,38 @@ internal class AccessibilityMediator(
         }
         info.setOperationActions(actions)
 
-        // 显式 [Role.Button] 的节点按「按钮」惯例由读屏/类型处理；勿用 componentType==Button 排除：无 Text 语义时
-        // Tier4 会把可点叶子推断为 Button，但仍应提示操作（否则像「纯文本」却无 hint）。
-        // 部分 XComponent/读屏不播报 hintText：在「有主文案」时把操作提示并入 accessibilityText，保证能听见。
+        // Only announce explicit action labels, identifying click and long-click separately.
         val semanticsErrorForHint = config.getOrNull(SemanticsProperties.Error)
         if (
             semanticsErrorForHint == null &&
-            isEnabled &&
-            role != Role.Button &&
-            (hasOnClick || hasClickFallbackAction || hasOnLongClick)
+                isEnabled &&
+                (hasOnClick || hasClickFallbackAction || hasOnLongClick)
         ) {
             val hintParts = mutableListOf<String>()
             if (hasOnClick || hasClickFallbackAction) {
                 val clickHint =
-                    onClickAction?.label?.takeUnless { it.isEmpty() }
-                        ?: expandAction?.label?.takeUnless { it.isEmpty() }
-                        ?: collapseAction?.label?.takeUnless { it.isEmpty() }
-                        ?: dismissAction?.label?.takeUnless { it.isEmpty() }
-                        ?: ARKUI_ACCESSIBILITY_DEFAULT_CLICK_ACTION_DESCRIPTION
-                hintParts.add(clickHint)
+                    onClickAction?.label?.takeUnless { it.isBlank() }
+                        ?: expandAction?.label?.takeUnless { it.isBlank() }
+                        ?: collapseAction?.label?.takeUnless { it.isBlank() }
+                        ?: dismissAction?.label?.takeUnless { it.isBlank() }
+                clickHint?.let {
+                    hintParts.add("${ARKUI_ACCESSIBILITY_DEFAULT_CLICK_ACTION_DESCRIPTION}:$it")
+                }
             }
             if (hasOnLongClick) {
-                hintParts.add(
-                    onLongClickAction?.label?.takeUnless { it.isEmpty() }
-                        ?: ARKUI_ACCESSIBILITY_DEFAULT_LONG_CLICK_ACTION_DESCRIPTION,
-                )
+                onLongClickAction
+                    ?.label
+                    ?.takeUnless { it.isBlank() }
+                    ?.let {
+                        hintParts.add(
+                            "${ARKUI_ACCESSIBILITY_DEFAULT_LONG_CLICK_ACTION_DESCRIPTION}:$it"
+                        )
+                    }
             }
             if (hintParts.isNotEmpty()) {
                 val hintStr = hintParts.joinToString("，")
-                // 与 Error 路径误用 isHint 区分：本节点是带补充说明的控件，不是「整段即 hint」装饰行。
-                info.setIsHint(false)
+                // Enable screen-reader announcement of the non-empty action hint.
+                info.setIsHint(true)
                 info.setHintText(hintStr)
             }
         }
