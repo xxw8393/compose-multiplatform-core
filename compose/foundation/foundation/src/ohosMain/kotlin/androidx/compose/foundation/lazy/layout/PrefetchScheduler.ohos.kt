@@ -58,7 +58,26 @@ internal class OhosPrefetchScheduler(private val platformScheduler: PlatformPref
 
     private companion object {
         init {
-            ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled = true
+            // Pausable precomposition in prefetch breaks the SubcomposeLayout slot-reuse
+            // invariant: while a paused precomposition is pending across frames, the claimed
+            // node's slotId has already been rewritten, yet the previous item key's
+            // saveable-state registration is still alive. Recomposing that key inside this
+            // window registers it twice and trips the require() in SaveableStateHolder
+            // ("Key ... was used multiple times"), aborting the process. Confirmed on both
+            // emulator and real device; the underlying defect is tracked upstream as
+            // b/455589928 (open).
+            //
+            // Until the upstream fix lands, OHOS defaults to the non-pausable path: each
+            // prefetch request composes and applies synchronously in a single execution, so
+            // the window cannot exist. Prefetch itself stays enabled
+            // (isLazyLayoutPrefetchEnabled), and text prelayout is governed by its own flag
+            // below. No OHOS-side feature depends on pausable mode. Restore to true once
+            // upstream ships the fix.
+            //
+            // Note: this init runs once at class load (the first Lazy layout in the process)
+            // and overrides earlier app-side writes of these flags; apps may still change
+            // them afterwards.
+            ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled = false
             ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled = true
         }
     }
