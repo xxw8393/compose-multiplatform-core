@@ -22,6 +22,8 @@ const TAG = 'PhysicalKeyboardManager';
 const MSG_PHYSICAL_KEYBOARD_CHANGED = 'compose.ui:PhysicalKeyboard.changed';
 /** Any inputDevice add/remove (mouse, keyboard, …); Kotlin may end a stale IME session. */
 const MSG_INPUT_DEVICE_CHANGED = 'compose.ui:InputDevice.changed';
+/** '1'/'0' mouse presence transitions; '1' re-opens the Kotlin mouse-event gate. */
+const MSG_MOUSE_PRESENCE = 'compose.ui:Mouse.presence';
 
 /** KeyCode.KEYCODE_A — letter keys a mouse side-button device typically does not report. */
 const KEYCODE_A: number = 2017;
@@ -53,6 +55,20 @@ interface DeviceSnapshot {
 export class PhysicalKeyboardManager {
   private messenger: Messenger;
   private connected: boolean = false;
+  /** Last reported mouse presence; only transition changes are sent to Kotlin. */
+  private mouseConnected: boolean = false;
+  /** Set by [scanDevices]: whether any device with a 'mouse' source was seen this scan. */
+  private scanSawMouse: boolean = false;
+  /**
+   * Ids of real pointer mice from the latest scan. Removal is decided from change events
+   * (the list may lag); [suppressScanMouse] keeps a lagging scan from undoing that decision.
+   */
+  private mouseIds: Set<number> = new Set();
+  /**
+   * True after a 'remove' event emptied [mouseIds], until the next 'add'. While set, scans
+   * cannot report the mouse back (the list may still contain the removed device as a ghost).
+   */
+  private suppressScanMouse: boolean = false;
   private disposed: boolean = false;
   private listening: boolean = false;
   private generation: number = 0;
@@ -77,6 +93,7 @@ export class PhysicalKeyboardManager {
     this.scanDevices().then((connected: boolean) => {
       if (!this.disposed && generation === this.generation) {
         this.updateConnected(connected);
+        this.updateMousePresence();
       }
     }).catch((e: Error) => {
       if (!this.disposed) {
@@ -107,16 +124,29 @@ export class PhysicalKeyboardManager {
     this.listening = false;
   }
 
-  private async onDeviceChange(_data: PhysicalKeyboardDeviceChange): Promise<void> {
+  private async onDeviceChange(data: PhysicalKeyboardDeviceChange): Promise<void> {
     // A newer device event invalidates every older in-flight scan. This prevents a slow snapshot
     // taken before hotplug from overwriting the latest connected state.
     const generation = ++this.generation;
+    if (data.type === 'remove') {
+      // The device list may briefly lag behind the change event, so removal is decided from
+      // the event itself: once every known pointer-mouse interface got a 'remove', report the
+      // mouse gone immediately instead of waiting for a (possibly stale) scan.
+      const wasMouse: boolean = this.mouseIds.delete(data.deviceId);
+      if (wasMouse && this.mouseIds.size === 0) {
+        this.suppressScanMouse = true;
+        this.updateMousePresence();
+      }
+    } else {
+      this.suppressScanMouse = false;
+    }
     try {
       const connected: boolean = await this.scanDevices();
       if (this.disposed || generation !== this.generation) {
         return;
       }
       this.updateConnected(connected);
+      this.updateMousePresence();
       // Notify even when alphabetic-keyboard presence is unchanged (e.g. gaming mouse HID).
       this.messenger.send(MSG_INPUT_DEVICE_CHANGED, '1');
     } catch (e) {
@@ -142,17 +172,25 @@ export class PhysicalKeyboardManager {
 
     // Same vendor+product as a mouse interface → keyboard HID is usually a companion.
     const mouseVendorProducts: Set<string> = new Set();
+    const mouseIds: Set<number> = new Set();
     for (let i = 0; i < snapshots.length; ++i) {
       const info: inputDevice.InputDeviceData = snapshots[i].info;
       const sources: string[] = info.sources ?? [];
       if (sources.indexOf('mouse') < 0) {
         continue;
       }
+      if (this.isRealPointerMouse(info, sources)) {
+        mouseIds.add(snapshots[i].id);
+      }
       const vendor: number = info.vendor ?? 0;
       const product: number = info.product ?? 0;
       if (vendor > 0 && product > 0) {
         mouseVendorProducts.add(`${vendor}:${product}`);
       }
+    }
+    this.scanSawMouse = mouseIds.size > 0;
+    if (!this.suppressScanMouse) {
+      this.mouseIds = mouseIds;
     }
 
     for (let i = 0; i < snapshots.length; ++i) {
@@ -166,6 +204,27 @@ export class PhysicalKeyboardManager {
       }
     }
     return false;
+  }
+
+  /**
+   * True only for a device that actually moves the visible cursor. Built-in modules also
+   * report a 'mouse' source (touchscreen pointer capability, fingerprint gesture emulation,
+   * virtual devices); they never disappear, so counting them would keep mouse presence true
+   * forever after an external mouse is unplugged.
+   */
+  private isRealPointerMouse(info: inputDevice.InputDeviceData, sources: string[]): boolean {
+    if (sources.indexOf('touch') >= 0) {
+      return false;
+    }
+    const name: string = info.name ?? '';
+    if (name.toLowerCase().indexOf('fingerprint') >= 0) {
+      return false;
+    }
+    // isVirtual is @since API 23; Reflect + runtime gate for API 17 HAR compile.
+    if (deviceInfo.sdkApiVersion >= 23 && Reflect.get(info as Object, 'isVirtual') === true) {
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -227,5 +286,16 @@ export class PhysicalKeyboardManager {
     this.connected = connected;
     ComposeLogger.i(TAG, `Physical keyboard connected=${connected}`);
     this.messenger.send(MSG_PHYSICAL_KEYBOARD_CHANGED, connected ? '1' : '0');
+  }
+
+  /** Reports mouse presence transitions so Kotlin can gate mouse events after removal. */
+  private updateMousePresence(): void {
+    const present: boolean = this.scanSawMouse && !this.suppressScanMouse;
+    if (this.disposed || present === this.mouseConnected) {
+      return;
+    }
+    this.mouseConnected = present;
+    ComposeLogger.i(TAG, `Mouse connected=${this.mouseConnected}`);
+    this.messenger.send(MSG_MOUSE_PRESENCE, this.mouseConnected ? '1' : '0');
   }
 }

@@ -623,6 +623,16 @@ internal class ComposeSceneMediator(
     private fun retrieveInteropTransaction(): ArkUIInteropTransaction =
         interopContext.retrieve()
 
+    /** Mouse device hot-unplugged; clears hover via a synthesized "cursor left the window" move. */
+    fun onMouseDeviceRemoved() {
+        pointerInputRouter.sendMouseRemoved()
+    }
+
+    /** Mouse presence returned (re-plug); stop dropping mouse events. */
+    fun onMouseDeviceRestored() {
+        pointerInputRouter.onMouseDeviceRestored()
+    }
+
     /** True when native touch/axis JSON carries non-zero scroll delta (BUG-SC-01 diagnostics). */
     internal fun touchEventHasScrollDelta(event: napi_value): Boolean {
         val density = controller.rawDensity
