@@ -93,17 +93,18 @@ val LocalPlatformInsetsHolder = staticCompositionLocalOf<PlatformInsetsHolder> {
 }
 
 /**
- * OHOS-side opt-in for display-cutout side avoidance.
+ * OHOS-side opt-in for display-cutout side/bottom avoidance.
  *
- * By default (`false`, the 1.9.2 semantics) raw left/right cutout avoid-rects — e.g. the
- * fold-out landscape camera hole or status-bar remnants — are clipped at the source and
- * stay out of every insets consumer ([WindowInsets.displayCutout], safeDrawing,
- * safeContent), so generic consumers are not pushed aside by machine-specific cutouts.
+ * By default (`false`, the 1.9.2 semantics `displayCutout.only(Top)`) raw left/right/bottom
+ * cutout avoid-rects — e.g. the fold-out landscape camera hole or status-bar remnants —
+ * are clipped at the source and stay out of every insets consumer
+ * ([WindowInsets.displayCutout], safeDrawing, safeContent), so generic consumers are not
+ * pushed aside by machine-specific cutouts; only the cutout's top participates.
  *
- * Set to `true` if the app explicitly wants to avoid side cutouts (cutout positions vary
- * per device model and are the app's own adaptation decision). The raw side values then
- * flow into [WindowInsets.displayCutout] and the derived safe areas again; changes take
- * effect on the next composition.
+ * Set to `true` if the app explicitly wants to avoid the raw side/bottom cutouts (cutout
+ * positions vary per device model and are the app's own adaptation decision). The raw
+ * four-side values then flow into [WindowInsets.displayCutout] and the derived safe areas
+ * again; changes take effect on the next composition.
  */
 @InternalComposeApi
 object OhosCutoutSideAvoidance {
@@ -174,11 +175,12 @@ internal class OhosPlatformWindowInsets(
         val afterExclusions = cutoutInsets
             .excludeTopCoveredByStatusBar(holder.statusBars, isImmersiveLayout)
             .excludeBottomCoveredByNavigationBar(holder.navigationBars, isImmersiveLayout)
-        // 1.9.2 semantics (ba0d1f24dbe): safeDrawing unions displayCutout.only(Top). Raw
-        // side cutouts are machine-specific and excluded from all consumers by default;
-        // apps that want to avoid them opt in via OhosCutoutSideAvoidance.
+        // 1.9.2 semantics (ba0d1f24dbe): safeDrawing unions displayCutout.only(Top) —
+        // only the cutout's top participates; left/right/bottom are machine-specific
+        // and excluded by default. Apps that want to avoid them opt in via
+        // OhosCutoutSideAvoidance.
         return if (OhosCutoutSideAvoidance.enabled) afterExclusions
-        else PlatformInsetsValues(left = 0, top = afterExclusions.top, right = 0, bottom = afterExclusions.bottom)
+        else PlatformInsetsValues(left = 0, top = afterExclusions.top, right = 0, bottom = 0)
     }
 
     override val captionBar: PlatformInsets = dynamic {
