@@ -185,6 +185,16 @@ internal class ComposeArkUIViewContainer(
             }
             ""
         }
+        // Mouse hot-unplug: no OS pointer event exists for a disappearing cursor, so hovered
+        // nodes would stay stuck; synthesize a "cursor left the window" move to reset hover.
+        // '0' = mouse gone; '1' = re-plug, stop dropping mouse events.
+        messenger.onReceive("compose.ui:Mouse.presence") { message ->
+            when (message) {
+                "0" -> mediator?.onMouseDeviceRemoved()
+                "1" -> mediator?.onMouseDeviceRestored()
+            }
+            ""
+        }
     }
 
     private val systemBackImeInterceptor = SystemBackImeInterceptor(
