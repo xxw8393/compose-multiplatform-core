@@ -3,7 +3,7 @@
         "Name": "kotlin",
         "License": "Apache License - v 2.0",
         "License File": "LICENSE",
-        "Version Number": "2.4.0-ST.0.4.0-0935",
+        "Version Number": "2.4.20-0.1.0-02",
         "Owner": "kmp-cmp@eazytec.com",
         "Upstream URL": "https://github.com/JetBrains/kotlin",
         "Description": "The Kotlin Programming Language"
@@ -12,7 +12,7 @@
         "Name": "kotlinx-atomicfu",
         "License": "Apache License - v 2.0",
         "License File": "LICENSE",
-        "Version Number": "0.33.0-0.4.0",
+        "Version Number": "0.33.0-0.1.0-02",
         "Owner": "kmp-cmp@eazytec.com",
         "Upstream URL": "https://github.com/Kotlin/kotlinx.atomicfu",
         "Description": "Atomic operations for Kotlin"
@@ -21,7 +21,7 @@
         "Name": "kotlinx-coroutines",
         "License": "Apache License - v 2.0",
         "License File": "LICENSE",
-        "Version Number": "1.10.2-0.3.0",
+        "Version Number": "1.11.0-0.1.0-02",
         "Owner": "kmp-cmp@eazytec.com",
         "Upstream URL": "https://github.com/Kotlin/kotlinx.coroutines",
         "Description": "Library support for Kotlin coroutines"
@@ -30,7 +30,7 @@
         "Name": "kotlinx-datetime",
         "License": "Apache License - v 2.0",
         "License File": "LICENSE",
-        "Version Number": "0.7.1-0.3.0",
+        "Version Number": "0.8.0-0.1.0-02",
         "Owner": "kmp-cmp@eazytec.com",
         "Upstream URL": "https://github.com/Kotlin/kotlinx-datetime",
         "Description": "Kotlin multiplatform date/time library"
@@ -39,7 +39,7 @@
         "Name": "kotlinx-serialization",
         "License": "Apache License - v 2.0",
         "License File": "LICENSE",
-        "Version Number": "1.9.1-0.3.0",
+        "Version Number": "1.11.0-0.1.0-02",
         "Owner": "kmp-cmp@eazytec.com",
         "Upstream URL": "https://github.com/Kotlin/kotlinx.serialization",
         "Description": "Kotlin multiplatform serialization"
@@ -48,7 +48,7 @@
         "Name": "skiko",
         "License": "Apache License - v 2.0",
         "License File": "LICENSE",
-        "Version Number": "0.150.1-0.1.0-03",
+        "Version Number": "0.150.1",
         "Owner": "kmp-cmp@eazytec.com",
         "Upstream URL": "https://github.com/JetBrains/skiko",
         "Description": "Kotlin UI bindings for Skia"
