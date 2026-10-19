@@ -112,8 +112,10 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.ohosNativeKeyParamsToComposeKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.OhosInputCoexistence
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputCoexistenceFlags
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.IntSize
@@ -173,6 +175,12 @@ internal class ComposeArkUIViewContainer(
 ) : BasicArkUIViewController(coroutineDispatcher) {
 
     init {
+        // Multi-input coexistence (mouse hover alive during touch) is a platform opt-in: the
+        // framework default is off (upstream behavior on every platform), OHOS turns it on here
+        // at container init, before any pointer event can be dispatched. Apps can flip the
+        // default via OhosInputCoexistence before creating the first view; not a runtime toggle.
+        PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled =
+            OhosInputCoexistence.isHoverTouchCoexistenceEnabled
         messenger.onReceive(COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION) { _ ->
             val focusManager = mediator?.scene?.focusManager
             if (focusManager != null) {

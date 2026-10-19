@@ -97,8 +97,10 @@ internal class PointerInputEventProcessor(val root: LayoutNode) {
                 // are pressed: touch streams omit or merge the hovering mouse, and without hit
                 // testing hover tracking cannot be established mid-touch (no Enter on move-in).
                 // This only affects hover delivery; pressed-pointer hit paths are untouched.
+                // Platform opt-in (PointerInputCoexistenceFlags); off = upstream condition only.
                 val hoverCapableDuringPress =
-                    pointerInputChange.type == PointerType.Mouse &&
+                    PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled &&
+                        pointerInputChange.type == PointerType.Mouse &&
                         !pointerInputChange.pressed &&
                         !pointerInputChange.previousPressed
                 if (isHover || hoverCapableDuringPress ||

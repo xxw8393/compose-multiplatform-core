@@ -387,6 +387,11 @@ internal class Node(val modifierNode: Modifier.Node) : NodeParent() {
      * Ids of hover-capable (Mouse) pointers this node has tracked. They survive touch-only events
      * that omit the hovering mouse, so Enter/Exit tracking is not severed mid-touch. The set is
      * bounded by the number of mouse pointers (typically one).
+     *
+     * Populated only while PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled is set
+     * (platform opt-in). While it is off the set stays empty, so [tracksHoverPointer] is always
+     * false and the two sites consulting this set below (the not-hit early return and the
+     * pointerIds cleanup) reduce to the original upstream conditions.
      */
     private val hoverPointerIds = HashSet<Long>()
 
@@ -530,7 +535,9 @@ internal class Node(val modifierNode: Modifier.Node) : NodeParent() {
             val change = changes.valueAt(j)
 
             if (pointerIds.contains(keyValue)) {
-                if (change.type == PointerType.Mouse) {
+                if (PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled &&
+                    change.type == PointerType.Mouse
+                ) {
                     hoverPointerIds.add(keyValue)
                 }
                 val prevPosition = change.previousPosition

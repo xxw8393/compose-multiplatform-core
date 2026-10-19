@@ -32,6 +32,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputCoexistenceFlags
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isAltPressed
@@ -116,6 +117,11 @@ internal class OhosComposePointerInputRouter(
      * clear hover (the with-touch unplug bug this replaces).
      */
     fun sendMouseRemoved() {
+        // Coexistence off = original upstream behavior: skip the synthesis entirely (and the
+        // zombie gate below, which is only meaningful paired with it). With upstream
+        // isOutOfBounds semantics, the riding out-of-bounds mouse change would cancel
+        // in-progress touch gestures, so a partial gate is not safe.
+        if (!PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled) return
         mouseDeviceGone = true
         // No mouse event ever seen → no hover was established → nothing to reset.
         if (lastMousePosition == null) return
