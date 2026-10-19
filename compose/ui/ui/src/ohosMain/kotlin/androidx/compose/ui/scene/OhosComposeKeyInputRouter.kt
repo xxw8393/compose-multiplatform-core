@@ -22,11 +22,13 @@ package androidx.compose.ui.scene
 
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.utf16CodePoint
 import androidx.compose.ui.platform.textinput.TextInputService
 
 /**
@@ -35,6 +37,7 @@ import androidx.compose.ui.platform.textinput.TextInputService
 @OptIn(InternalComposeApi::class)
 internal class OhosComposeKeyInputRouter(
     private val textInputService: TextInputService,
+    private val inputModeManager: InputModeManager,
     private val scene: () -> ComposeScene,
     private val heldModifiers: OhosHeldPointerKeyboardModifiers,
     private val pointerInputRouter: OhosComposePointerInputRouter,
@@ -44,6 +47,28 @@ internal class OhosComposeKeyInputRouter(
 
     fun dispatchKeyEvent(event: KeyEvent): Boolean {
         heldModifiers.track(event)
+        // Switch before dispatch: a focused control may consume navigation or typing keys.
+        if (
+            event.type == KeyEventType.KeyDown &&
+                (event.utf16CodePoint != 0 ||
+                    event.ohosToFocusDirection() != null ||
+                    when (event.key) {
+                        Key.Tab,
+                        Key.Enter,
+                        Key.NumPadEnter,
+                        Key.DirectionCenter,
+                        Key.MoveHome,
+                        Key.MoveEnd,
+                        Key.Backspace,
+                        Key.Delete,
+                        Key.Escape,
+                        Key.Menu,
+                        Key.F10 -> true
+                        else -> false
+                    })
+        ) {
+            inputModeManager.requestInputMode(InputMode.Keyboard)
+        }
         if (textInputService.onPreviewKeyEvent(event)) {
             return true
         }
@@ -99,11 +124,6 @@ internal class OhosComposeKeyInputRouter(
     private fun tryMoveFocusFromDirectionKey(event: KeyEvent): Boolean {
         val focusDirection = event.ohosToFocusDirection() ?: return false
         val currentScene = scene()
-        (currentScene as? BaseComposeScene)
-            ?.composeSceneContext
-            ?.platformContext
-            ?.inputModeManager
-            ?.requestInputMode(InputMode.Keyboard)
         return currentScene.focusManager.accessFocusOwner().moveFocus(focusDirection)
     }
 
@@ -121,6 +141,7 @@ internal class OhosComposeKeyInputRouter(
         }
         val anchor = focusManager.getFocusRect(afterLayout = true)?.center ?: return false
         pointerInputRouter.dispatchSyntheticSecondaryClick(anchor)
+        inputModeManager.requestInputMode(InputMode.Keyboard)
         return true
     }
 }

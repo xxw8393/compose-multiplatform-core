@@ -28,6 +28,8 @@ import androidx.compose.ui.arkui.TouchEvent
 import androidx.compose.ui.currentTimeMillis
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -48,6 +50,7 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 @OptIn(InternalComposeApi::class)
 internal class OhosComposePointerInputRouter(
     private val scene: () -> ComposeScene,
+    private val inputModeManager: InputModeManager,
     private val heldModifiers: OhosHeldPointerKeyboardModifiers,
     private val activeChangedPointers: MutableMap<PointerId, ComposeScenePointer>,
     private val suppressGc: (PointerEventType) -> Unit,
@@ -123,6 +126,7 @@ internal class OhosComposePointerInputRouter(
             kLog.w("ComposeSceneMediator", "scroll event dropped: no position")
             return false
         }
+        inputModeManager.requestInputMode(InputMode.Touch)
         val scrollPointers = listOf(
             ComposeScenePointer(
                 id = PointerId(0),
@@ -241,6 +245,7 @@ internal class OhosComposePointerInputRouter(
             else -> PointerEventType.ScaleChange
         }
         if (eventType == PointerEventType.ScaleStart) {
+            inputModeManager.requestInputMode(InputMode.Touch)
             pinchSession = OhosPinchSession(center = center, lastScale = scale)
         }
         val session = pinchSession

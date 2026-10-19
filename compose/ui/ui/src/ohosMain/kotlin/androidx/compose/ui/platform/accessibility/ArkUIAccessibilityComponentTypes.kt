@@ -18,7 +18,7 @@ package androidx.compose.ui.platform.accessibility
 
 internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_BUTTON = "Button"
 internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_CHECKBOX = "Checkbox"
-internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_RADIO_BUTTON = "RadioButton"
+internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_RADIO_BUTTON = "Radio"
 internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_SWITCH = "Switch"
 internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_IMAGE = "Image"
 internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_TAB = "Tab"
