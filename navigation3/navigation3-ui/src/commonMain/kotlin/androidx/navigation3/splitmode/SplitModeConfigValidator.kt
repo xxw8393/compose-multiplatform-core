@@ -10,6 +10,8 @@ internal object SplitModeConfigValidator {
     private val allowedFields = setOf(
         "enableWideWindowSplit",
         "enableSquareWindowSplit",
+        "wideSplit",
+        "squareSplit",
         "homePage",
         "fullScreenPages",
         "enableReducedContainerSize",
@@ -35,6 +37,18 @@ internal object SplitModeConfigValidator {
             fieldName = "enableSquareWindowSplit",
             errors = errors
         ) ?: false
+
+        val wideSplit = parseSplitPaneOptions(
+            rawValue = fieldValues["wideSplit"],
+            fieldName = "wideSplit",
+            warnings = warnings,
+        )
+
+        val squareSplit = parseSplitPaneOptions(
+            rawValue = fieldValues["squareSplit"],
+            fieldName = "squareSplit",
+            warnings = warnings,
+        )
 
         val homePage = parseNullableStringField(
             fieldValues = fieldValues,
@@ -69,6 +83,8 @@ internal object SplitModeConfigValidator {
         val config = SplitModeConfig(
             enableWideWindowSplit = enableWideWindowSplit,
             enableSquareWindowSplit = enableSquareWindowSplit,
+            wideSplit = wideSplit,
+            squareSplit = squareSplit,
             homePage = homePage,
             fullScreenPages = fullScreenPages,
             enableReducedContainerSize = enableReducedContainerSize,
@@ -175,9 +191,150 @@ internal object SplitModeConfigValidator {
         return deduplicated
     }
 
+    private fun parseSplitPaneOptions(
+        rawValue: String?,
+        fieldName: String,
+        warnings: MutableList<String>,
+    ): SplitPaneOptions {
+        if (rawValue == null) return SplitPaneOptions()
+
+        val fields = parseObjectFields(rawValue)
+        if (fields == null) {
+            warnings += "Field '$fieldName' must be an object; default split-pane settings will be used."
+            return SplitPaneOptions()
+        }
+
+        fields.keys
+            .filterNot { it == "ratio" || it == "isDraggable" }
+            .forEach { warnings += "Unknown config field '$fieldName.$it' will be ignored." }
+
+        return SplitPaneOptions(
+            ratio = parseRatioField(fields["ratio"], "$fieldName.ratio", warnings),
+            isDraggable = parseOptionalBooleanField(fields["isDraggable"], "$fieldName.isDraggable", warnings),
+        )
+    }
+
+    private fun parseRatioField(
+        rawValue: String?,
+        fieldName: String,
+        warnings: MutableList<String>,
+    ): Float {
+        val text = parseQuotedString(rawValue)
+        if (text == null) {
+            if (rawValue != null) {
+                warnings += "Field '$fieldName' must be a ratio string; it will fall back to 1:1."
+            }
+            return SplitModeConfig.SPLIT_RATIO
+        }
+
+        val match = RATIO_PATTERN.matchEntire(text)
+        if (match == null) {
+            warnings += "Field '$fieldName' must use the format 'positive integer | positive integer'; it will fall back to 1:1."
+            return SplitModeConfig.SPLIT_RATIO
+        }
+
+        val left = match.groupValues[1].toDoubleOrNull()
+        val right = match.groupValues[2].toDoubleOrNull()
+        if (left == null || right == null || !left.isFinite() || !right.isFinite() || left <= 0.0 || right <= 0.0) {
+            warnings += "Field '$fieldName' contains an unsupported ratio value; it will fall back to 1:1."
+            return SplitModeConfig.SPLIT_RATIO
+        }
+
+        // Normalize first so extremely large but valid operands never overflow when added.
+        val scale = maxOf(left, right)
+        return clampSplitRatio((left / scale / (left / scale + right / scale)).toFloat())
+    }
+
+    private fun parseOptionalBooleanField(
+        rawValue: String?,
+        fieldName: String,
+        warnings: MutableList<String>,
+    ): Boolean {
+        return when (rawValue) {
+            null -> false
+            "true" -> true
+            "false" -> false
+            else -> {
+                warnings += "Field '$fieldName' must be a boolean; it will fall back to false."
+                false
+            }
+        }
+    }
+
+    private fun parseQuotedString(rawValue: String?): String? {
+        if (rawValue == null || rawValue.length < 2 || rawValue.first() != '"' || rawValue.last() != '"') {
+            return null
+        }
+        return rawValue.substring(1, rawValue.length - 1)
+    }
+
+    private fun parseObjectFields(rawValue: String): Map<String, String>? {
+        val text = rawValue.trim()
+        if (!text.startsWith("{") || !text.endsWith("}")) return null
+
+        val fields = linkedMapOf<String, String>()
+        var index = 1
+        while (index < text.lastIndex) {
+            while (index < text.lastIndex && (text[index].isWhitespace() || text[index] == ',')) index++
+            if (index >= text.lastIndex) break
+            if (text[index] != '"') return null
+
+            val keyEnd = text.indexOf('"', index + 1)
+            if (keyEnd < 0) return null
+            val key = text.substring(index + 1, keyEnd)
+            index = keyEnd + 1
+            while (index < text.lastIndex && text[index].isWhitespace()) index++
+            if (index >= text.lastIndex || text[index] != ':') return null
+            index++
+            while (index < text.lastIndex && text[index].isWhitespace()) index++
+
+            val valueStart = index
+            var inString = false
+            var escaping = false
+            var nestedDepth = 0
+            while (index < text.lastIndex) {
+                val char = text[index]
+                when {
+                    escaping -> escaping = false
+                    inString && char == '\\' -> escaping = true
+                    char == '"' -> inString = !inString
+                    !inString && (char == '{' || char == '[') -> nestedDepth++
+                    !inString && (char == '}' || char == ']') -> {
+                        if (nestedDepth == 0) break
+                        nestedDepth--
+                    }
+                    !inString && char == ',' && nestedDepth == 0 -> break
+                }
+                index++
+            }
+            if (valueStart == index) return null
+            fields[key] = text.substring(valueStart, index).trim()
+            if (index < text.lastIndex && text[index] == ',') index++
+        }
+        return fields
+    }
+
+    private val RATIO_PATTERN = Regex("\\s*([1-9]\\d*)\\s*\\|\\s*([1-9]\\d*)\\s*")
+
     internal data class ValidationResult(
         val config: SplitModeConfig?,
         val warnings: List<String>,
         val errors: List<String>
     )
+}
+
+internal fun clampSplitRatio(ratio: Float): Float =
+    ratio.coerceIn(SplitModeConfig.MIN_SPLIT_RATIO, SplitModeConfig.MAX_SPLIT_RATIO)
+
+internal fun snapSplitRatio(ratio: Float): Float {
+    val candidates = listOf(
+        SplitModeConfig.MIN_SPLIT_RATIO,
+        SplitModeConfig.SPLIT_RATIO,
+        SplitModeConfig.MAX_SPLIT_RATIO,
+    )
+    // Iteration order deliberately makes an exact tie prefer the center 1:1 ratio.
+    return candidates.minWithOrNull(
+        compareBy<Float> { kotlin.math.abs(it - ratio) }
+            .thenBy { kotlin.math.abs(it - SplitModeConfig.SPLIT_RATIO) }
+    ) ?: SplitModeConfig.SPLIT_RATIO
 }
