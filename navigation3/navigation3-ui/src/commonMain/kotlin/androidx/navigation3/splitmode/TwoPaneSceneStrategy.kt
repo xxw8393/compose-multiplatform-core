@@ -434,20 +434,15 @@ internal fun <T : Any> isEligibleSplitHomePage(
 internal fun <T : Any> findSplitHomeEntry(
     entries: List<NavEntry<T>>,
     config: SplitModeConfig
-): NavEntry<T>? {
+): Int {
     val configuredHomePage = config.homePage
     if (configuredHomePage != null) {
-        val configuredMatch = entries.firstOrNull {
+        val configMatchIndex = entries.indexOfFirst {
             normalizePageName(getPageName(it)) == normalizePageName(configuredHomePage)
         }
-        if (configuredMatch != null) return configuredMatch
+        if (configMatchIndex >= 0) return configMatchIndex
     }
-    for (entry in entries) {
-        if (isHomePage(entry, config)) {
-            return entry
-        }
-    }
-    return null
+    return entries.indexOfFirst { isHomePage(it, config) }
 }
 
 internal fun <T : Any> isExplicitDetailEntry(
@@ -489,7 +484,7 @@ internal fun <T : Any> resolveTwoPaneState(
     config: SplitModeConfig
 ): TwoPaneState<T> {
     val currentEntry = entries.last()
-    val anchorIndex = entries.indexOfFirst { isEligibleSplitHomePage(it, config) }
+    val anchorIndex = findSplitHomeEntry(entries, config)
     if (anchorIndex >= 0) {
         if (anchorIndex == entries.lastIndex) {
             return TwoPaneState(leftEntry = entries[anchorIndex], rightEntry = null)
@@ -504,7 +499,8 @@ internal fun <T : Any> findFirstHomeEntry(
     entries: List<NavEntry<T>>,
     config: SplitModeConfig
 ): NavEntry<T> {
-    return findSplitHomeEntry(entries, config) ?: entries.last()
+    val index = findSplitHomeEntry(entries, config)
+    return if (index >= 0) entries[index] else entries.last()
 }
 
 internal fun <T : Any> resolveDetailNavigationMode(
