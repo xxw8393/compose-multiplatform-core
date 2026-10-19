@@ -7,6 +7,7 @@ package androidx.navigation3.splitmode
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -14,6 +15,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
@@ -40,6 +43,7 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
@@ -72,7 +76,8 @@ internal fun <T : Any> TwoPaneLayout(
     currentEntry: NavEntry<T>,
     layoutMode: SplitModeLayoutMode,
     placeholder: @Composable () -> Unit,
-    splitRatio: Float,
+    paneOptions: SplitPaneOptions,
+    paneConfigurationKey: SplitModeWindowType,
     config: SplitModeConfig,
     modifier: Modifier = Modifier
 ) {
@@ -83,10 +88,36 @@ internal fun <T : Any> TwoPaneLayout(
     val dividerWidthPx = with(density) { dividerWidth.toPx().toInt() }
     val paneHeightPx = windowSize.height
     val windowWidth = with(density) { windowSize.width.toDp() }
-    val splitHomeWidthPx = (windowSize.width * splitRatio).toInt()
-    val splitDetailWidthPx = maxOf(0, windowSize.width - splitHomeWidthPx - dividerWidthPx)
+    val isTwoPane = layoutMode == SplitModeLayoutMode.TwoPane
     val isSinglePane = layoutMode == SplitModeLayoutMode.SinglePane
     val isDetailFullScreen = layoutMode == SplitModeLayoutMode.DetailFullScreen
+    var snappedRatio by remember(paneOptions, paneConfigurationKey, isTwoPane) {
+        mutableStateOf(
+            if (paneOptions.isDraggable) SplitModeConfig.SPLIT_RATIO else clampSplitRatio(paneOptions.ratio)
+        )
+    }
+    var previewRatio by remember(paneOptions, paneConfigurationKey, isTwoPane) {
+        mutableStateOf(snappedRatio)
+    }
+    var isDragging by remember(paneOptions, paneConfigurationKey, isTwoPane) {
+        mutableStateOf(false)
+    }
+
+    // A size change is a new measurement boundary. Keep a confirmed snap point, but never
+    // carry an in-progress pointer preview across a fold, rotation, or resize.
+    LaunchedEffect(windowSize.width, paneConfigurationKey, isTwoPane) {
+        previewRatio = snappedRatio
+        isDragging = false
+    }
+
+    val effectiveRatio =
+        if (isTwoPane && paneOptions.isDraggable) {
+            if (isDragging) previewRatio else snappedRatio
+        } else {
+            clampSplitRatio(paneOptions.ratio)
+        }
+    val splitHomeWidthPx = (windowSize.width * effectiveRatio).toInt()
+    val splitDetailWidthPx = maxOf(0, windowSize.width - splitHomeWidthPx - dividerWidthPx)
     val showHomeInSinglePane = isSinglePane && currentEntry.contentKey == homeEntry.contentKey
     val showDetailInSinglePane = isSinglePane && !showHomeInSinglePane
     val targetHomePaneWidthPx =
@@ -101,7 +132,7 @@ internal fun <T : Any> TwoPaneLayout(
             showHomeInSinglePane -> 0
             else -> splitDetailWidthPx
         }
-    val targetDividerWidth = if (layoutMode == SplitModeLayoutMode.TwoPane) dividerWidth else 0.dp
+    val targetDividerWidth = if (isTwoPane) dividerWidth else 0.dp
     val targetHomePaneWidth = with(density) { targetHomePaneWidthPx.toDp() }
     val targetDetailPaneWidth = with(density) { targetDetailPaneWidthPx.toDp() }
 
@@ -109,8 +140,8 @@ internal fun <T : Any> TwoPaneLayout(
     val closingSplitToSinglePane =
         previousLayoutMode == SplitModeLayoutMode.TwoPane &&
             layoutMode == SplitModeLayoutMode.SinglePane
-    val homeWidthAnimation = tween<Dp>(durationMillis = 260)
-    val detailWidthAnimation = tween<Dp>(durationMillis = 260)
+    val homeWidthAnimation = if (isDragging) snap<Dp>() else tween(durationMillis = 260)
+    val detailWidthAnimation = if (isDragging) snap<Dp>() else tween(durationMillis = 260)
     val dividerWidthAnimation = tween<Dp>(durationMillis = 180)
     val animatedHomePaneWidth by animateDpAsState(
         targetValue = targetHomePaneWidth,
@@ -167,8 +198,8 @@ internal fun <T : Any> TwoPaneLayout(
             layoutMode == SplitModeLayoutMode.TwoPane ||
             detailPaneWidth > 0.dp
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        // Pre-compute right pane size and offset from splitRatio at layout time so that
+    Box(modifier = modifier.fillMaxSize()) {
+        // Pre-compute right pane size and offset from effectiveRatio at layout time so that
         // dialogs opened on the first frame already center correctly in the right pane,
         // without waiting for onSizeChanged / onGloballyPositioned callbacks.
         val precomputedRightPaneSize: IntSize
@@ -319,6 +350,45 @@ internal fun <T : Any> TwoPaneLayout(
                     }
                 }
             }
+        }
+
+        val canDragDivider = isTwoPane && paneOptions.isDraggable && dividerPaneWidth > 0.dp
+        if (canDragDivider) {
+            // Keep the visual divider at 1dp while exposing a touch-friendly hit target. The
+            // target is only composed with a visible divider, so hiding that divider cannot leave
+            // an invisible gesture region behind.
+            val dragHotzoneWidth = 24.dp
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .offset(x = homePaneWidth - (dragHotzoneWidth - dividerPaneWidth) / 2)
+                    .width(dragHotzoneWidth)
+                    .fillMaxHeight()
+                    .pointerInput(paneConfigurationKey, windowSize.width) {
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                previewRatio = snappedRatio
+                                isDragging = true
+                            },
+                            onDragEnd = {
+                                snappedRatio = snapSplitRatio(previewRatio)
+                                previewRatio = snappedRatio
+                                isDragging = false
+                            },
+                            onDragCancel = {
+                                previewRatio = snappedRatio
+                                isDragging = false
+                            },
+                            onHorizontalDrag = { _, dragAmount ->
+                                if (windowSize.width > 0) {
+                                    previewRatio = clampSplitRatio(
+                                        previewRatio + dragAmount / windowSize.width.toFloat()
+                                    )
+                                }
+                            },
+                        )
+                    }
+            )
         }
     }
 }

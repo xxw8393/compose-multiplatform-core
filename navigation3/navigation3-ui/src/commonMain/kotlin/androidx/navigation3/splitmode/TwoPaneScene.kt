@@ -30,6 +30,8 @@ internal class TwoPaneScene<T : Any>(
     private val layoutMode: SplitModeLayoutMode,
     private val allEntries: List<NavEntry<T>>,
     private val config: SplitModeConfig,
+    private val paneOptions: SplitPaneOptions,
+    private val paneConfigurationKey: SplitModeWindowType,
     private val useStableSceneKey: Boolean,
     private val disableSceneTransitions: Boolean,
 ) : Scene<T> {
@@ -103,7 +105,8 @@ internal class TwoPaneScene<T : Any>(
                 currentEntry = currentEntry,
                 layoutMode = layoutMode,
                 placeholder = { DefaultPlaceholder() },
-                splitRatio = SplitModeConfig.SPLIT_RATIO,
+                paneOptions = paneOptions,
+                paneConfigurationKey = paneConfigurationKey,
                 config = config
             )
         }
@@ -138,12 +141,16 @@ internal class TwoPaneScene<T : Any>(
 
         return key == other.key &&
             layoutMode == other.layoutMode &&
+            paneOptions == other.paneOptions &&
+            paneConfigurationKey == other.paneConfigurationKey &&
             detailEntry?.contentKey == other.detailEntry?.contentKey
     }
 
     override fun hashCode(): Int {
         var result = key.hashCode()
         result = 31 * result + layoutMode.hashCode()
+        result = 31 * result + paneOptions.hashCode()
+        result = 31 * result + paneConfigurationKey.hashCode()
         result = 31 * result + (detailEntry?.contentKey?.hashCode() ?: 0)
         return result
     }

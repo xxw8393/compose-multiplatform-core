@@ -88,6 +88,22 @@ public class TwoPaneSceneStrategy<T : Any> internal constructor(
             return null
         }
 
+        val paneConfigurationKey =
+            if (treatAsSquareDevice || evaluateSplitModeDecision(
+                    config = config,
+                    screenWidth = screenWidth,
+                    screenHeight = screenHeight,
+                    treatAsSquareDevice = treatAsSquareDevice,
+                    forceSinglePane = forceSinglePane,
+                ).windowType == SplitModeWindowType.Square
+            ) {
+                SplitModeWindowType.Square
+            } else {
+                SplitModeWindowType.Wide
+            }
+        val paneOptions =
+            if (paneConfigurationKey == SplitModeWindowType.Square) config.squareSplit else config.wideSplit
+
         return TwoPaneScene(
             homeEntry = homeEntry,
             detailEntry = paneState.rightEntry,
@@ -95,6 +111,8 @@ public class TwoPaneSceneStrategy<T : Any> internal constructor(
             layoutMode = layoutMode,
             allEntries = entries,
             config = config,
+            paneOptions = paneOptions,
+            paneConfigurationKey = paneConfigurationKey,
             useStableSceneKey = canUseTwoPane || useSplitSceneForSinglePane,
             disableSceneTransitions = canUseTwoPane || useSplitSceneForSinglePane,
         )
