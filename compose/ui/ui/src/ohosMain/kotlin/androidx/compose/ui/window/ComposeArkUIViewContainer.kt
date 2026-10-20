@@ -50,6 +50,7 @@ import androidx.compose.ui.arkui.mediaquery.LocalMediaQueryManager
 import androidx.compose.ui.arkui.mediaquery.MediaQueryManager
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
+import androidx.compose.ui.asComposeSystemTheme
 import androidx.compose.ui.backhandler.PlatformBackHandlerDispatcherProviderRegistry
 import androidx.compose.ui.extention.DelicateComposeApi
 import androidx.compose.ui.geometry.Offset
@@ -1443,7 +1444,7 @@ internal fun ProvideContainerCompositionLocals(
             LocalForeInteropContainer provides requiredForeRootView,
             LocalTouchableInteropContainer provides requiredTouchableRootView,
             LocalArkUIInteropContext provides interopContext,
-            LocalSystemTheme provides systemThemeState.value,
+            LocalSystemTheme provides systemThemeState.value.asComposeSystemTheme(),
             LocalDeviceInfoManager provides deviceInfoManager,
             LocalFontFamilyResolver provides fontFamilyResolver,
             LocalHapticFeedback provides hapticFeedback,

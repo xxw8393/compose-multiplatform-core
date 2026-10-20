@@ -67,16 +67,15 @@ def addMavenRepositories(RepositoryHandler handler) {
     */
     if (true /* In JetBrains Fork */) {
         handler.mavenLocal()
-        handler.mavenCentral()
+        handler.mavenCentral {
+            url = "https://cache-redirector.jetbrains.com/maven-central"
+        }
         handler.google {
             content {
                 includeGroupByRegex("androidx.*")
                 includeGroupByRegex("com\\.android.*")
                 includeGroupByRegex("com\\.google.*")
             }
-        }
-        handler.mavenCentral {
-            url = "https://cache-redirector.jetbrains.com/maven-central"
         }
         // Custom Kotlin and OHOS dependencies are available through the public Maven group.
         //region ohos

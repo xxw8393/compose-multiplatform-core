@@ -79,10 +79,6 @@ androidXMultiplatform {
             //endregion
         }
 
-        androidMain.dependencies {
-            implementation("androidx.core:core-ktx:1.1.0")
-        }
-
         androidDeviceTest.dependencies {
             implementation(libs.testRules)
             implementation(libs.testRunner)
