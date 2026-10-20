@@ -147,7 +147,7 @@ internal fun <T : Any> normalizeBackStackForSplitMode(
 
     val entries = backStack.map(entryProvider)
 
-    val anchorIndex = entries.indexOfFirst { isEligibleSplitHomePage(it, config) }
+    val anchorIndex = findSplitHomeEntry(entries, config)
     if (anchorIndex < 0) {
         return backStack
     }
@@ -185,7 +185,7 @@ private fun <T : Any> resolveSplitModeDetailContext(
     if (backStack.isEmpty()) return null
 
     val entries = backStack.map(entryProvider)
-    val anchorIndex = entries.indexOfFirst { isEligibleSplitHomePage(it, config) }
+    val anchorIndex = findSplitHomeEntry(entries, config)
     if (anchorIndex < 0) {
         return null
     }
