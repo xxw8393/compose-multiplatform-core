@@ -3423,20 +3423,30 @@ internal class AccessibilityMediator(
         val canScrollBackwardAction =
             (vRangeForActions != null && vRangeForActions.value() > 0f) ||
                 (hRangeForActions != null && hRangeForActions.value() > 0f)
-        val hasScrollByOrPageDown =
+        // PageUp/PageDown 不要求 ScrollAxisRange：分页组件常只声明 pageUp/pageDown 而不提供
+        // 范围（上游同口径，见 AndroidAccessibilityTest#pagerActionsWithoutRole_shouldSetPagerActions）。
+        // 只有 ScrollBy 需要范围求方向与边界；完全无范围时由分页动作自证可前进/后退，
+        // 否则执行层（SCROLL_* 的 pageDown/pageUp 兜底分支）会支持而导出层却隐藏动作。
+        val hasAnyScrollRange = vRangeForActions != null || hRangeForActions != null
+        val hasScrollByAction =
             config.contains(SemanticsActions.ScrollBy) ||
-                config.contains(SemanticsActions.PageDown) ||
-                unmergedConfig.contains(SemanticsActions.ScrollBy) ||
+                unmergedConfig.contains(SemanticsActions.ScrollBy)
+        val hasPageDownAction =
+            config.contains(SemanticsActions.PageDown) ||
                 unmergedConfig.contains(SemanticsActions.PageDown)
-        val hasScrollByOrPageUp =
-            config.contains(SemanticsActions.ScrollBy) ||
-                config.contains(SemanticsActions.PageUp) ||
-                unmergedConfig.contains(SemanticsActions.ScrollBy) ||
+        val hasPageUpAction =
+            config.contains(SemanticsActions.PageUp) ||
                 unmergedConfig.contains(SemanticsActions.PageUp)
-        if (hasScrollByOrPageDown && canScrollForwardAction) {
+        val canScrollForward =
+            (hasScrollByAction && canScrollForwardAction) ||
+                (hasPageDownAction && (!hasAnyScrollRange || canScrollForwardAction))
+        val canScrollBackward =
+            (hasScrollByAction && canScrollBackwardAction) ||
+                (hasPageUpAction && (!hasAnyScrollRange || canScrollBackwardAction))
+        if (canScrollForward) {
             actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD to null)
         }
-        if (hasScrollByOrPageUp && canScrollBackwardAction) {
+        if (canScrollBackward) {
             actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_BACKWARD to null)
         }
 
