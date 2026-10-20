@@ -492,11 +492,6 @@ internal class PrefetchHandleProvider(
     // if we performed precomposed within the same execution.
     @VisibleForTesting internal var shouldPauseBetweenPrecompositionAndPremeasure = false
 
-    init {
-        shouldPauseBetweenPrecompositionAndPremeasure =
-            ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled
-    }
-
     fun schedulePrecomposition(
         index: Int,
         isHighPriority: Boolean,

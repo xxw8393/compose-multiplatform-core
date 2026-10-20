@@ -248,6 +248,14 @@ object ChoreographerManager {
 
     fun getCurFrameTimeNs(): Long = curFrameTimeNs
 
+    /**
+     * Monotonic-clock timestamp of the most recent VSync receipt. Prefetch budgeting anchors its
+     * per-frame deadline here (receipt + one interval), not at the later moment the prefetch
+     * callback is dispatched, so the granted budget is the frame's true remaining time rather
+     * than a full interval granted after the frame's own work already consumed most of it.
+     */
+    fun getLastVsyncReceiptMonotonicNs(): Long = synchronized(lock) { lastVsyncReceiptMonotonicNs }
+
     fun getLastFrameDrawElapsedNs(): Long = lastFrameDrawElapsedNs
 
     fun registerPrefetchFrameCallback(callback: PrefetchFrameCallback) {
