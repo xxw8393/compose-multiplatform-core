@@ -18,7 +18,6 @@
 
 package androidx.compose.foundation.lazy
 
-import androidx.compose.foundation.ComposeFoundationFlags
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
 import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
@@ -157,15 +156,7 @@ private class DefaultLazyListPrefetchStrategy(private val initialNestedPrefetchI
 
     override fun LazyListPrefetchScope.onScroll(delta: Float, layoutInfo: LazyListLayoutInfo) {
         if (layoutInfo.visibleItemsInfo.isNotEmpty()) {
-            val scrollingForward =
-                if (ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled &&
-                    indexToPrefetch != -1 &&
-                    kotlin.math.abs(delta) <= DIRECTION_HYSTERESIS_DELTA
-                ) {
-                    wasScrollingForward
-                } else {
-                    delta < 0
-                }
+            val scrollingForward = delta < 0
             val indexToPrefetch = layoutInfo.calculateIndexToPrefetch(scrollingForward)
             if (indexToPrefetch in 0 until layoutInfo.totalItemsCount) {
                 if (indexToPrefetch != this@DefaultLazyListPrefetchStrategy.indexToPrefetch) {
@@ -284,4 +275,3 @@ internal class LazyListPrefetchResultScopeImpl(
 ) : LazyListPrefetchResultScope
 
 private const val UnsetItemCount = -1
-private const val DIRECTION_HYSTERESIS_DELTA = 18f
