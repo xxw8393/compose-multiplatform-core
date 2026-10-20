@@ -34,6 +34,7 @@ import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.ui.input.pointer.PointerButtons
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerId
+import androidx.compose.ui.input.pointer.PointerInputCoexistenceFlags
 import androidx.compose.ui.input.pointer.PointerKeyboardModifiers
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.isAltPressed
@@ -62,6 +63,34 @@ internal class OhosComposePointerInputRouter(
     /** Stable id for [onMouse] stream; avoids colliding with touch ids from Ark. */
     private val ohMousePointerId = PointerId(0x10_0000_0000L)
 
+    /**
+     * Last real [onMouse] position. Dual purpose: gates the unplug synthesis (null → no mouse
+     * event ever arrived → no hover exists), and is the stale-state reference for zombie
+     * detection while the mouse is gone.
+     */
+    private var lastMousePosition: Offset? = null
+
+    /**
+     * True after the mouse device was removed until the mouse is proven back. ArkUI re-dispatches
+     * the last mouse state on window/layout changes (e.g. IME popup) even with no mouse attached,
+     * which would resurrect hover. A re-dispatch repeats the exact pre-unplug state, so while
+     * this is set, a Move at the exact last position is dropped as a zombie; any other mouse
+     * event (moved position, press, release) can only come from a real mouse and re-opens the
+     * gate — re-plug recovery thus does not depend on the ETS presence message ('1').
+     */
+    private var mouseDeviceGone = false
+
+    /**
+     * Parking position for the mouse-removed "cursor left the window" move: just outside the
+     * root's top-left corner — the closest position to the window that still reports as
+     * out-of-bounds, i.e. where a real cursor sits right after leaving through that corner.
+     * Being outside the root bounds IS the signal (it is what re-types the Move to Exit), so
+     * in-bounds coordinates such as (0,0) would fail twice: no Exit would be generated, and
+     * the element under that point would gain hover. [Offset.Unspecified] would be dropped by
+     * buildCache's valid-position check instead of dispatching.
+     */
+    private val mouseGonePosition = Offset(-1f, -1f)
+
     private data class OhosPinchSession(
         var center: Offset,
         var lastScale: Float,
@@ -71,6 +100,62 @@ internal class OhosComposePointerInputRouter(
 
     fun resetMouseButtonHeldBits() {
         composeMouseButtonHeldBits = 0
+    }
+
+    /** Mouse presence returned (re-plug); stop dropping [onMouse] events. */
+    fun onMouseDeviceRestored() {
+        mouseDeviceGone = false
+    }
+
+    /**
+     * Mouse device hot-unplugged: the OS produces no pointer event for a disappearing cursor,
+     * so hovered nodes would keep their hover state forever. Simulate "cursor left the window":
+     * a Move with the mouse parked outside the root bounds reuses the upstream out-of-bounds
+     * path (RootNodeOwner forces isInBounds=false for out-of-bounds positions; HitPathTracker
+     * then re-types the Move to Exit for every node tracking the mouse) and resets hover state.
+     *
+     * The signal must ride in the position, not the event type: CanvasLayersComposeScene routes
+     * events with pressed pointers to the gesture owner and rewrites their type to Move, so an
+     * Exit-typed event with the riding touches below would arrive as a plain Move and never
+     * clear hover (the with-touch unplug bug this replaces).
+     */
+    fun sendMouseRemoved() {
+        // Coexistence off = original upstream behavior: skip the synthesis entirely (and the
+        // zombie gate below, which is only meaningful paired with it). With upstream
+        // isOutOfBounds semantics, the riding out-of-bounds mouse change would cancel
+        // in-progress touch gestures, so a partial gate is not safe.
+        if (!PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled) return
+        mouseDeviceGone = true
+        // No mouse event ever seen → no hover was established → nothing to reset.
+        if (lastMousePosition == null) return
+        resetMouseButtonHeldBits()
+        activeChangedPointers.remove(ohMousePointerId)
+        val mousePtr = ComposeScenePointer(
+            id = ohMousePointerId,
+            position = mouseGonePosition,
+            pressed = false,
+            type = PointerType.Mouse,
+            pressure = 1f,
+            historical = emptyList(),
+        )
+        // Ride along any pressed touches so the pressed-pointer set stays continuous across
+        // this event; otherwise SyntheticEventSender would synthesize a touch Release for them
+        // while the fingers are still down. Touch-only nodes never see the mouse change
+        // (relevant-changes filtering) and the never-pressed Mouse exemption in
+        // isOutOfBounds keeps it from cancelling in-progress touch gestures.
+        val pointers = activeChangedPointers.values.toList() + mousePtr
+        OhosTrace.traceSync("sendComposeMouseRemovedEvent") {
+            scene().sendPointerEvent(
+                eventType = PointerEventType.Move,
+                pointers = pointers,
+                buttons = aggregateScenePointerButtons(pointers),
+                keyboardModifiers = heldModifiers.merge(PointerKeyboardModifiers()),
+                scrollDelta = Offset.Zero,
+                timeMillis = currentTimeMillis(),
+                nativeEvent = null,
+                button = null,
+            )
+        }
     }
 
     fun aggregateScenePointerButtons(pointers: List<ComposeScenePointer>): PointerButtons {
@@ -188,6 +273,18 @@ internal class OhosComposePointerInputRouter(
         }
         val timeMillis = OhosNapiMultiDeviceInputReader.readMouseEventTimeMillis(event)
         val pos = Offset((x * density).toFloat(), (y * density).toFloat())
+
+        if (mouseDeviceGone) {
+            // Zombie re-dispatch: an exact repeat of the pre-unplug hover state. Anything else
+            // (a moved position, a press or release) can only come from a real mouse.
+            val stale = lastMousePosition
+            if (stale != null && eventType == PointerEventType.Move && pos == stale) {
+                return false
+            }
+            mouseDeviceGone = false
+        }
+        lastMousePosition = pos
+
         suppressGc(eventType)
         val changedButton = if (buttonBit != 0 &&
             (eventType == PointerEventType.Press || eventType == PointerEventType.Release)

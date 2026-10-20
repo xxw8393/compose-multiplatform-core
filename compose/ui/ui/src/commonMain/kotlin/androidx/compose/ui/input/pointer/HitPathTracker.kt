@@ -383,6 +383,25 @@ internal class Node(val modifierNode: Modifier.Node) : NodeParent() {
     // a more generic collection such as HashMap or MutableVector.
     val pointerIds = PointerIdArray()
 
+    /**
+     * Ids of hover-capable (Mouse) pointers this node has tracked. They survive touch-only events
+     * that omit the hovering mouse, so Enter/Exit tracking is not severed mid-touch. The set is
+     * bounded by the number of mouse pointers (typically one).
+     *
+     * Populated only while PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled is set
+     * (platform opt-in). While it is off the set stays empty, so [tracksHoverPointer] is always
+     * false and the two sites consulting this set below (the not-hit early return and the
+     * pointerIds cleanup) reduce to the original upstream conditions.
+     */
+    private val hoverPointerIds = HashSet<Long>()
+
+    private fun tracksHoverPointer(): Boolean {
+        for (i in 0 until pointerIds.size) {
+            if (hoverPointerIds.contains(pointerIds[i].value)) return true
+        }
+        return false
+    }
+
     private var isIn = true
     private var hasEntered = false
 
@@ -516,6 +535,11 @@ internal class Node(val modifierNode: Modifier.Node) : NodeParent() {
             val change = changes.valueAt(j)
 
             if (pointerIds.contains(keyValue)) {
+                if (PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled &&
+                    change.type == PointerType.Mouse
+                ) {
+                    hoverPointerIds.add(keyValue)
+                }
                 val prevPosition = change.previousPosition
                 val currentPosition = change.position
 
@@ -560,16 +584,20 @@ internal class Node(val modifierNode: Modifier.Node) : NodeParent() {
             }
         }
 
-        if (relevantChanges.isEmpty()) {
+        if (relevantChanges.isEmpty() && !tracksHoverPointer()) {
             pointerIds.clear()
             children.clear()
             return true // not hit
         }
 
-        // Clean up any pointerIds that weren't dispatched
+        // Clean up any pointerIds that weren't dispatched.
+        // Hover-capable (Mouse) pointers are exempt: a touch-only event stream omits the
+        // hovering mouse, and dropping its id here would sever Enter/Exit tracking, so a mouse
+        // leaving during a touch would never deliver Exit and the UI stays stuck hovered.
+        // Tracking still ends normally via cleanUpHits once an Exit has been dispatched.
         for (i in pointerIds.lastIndex downTo 0) {
             val pointerId = pointerIds[i]
-            if (!changes.containsKey(pointerId.value)) {
+            if (!changes.containsKey(pointerId.value) && !hoverPointerIds.contains(pointerId.value)) {
                 pointerIds.removeAt(i)
             }
         }

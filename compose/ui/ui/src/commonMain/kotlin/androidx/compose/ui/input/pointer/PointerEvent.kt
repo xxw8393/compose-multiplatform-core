@@ -1216,6 +1216,14 @@ fun PointerInputChange.isOutOfBounds(size: IntSize): Boolean {
  * the pointer region.
  */
 fun PointerInputChange.isOutOfBounds(size: IntSize, extendedTouchPadding: Size): Boolean {
+    // A hovering Mouse (never pressed, e.g. riding along a touch event or a synthesized Exit)
+    // is never "out of bounds": out-of-bounds here feeds gesture cancellation, and a hover
+    // pointer leaving the region must not cancel an in-progress touch gesture.
+    // Platform opt-in (PointerInputCoexistenceFlags); off = upstream semantics.
+    if (PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled &&
+        type == PointerType.Mouse && !pressed && !previousPressed
+    ) return false
+
     // Set to 1 when the pointer type is touch, 0 otherwise
     // No-op at the CPU level
     val isTouch = (type == PointerType.Touch).toInt()

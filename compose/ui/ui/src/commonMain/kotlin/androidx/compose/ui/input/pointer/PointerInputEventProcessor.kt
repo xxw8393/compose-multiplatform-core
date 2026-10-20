@@ -93,7 +93,19 @@ internal class PointerInputEventProcessor(val root: LayoutNode) {
             // Add new hit paths to the tracker due to down events.
             for (i in 0 until internalPointerEvent.changes.size()) {
                 val pointerInputChange = internalPointerEvent.changes.valueAt(i)
-                if (isHover || pointerInputChange.changedToDownIgnoreConsumed()) {
+                // A never-pressed Mouse pointer must stay hit-tested even while other pointers
+                // are pressed: touch streams omit or merge the hovering mouse, and without hit
+                // testing hover tracking cannot be established mid-touch (no Enter on move-in).
+                // This only affects hover delivery; pressed-pointer hit paths are untouched.
+                // Platform opt-in (PointerInputCoexistenceFlags); off = upstream condition only.
+                val hoverCapableDuringPress =
+                    PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled &&
+                        pointerInputChange.type == PointerType.Mouse &&
+                        !pointerInputChange.pressed &&
+                        !pointerInputChange.previousPressed
+                if (isHover || hoverCapableDuringPress ||
+                    pointerInputChange.changedToDownIgnoreConsumed()
+                ) {
                     root.hitTest(pointerInputChange.position, hitResult, pointerInputChange.type)
                     if (hitResult.isNotEmpty()) {
                         hitPathTracker.addHitPath(
