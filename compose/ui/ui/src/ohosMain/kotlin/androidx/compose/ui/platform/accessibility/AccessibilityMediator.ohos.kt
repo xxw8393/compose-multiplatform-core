@@ -252,6 +252,12 @@ internal class AccessibilityMediator(
     
     // Cache for navigation sequences to ensure stability during swipes
     private var sortedNodesPool: List<SemanticsNodeWithAdjustedBounds>? = null
+    /**
+     * 与 [sortedNodesPool] 同源同失效契约，但保留 bound ExportTree 占位（不可聚焦也算一项），
+     * 仅供 [shouldHandoffForBoundExportTree] 判断“视觉相邻的两个可聚焦节点之间是否夹着原生子树”。
+     * 主序列重建或失效（`sortedNodesPool = null`）时必须一并丢弃，见 [getNodesInVisualOrder]。
+     */
+    private var sortedNodesPoolWithBoundSlots: List<SemanticsNodeWithAdjustedBounds>? = null
     private var navigationProtectionJob: kotlinx.coroutines.Job? = null
     private var stableScanJob: kotlinx.coroutines.Job? = null
     /** 旋转后坐标刷新任务：独立于 accessibilityJob，不被 onSemanticsChange 取消。*/
@@ -634,7 +640,15 @@ internal class AccessibilityMediator(
         val composeId = hostArkUIViewControllerId
         val boundIds = AccessibilityExportTreeBindingManager.boundBindIds(composeId)
         if (boundIds.isEmpty()) return false
-        val ordered = allSemanticsNodes.keys.toList()
+        // 判据必须落在“与导航候选同源、且包含 bound 占位”的序列上：
+        // _allSemanticsNodes 是 hierarchicalTraversal 的 BFS 层序，与视觉邻接无关
+        // （跨 Compose 子树时 A/B 在层序里相邻、占位却先于它们出队），会漏判或误判转交。
+        val rootId = semanticsOwner.rootSemanticsNode.id
+        val ordered = (if (useVisualSpatialOrder) {
+            getNodesInVisualOrder(rootId, boundIds)
+        } else {
+            getNodesInDfsOrder(rootId, boundIds)
+        }).map { it.semanticsNode.id }
         val fromIdx = ordered.indexOf(fromId)
         val nextIdx = ordered.indexOf(nextId)
         if (fromIdx < 0 || nextIdx < 0 || fromIdx == nextIdx) return false
@@ -715,8 +729,18 @@ internal class AccessibilityMediator(
         }.map { it.toSemanticsNodeWithAdjustedBounds() }
     }
 
-    private fun getNodesInVisualOrder(rootId: Int): List<SemanticsNodeWithAdjustedBounds> {
-        sortedNodesPool?.let { return it }
+    private fun getNodesInVisualOrder(
+        rootId: Int,
+        boundSlots: Set<Int> = emptySet(),
+    ): List<SemanticsNodeWithAdjustedBounds> {
+        if (boundSlots.isEmpty()) {
+            sortedNodesPool?.let { return it }
+        } else {
+            // 主缓存已被失效（`sortedNodesPool = null`）说明语义树变了：含占位序同源过期，
+            // 否则这里会命中上一棵树留下的序列。所有清空点仍只写主缓存，故在此惰性对齐。
+            if (sortedNodesPool == null) sortedNodesPoolWithBoundSlots = null
+            sortedNodesPoolWithBoundSlots?.let { return it }
+        }
         val root = getSemanticsNode(rootId) ?: return emptyList()
         val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
         
@@ -730,6 +754,13 @@ internal class AccessibilityMediator(
             fun collectEffectiveChildren(n: SemanticsNode) {
                 if (!n.isVisible) return
                 val wrapper = getSemanticsNode(n.id) ?: return
+                if (boundSlots.isNotEmpty() && n.id in boundSlots) {
+                    // bound ExportTree 占位：自身不可聚焦，但必须按视觉位置留在判据序列里，
+                    // 否则 flatten 会把它连同原生子树一起丢弃（现状即如此），
+                    // [shouldHandoffForBoundExportTree] 在序列上就看不见“跨过原生子树”。
+                    resultIds.add(n.id)
+                    return
+                }
                 if (wrapper.semanticsNode.isFocusableForAccessibility || 
                     wrapper.semanticsNode.config.contains(SemanticsProperties.Text) ||
                     wrapper.semanticsNode.config.contains(SemanticsProperties.ContentDescription)) {
@@ -776,10 +807,21 @@ internal class AccessibilityMediator(
         }
         
         traverse(root)
-        return result.also { sortedNodesPool = it }
+        return result.also {
+            if (boundSlots.isEmpty()) {
+                sortedNodesPool = it
+                // 主序列重建 == 语义树已变，含占位序必然过期。
+                sortedNodesPoolWithBoundSlots = null
+            } else {
+                sortedNodesPoolWithBoundSlots = it
+            }
+        }
     }
 
-    private fun getNodesInDfsOrder(rootId: Int): List<SemanticsNodeWithAdjustedBounds> {
+    private fun getNodesInDfsOrder(
+        rootId: Int,
+        boundSlots: Set<Int> = emptySet(),
+    ): List<SemanticsNodeWithAdjustedBounds> {
         val root = getSemanticsNode(rootId) ?: return emptyList()
         val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
         
@@ -789,6 +831,10 @@ internal class AccessibilityMediator(
                 if (!curr.isVisible) return
                 curr.replacedChildren.forEach { child ->
                     if (!child.isVisible) return@forEach
+                    if (boundSlots.isNotEmpty() && child.id in boundSlots) {
+                        list.add(child)
+                        return@forEach
+                    }
                     val w = getSemanticsNode(child.id)
                     if (w != null && (w.semanticsNode.isFocusableForAccessibility || 
                         w.semanticsNode.config.contains(SemanticsProperties.Text) ||
