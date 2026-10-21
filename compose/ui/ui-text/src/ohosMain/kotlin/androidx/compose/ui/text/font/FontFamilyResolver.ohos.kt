@@ -6,13 +6,17 @@
 package androidx.compose.ui.text.font
 
 import androidx.annotation.RestrictTo
+import androidx.compose.ui.text.platform.installOhosPlatformFontLoadHookIfNeeded
 
-internal actual fun createPlatformResolveInterceptor(): PlatformResolveInterceptor =
-    OHOSResolveInterceptor
+internal actual fun createPlatformResolveInterceptor(): PlatformResolveInterceptor {
+    installOhosPlatformFontLoadHookIfNeeded()
+    return OHOSResolveInterceptor
+}
 
 /**
- * OHOS platform resolve interceptor — mirrors JetBrains [IOSResolveInterceptor]:
- * accessibility / config font-weight scale only. No FontRastr second channel.
+ * OHOS [Configuration.fontWeightScale]: multiplicative factor around **1.0 = 标准**.
+ * Typical device range **0.75 (最细) … 1.5 (最粗)** — values **below 1.0 thin** glyphs, above 1.0 bolden.
+ * Same layering as [IOSResolveInterceptor] (single intercept point); not iOS +200 semantics.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
 public object OHOSResolveInterceptor : PlatformResolveInterceptor {

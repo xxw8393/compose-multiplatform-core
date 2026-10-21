@@ -47,6 +47,11 @@ export class DensityManager {
   private onDensityNotified: (() => void) | null = null
 
   private lastConfig: ConfigurationWithWeight | null = null
+  /**
+   * Latest [Configuration.fontWeightScale] from ApplicationContext `environment` (global).
+   * Ability [UIAbilityContext.config] can lag ~50–100ms after task switch; prefer this snapshot.
+   */
+  private latestFontWeightScale: number | null = null
   /** Last density ratio (vp2px(1)) that triggered a Kotlin sync; skips LTPO refresh-rate-only display.change. */
   private lastNotifiedDensity: number = -1
   private dpiScale: number = MAX_DPI_SCALE
@@ -98,6 +103,20 @@ export class DensityManager {
       })
     } catch (e) {
       hilog.error(DOMAIN, TAG, 'FONT DensityManager subscribe environment error');
+    }
+
+    this.seedFontWeightScaleFromContext()
+  }
+
+  private seedFontWeightScaleFromContext(): void {
+    try {
+      const context = getContext(this) as common.UIAbilityContext
+      const config = context.config as ConfigurationWithWeight
+      if (config?.fontWeightScale !== undefined && config.fontWeightScale !== null) {
+        this.latestFontWeightScale = config.fontWeightScale
+      }
+    } catch (_e) {
+      // ignore
     }
   }
 
@@ -163,7 +182,11 @@ export class DensityManager {
   }
 
   public updateConfig(config: Configuration) {
-    this.lastConfig = config as ConfigurationWithWeight
+    const withWeight = config as ConfigurationWithWeight
+    this.lastConfig = withWeight
+    if (withWeight.fontWeightScale !== undefined && withWeight.fontWeightScale !== null) {
+      this.latestFontWeightScale = withWeight.fontWeightScale
+    }
   }
 
   private getDensity(): string {
@@ -214,15 +237,19 @@ export class DensityManager {
     let weightScale: number = 1.0;
     let source: string = "initial";
     try {
-      let config = this.lastConfig
-      if (!config) {
-        const context = getContext(this) as common.UIAbilityContext
-        config = context.config as ConfigurationWithWeight
-      }
-      
-      if (config && config.fontWeightScale !== undefined && config.fontWeightScale !== null) {
-        weightScale = config.fontWeightScale
-        source = "context_config"
+      if (this.latestFontWeightScale !== null) {
+        weightScale = this.latestFontWeightScale
+        source = "environment_snapshot"
+      } else {
+        let config = this.lastConfig
+        if (!config) {
+          const context = getContext(this) as common.UIAbilityContext
+          config = context.config as ConfigurationWithWeight
+        }
+        if (config && config.fontWeightScale !== undefined && config.fontWeightScale !== null) {
+          weightScale = config.fontWeightScale
+          source = "context_config"
+        }
       }
       hilog.info(DOMAIN, TAG, 'FONT getFontWeightScale result: %{public}s, source: %{public}s', weightScale.toString(), source)
     } catch (e) {

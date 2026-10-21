@@ -723,9 +723,7 @@ abstract class BasicArkUIViewController(
         get() = densityManager.getFontScale()
 
     override val fontWeightScale: Float
-        get() = densityManager.getFontWeightScale().also {
-            androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale = it
-        }
+        get() = densityManager.getFontWeightScale()
 
     override val colorMode: Int
         get() = densityManager.getColorMode()
@@ -812,6 +810,22 @@ abstract class BasicArkUIViewController(
     override fun onConfigurationUpdate() {
         densityManager.resetCache()
         OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
+    }
+
+    /** Re-read ArkTS density / font-weight after multitasking (Settings may skip config callback). */
+    internal fun refreshDensityManagerCacheForForeground() {
+        densityManager.resetCache()
+    }
+
+    /**
+     * Runs [action] after ApplicationContext `environment` delivery (~50–100ms after [onPageShow]).
+     * Ability [UIAbilityContext.config] can lag global [Configuration.fontWeightScale] on task switch.
+     */
+    internal fun scheduleAfterApplicationConfigurationDelivery(action: () -> Unit) {
+        coroutineScope.launch {
+            delay(100)
+            action()
+        }
     }
 
     @MainThread
