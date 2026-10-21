@@ -43,6 +43,7 @@ import androidx.compose.ui.arkui.messenger.MessengerOwner
 import androidx.compose.ui.arkui.messenger.RemoteMessengerImpl
 import androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeBindingManager
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_wrapped
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_finishDraw
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isEglReady
@@ -103,6 +104,9 @@ import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.reinterpret
@@ -639,6 +643,15 @@ abstract class BasicArkUIViewController(
             kLog.i("ComposeA11y:", "Messenger nativeFocusShift", active, "id=$id")
             semanticsOwner?.let {
                 SemanticsOwnerListenerImpl.findMediatorByInstanceId(id, it)?.setNativeFocusActive(active)
+            }
+            ""
+        }
+        onReceive(COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY) { _ ->
+            // Owner NodeHandle entered g_nodeHandles; retry ExportTree binds and ensure provider registered.
+            if (id.isNotEmpty()) {
+                AccessibilityExportTreeBindingManager.retryPendingBinds(id)
+                SemanticsOwnerListenerImpl.notifyOwnerFrameNodeReady(id)
+                kLog.d("ComposeA11y:", "ExportTree retry after ownerFrameNodeReady id=$id")
             }
             ""
         }
@@ -1334,6 +1347,7 @@ abstract class BasicArkUIViewController(
 
     override fun isActive(): Boolean = active
 
+    @OptIn(ExperimentalForeignApi::class)
     private fun disposeAnything() {
         detachRootColumnOverflowReporter()
         active = false
@@ -1349,7 +1363,10 @@ abstract class BasicArkUIViewController(
         cleanupJob?.cancel()
         cleanupJob = null
         if (id.isNotEmpty()) {
-            androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(id)
+            memScoped {
+                AccessibilityExportTreeBindingManager.unbindAllForComposeId(id)
+                androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(id.cstr.ptr)
+            }
         }
         internalContext = null
         internalUiContext = null
@@ -1926,6 +1943,10 @@ fun _InitJsRenderNodeContext(env: napi_env, nodeConstructor: napi_value, statusM
 
 /** Kotlin → ArkTS：请求按 AccessibilityKit 重查扩展列表并回推 `compose.ui:Accessibility.setEnabled`。 */
 internal const val COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC = "compose.ui:Accessibility.requestSync"
+
+/** ArkTS → Kotlin：XComponent/Fusion root FrameNode 已登记为 ExportTree Bind owner，可重试 pending binds。 */
+internal const val COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY =
+    "compose.ui:Accessibility.ownerFrameNodeReady"
 internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED = "compose.ui:Accessibility.notifyPageChanged"
 
 /** ArkTS → Kotlin：剪贴板读权限弹窗前主动失焦，避免华为 IME 在权限窗后僵尸态。 */

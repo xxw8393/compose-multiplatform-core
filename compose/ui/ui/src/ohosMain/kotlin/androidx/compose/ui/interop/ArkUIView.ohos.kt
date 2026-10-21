@@ -59,6 +59,9 @@ import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.napi.js
 import androidx.compose.ui.node.ComposeUiNode
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalArkUIViewController
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeInterop
+import androidx.compose.ui.platform.accessibility.nextAccessibilityExportTreeInstanceId
 import androidx.compose.ui.platform.InteropViewExtraParams
 import androidx.compose.ui.platform.interopViewStrategy
 import androidx.compose.ui.platform.scheduleOhosSnapshotWrite
@@ -165,10 +168,16 @@ internal fun InternalArkUIView(
         InteropContainer.FORE -> LocalForeInteropContainer.current
         InteropContainer.TOUCHABLE -> LocalTouchableInteropContainer.current
     }
+    val composeId = (LocalArkUIViewController.current as? androidx.compose.ui.arkui.InternalArkUIViewController)?.id ?: ""
+    val exportTreeInstanceId = remember { nextAccessibilityExportTreeInstanceId() }
+    val exportTreeModifier = AccessibilityExportTreeInterop.placeholderSemanticsModifier(exportTreeInstanceId)
+
     val embeddedInteropComponent = remember {
         EmbeddedInteropView(
             rootView = rootView,
-            onRelease
+            onRelease = onRelease,
+            composeId = composeId,
+            exportTreeInstanceId = exportTreeInstanceId,
         )
     }
     val density = LocalDensity.current.density
@@ -182,7 +191,7 @@ internal fun InternalArkUIView(
 
     Place(
         key = layoutKey,
-        modifier = modifier.onGloballyPositioned { coordinates ->
+        modifier = modifier.then(exportTreeModifier).onGloballyPositioned { coordinates ->
             val rootCoordinates = coordinates.findRootCoordinates()
             // Calculates the unclipped bounds in the root coordinates.
             val bounds = rootCoordinates.localBoundingBoxOf(coordinates, clipBounds = false)
@@ -596,7 +605,9 @@ private fun Place(key: Int, modifier: Modifier, measurePolicy: MeasurePolicy) {
 
 private abstract class EmbeddedInteropComponent(
     val rootView: ArkUIRootView,
-    val onRelease: (ArkUIView) -> Unit
+    val onRelease: (ArkUIView) -> Unit,
+    val composeId: String = "",
+    val exportTreeInstanceId: Long = -1L,
 ) {
     val container = ArkUIViewContainer()
     lateinit var component: ArkUIView
@@ -612,9 +623,22 @@ private abstract class EmbeddedInteropComponent(
     protected fun addViewToHierarchy(view: ArkUIView) {
         container.arkUIView = view
         rootView.addInteropView(container)
+        registerExportTreeExportedRootAfterAttach()
+    }
+
+    private fun registerExportTreeExportedRootAfterAttach() {
+        if (exportTreeInstanceId < 0L || composeId.isEmpty()) return
+        AccessibilityExportTreeInterop.registerExportedRootFromArkUIView(
+            composeId = composeId,
+            interopInstanceId = exportTreeInstanceId,
+            jsArkUIViewRef = component.jsArkUIViewRef,
+        )
     }
 
     protected fun removeViewFromHierarchy(view: ArkUIView) {
+        if (exportTreeInstanceId >= 0L) {
+            AccessibilityExportTreeInterop.release(exportTreeInstanceId)
+        }
         rootView.removeInteropView(container)
         updater.dispose()
         onRelease(component)
@@ -623,8 +647,10 @@ private abstract class EmbeddedInteropComponent(
 
 private class EmbeddedInteropView(
     rootView: ArkUIRootView,
-    onRelease: (ArkUIView) -> Unit
-) : EmbeddedInteropComponent(rootView, onRelease) {
+    onRelease: (ArkUIView) -> Unit,
+    composeId: String = "",
+    exportTreeInstanceId: Long = -1L,
+) : EmbeddedInteropComponent(rootView, onRelease, composeId, exportTreeInstanceId) {
     override fun addToHierarchy() {
         addViewToHierarchy(component)
     }

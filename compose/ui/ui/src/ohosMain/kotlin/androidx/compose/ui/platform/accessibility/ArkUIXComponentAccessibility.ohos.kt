@@ -18,7 +18,8 @@
 @file:OptIn(
     androidx.compose.ui.InternalComposeUiApi::class,
     androidx.compose.ui.ExperimentalComposeUiApi::class,
-    androidx.compose.runtime.InternalComposeApi::class
+    androidx.compose.runtime.InternalComposeApi::class,
+    kotlinx.cinterop.ExperimentalForeignApi::class
 )
 package androidx.compose.ui.platform.accessibility
 
@@ -87,8 +88,9 @@ internal class FrameNodeAccessibilityProviderHost(
     private val composeId: String,
 ) : AccessibilityProviderHost {
     override fun obtainProvider(): ArkUIAccessibilityProvider {
-        return androidx_compose_ui_arkui_utils_accessibilityProviderFromComposeId(composeId)
-            ?.reinterpret<cnames.structs.ArkUI_AccessibilityProvider>()
+        return memScoped {
+            androidx_compose_ui_arkui_utils_accessibilityProviderFromComposeId(composeId.cstr.ptr)
+        }?.reinterpret<cnames.structs.ArkUI_AccessibilityProvider>()
     }
 }
 
@@ -121,10 +123,20 @@ internal class SemanticsOwnerListenerImpl(
     private var provider: ArkUIAccessibilityProvider = null
 
     init {
+        val controllerId = controller?.id
+        if (!controllerId.isNullOrEmpty()) {
+            ListenersByControllerId[controllerId] = this
+        }
+        AllListeners.add(this)
         ensureProviderRegistered("init")
     }
 
     fun dispose() {
+        val controllerId = controller?.id
+        if (!controllerId.isNullOrEmpty() && ListenersByControllerId[controllerId] === this) {
+            ListenersByControllerId.remove(controllerId)
+        }
+        AllListeners.remove(this)
         // 必须始终注销 native provider；会话关闭时 session 可能为 false，跳过会导致泄漏与幽灵回调。
         provider?.let { currentProvider ->
             val unregisterCode = platform.ArkUI.ArkUI_Accessibility.OH_ArkUI_AccessibilityProviderRegisterCallbackWithInstance(
@@ -141,6 +153,17 @@ internal class SemanticsOwnerListenerImpl(
         }
         unregisterAllMediators(instanceId)
         nativeHeap.free(callbacks)
+    }
+
+    /**
+     * Skia: XComponent FrameNode may arrive after mediator init. Re-try Provider obtain so
+     * callbacks bind to the same NodeHandle used as ExportTree Bind owner.
+     */
+    fun onAccessibilityOwnerFrameNodeReady() {
+        if (!ensureProviderRegistered("ownerFrameNodeReady")) return
+        // Provider 晚于 owner 到达（Fusion/FrameNode 已知竞态）：append 时 Provider 未就绪会早退，
+        // Mediator 从不创建 —— a11y OFF 下闩也无从生效（UI Viewer 全程 Empty）。Provider 就绪后补建。
+        ensureMediatorsForCurrentOwners()
     }
 
     private fun ensureProviderRegistered(reason: String): Boolean {
@@ -172,24 +195,40 @@ internal class SemanticsOwnerListenerImpl(
 
     //region Ohos Code
     override fun onLayoutChange(semanticsOwner: SemanticsOwner, semanticsNodeId: Int) {
-        if (!accessibilitySessionEnabled) return
+        // a11y OFF：仅当本实例存在 Inspect 闩 Mediator（UI Viewer 场景）时才继续，
+        // 其余情况保持原有零开销早退。
+        if (!accessibilitySessionEnabled && !hasInspectLatchMediator(instanceId)) return
         findMediatorByInstanceId(instanceId, semanticsOwner)?.onLayoutChange(semanticsNodeId)
     }
     //endregion
 
 
     override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) {
-        if (!ensureProviderRegistered("onSemanticsOwnerAppended")) return
-        val currentProvider = provider ?: return
+        appendSemanticsOwner(semanticsOwner, repairing = false)
+    }
+
+    /**
+     * 首次 append 与「补建」共用的注册流程。二者唯一差别是 overlay 焦点簿记：
+     * 补建发生在 setAccessibilityEnabledGlobally 已置 session=true 之后，若复用簿记会把**跨实例**
+     * 焦点 id 压入共享 preOverlayAccessibilityFocusIdStack，污染弹层关闭后的焦点回退，故 repairing 时跳过。
+     */
+    private fun appendSemanticsOwner(semanticsOwner: SemanticsOwner, repairing: Boolean) {
         semanticsOwners.remove(semanticsOwner)
         semanticsOwners.add(semanticsOwner)
 
         controller?.semanticsOwner = semanticsOwner
 
+        // a11y OFF：若预开 Inspect 闩（UI Viewer / hidumper 需读树），仍需注册 Provider 与 Mediator。
+        // 否则 Mediator 从不创建，soft-off 的 setStructureQueryEnabled(true) 落在空列表上，
+        // Provider 回调里 Find* 也永远拿不到 mediator → a11y 关闭时 UI Viewer 看不到 CMP 节点。
+        if (!accessibilitySessionEnabled && !accessibilityInspectLatchUnattended) return
+        if (!ensureProviderRegistered("onSemanticsOwnerAppended")) return
+        val currentProvider = provider ?: return
+
         val mediatorsInInstance = AccessibilityMediatorsByInstance[instanceId]
         val existingBeforeAppend = mediatorsInInstance?.toList() ?: emptyList()
 
-        if (accessibilitySessionEnabled) {
+        if (!repairing && accessibilitySessionEnabled) {
             // 附加 Dialog/Popup 前记下当前最上层 Mediator 的无障碍虚拟 id，供 overlay 关闭后回退（栈支持嵌套弹层）。
             val allMediators = AccessibilityMediatorsByInstance.values.flatten().toList()
             if (allMediators.isNotEmpty()) {
@@ -229,6 +268,17 @@ internal class SemanticsOwnerListenerImpl(
         // accessibilityEnabled==false 在 mediator 内部提前 return，首帧树不可见。
         if (accessibilitySessionEnabled) {
             mediator.setAccessibilityEnabled(true)
+        }
+
+        // a11y OFF（session 未激活）：闩已在 Mediator 构造时按 [accessibilityInspectLatchUnattended] 预开，
+        // UI Viewer / hidumper 可读树。此日志用于现场区分「闩未开」（无此行）与
+        // 「系统未把 Find* 下发到 Provider」（有此行但 UI Viewer 仍无节点 → 需走 ExportTree 方向）。
+        if (mediator.isInspectLatchOnly) {
+            kLog.w(
+                "ComposeA11y:",
+                "Inspect latch pre-enabled for UI Viewer (a11y OFF) rootId=",
+                semanticsOwner.rootSemanticsNode.id,
+            )
         }
         
         // 跨 XComponent 启发式 owner（见 [OhosComposeControllerIdContracts]），避免多主场景并行抢默认焦点。
@@ -284,17 +334,68 @@ internal class SemanticsOwnerListenerImpl(
     }
 
     override fun onSemanticsChange(semanticsOwner: SemanticsOwner) {
-        if (!accessibilitySessionEnabled) return
+        // 同 onLayoutChange：Inspect 闩（a11y OFF + UI Viewer）时仍需保持 Find* 缓存 dirty 标记。
+        if (!accessibilitySessionEnabled && !hasInspectLatchMediator(instanceId)) return
         findMediatorByInstanceId(instanceId, semanticsOwner)?.onSemanticsChange()
+    }
+
+    /**
+     * 第二道防线：为当前**全部**语义 owner 补建缺失的 Mediator。
+     *
+     * 覆盖三类时序：页面 append 早于 a11y 开启；Provider 晚于 owner 到达（append 早退）；
+     * [accessibilityInspectLatchUnattended] 被置 false 退回惰性语义后 append 发生在 session OFF。
+     * 必须遍历全部 owner 而非只看 lastOrNull：多 owner（主场景 + overlay）时主根节点会漏补，
+     * 之后主根 id 的 Find* 只能落到 overlay Mediator 上。
+     */
+    private fun ensureMediatorsForCurrentOwners() {
+        semanticsOwners.toList().forEach { owner ->
+            if (findMediatorByInstanceId(instanceId, owner) != null) return@forEach
+            kLog.w(
+                "ComposeA11y:",
+                "rebuild missing mediator instanceId=$instanceId rootId=",
+                owner.rootSemanticsNode.id,
+            )
+            appendSemanticsOwner(owner, repairing = true)
+        }
     }
 
     internal companion object ArkUIXComponentAccessibility {
         private val AccessibilityMediatorsByInstance = mutableMapOf<String, MutableList<AccessibilityMediator>>()
+        /** Skia owner FrameNode ready → rebind Provider to same NodeHandle as ExportTree Bind. */
+        private val ListenersByControllerId = mutableMapOf<String, SemanticsOwnerListenerImpl>()
+
+        internal fun notifyOwnerFrameNodeReady(controllerId: String) {
+            if (controllerId.isEmpty()) return
+            ListenersByControllerId[controllerId]?.onAccessibilityOwnerFrameNodeReady()
+        }
         
         internal val mediatorCount: Int get() = AccessibilityMediatorsByInstance.values.sumOf { it.size }
 
         /** ArkUI 桥接层常规 trace；默认关闭，避免 Find* Execute* 热路径刷屏。 */
         private const val COMPOSE_A11Y_PLATFORM_TRACE = false
+
+        /**
+         * 本实例是否存在「仅 Inspect 闩」Mediator（系统 a11y OFF 但 UI Viewer / hidumper 需读树）。
+         * 供热路径回调（onLayoutChange / onSemanticsChange）在 session OFF 时判断是否继续。
+         */
+        internal fun hasInspectLatchMediator(id: String): Boolean =
+            AccessibilityMediatorsByInstance[id]?.any { it.isInspectLatchOnly } == true
+
+        /**
+         * 全部活跃 Listener（用 listener 全量集合，而非按 controller id 索引的
+         * [ListenersByControllerId]，后者在 controller id 为空时不登记）。
+         */
+        private val AllListeners = mutableSetOf<SemanticsOwnerListenerImpl>()
+
+        /**
+         * a11y 由关转开时的补建入口（第二道防线）。
+         *
+         * 覆盖两类时序：页面 append 早于 a11y 开启；或 [accessibilityInspectLatchUnattended]
+         * 被置 false 退回惰性语义后，append 发生在 session OFF。
+         */
+        internal fun ensureMediatorsForKnownOwners() {
+            AllListeners.toList().forEach { it.ensureMediatorsForCurrentOwners() }
+        }
 
         internal fun registerMediator(id: String, mediator: AccessibilityMediator) {
             if (COMPOSE_A11Y_PLATFORM_TRACE) {
@@ -327,7 +428,12 @@ internal class SemanticsOwnerListenerImpl(
         }
         
         internal fun findMediatorByInstanceId(id: String, semanticsOwner: SemanticsOwner): AccessibilityMediator? {
-            return AccessibilityMediatorsByInstance[id]?.find { it.semanticsOwner == semanticsOwner }
+            val list = AccessibilityMediatorsByInstance[id] ?: return null
+            if (list.size == 1) {
+                val first = list[0]
+                if (first.semanticsOwner == semanticsOwner) return first
+            }
+            return list.find { it.semanticsOwner == semanticsOwner }
         }
 
         internal fun findPrimaryMediator(): AccessibilityMediator? {
@@ -431,6 +537,10 @@ internal class SemanticsOwnerListenerImpl(
         internal var accessibilitySessionEnabled = false
             private set
 
+        internal fun markAccessibilitySessionEnabled(enabled: Boolean) {
+            accessibilitySessionEnabled = enabled
+        }
+
         /** 热路径异步满启是否在途。 */
         @Volatile
         private var asyncFullEnablePending = false
@@ -441,10 +551,6 @@ internal class SemanticsOwnerListenerImpl(
 
         private val accessibilityBootstrapScope =
             CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
-        internal fun markAccessibilitySessionEnabled(enabled: Boolean) {
-            accessibilitySessionEnabled = enabled
-        }
 
         /**
          * 与 [ClearFocusedFocusAccessibilityNode] 一致：优先取最上层仍持无障碍焦点的 Mediator 的虚拟 id。
@@ -540,14 +646,30 @@ internal class SemanticsOwnerListenerImpl(
                 )
             }
             if (!enabled) {
-                // 关闭时作废热路径排队的异步满启，避免关读屏后仍把 session 拉起来
+                // Soft-off: stop Full hot path (session + mediator Full), keep Inspect latch so
+                // UI Viewer / hidumper still get CMP ElementInfo while system a11y is OFF.
                 asyncFullEnableSeq++
                 asyncFullEnablePending = false
+                markAccessibilitySessionEnabled(false)
+                AccessibilityMediatorsByInstance.values.flatten().forEach {
+                    it.setAccessibilityEnabled(
+                        enabled = false,
+                        screenReaderEnabled = screenReaderEnabled,
+                        animationReduceEnabled = animationReduceEnabled,
+                        touchMode = touchMode,
+                        seniorModeEnabled = seniorModeEnabled,
+                    )
+                    it.setStructureQueryEnabled(true)
+                }
+                return
             }
-            markAccessibilitySessionEnabled(enabled)
+            markAccessibilitySessionEnabled(true)
+            // 第二道防线：页面 append 发生在 a11y OFF 期间不会创建 Mediator，而本函数只遍历「已有」
+            // 列表，补不出缺失项 → 读屏 / UI Viewer 由关转开后首个 Find* 仍会空手而归（Global Count=0）。
+            ensureMediatorsForKnownOwners()
             AccessibilityMediatorsByInstance.values.flatten().forEach { 
                 it.setAccessibilityEnabled(
-                    enabled = enabled,
+                    enabled = true,
                     screenReaderEnabled = screenReaderEnabled,
                     animationReduceEnabled = animationReduceEnabled,
                     touchMode = touchMode,
@@ -679,14 +801,21 @@ internal class SemanticsOwnerListenerImpl(
         internal val FindAccessibilityNodeInfosById =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, mode: UInt, requestId: Int, elementList: ArkUIAccessibilityElementInfoList ->
                 val tid = instanceId?.toKString() ?: "null"
-                // kLog.d("ComposeA11y", "FindById instanceId=$tid id=$elementId mode=$mode req=$requestId")
+                // 三方走焦 = FocusMoveSearchWithCondition，回切靠 FindById 拉 parent/childIds，不一定进 FindNextFocus。
+                kLog.w(
+                    "ComposeA11y:",
+                    "FindById instanceId=$tid id=$elementId mode=$mode req=$requestId",
+                )
                 withMainThread {
-                    // Hover / FindById 热路径：禁止同步满血 enable（易 AppFreeze）
                     ensureAccessibilitySessionActive(allowSyncFullEnable = false)
                     val mediator = findAccessibilityMediator(tid, elementId)
                     val result = mediator?.findAccessibilityNodeInfosById(
                         elementId.toInt(), mode, requestId, elementList
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "FindById result=$result id=$elementId mode=$mode",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -708,20 +837,22 @@ internal class SemanticsOwnerListenerImpl(
         internal val FindFocusedAccessibilityNode =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, type: platform.arkui.ArkUI_AccessibilityFocusType, requestId: Int, info: ArkUIAccessibilityElementInfo ->
                 val tid = instanceId?.toKString() ?: "null"
-                if (COMPOSE_A11Y_PLATFORM_TRACE) {
-                    kLog.d(
-                        "ComposeA11y:",
-                        "FindFocused instanceId=$tid id=$elementId type=$type",
-                    )
-                }
+                // Always WARN while diagnosing reverse: silence means host never entered child tree.
+                kLog.w(
+                    "ComposeA11y:",
+                    "FindFocused instanceId=$tid id=$elementId type=$type",
+                )
                 withMainThread {
-                    // 用户显式焦点查询：允许同步拉起（频率低）
                     ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val result = mediator?.findFocusedAccessibilityNode(
                         elementId.toInt(), type, requestId, info
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "FindFocused result=$result id=$elementId type=$type",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -729,20 +860,22 @@ internal class SemanticsOwnerListenerImpl(
         internal val FindNextFocusAccessibilityNode =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, direction: platform.arkui.ArkUI_AccessibilityFocusMoveDirection, requestId: Int, info: ArkUIAccessibilityElementInfo ->
                 val tid = instanceId?.toKString() ?: "null"
-                if (COMPOSE_A11Y_PLATFORM_TRACE) {
-                    kLog.d(
-                        "ComposeA11y:",
-                        "FindNextFocus instanceId=$tid id=$elementId dir=$direction",
-                    )
-                }
+                // Always WARN: reverse swipe often never hits this (host Sinking); silence = not called.
+                kLog.w(
+                    "ComposeA11y:",
+                    "FindNextFocus instanceId=$tid id=$elementId dir=$direction",
+                )
                 withMainThread {
-                    // FocusMove 也可能较密，与 FindById 同走异步满启
                     ensureAccessibilitySessionActive(allowSyncFullEnable = false)
                     val mediator = findAccessibilityMediator(tid, elementId)
 
                     val result = mediator?.findNextFocusAccessibilityNode(
                         elementId.toInt(), direction, requestId, info
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "FindNextFocus result=$result id=$elementId dir=$direction",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -750,12 +883,10 @@ internal class SemanticsOwnerListenerImpl(
         internal val ExecuteAccessibilityAction =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, action: platform.arkui.ArkUI_Accessibility_ActionType, actionArguments: ArkUIAccessibilityActionArguments, requestId: Int ->
                 val tid = instanceId?.toKString() ?: "null"
-                if (COMPOSE_A11Y_PLATFORM_TRACE) {
-                    kLog.d(
-                        "ComposeA11y:",
-                        "ExecuteAction instanceId=$tid id=$elementId action=$action",
-                    )
-                }
+                kLog.w(
+                    "ComposeA11y:",
+                    "ExecuteAction instanceId=$tid id=$elementId action=$action",
+                )
                 withMainThread {
                     ensureAccessibilitySessionActive(allowSyncFullEnable = true)
                     val mediator = findAccessibilityMediator(tid, elementId)
@@ -763,6 +894,10 @@ internal class SemanticsOwnerListenerImpl(
                     val result = mediator?.executeAccessibilityAction(
                         elementId.toInt(), action, actionArguments, requestId
                     ) ?: false
+                    kLog.w(
+                        "ComposeA11y:",
+                        "ExecuteAction result=$result id=$elementId action=$action",
+                    )
                     if (result) platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_SUCCESSFUL else platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_RESULT_FAILED
                 }
             }
@@ -799,15 +934,15 @@ internal class SemanticsOwnerListenerImpl(
         /**
          * Native 回调兜底拉起会话。
          *
-         * - [allowSyncFullEnable]=false（FindById/Hover/FindText/FindNext）：只闩 session 闸，
-         *   [yield] 后异步 [setAccessibilityEnabledGlobally]，避免在查询栈同步满血 enable → AppFreeze。
-         * - [allowSyncFullEnable]=true（Execute/FindFocused/Cursor/Clear）：频率低，允许同步满启。
-         * 稳态（ArkTS 已 sync、session 已开且无 pending）接近空操作。
+         * - FindById/FindText/FindNext：Inspect 闩（structureQuery），不开 Full session。
+         *   系统无障碍 OFF 时 UI Viewer 仍可读 CMP ElementInfo；避免 Full-enable 与 ArkTS
+         *   setEnabled(false) 竞态把树又清空。
+         * - Execute/FindFocused/Cursor/Clear：同步 Full-enable（焦点/事件热路径）。
+         * - Soft-off（setEnabled(false)）：关 session + Full，保留 Inspect 闩。
          */
         private fun ensureAccessibilitySessionActive(allowSyncFullEnable: Boolean) {
-            if (accessibilitySessionEnabled && !asyncFullEnablePending) return
-
             if (allowSyncFullEnable) {
+                // Execute / FindFocused / Cursor: Full session (events + sync).
                 asyncFullEnableSeq++
                 asyncFullEnablePending = false
                 if (!accessibilitySessionEnabled) {
@@ -817,29 +952,26 @@ internal class SemanticsOwnerListenerImpl(
                 return
             }
 
-            if (asyncFullEnablePending) return
-
-            if (!accessibilitySessionEnabled) {
-                // 先开门闩，让后续 layout/semantics 监听不再被总闸拦死；mediator 仍需异步满启。
-                markAccessibilitySessionEnabled(true)
+            // FindById / FindText / FindNext: Inspect latch only.
+            // UI Viewer works with system a11y OFF — must NOT Full-enable (ArkTS would race
+            // setEnabled(false) and empty the tree again). Structure dump only.
+            val mediators = AccessibilityMediatorsByInstance.values.flatten()
+            if (mediators.isEmpty()) {
+                kLog.w("ComposeA11y:", "Find* Inspect: no mediators yet")
+                return
+            }
+            var newly = 0
+            for (m in mediators) {
+                if (!m.isProviderQueryEnabled) {
+                    m.setStructureQueryEnabled(true)
+                    newly++
+                }
+            }
+            if (newly > 0) {
                 kLog.w(
                     "ComposeA11y:",
-                    "Accessibility session latched by hot native callback; scheduling async full enable",
+                    "Find* Inspect: structureQuery enabled count=$newly (CMP tree visible without a11y service)",
                 )
-            }
-            val seq = ++asyncFullEnableSeq
-            asyncFullEnablePending = true
-            accessibilityBootstrapScope.launch {
-                try {
-                    // 离开当前 FindById/Hover 栈后再满启（即便 Main.immediate 也不会嵌进本次查询）
-                    yield()
-                    if (seq != asyncFullEnableSeq) return@launch
-                    setAccessibilityEnabledGlobally(true)
-                } finally {
-                    if (seq == asyncFullEnableSeq) {
-                        asyncFullEnablePending = false
-                    }
-                }
             }
         }
 

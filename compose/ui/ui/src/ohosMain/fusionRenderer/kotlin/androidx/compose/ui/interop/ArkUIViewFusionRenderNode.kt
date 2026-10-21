@@ -24,6 +24,10 @@
 
 package androidx.compose.ui.interop
 
+import androidx.compose.ui.platform.LocalArkUIViewController
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeInterop
+import androidx.compose.ui.platform.accessibility.nextAccessibilityExportTreeInstanceId
+
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import androidx.compose.runtime.Applier
@@ -149,6 +153,9 @@ internal fun InternalArkUIViewRenderNode(
     var layoutKey by remember { mutableStateOf(0) }
     var measuredSize: IntSize by remember { mutableStateOf(IntSize.Zero) }
     var lastFontScale: Float? by remember { mutableStateOf<Float?>(null) }
+    val composeId = (LocalArkUIViewController.current as? androidx.compose.ui.arkui.InternalArkUIViewController)?.id ?: ""
+    val exportTreeInstanceId = remember { nextAccessibilityExportTreeInstanceId() }
+    val exportTreeModifier = AccessibilityExportTreeInterop.placeholderSemanticsModifier(exportTreeInstanceId)
     val embeddedInteropComponent = remember {
         EmbeddedArkUIViewRenderNode(
             frameMgr,
@@ -223,6 +230,13 @@ internal fun InternalArkUIViewRenderNode(
         }
         requireNotNull(node) { "ArkUIViewPainter init failed: empty jsArkUIView" }
         component.bindExternalRenderNode(node)
+        if (exportTreeInstanceId >= 0L) {
+            AccessibilityExportTreeInterop.registerExportedRootFromArkUIView(
+                composeId = composeId,
+                interopInstanceId = exportTreeInstanceId,
+                jsArkUIViewRef = component.jsArkUIViewRef,
+            )
+        }
         node
     }
 
@@ -231,7 +245,7 @@ internal fun InternalArkUIViewRenderNode(
     }
 
     PlaceInteropLayout(
-        modifier = modifier
+        modifier = modifier.then(exportTreeModifier)
             .let { currentModifier ->
                 if (nestedScrollConnection != null && nestedScrollDispatcher != null) {
                     currentModifier.nestedScroll(nestedScrollConnection, nestedScrollDispatcher)
@@ -329,6 +343,9 @@ internal fun InternalArkUIViewRenderNode(
         }
 
         onDispose {
+            if (exportTreeInstanceId >= 0L) {
+                AccessibilityExportTreeInterop.release(exportTreeInstanceId)
+            }
             // externalRenderNode.closeAndThen {
             // TODO 1.12: Restore closeAndThen once Skiko provides a disposal completion callback.
             // Temporarily queue cleanup after close; native finalization is not guaranteed.

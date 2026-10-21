@@ -149,20 +149,31 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   private lastDispatchPayload: string | undefined = undefined
   private pageUpdateDebounceTimer: number | undefined = undefined
   private pendingPageUpdatePayload: string | undefined = undefined
+  /** 最近一次 immediate requestFocus 的目标 id，用于抑制 flushPageUpdateEvent 对同一节点的重复对焦 */
+  private lastImmediateRequestFocusId: number = -1
+  /** 最近一次 immediate requestFocus 的时间戳（ms） */
+  private lastImmediateRequestFocusTime: number = 0
+  /**
+   * 系统 a11y 事件是否注册成功。注册失败（系统服务未绑定/旧 SDK）时保持 false，
+   * 由下一次 [aboutToAppear] 重试；否则该页面生命周期内将收不到任何状态变化事件。
+   */
+  private systemListenerAttached: boolean = false
 
   private readonly onA11yStateChange = (enabled: boolean) => {
     ComposeLogger.i(TAG, `Event: accessibilityStateChange -> ${enabled}`)
-    syncAccessibilityEnabledToKotlin(this.messenger, 'a11yStateEvent', enabled)
+    // 不做单事件强制：必须重查 global|touchGuide|screenReader 的综合结果，否则「只切其中一个子项」
+    // 时会把仍开启的无障碍同步成 false，触发 Kotlin 侧全局软关（读屏在 CMP 区域失效）。
+    syncAccessibilityEnabledToKotlin(this.messenger, 'a11yStateEvent')
   }
 
   private readonly onTouchGuideStateChange = (enabled: boolean) => {
     ComposeLogger.i(TAG, `Event: touchGuideStateChange -> ${enabled}`)
-    syncAccessibilityEnabledToKotlin(this.messenger, 'touchGuideEvent', enabled)
+    syncAccessibilityEnabledToKotlin(this.messenger, 'touchGuideEvent')
   }
 
   private readonly onScreenReaderStateChange = (enabled: boolean) => {
     ComposeLogger.i(TAG, `Event: screenReaderStateChange -> ${enabled}`)
-    syncAccessibilityEnabledToKotlin(this.messenger, 'screenReaderEvent', enabled)
+    syncAccessibilityEnabledToKotlin(this.messenger, 'screenReaderEvent')
   }
 
   private readonly onTouchModeChange = (mode: string) => {
@@ -171,30 +182,61 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
     syncAccessibilityEnabledToKotlin(this.messenger, 'touchModeEvent')
   }
 
-  constructor(messenger: Messenger, componentLifecycle: ComponentLifecycle, bundleName: string) {
-    this.messenger = messenger
-    this.componentLifecycle = componentLifecycle
-    this.bundleName = bundleName
-    this.componentLifecycle.addObserver(this)
-
-    // 注册状态变更监听
+  /**
+   * 注册系统 a11y 状态监听。幂等：已注册直接返回；注册失败不置标志，留给下次 aboutToAppear 重试。
+   */
+  private attachSystemListeners(): void {
+    if (this.systemListenerAttached) {
+      return
+    }
     try {
       accessibility.on('accessibilityStateChange', this.onA11yStateChange)
       accessibility.on('touchGuideStateChange', this.onTouchGuideStateChange)
 
-      // 尝试注册高级状态监听
+      // 尝试注册高级状态监听（部分 SDK 可能不存在，不影响基础监听）
       try {
         accessibility.on('screenReaderStateChange', this.onScreenReaderStateChange)
         accessibility.on('touchModeChange', this.onTouchModeChange)
       } catch (e) {
         ComposeLogger.w(TAG, `Advanced accessibility listeners failed: ${e}`)
       }
+      this.systemListenerAttached = true
+      ComposeLogger.i(TAG, `Registered accessibility listeners`)
     } catch (e) {
       ComposeLogger.w(TAG, `Failed to register accessibility listeners: ${e}`)
     }
   }
 
+  private detachSystemListeners(): void {
+    if (!this.systemListenerAttached) {
+      return
+    }
+    this.systemListenerAttached = false
+    try {
+      accessibility.off('accessibilityStateChange', this.onA11yStateChange)
+      accessibility.off('touchGuideStateChange', this.onTouchGuideStateChange)
+      try {
+        accessibility.off('screenReaderStateChange', this.onScreenReaderStateChange)
+        accessibility.off('touchModeChange', this.onTouchModeChange)
+      } catch (e) {}
+      ComposeLogger.i(TAG, `Unregistered accessibility listeners`)
+    } catch (e) {
+      ComposeLogger.w(TAG, `Failed to unregister accessibility listeners: ${e}`)
+    }
+  }
+
+  constructor(messenger: Messenger, componentLifecycle: ComponentLifecycle, bundleName: string) {
+    this.messenger = messenger
+    this.componentLifecycle = componentLifecycle
+    this.bundleName = bundleName
+    this.componentLifecycle.addObserver(this)
+
+    this.attachSystemListeners()
+  }
+
   aboutToAppear(): void {
+    // 注册失败（系统服务未绑定等）时在此重试，避免整个页面生命周期收不到状态变化事件。
+    this.attachSystemListeners()
     syncAccessibilityEnabledToKotlin(this.messenger, 'appear')
   }
 
@@ -207,17 +249,7 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
       this.pageUpdateDebounceTimer = undefined
       this.pendingPageUpdatePayload = undefined
     }
-    try {
-      accessibility.off('accessibilityStateChange', this.onA11yStateChange)
-      accessibility.off('touchGuideStateChange', this.onTouchGuideStateChange)
-      try {
-        accessibility.off('screenReaderStateChange', this.onScreenReaderStateChange)
-        accessibility.off('touchModeChange', this.onTouchModeChange)
-      } catch (e) {}
-      ComposeLogger.i(TAG, `Unregistered accessibility listeners`)
-    } catch (e) {
-      ComposeLogger.w(TAG, `Failed to unregister accessibility listeners: ${e}`)
-    }
+    this.detachSystemListeners()
   }
 
   /**
@@ -309,16 +341,31 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
       } as accessibility.EventInfo).catch(() => {})
 
       if (requestFocusElementId > 0) {
-        accessibility.sendAccessibilityEvent({
-          type: 'requestFocusForAccessibility',
-          bundleName: bundleName,
-          triggerAction: 'common',
-          elementId: requestFocusElementId,
-        } as accessibility.EventInfo).then(() => {
-          ComposeLogger.i(TAG, `ComposeA11y flushPageUpdateEvent: requestFocus for ID=${requestFocusElementId} SUCCESS`)
-        }).catch((err: Error) => {
-          ComposeLogger.e(TAG, `ComposeA11y flushPageUpdateEvent: requestFocus for ID=${requestFocusElementId} FAILED, error: ${err}`)
-        })
+        // 抑制双重对焦：若 immediate requestFocus 在 500ms 内已对同一节点发送过请求，则跳过。
+        // 场景：hover 命中原生节点 → immediate requestFocus；同一帧 Kotlin 也发 pageUpdate，
+        // debounce 后 flushPageUpdateEvent 再发一次相同 id → 读屏收到两次对焦，光标抖动。
+        const nowMs = Date.now()
+        const recentDuplicate =
+          this.lastImmediateRequestFocusId === requestFocusElementId &&
+          nowMs - this.lastImmediateRequestFocusTime < 500
+        if (recentDuplicate) {
+          ComposeLogger.d(
+            TAG,
+            `ComposeA11y flushPageUpdateEvent: suppressed duplicate requestFocus (id=${requestFocusElementId}, ` +
+            `delta=${nowMs - this.lastImmediateRequestFocusTime}ms)`,
+          )
+        } else {
+          accessibility.sendAccessibilityEvent({
+            type: 'requestFocusForAccessibility',
+            bundleName: bundleName,
+            triggerAction: 'common',
+            elementId: requestFocusElementId,
+          } as accessibility.EventInfo).then(() => {
+            ComposeLogger.i(TAG, `ComposeA11y flushPageUpdateEvent: requestFocus for ID=${requestFocusElementId} SUCCESS`)
+          }).catch((err: Error) => {
+            ComposeLogger.e(TAG, `ComposeA11y flushPageUpdateEvent: requestFocus for ID=${requestFocusElementId} FAILED, error: ${err}`)
+          })
+        }
       }
     } catch (e) {
       ComposeLogger.e(TAG, `ComposeA11y flushPageUpdateEvent fatal error: ${e}`)
@@ -330,6 +377,9 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
    */
   public requestFocusForAccessibility(targetId: number): void {
     try {
+      // 记录本次 immediate requestFocus，用于 flushPageUpdateEvent 防止短时间内对同一节点双重对焦
+      this.lastImmediateRequestFocusId = targetId
+      this.lastImmediateRequestFocusTime = Date.now()
       accessibility.sendAccessibilityEvent({
         type: 'requestFocusForAccessibility',
         bundleName: this.bundleName,

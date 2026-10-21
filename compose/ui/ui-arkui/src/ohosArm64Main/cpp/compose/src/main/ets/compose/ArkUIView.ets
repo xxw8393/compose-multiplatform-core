@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { BuilderNode, UIContext } from '@kit.ArkUI'
+import { BuilderNode, FrameNode, UIContext } from '@kit.ArkUI'
 import { LayoutConstraint } from '@ohos.arkui.node'
 import { ArkUIViewBinding, holderBuilder, Holder } from './ArkUIHolder'
 import { ArkUINode } from './ArkUINode'
@@ -139,6 +139,17 @@ export class ArkUIView extends ArkUINode {
 
   get measuredHeight() {
     return this.getMeasuredSize().height
+  }
+
+  /**
+   * ExportTree / Bind: Kotlin calls this via NAPI to obtain the ArkUI FrameNode for
+   * OH_ArkUI_Accessibility_BindExportTree.
+   * Prefer the BuilderNode content root (declarative subtree with a11y nodes). Falling back to
+   * `this` keeps CustomFrameNode shell available when builder is not ready.
+   */
+  getFrameNode(): FrameNode {
+    const content = this.builderNode?.getFrameNode()
+    return content ?? this
   }
 
   dispose() {
