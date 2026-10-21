@@ -325,7 +325,8 @@ private class OhosTextFieldTextDragObserver(
                 endOffset = textFieldSelectionState.textLayoutState.getOffsetForPosition(currentDragPosition)
                 adjustment = if (startOffset == endOffset) SelectionAdjustment.None else selectionAdjustmentMode
             } else {
-                startOffset = dragBeginOffsetInText.takeIf { it >= 0 }
+                val textLength = layoutResult.layoutInput.text.length
+                startOffset = dragBeginOffsetInText.takeIf { it in 0..textLength }
                     ?: textFieldSelectionState.textLayoutState.getOffsetForPosition(
                         position = dragBeginPosition,
                         coerceInVisibleBounds = false,
