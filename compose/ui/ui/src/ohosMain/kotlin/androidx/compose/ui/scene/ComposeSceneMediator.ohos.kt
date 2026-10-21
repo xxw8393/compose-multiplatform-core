@@ -184,7 +184,7 @@ internal class ComposeSceneMediator(
     private val prefetchSchedulerOwner = OhosPlatformPrefetchScheduler.createOwner(controller::invalidate)
 
     /** Single instance shared with [tempPlatformContext] so key preview matches the active scene. */
-    private val textInputService: TextInputService = TextInputService()
+    private val textInputService: TextInputService = TextInputService { scene.sendKeyEvent(it) }
 
     private val tempDragAndDropManager: PlatformDragAndDropManager by lazy {
         HarmonyOSDragAndDropManager(
@@ -210,6 +210,7 @@ internal class ComposeSceneMediator(
             ),
             offscreenLayerSnapshotCacheEnabled = configuration.offscreenCacheEnabled,
             prefetchScheduler = prefetchSchedulerOwner,
+            sendImeKeyEvent = { scene.sendKeyEvent(it) },
         )
     }
 

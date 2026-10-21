@@ -35,6 +35,7 @@ import androidx.compose.ui.text.input.EditProcessor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.ImeOptions
 import androidx.compose.ui.text.input.PlatformTextInputService
+import androidx.compose.ui.text.input.SetSelectionCommand
 import androidx.compose.ui.text.input.TextFieldValue
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
@@ -44,7 +45,8 @@ private const val DEBUG = true
 private const val TAG = "OhosTextInputService"
 private const val DEBUG_CLASS = "OhosTextInputService"
 
-internal class TextInputService : PlatformTextInputService {
+internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit) :
+    PlatformTextInputService {
 
     /**
      * Commands that can be sent into [textInputCommandQueue] to be processed by
@@ -311,6 +313,10 @@ internal class TextInputService : PlatformTextInputService {
             input.value = newValue
             input.textConfig.value = newValue
             _tempCursorPos = null
+            InputMethodManager.updateEditorSnapshot(newValue)
+            if (oldValue?.text != newValue.text || oldValue.selection != newValue.selection) {
+                InputMethodManager.notifySelectionChange(newValue)
+            }
         }
     }
 
@@ -397,6 +403,16 @@ internal class TextInputService : PlatformTextInputService {
     private fun getState(): TextFieldValue? = currentInput?.value
 
     private fun createInputConnection() = object : InputConnection {
+
+        override fun sendKeyEvent(event: KeyEvent) {
+            _tempCursorPos = null
+            sendImeKeyEvent(event)
+        }
+
+        override fun selectRange(start: Int, end: Int) {
+            _tempCursorPos = null
+            sendEditCommand(SetSelectionCommand(start, end))
+        }
 
         /**
          * Inserts a character into the displayed text.
