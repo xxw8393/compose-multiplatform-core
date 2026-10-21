@@ -133,6 +133,7 @@ import androidx.compose.ui.platform.asOhosLtpoFrameRateController
 import androidx.compose.ui.platform.accessibility.FrameNodeAccessibilityProviderHost
 import androidx.compose.ui.platform.accessibility.OHNativeXComponent
 import androidx.compose.ui.platform.accessibility.XComponentAccessibilityProviderHost
+import androidx.compose.ui.scene.BaseComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.ComposeSceneContext
 import androidx.compose.ui.scene.ComposeSceneLayer
@@ -152,7 +153,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.Dispatchers
-import androidx.compose.ui.text.font.OHOSResolveInterceptor
+import androidx.compose.ui.ohos.OhosFontWeightScaleBridge
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.platform.OhosAppLocaleHolder
 import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
@@ -552,7 +553,7 @@ internal class ComposeArkUIViewContainer(
         // densityChanged switch.
         if (fontWeightScaleChanged) {
             fontWeightScaleState.value = newFontWeightScale
-            OHOSResolveInterceptor.fontWeightScale = newFontWeightScale
+            OhosFontWeightScaleBridge.update(id, newFontWeightScale, refreshTextLayout = true)
         }
         val prevLayoutDirection = layoutDirection
         val localeChanged = syncLocaleState()
@@ -563,13 +564,17 @@ internal class ComposeArkUIViewContainer(
         if (densityChanged || fontWeightScaleChanged || localeChanged) {
             fontFamilyResolver = createFontFamilyResolver()
         }
+        if (fontWeightScaleChanged) {
+            (mediator?.scene as? BaseComposeScene)?.invalidateLayoutAfterDensityChange()
+        }
 
         // Backend SurfaceLifecycleHandler owns native density sync (Fusion) or no-op (Skia).
         mediator?.onConfigurationUpdate()
         if (densityChanged || fontWeightScaleChanged || localeChanged || themeChanged || directionChanged) {
             requestSyncRefresh()
-            if (localeChanged && !frameDispatcher.requiresPostDrawFlush()) {
-                invalidate()
+            when {
+                fontWeightScaleChanged && isActive() -> invalidate()
+                !frameDispatcher.requiresPostDrawFlush() -> invalidate()
             }
         }
     }
@@ -583,6 +588,28 @@ internal class ComposeArkUIViewContainer(
         if (shouldDeferConfigurationUntilSkiaGpuReady()) return
         configurationUpdateDeferred = false
         applyConfigurationUpdateVisuals()
+    }
+
+    /**
+     * Task switcher path: user changes 辅助功能→字体粗细 in Settings while our page is inactive.
+     * ArkTS chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
+     * [onConfigurationUpdate] so [DensityManager]'s cache and [fontWeightScaleState] stay stale.
+     */
+    private fun resyncFontWeightScaleAfterForegroundIfStale() {
+        refreshDensityManagerCacheForForeground()
+        val newScale = fontWeightScale
+        val prevScale = fontWeightScaleState.value
+        if (prevScale == newScale) return
+        androidx.compose.ui.graphics.kLog.i(
+            "FONT ComposeArkUIViewContainer resyncFontWeightScaleAfterForeground " +
+                "prev=$prevScale new=$newScale id=$id"
+        )
+        fontWeightScaleState.value = newScale
+        OhosFontWeightScaleBridge.update(id, newScale, refreshTextLayout = true)
+        fontFamilyResolver = createFontFamilyResolver()
+        (mediator?.scene as? BaseComposeScene)?.invalidateLayoutAfterDensityChange()
+        requestSyncRefresh()
+        if (isActive()) invalidate()
     }
 
     private fun shouldDeferConfigurationUntilSkiaGpuReady(): Boolean {
@@ -835,7 +862,7 @@ internal class ComposeArkUIViewContainer(
         super.aboutToDisappear()
         // Only reset global font/accessibility state when this is the last instance (multi-instance isolation)
         if (BasicArkUIViewController.getControllerCount() <= 1) {
-            OHOSResolveInterceptor.fontWeightScale = 1.0f
+            OhosFontWeightScaleBridge.update(1.0f)
             OhosOffscreenGlobalCache.releaseIfInstalled()
         }
     }
@@ -972,6 +999,9 @@ internal class ComposeArkUIViewContainer(
         // can request a refresh. Apply the size first so configuration uses the latest bounds.
         surfaceHandler.applyPendingSurfaceChangeIfNeeded()
         applyDeferredConfigurationUpdateIfNeeded()
+        scheduleAfterApplicationConfigurationDelivery {
+            if (isActive()) resyncFontWeightScaleAfterForegroundIfStale()
+        }
         if (!hadDeferredConfiguration) {
             resyncLocaleForFusionAfterForeground()
             surfaceHandler.reapplyCachedSurfaceSizeIfNeeded()
@@ -1063,14 +1093,15 @@ internal class ComposeArkUIViewContainer(
         // Render Backend Isolation Compose Scene
         // Update initial settings
 
-        // Update font configuration to the interceptor singleton
-        OHOSResolveInterceptor.fontWeightScale = this.fontWeightScale
+        val initialFontWeightScale = this.fontWeightScale
+        fontWeightScaleState.value = initialFontWeightScale
+        OhosFontWeightScaleBridge.update(initialFontWeightScale)
 
         updateLayoutDirectionForLocale(Locale.current)
 
         val composeDensity = Density(this.density, this.fontScale)
         composeDensityState.value = composeDensity
-        androidx.compose.ui.graphics.kLog.d("FONT ComposeArkUIViewContainer createComposeScene density=${composeDensity.density}, fontScale=${composeDensity.fontScale}, fontWeightScale=${this.fontWeightScale}")
+        androidx.compose.ui.graphics.kLog.d("FONT ComposeArkUIViewContainer createComposeScene density=${composeDensity.density}, fontScale=${composeDensity.fontScale}, fontWeightScale=$initialFontWeightScale")
         val composeSceneContext = createComposeSceneContext(platformContext)
 
         return if (configuration.platformLayers) {

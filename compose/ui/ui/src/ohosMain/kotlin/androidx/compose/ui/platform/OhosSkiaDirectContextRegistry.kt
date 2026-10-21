@@ -133,6 +133,11 @@ internal class OhosSkiaDirectContextSession(
         return true
     }
 
+    /** System font-weight scale changed; remeasure text without clearing global Skia caches. */
+    internal fun notifyFontWeightConfigurationChanged() {
+        textLayoutRefreshEpochState.value++
+    }
+
     fun onDirectContextCreated(context: DirectContext) {
         val snapshot = recordDirectContextCreated()
         applyGpuSnapshotOnMain(snapshot, context)

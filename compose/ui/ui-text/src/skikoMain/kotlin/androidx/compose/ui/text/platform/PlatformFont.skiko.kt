@@ -15,6 +15,7 @@
  */
 package androidx.compose.ui.text.platform
 
+import org.jetbrains.skia.FontStyle as SkFontStyle
 import org.jetbrains.skia.Typeface as SkTypeface
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.ExpireAfterAccessCache
@@ -219,6 +220,21 @@ internal fun loadedFontRegistrationAlias(cacheKey: String): String {
     return "__compose_font_$first$second"
 }
 
+internal typealias PlatformTypefaceResolveHook = (
+    cache: FontCache,
+    aliases: List<String>,
+    style: SkFontStyle,
+    weight: FontWeight,
+) -> FontLoadResult?
+
+/**
+ * Optional host hook for [FontCache.loadPlatformTypes]; `null` keeps JetBrains default lookup.
+ * HarmonyOS registers VF **wght** resolution from ohosMain (no expect/actual on other targets).
+ */
+internal object PlatformFontLoadHook {
+    var resolvePlatformTypefaces: PlatformTypefaceResolveHook? = null
+}
+
 @OptIn(ExperimentalTextApi::class, InternalTextApi::class)
 internal class FontCache {
     internal val fonts = FontCollection()
@@ -258,6 +274,9 @@ internal class FontCache {
         // Weight already intercepted by FontFamily.Resolver (OHOSResolveInterceptor / iOS / …).
         val aliases = ensureRegistered(fontFamily)
         val style = fontStyle.toSkFontStyle().withWeight(fontWeight.weight)
+        PlatformFontLoadHook.resolvePlatformTypefaces
+            ?.invoke(this, aliases, style, fontWeight)
+            ?.let { return@synchronized it }
         val typeface = fonts.findTypefaces(aliases.toTypedArray(), style).firstOrNull()
             ?: error(
                 "loadPlatformTypes: no typeface for aliases=$aliases weight=${fontWeight.weight}"
@@ -265,7 +284,7 @@ internal class FontCache {
         return@synchronized FontLoadResult(typeface, aliases)
     }
 
-    private fun ensureRegistered(
+    internal fun ensureRegistered(
         typeface: SkTypeface,
         key: String,
     ) {

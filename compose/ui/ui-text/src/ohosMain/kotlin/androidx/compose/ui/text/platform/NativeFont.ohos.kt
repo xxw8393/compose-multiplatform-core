@@ -26,7 +26,6 @@ import org.jetbrains.skia.FontMgr
 import org.jetbrains.skia.FontSlant
 import org.jetbrains.skia.FontWidth
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.font.OHOSResolveInterceptor
 
 /**
  * Strategy for creating a [LoadedFont] typeface.
@@ -73,17 +72,54 @@ internal actual fun loadTypeface(font: Font): SkTypeface {
     @Suppress("REDUNDANT_ELSE_IN_WHEN")
     return when (font) {
         is LoadedFont -> LoadedFontTypefaceLoaders.active.loadTypeface(font.getData(), 0)
-        is SystemFont -> FontMgr.default.legacyMakeTypeface(font.identity, font.skFontStyle)
-            ?: error("loadTypeface legacyMakeTypeface failed")
+        is SystemFont -> {
+            val base =
+                FontMgr.default.legacyMakeTypeface(font.identity, font.skFontStyle)
+                    ?: error("loadTypeface legacyMakeTypeface failed")
+            base.withOhosWghtAxis(font.weight.weight)
+        }
         else -> throw IllegalArgumentException("Unsupported font type: $font")
     }.cloneWithVariationSettings(font.variationSettings)
 }
 
 private val Font.skFontStyle: SkFontStyle
     get() = SkFontStyle(
-        weight = OHOSResolveInterceptor.interceptFontWeight(this.weight).weight,
+        weight = weight.weight,
         width = FontWidth.NORMAL,
         slant = if (style == FontStyle.Italic) FontSlant.ITALIC else FontSlant.UPRIGHT
     )
 
 internal actual fun currentPlatform(): Platform = Platform.OHOS
+
+/**
+ * HarmonyOS system VF fonts expose a `wght` axis; SkParagraph resolves by registered family
+ * alias, so each instantiated weight is registered under its own key (ohosMain plugin only).
+ */
+internal fun FontCache.ohosResolvePlatformTypefaces(
+    aliases: List<String>,
+    style: SkFontStyle,
+    weight: FontWeight,
+): FontLoadResult? {
+    val registeredAliases = ArrayList<String>(aliases.size)
+    val seenFamilies = HashSet<String>()
+    var first: SkTypeface? = null
+    for (alias in aliases) {
+        val face = fonts.findTypefaces(arrayOf(alias), style).firstOrNull() ?: continue
+        if (!seenFamilies.add(face.familyName)) continue
+        val instantiated = face.withOhosWghtAxis(weight.weight)
+        val key = buildString {
+            append(alias)
+            append("#wght=")
+            append(weight.weight)
+            if (style.slant != org.jetbrains.skia.FontSlant.UPRIGHT) {
+                append("#italic")
+            }
+        }
+        ensureRegistered(instantiated, key)
+        registeredAliases += key
+        if (first == null) first = instantiated
+    }
+    val typeface = first ?: return null
+    return FontLoadResult(typeface, registeredAliases)
+}
+
