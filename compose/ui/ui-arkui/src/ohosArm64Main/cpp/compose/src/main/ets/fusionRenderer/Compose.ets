@@ -289,6 +289,14 @@ export struct FusionRendererCompose {
         NodeContainer(this.composeNodeController)
           .width('100%')
           .height('100%')
+          // Keep BACK hole clearing inside the Compose layer. In the BACK -> Compose -> FORE ->
+          // TOUCHABLE sandwich (stackedInteropLayout, API < 22), transparent holes in Compose
+          // content would otherwise clear the BACK layer's video/image surface (black blocks).
+          // Compositing the layer offscreen with SRC_OVER keeps those holes from punching through.
+          // Outside the sandwich layout the default blend path is preserved (NONE/FAST equals
+          // the framework default, no extra offscreen pass).
+          .blendMode(stackedInteropLayout ? BlendMode.SRC_OVER : BlendMode.NONE,
+            stackedInteropLayout ? BlendApplyType.OFFSCREEN : BlendApplyType.FAST)
           // The compose layer must not escape its own surface. Compose drives ArkUI RenderNodes
           // under this container and their rects routinely extend past it (a scrolled list keeps
           // the items it scrolled away above the viewport). Without clipping, that leaks twice:
