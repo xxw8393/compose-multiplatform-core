@@ -120,6 +120,7 @@ class CMakeSettingsHolder(private val compilation: KotlinNativeCompilation) {
             description = "CMake Build"
             dependsOn(taskCmakeConfig)
             outputs.file(binaryFile)
+            doNotTrackState("CMake/Ninja tracks native inputs")
             commandLine(
                 cmakePath.absolutePath,
                 "--build", buildDir
