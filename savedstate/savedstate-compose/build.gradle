@@ -24,7 +24,6 @@ androidXMultiplatform {
         desktop()
         mingwX64()
         linux()
-        mac()
         tvos()
         watchos()
         js()
@@ -32,6 +31,7 @@ androidXMultiplatform {
         //endregion
     }
     ios()
+    mac()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 

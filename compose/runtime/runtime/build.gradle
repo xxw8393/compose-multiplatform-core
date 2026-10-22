@@ -35,6 +35,7 @@ androidXMultiplatform {
     //region ohos
     ohos()
     ios()
+    mac()
     //endregion
     redirect("androidx.compose.runtime") {
         androidLibrary {
@@ -46,7 +47,6 @@ androidXMultiplatform {
         desktop()
         mingwX64()
         linux()
-        mac()
         tvos()
         watchos()
         js()
@@ -84,6 +84,7 @@ androidXMultiplatform {
         // The OHOS fork has Darwin diagnostics and platform switches shared by all Apple targets.
         darwinMain.dependsOn(nativeMain)
         iosMain.dependsOn(darwinMain)
+        macosMain.dependsOn(darwinMain)
 
         nonEmulatorCommonTest.dependsOn(commonTest)
         nativeTest.dependsOn(nonEmulatorCommonTest)

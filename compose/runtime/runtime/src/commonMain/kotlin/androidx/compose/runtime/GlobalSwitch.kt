@@ -24,6 +24,7 @@ enum class PlatformType {
     ANDROID,
     HARMONY,
     UNKNOWN,
+    MACOS,
 }
 
 expect val CurrentPlatform: PlatformType

@@ -36,6 +36,7 @@ androidXMultiplatform {
     ohos()
     //endregion
     ios()
+    mac()
     //region ohos
     redirect("androidx.navigation3") {
         androidLibrary {
@@ -46,7 +47,6 @@ androidXMultiplatform {
         desktop()
         mingwX64()
         linux()
-        mac()
         tvos()
         watchos()
         js()

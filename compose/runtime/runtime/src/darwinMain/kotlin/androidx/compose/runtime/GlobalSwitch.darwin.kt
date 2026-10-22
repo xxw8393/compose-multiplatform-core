@@ -5,4 +5,14 @@
 
 package androidx.compose.runtime
 
-public actual val CurrentPlatform: PlatformType = PlatformType.IOS
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.OsFamily
+import kotlin.native.Platform
+
+@OptIn(ExperimentalNativeApi::class)
+public actual val CurrentPlatform: PlatformType =
+    when (Platform.osFamily) {
+        OsFamily.IOS -> PlatformType.IOS
+        OsFamily.MACOSX -> PlatformType.MACOS
+        else -> PlatformType.UNKNOWN
+    }
