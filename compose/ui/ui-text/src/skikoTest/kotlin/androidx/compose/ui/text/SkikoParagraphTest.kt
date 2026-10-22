@@ -490,6 +490,71 @@ class SkikoParagraphTest {
         }
     }
 
+    @Test
+    fun getLineForOffset_normal() {
+        val text = "abc\ndef"
+        val paragraph = simpleParagraph(text)
+
+        assertEquals(0, paragraph.getLineForOffset(0))
+        assertEquals(0, paragraph.getLineForOffset(3))
+        assertEquals(1, paragraph.getLineForOffset(4))
+        assertEquals(1, paragraph.getLineForOffset(text.length))
+    }
+
+    @Test
+    fun getLineForOffset_out_of_bounds() {
+        val text = "abc"
+        val paragraph = simpleParagraph(text)
+
+        assertEquals(0, paragraph.getLineForOffset(-1))
+        assertEquals(paragraph.lineCount - 1, paragraph.getLineForOffset(text.length + 1))
+    }
+
+    @Test
+    fun getLineForOffset_emptyText_doesNotThrow() {
+        val paragraph = simpleParagraph("")
+
+        assertEquals(0, paragraph.getLineForOffset(0))
+    }
+
+    @Test
+    fun getLineForOffset_zeroWidthConstraint_doesNotThrow() {
+        val text = "abc"
+        val paragraph = Paragraph(
+            text = text,
+            style = TextStyle(),
+            constraints = Constraints(maxWidth = 0, maxHeight = 0),
+            density = defaultDensity,
+            fontFamilyResolver = fontFamilyResolver
+        )
+
+        // Should not throw NPE even if lineMetrics is empty
+        paragraph.getLineForOffset(0)
+    }
+
+    @Test
+    fun getCursorRect_emptyText_doesNotThrow() {
+        val paragraph = simpleParagraph("")
+
+        // Should not throw NPE even if lineMetrics is empty
+        paragraph.getCursorRect(0)
+    }
+
+    @Test
+    fun getCursorRect_zeroWidthConstraint_doesNotThrow() {
+        val text = "abc"
+        val paragraph = Paragraph(
+            text = text,
+            style = TextStyle(),
+            constraints = Constraints(maxWidth = 0, maxHeight = 0),
+            density = defaultDensity,
+            fontFamilyResolver = fontFamilyResolver
+        )
+
+        // Should not throw NPE even if lineMetrics is empty
+        paragraph.getCursorRect(0)
+    }
+
     private fun simpleParagraph(text: String, textStyle: TextStyle = TextStyle()) = Paragraph(
         text = text,
         style = textStyle,
