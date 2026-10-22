@@ -41,7 +41,6 @@ androidXMultiplatform {
         }
         //region ohos
         desktop()
-        mac()
         linux()
         watchos()
         tvos()
@@ -51,6 +50,7 @@ androidXMultiplatform {
         //endregion
     }
     ios()
+    mac()
 
     defaultPlatform(PlatformIdentifier.ANDROID)
 
