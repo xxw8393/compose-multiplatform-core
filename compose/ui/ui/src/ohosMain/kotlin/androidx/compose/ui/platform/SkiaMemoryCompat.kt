@@ -1,0 +1,211 @@
+/*
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.ui.platform
+
+import androidx.compose.ui.graphics.kLog
+import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.Graphics
+
+/**
+ * Skiko / Skia memory-API compatibility shim.
+ *
+ * **Why this exists.** The memory-reclaim work was authored against a Skiko fork line that exposes
+ * extra entry points, while the Skiko this repository builds against used to publish fewer. The
+ * Skiko line now consumed (`org.jetbrains.skiko:skiko-ohos*`, `0.150.1-0.1.0-06` from the local
+ * mavenLocal build of the `gitcode-skiko` `develop-0.150.1-OH` line, see
+ * `gitcode-skiko/scratch/skiko-ohos-local.sh`) publishes:
+ *
+ * ```
+ * DirectContext : flush() / flush(surface) / submit(syncCpu) / flushAndSubmit(surface, syncCpu) /
+ *                 abandon / resetAll / resetGLAll / resourceCacheLimit / useContext /
+ *                 purgeUnlockedResources / performDeferredCleanup(ms)
+ * Graphics      : purgeFontCache / purgeResourceCache / purgeAllCaches / resourceCacheTotalLimit /
+ *                 resourceCacheTotalUsed / fontCacheLimit / fontCacheUsed / …
+ * ```
+ *
+ * Remaining gaps and their shim strategy:
+ *
+ * | Needed by the ported code | Published? | Shim strategy |
+ * |---|---|---|
+ * | `DirectContext.performDeferredCleanup(ms)` | ✅ | direct call in [performDeferredCleanupOrPurge] |
+ * | `DirectContext.purgeUnlockedResources()` | ✅ | direct call in [purgeUnlockedOrSqueeze] |
+ * | `DirectContext.getResourceBytes()` | ✅ | direct call via [resourceBytesOrNull] |
+ * | `Graphics.purgeFontFaceCache()` | ❌ | [safePurgeFontFaceCache] → `Graphics.purgeFontCache()` |
+ *
+ * `getResourceBytes` used to be a **process-wide** proxy, because this Skiko line had no per-context
+ * byte query. That gap is now closed on the Skiko side (`DirectContext.getResourceBytes()` binding +
+ * `1nGetResourceBytes` export, mirroring the GitHub line verbatim), so [resourceBytesOrNull] returns
+ * the bytes of **that** context — budgeted and unbudgeted — exactly like the GitHub line.
+ *
+ * The gap that remains is a real Skia-side omission: the OHOS FreeType hooks behind
+ * `SkGraphics::purgeFontFaceCache()` (`SkOhos_ReleaseAllFreeTypeFaces` / `SkOhos_ClearFontFileCache`)
+ * do not exist in the Skia this repository links against, so `safePurgeFontFaceCache` additionally
+ * needs a Skia-side port plus a Skia rebuild. Keep that shim degraded until it lands.
+ *
+ * Every call site in this repository goes through this object, so closing the remaining gaps stays a
+ * **change inside this file** — no call site has to be touched.
+ *
+ * **Correctness notes.**
+ * - **Backend contract — caller's responsibility, enforced at the call site.** Every entry point
+ *   here reaches a **skia-only** Skiko external (`DirectContext.getResourceBytes` /
+ *   `purgeUnlockedResources` / `performDeferredCleanup`, `Graphics.purge*`). Under
+ *   `fusion-renderer` those symbols have no implementation, and the call faults with
+ *   `SIGSEGV(SEGV_ACCERR)` — a signal, **not** an exception, so the local `runCatching` cannot
+ *   contain it. Callers must invoke this object only inside a skia-backend branch (see
+ *   `OhosSkiaMemoryTrim.skikoGraphicsCallable`). The gate deliberately lives there and not here:
+ *   this object stays backend-agnostic, and a shim-internal gate would give a false sense of
+ *   safety while leaving the other dangerous entries equally exposed.
+ * - All entry points are best-effort and never throw: a failed reclaim must not break a frame, a
+ *   hide transition, or an Ability lifecycle callback.
+ * - Only resources Skia itself considers evictable are freed. Textures still pinned by
+ *   [androidx.compose.ui.res.OhosNoCopyImageBitmapPins] / Compose-held `ImageBitmap`s stay alive,
+ *   which is exactly what `purgeUnlockedResources` guarantees by contract.
+ */
+internal object SkiaMemoryCompat {
+
+    /**
+     * Safe GPU cleanup, mirroring `DirectContext.performDeferredCleanup(msNotUsed)`.
+     *
+     * @param msNotUsed age threshold: only resources unlocked **and** unused for at least this many
+     *   milliseconds are released. `0` degrades to "everything unlocked", which is what the
+     *   GPU-teardown call sites pass after they already know frames are not in flight.
+     * @return best-effort GPU resource bytes released, or `-1` when unmeasurable
+     */
+    fun performDeferredCleanupOrPurge(context: DirectContext, msNotUsed: Long = 0L): Long {
+        val beforeBytes = resourceBytesOrNull(context)
+        return try {
+            directPurgeDeferredCleanup(context, msNotUsed)
+            val afterBytes = resourceBytesOrNull(context)
+            releasedBytes(beforeBytes, afterBytes)
+        } catch (t: Throwable) {
+            kLog.w("OhosComposeMemory:", "performDeferredCleanupOrPurge failed: ${t.message}")
+            -1L
+        }
+    }
+
+    /**
+     * Safe release of FreeType `FaceRec` / `FILE` stream RSS, mirroring
+     * `Graphics.purgeFontFaceCache()`.
+     *
+     * Only the glyph-strike cache can be purged today, so the `FaceRec` half of the reclaim is
+     * **not** achieved yet. Closing this gap is a two-repository job, not a Skiko version bump:
+     * - Skiko must expose `Graphics.purgeFontFaceCache()`. Its implementation does **not** call
+     *   `SkGraphics::PurgeFontFaceCache` (absent from the Skia used here); it calls the OHOS hooks
+     *   `SkOhos_ReleaseAllFreeTypeFaces` / `SkOhos_ClearFontFileCache` through **weak symbols with
+     *   null checks**, so it links (and silently no-ops) even when they are missing.
+     * - Skia must therefore define those two hooks (`src/ports/skia_ohos/FontConfig_ohos.cpp` and
+     *   `OhosFontFileCache.*`), and be rebuilt — otherwise the Skiko call is inert.
+     *
+     * When both land, replace `Graphics.purgeFontCache()` below with `Graphics.purgeFontFaceCache()`
+     * (keeping the strike purge alongside it).
+     */
+    fun safePurgeFontFaceCache() {
+        runCatching {
+            Graphics.purgeFontCache()
+        }.onFailure {
+            kLog.w("OhosComposeMemory:", "safePurgeFontFaceCache failed: ${it.message}")
+        }
+    }
+
+    /**
+     * Release this context's **unlocked** Skia GPU resources via the real
+     * `DirectContext.purgeUnlockedResources()`, preceded by `flush()` + `submit(syncCpu = false)` so
+     * newly-recorded work has been submitted before the cache is swept.
+     *
+     * The name is historical: this used to emulate the purge by temporarily dropping
+     * `resourceCacheLimit` to `0` (and restoring it in `finally`) because the Skiko line of the time
+     * did not expose the entry point. The real API is used now, which is strictly better:
+     * - it releases resources that are **unlocked**, honouring Skia's own lockedness bookkeeping
+     *   rather than depending on a budget threshold, so it also sweeps **unbudgeted** textures
+     *   (offscreen surface textures) that a limit squeeze does not reach;
+     * - it leaves `resourceCacheLimit` untouched, so a throwing call cannot leave this context's GPU
+     *   cache disabled.
+     *
+     * Locked resources (no-copy DMA textures still pinned by Compose) are retained by Skia, which is
+     * required — freeing them would drop a texture a visible `ImageBitmap` references.
+     *
+     * @return best-effort bytes released, or `-1` when unmeasurable. Never throws.
+     */
+    fun purgeUnlockedOrSqueeze(context: DirectContext): Long {
+        val beforeBytes = resourceBytesOrNull(context)
+        return try {
+            // TEMP-BISECT(remove): 把 flush/submit 与 purge 拆开，用于区分"purge 本身"与
+            // "GPU 工作仍在飞时 purge"（`syncCpuFalse` 关掉 = 改用同步提交）。
+            if (!OhosReclaimBisectFlags.isOff("flushSubmit", "purge")) {
+                val syncCpu = !OhosReclaimBisectFlags.isOff("syncCpuFalse", "purge")
+                runCatching { context.flush() }
+                runCatching { context.submit(syncCpu = syncCpu) }
+                if (!syncCpu) {
+                    kLog.i("MEMPROBE:", "purgeSubmit syncCpu=true") // MEMPROBE(remove)
+                }
+            } else {
+                kLog.i("MEMPROBE:", "flushSubmit DISABLED (bisect)") // MEMPROBE(remove)
+            }
+            if (!OhosReclaimBisectFlags.isOff("purgeCall", "purge")) {
+                directPurgeUnlockedResources(context)
+            } else {
+                kLog.i("MEMPROBE:", "purgeCall DISABLED (bisect)") // MEMPROBE(remove)
+            }
+            val afterBytes = resourceBytesOrNull(context)
+            releasedBytes(beforeBytes, afterBytes)
+        } catch (t: Throwable) {
+            kLog.w("OhosComposeMemory:", "purgeUnlockedOrSqueeze failed: ${t.message}")
+            -1L
+        }
+    }
+
+    /**
+     * Bytes freed between two probes, or `-1` when either side is unmeasurable.
+     *
+     * Both probes go through [resourceBytesOrNull], i.e. that **same** context's bytes, so a
+     * negative difference (another controller drew in between) is clamped to `0` rather than
+     * reported.
+     */
+    private fun releasedBytes(beforeBytes: Long?, afterBytes: Long?): Long = when {
+        beforeBytes == null || afterBytes == null -> -1L
+        else -> (beforeBytes - afterBytes).coerceAtLeast(0L)
+    }
+
+    /**
+     * Best-effort GPU resource bytes for [context], mirroring `DirectContext.getResourceBytes()`:
+     * all GPU resources held in **that** context's cache, budgeted and unbudgeted.
+     *
+     * The fork-only Skiko member is reached through `expect`/`actual` — see
+     * [directResourceBytesOrNull] for why the indirection is required.
+     *
+     * @return bytes, or `null` when Skia cannot report them
+     */
+    fun resourceBytesOrNull(context: DirectContext): Long? = directResourceBytesOrNull(context)
+}
+
+/**
+ * `DirectContext.performDeferredCleanup(ms)`, `DirectContext.purgeUnlockedResources()` and
+ * `DirectContext.getResourceBytes()` are fork-only Skiko members, so they are reached through
+ * `expect`/`actual` rather than being called in this file.
+ *
+ * **Why the indirection is required.** This source set is also compiled as metadata
+ * (`compileOhosMainKotlinMetadata`). For that compilation KGP matches the dependency to Skiko's
+ * `ohosSharedMain` / `ohosSkiaMain` metadata klibs, which do **not** carry the fork-only members,
+ * so a direct reference here fails with `Unresolved reference` even though the OHOS platform klib
+ * (and `skiko-ohosarm64-api`) declare them. The actuals live in the leaf source sets
+ * (`ohosArm64Main` / `ohosX64Main`), whose compile classpath is the fork `-api` klib.
+ */
+internal expect fun directPurgeDeferredCleanup(context: DirectContext, msNotUsed: Long)
+
+/** See [directPurgeDeferredCleanup]. */
+internal expect fun directPurgeUnlockedResources(context: DirectContext)
+
+/** See [directPurgeDeferredCleanup]. Returns `null` when the native call fails. */
+internal expect fun directResourceBytesOrNull(context: DirectContext): Long?
