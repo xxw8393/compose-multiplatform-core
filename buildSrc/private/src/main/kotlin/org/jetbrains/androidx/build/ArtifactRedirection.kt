@@ -272,7 +272,13 @@ internal fun Project.configureOhosSkikoDependencyResolution() {
     val ohosSkikoVersion = versionCatalogVersion("skikoOhos")
     val rendererBackendMode = OhosRendererBackendMode.from(this)
     configurations.configureEach { configuration ->
-        if (!configuration.name.startsWith("ohos", ignoreCase = true)) {
+        // Must cover every configuration in the OHOS graph, not only the ones named "ohos*":
+        // KGP also creates `metadataOhosMainCompileClasspath` (and `resolvableOhos*CompilationApi`)
+        // for the OHOS metadata compilation. A missed one keeps resolving the upstream Skiko
+        // (0.150.1) while the sibling `ohosMainResolvableDependenciesMetadata` gets the fork, so
+        // fork-only APIs (DirectContext.purgeUnlockedResources / performDeferredCleanup) become
+        // invisible in "compileOhosMainKotlinMetadata" even though the platform klib declares them.
+        if (!configuration.name.contains("ohos", ignoreCase = true)) {
             return@configureEach
         }
         configuration.resolutionStrategy.eachDependency { details ->
