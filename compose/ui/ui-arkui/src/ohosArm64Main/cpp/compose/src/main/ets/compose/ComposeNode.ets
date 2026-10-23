@@ -23,6 +23,7 @@ import { displaySync } from '@kit.ArkGraphics2D';
 import { ControllerManager } from './ControllerManager';
 import { ArkUIViewController, InternalArkUIViewController } from 'libcompose_arkui_utils.so';
 import { ArkUIRootView } from './ArkUIRootView';
+import { LTPO_DIAGNOSTICS_ENABLED as LTPO_DIAGNOSTICS_BUILD_ENABLED } from './LtpoDiagnosticsConfig';
 
 interface ComposeRenderNode {
   dispose(): void
@@ -163,7 +164,7 @@ interface DisplaySyncFrameRateRange {
 export class RenderFrameManager {
   private static readonly DOMAIN = 0x0000
   private static readonly TAG = 'CMP_LTPO'
-  private static readonly LTPO_DIAGNOSTICS_ENABLED = false
+  private static readonly LTPO_DIAGNOSTICS_ENABLED = LTPO_DIAGNOSTICS_BUILD_ENABLED
   private static readonly DISPLAY_SYNC_NO_VOTING_FPS = 30
   private static readonly TRANSLATE_VOTE_TTL_MS = 160
   private static readonly ANIMATE_VOTE_TTL_MS = 160
