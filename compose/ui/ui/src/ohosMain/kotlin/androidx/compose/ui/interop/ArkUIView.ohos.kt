@@ -178,6 +178,8 @@ internal fun InternalArkUIView(
             onRelease = onRelease,
             composeId = composeId,
             exportTreeInstanceId = exportTreeInstanceId,
+            parameter = parameter,
+            tag = tag,
         )
     }
     val density = LocalDensity.current.density
@@ -609,9 +611,20 @@ private abstract class EmbeddedInteropComponent(
     val composeId: String = "",
     val exportTreeInstanceId: Long = -1L,
 ) {
+    /**
+     * Per-instance hole id, used as the [InteropEmbeddedComposeRegistry] hole key of this interop
+     * hole inside its parent controller. Ids only need to be unique per parent, and a process-wide
+     * counter is enough for that.
+     */
+    val holeTrackId: Int = nextHoleTrackId.getAndIncrement()
+
     val container = ArkUIViewContainer()
     lateinit var component: ArkUIView
     lateinit var updater: Updater<ArkUIView>
+
+    private companion object {
+        private val nextHoleTrackId = atomic(1)
+    }
 
     fun setBackgroundColor(color: Color) {
         component.backgroundColor = color
@@ -641,6 +654,10 @@ private abstract class EmbeddedInteropComponent(
         }
         rootView.removeInteropView(container)
         updater.dispose()
+        // Eager child Compose teardown: drop the hole binding and aboutToDisappear the nested
+        // controller before onRelease, in case the ArkTS Builder never drives VIEW_REMOVED.
+        // Idempotent with the parent disposeAnything sweep (binding already gone -> no-op).
+        InteropEmbeddedComposeRegistry.releaseHole(composeId, "s:$holeTrackId")
         onRelease(component)
     }
 }
@@ -650,7 +667,21 @@ private class EmbeddedInteropView(
     onRelease: (ArkUIView) -> Unit,
     composeId: String = "",
     exportTreeInstanceId: Long = -1L,
+    parameter: JsObject,
+    tag: String?,
 ) : EmbeddedInteropComponent(rootView, onRelease, composeId, exportTreeInstanceId) {
+    init {
+        // Opportunistic: parameter.id / tag names the nested Compose controller the ETS Builder
+        // creates for this hole (stressTest / nestedScrollOuterScroll). Released on teardown and
+        // again by the parent disposeAnything sweep.
+        InteropEmbeddedComposeRegistry.bindIfPresent(
+            parentId = composeId,
+            holeKey = "s:$holeTrackId",
+            parameter = parameter,
+            tag = tag,
+        )
+    }
+
     override fun addToHierarchy() {
         addViewToHierarchy(component)
     }

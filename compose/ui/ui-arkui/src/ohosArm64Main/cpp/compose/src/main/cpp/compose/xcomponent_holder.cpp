@@ -70,6 +70,14 @@ void XComponentHolder::InitXComponent(napi_env env, napi_value exports) {
     }
 
     LOGI("XComponentHolder: InitXComponent: success for id=%{public}s", id.c_str());
+    auto existing = renderMap.find(id);
+    if (existing != renderMap.end() && existing->second != nullptr) {
+        // Do NOT delete here: the old XComponent may still be registered with ArkUI and its
+        // callbacks would touch freed memory (observed SIGSEGV in ArkUIViewController_on*).
+        // Just report it — reclamation is Kotlin's destroyRender on the real teardown.
+        LOGW("XComponentHolder: InitXComponent: OVERWRITE id=%{public}s old=%{public}p (kept)",
+             id.c_str(), static_cast<void *>(existing->second));
+    }
     XComponentRender *render = new XComponentRender(nativeXComponent);
     renderMap[id] = render;
 

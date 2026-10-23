@@ -111,8 +111,10 @@ static void OnSurfaceChangedCB(OH_NativeXComponent *component, void *window) {
         return;
     }
 
-    uint64_t width;
-    uint64_t height;
+    // Initialized: GetXComponentSize may bail out on a dying component and leave them untouched,
+    // which previously surfaced as Compose Size(1232 x 2147483647).
+    uint64_t width = 0;
+    uint64_t height = 0;
     int32_t result = OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
     if (result != OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
         LOGE("XComponentRender: OnSurfaceChangedCB: unable to get component size");
@@ -238,15 +240,27 @@ static void DispatchHoverEventCB(OH_NativeXComponent *component, bool isHover) {
     ArkUIViewController_dispatchHoverEvent(controller);
 }
 
-XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
-    : id(XComponentUtils::GetXComponentId(nativeXComponent)), component(nativeXComponent),
-      callback{.OnSurfaceCreated = OnSurfaceCreatedCB,
-               .OnSurfaceChanged = OnSurfaceChangedCB,
-               .OnSurfaceDestroyed = OnSurfaceDestroyedCB,
-               .DispatchTouchEvent = DispatchTouchEventCB},
-      mouseCallback{.DispatchMouseEvent = DispatchMouseEventCB, .DispatchHoverEvent = DispatchHoverEventCB} {
+namespace {
+// Lifetime must be process-wide. OH_NativeXComponent retains this pointer, so storing the structs
+// on the heap (as XComponentRender members) means ArkUI FrameNode::~FrameNode() firing
+// OnSurfaceDestroyed reaches freed memory → UAF / SIGBUS.
+static OH_NativeXComponent_Callback g_xcomponentCallback = {
+    .OnSurfaceCreated = OnSurfaceCreatedCB,
+    .OnSurfaceChanged = OnSurfaceChangedCB,
+    .OnSurfaceDestroyed = OnSurfaceDestroyedCB,
+    .DispatchTouchEvent = DispatchTouchEventCB,
+};
 
-    OH_NativeXComponent_RegisterCallback(this->component, &callback);
+static OH_NativeXComponent_MouseEvent_Callback g_mouseCallback = {
+    .DispatchMouseEvent = DispatchMouseEventCB,
+    .DispatchHoverEvent = DispatchHoverEventCB,
+};
+} // namespace
+
+XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
+    : id(XComponentUtils::GetXComponentId(nativeXComponent)), component(nativeXComponent) {
+
+    OH_NativeXComponent_RegisterCallback(this->component, &g_xcomponentCallback);
     OH_NativeXComponent_RegisterSurfaceShowCallback(this->component, OnSurfaceShowCB);
     OH_NativeXComponent_RegisterSurfaceHideCallback(this->component, OnSurfaceHideCB);
     OH_NativeXComponent_RegisterFocusEventCallback(this->component, OnFocusEventCB);
@@ -258,7 +272,7 @@ XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
         LOGI("XComponentRender: skip RegisterKeyEventCallback (api=%{public}d < %{public}d), keys via ArkTS",
              OH_GetSdkApiVersion(), OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN);
     }
-    OH_NativeXComponent_RegisterMouseEventCallback(this->component, &mouseCallback);
+    OH_NativeXComponent_RegisterMouseEventCallback(this->component, &g_mouseCallback);
 }
 
 // OH_NativeXComponent is managed by js engine, should be destroyed by js gc.
@@ -382,8 +396,46 @@ bool XComponentRender::EglInit(void *window) {
     return true;
 }
 
+bool XComponentRender::EglBindForGpuTeardown() const {
+    // Teardown-only: MarkTeardownPendingForHide already set before Kotlin onSurfaceHide, so
+    // EglPrepareDraw always returns false and closeRender abandoned without purgeUnlocked —
+    // Graph PrivateDirty stuck (~240MB). Bind GL once for purge+DMA drain; never EglInit.
+    EGLDisplay display;
+    EGLSurface surface;
+    EGLContext context;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        display = eglDisplay;
+        surface = eglSurface;
+        context = eglContext;
+    }
+    if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) {
+        LOGW("XComponentRender: EglBindForGpuTeardown: no display/context");
+        return false;
+    }
+    if (surface != EGL_NO_SURFACE) {
+        if (!eglMakeCurrent(display, surface, surface, context)) {
+            const EGLint err = eglGetError();
+            LOGW("XComponentRender: EglBindForGpuTeardown: makeCurrent(surface) err=0x%{public}x, "
+                 "try surfaceless",
+                 err);
+        } else {
+            LOGI("XComponentRender: EglBindForGpuTeardown: bound with window surface");
+            return true;
+        }
+    }
+    if (eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) {
+        LOGI("XComponentRender: EglBindForGpuTeardown: bound surfaceless");
+        return true;
+    }
+    LOGW("XComponentRender: EglBindForGpuTeardown: surfaceless makeCurrent failed err=0x%{public}x",
+         eglGetError());
+    return false;
+}
+
 bool XComponentRender::EglPrepareDraw() const {
     // Fast check without the mutex: if a teardown is in flight, skip this frame.
+    // GPU unlock during hide uses EglBindForGpuTeardown instead.
     if (teardownPending_.load(std::memory_order_acquire)) {
         if (IsEglReady() || eglWindow == 0) {
             LOGI("XComponentRender: EglPrepareDraw: teardown pending, skipping frame");
@@ -451,6 +503,38 @@ bool XComponentRender::EglPrepareDraw() const {
         glClear(GL_COLOR_BUFFER_BIT);
     }
     return true;
+}
+
+void XComponentRender::EglReleaseCurrentIfBound() const {
+    EGLDisplay display;
+    EGLContext context;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        display = eglDisplay;
+        context = eglContext;
+    }
+    if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) {
+        return;
+    }
+    if (eglGetCurrentContext() != context) {
+        LOGI("XComponentRender: EglReleaseCurrentIfBound skip (not current on this thread)");
+        return;
+    }
+    if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
+        const EGLint err = eglGetError();
+        LOGE("XComponentRender: EglReleaseCurrentIfBound failed err=0x%{public}x", err);
+        return;
+    }
+    LOGI("XComponentRender: EglReleaseCurrentIfBound unbound");
+}
+
+bool XComponentRender::EglIsContextCurrent() const {
+    EGLContext context;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        context = eglContext;
+    }
+    return context != EGL_NO_CONTEXT && eglGetCurrentContext() == context;
 }
 
 bool XComponentRender::EglFinishDraw() const {
