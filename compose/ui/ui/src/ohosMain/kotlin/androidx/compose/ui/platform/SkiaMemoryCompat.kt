@@ -76,6 +76,20 @@ import org.jetbrains.skia.Graphics
 internal object SkiaMemoryCompat {
 
     /**
+     * Latched once the deployed Skiko `.so` reports `DirectContext.purgeUnlockedResources` as an
+     * unresolved Kotlin/Native symbol.
+     *
+     * The fork-only member is declared by the klib this module compiles against, but an official
+     * `libskiko.so` (e.g. `0.150.1-0.1.0-06`) does not export it, so the *first* call throws
+     * `Function '...' can not be called: No function found for symbol`. Without a latch every hide
+     * re-throws (300+ per 25 min in the 20261023 capture), paying an exception + stack walk per
+     * transition while reclaim stays a no-op. Remembering it keeps the failure visible once and
+     * stops the noise; a rebuild/redeploy with the fork `.so` makes it available again in the next
+     * process.
+     */
+    private var purgeUnlockedUnavailable = false
+
+    /**
      * Safe GPU cleanup, mirroring `DirectContext.performDeferredCleanup(msNotUsed)`.
      *
      * @param msNotUsed age threshold: only resources unlocked **and** unused for at least this many
@@ -145,7 +159,24 @@ internal object SkiaMemoryCompat {
                 kLog.i("MEMPROBE:", "flushSubmit DISABLED (bisect)") // MEMPROBE(remove)
             }
             if (!OhosReclaimBisectFlags.isOff("purgeCall", "purge")) {
-                directPurgeUnlockedResources(context)
+                if (!purgeUnlockedUnavailable) {
+                    try {
+                        directPurgeUnlockedResources(context)
+                    } catch (t: Throwable) {
+                        if (t.message?.contains("No function found for symbol") == true) {
+                            purgeUnlockedUnavailable = true
+                            kLog.w(
+                                "OhosComposeMemory:",
+                                "purgeUnlockedResources unavailable: deployed libskiko.so does not " +
+                                    "export the fork entry point; GPU purge is a no-op in this " +
+                                    "process (rebuild/redeploy the fork skiko .so to enable it). " +
+                                    "cause=${t.message}",
+                            )
+                        } else {
+                            throw t
+                        }
+                    }
+                }
             } else {
                 kLog.i("MEMPROBE:", "purgeCall DISABLED (bisect)") // MEMPROBE(remove)
             }

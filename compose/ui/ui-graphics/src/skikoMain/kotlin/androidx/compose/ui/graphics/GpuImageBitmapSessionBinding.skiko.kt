@@ -15,4 +15,4 @@
 package androidx.compose.ui.graphics
 
 actual fun ImageBitmap.gpuSessionBinding(): GpuImageBitmapSessionBinding? =
-    (this as? SkiaBackedImageBitmapFromImage)?.gpuSessionBinding
+    (unwrapImageBitmap() as? SkiaBackedImageBitmapFromImage)?.gpuSessionBinding

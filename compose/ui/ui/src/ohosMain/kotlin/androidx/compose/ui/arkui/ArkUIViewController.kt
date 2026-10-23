@@ -1543,10 +1543,20 @@ abstract class BasicArkUIViewController(
     /**
      * Skia-only: ensures native EGL is current before Skia `makeFromOhosSurfaceBuffer` import.
      * Used by [androidx.compose.ui.platform.SkiaGlImportSession] via [prepareGlForDmaImport].
+     *
+     * Falls back to [prepareDrawForGpuTeardown] when [allowTeardownBind] and EGL is no longer
+     * drawable: the DMA release-queue drain and the deep GPU purge run on the GL owner *after*
+     * hide has released the surface, where [prepareDraw] is false by contract — returning false
+     * there made every hide-phase drain a no-op (`withGlOwnerForDmaImport ensureReady failed`,
+     * 84/84 in the 20261023 capture). The teardown bind makeCurrents without recreating EGL
+     * (surfaceless when the window surface is gone), which is what a drain needs. Import callers
+     * keep the strict path: this fallback is never valid for a frame.
      */
-    internal fun prepareGlForSkiaImport(): Boolean {
-        if (render == null || !isEglReady()) return false
-        return prepareDraw()
+    internal fun prepareGlForSkiaImport(allowTeardownBind: Boolean = false): Boolean {
+        if (render == null) return false
+        if (isEglReady() && prepareDraw()) return true
+        if (!allowTeardownBind) return false
+        return prepareDrawForGpuTeardown()
     }
 
     internal fun finishDraw(): Boolean =
@@ -1812,8 +1822,8 @@ fun _ArkUIViewController_onSurfaceHide(controllerRef: COpaquePointer) {
     controllerRef.getController()?.onSurfaceHide()
 }
 
-private val onSurfaceDestroyedProbeCount = kotlin.native.concurrent.AtomicInt(0)
-private val onFinalizeProbeCount = kotlin.native.concurrent.AtomicInt(0)
+private val onSurfaceDestroyedProbeCount = kotlin.concurrent.AtomicInt(0)
+private val onFinalizeProbeCount = kotlin.concurrent.AtomicInt(0)
 
 @InternalComposeApi
 fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {

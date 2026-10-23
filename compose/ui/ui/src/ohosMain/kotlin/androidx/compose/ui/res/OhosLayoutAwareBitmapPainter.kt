@@ -23,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmapOrNull
+import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.unit.IntSize
@@ -77,6 +79,7 @@ internal class OhosAutoTargetPainter(
     private var pendingIntrinsicSizeState by mutableStateOf(intrinsicHint.validOrNull())
     private var currentRequestToken: OhosPainterRequestToken? = null
     private var nextRequestGeneration = 0L
+    private var pinnedDelegate: ImageBitmap? = null
     private var localAlpha = 1f
     private var localColorFilter: ColorFilter? = null
 
@@ -86,8 +89,16 @@ internal class OhosAutoTargetPainter(
     internal val presentedFrame: OhosPresentedFrame?
         get() = presentedFrameState
 
-    internal fun isReadyFor(request: OhosPainterRequest): Boolean =
-        presentedFrameState?.request == request
+    internal fun isReadyFor(request: OhosPainterRequest): Boolean {
+        val frame = presentedFrameState ?: return false
+        if (frame.request != request) return false
+        val bmp = frame.bitmap
+        val skia = bmp.asSkiaImageOrNull()
+        if (skia != null && skia.isClosed) return false
+        val skiaBmp = bmp.asSkiaBitmapOrNull()
+        if (skiaBmp != null && skiaBmp.isClosed) return false
+        return true
+    }
 
     /**
      * Starts a request once. Ordinary recomposition with an equal request reuses the same token.
@@ -109,6 +120,12 @@ internal class OhosAutoTargetPainter(
     /** Commits bitmap and intrinsic atomically only while [token] is still the current request. */
     internal fun commitIfCurrent(token: OhosPainterRequestToken, bitmap: ImageBitmap): Boolean {
         if (currentRequestToken != token) return false
+        val delegate = displayDelegateForPin(bitmap)
+        val previous = pinnedDelegate
+        if (previous !== delegate) {
+            OhosNoCopyImageBitmapPins.pin(delegate)
+            pinnedDelegate = delegate
+        }
         val frame =
             OhosPresentedFrame(
                 request = token.request,
@@ -117,7 +134,19 @@ internal class OhosAutoTargetPainter(
             )
         presentedFrameState = frame
         pendingIntrinsicSizeState = frame.intrinsicSize.validOrNull()
+        if (previous != null && previous !== delegate) {
+            OhosNoCopyImageBitmapPins.unpin(previous)
+        }
         return true
+    }
+
+    /** Drops the committed frame and its pin; call when the painter leaves composition. */
+    internal fun releaseCommittedFrame() {
+        currentRequestToken = null
+        presentedFrameState = null
+        val previous = pinnedDelegate ?: return
+        pinnedDelegate = null
+        OhosNoCopyImageBitmapPins.unpin(previous)
     }
 
     /**
@@ -129,6 +158,10 @@ internal class OhosAutoTargetPainter(
         if (presentedFrameState?.sourceIdentity != token.request.sourceIdentity) {
             presentedFrameState = null
             pendingIntrinsicSizeState = token.request.intrinsicSize.validOrNull()
+            pinnedDelegate?.let {
+                pinnedDelegate = null
+                OhosNoCopyImageBitmapPins.unpin(it)
+            }
         }
         return true
     }

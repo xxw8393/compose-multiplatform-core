@@ -18,6 +18,7 @@ import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaImageOrNull
+import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.SelfRenderBackendHooks
 
@@ -41,6 +42,9 @@ internal object OhosDeferredNoCopySkiaImageRelease {
     fun defer(bitmap: ImageBitmap, controllerId: String) {
         if (bitmap.asSkiaImageOrNull() == null) return
         val id = controllerId.takeIf { it.isNotBlank() } ?: return
+        // Pin for the whole deferred window: the frame that sampled this texture has not flushed
+        // yet, so a GPU purge must not close the backing out from under the compositor.
+        OhosNoCopyImageBitmapPins.pin(bitmap)
         synchronized(lock) {
             pending.addLast(PendingRelease(id, bitmap))
         }
@@ -53,7 +57,12 @@ internal object OhosDeferredNoCopySkiaImageRelease {
      * deferred textures for that controller.
      */
     fun onFramePresentCompleted(controllerId: String) {
+        // Called every frame; keep the empty case to a single cheap isEmpty check.
+        if (!hasPending()) return
         tryDrainPendingForController(controllerId)
+        // A teardown that skipped hide/dispose can leave another controllerId pinned forever;
+        // opportunistically force-drain orphans whenever any frame completes.
+        drainOrphanedControllers()
     }
 
     /** Hide / session teardown for [controllerId]; force close even when GL is already gone. */
@@ -66,9 +75,31 @@ internal object OhosDeferredNoCopySkiaImageRelease {
 
     private fun tryDrainPendingForController(controllerId: String) {
         val id = controllerId.takeIf { it.isNotBlank() } ?: return
-        val session = OhosSkiaDirectContextRegistry.peekSession(id) ?: return
-        if (!session.isDirectContextValid) return
+        val session = OhosSkiaDirectContextRegistry.peekSession(id)
+        if (session == null || !session.isDirectContextValid) {
+            // Force-drain instead of returning: a bare return here left the pin and the Skia
+            // backing held forever whenever the session was torn down without running the dispose
+            // hooks. There is no GPU left to sync against, so closing is safe.
+            releasePendingForController(id, syncGpu = false, forceWhenContextGone = true)
+            return
+        }
         releasePendingForController(id, syncGpu = true, forceWhenContextGone = false)
+    }
+
+    /**
+     * Force-drains pending releases whose controller no longer has a live session. Nothing else
+     * removes those entries, so without this they pin their bitmaps for the process lifetime.
+     */
+    private fun drainOrphanedControllers() {
+        if (!hasPending()) return
+        val ids = synchronized(lock) {
+            pending.mapTo(linkedSetOf()) { it.controllerId }
+        }
+        for (id in ids) {
+            if (OhosSkiaDirectContextRegistry.peekSession(id) == null) {
+                releasePendingForController(id, syncGpu = false, forceWhenContextGone = true)
+            }
+        }
     }
 
     private fun releasePendingForController(
@@ -89,7 +120,7 @@ internal object OhosDeferredNoCopySkiaImageRelease {
             }
             return
         }
-        batch.forEach { it.bitmap.releaseNoCopySkiaImageIfHeld() }
+        batch.forEach { OhosNoCopyImageBitmapPins.unpin(it.bitmap) }
         SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
     }
 
@@ -116,7 +147,7 @@ internal object OhosDeferredNoCopySkiaImageRelease {
     }
 }
 
-/** Best-effort release of Skia [Image] held by no-copy [ImageBitmap]; CPU [Bitmap]-backed bitmaps no-op. */
+/** Best-effort release of the Skia [Image] (no-copy) or CPU [Bitmap] (soft) held by [ImageBitmap]. */
 internal fun ImageBitmap.releaseNoCopySkiaImageIfHeld() {
-    runCatching { asSkiaImageOrNull()?.close() }
+    releaseSkiaBackingIfHeld()
 }

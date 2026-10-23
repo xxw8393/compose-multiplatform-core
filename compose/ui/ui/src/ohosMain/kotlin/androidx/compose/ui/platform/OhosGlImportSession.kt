@@ -31,12 +31,19 @@ internal interface OhosGlImportSession {
 
     /** Main / GL thread: prepareDraw + create DirectContext if needed. */
     fun ensureReadyForImport(): Boolean
+
+    /**
+     * Main / GL thread, drain/purge only: same as [ensureReadyForImport] but tolerates an already
+     * released window surface by binding for GPU teardown. Must never gate a frame or an import.
+     */
+    fun ensureReadyForDrain(): Boolean = ensureReadyForImport()
 }
 
 internal class SkiaGlImportSession(
     private val render: ComposeSceneRender,
     private val prepareGl: () -> Boolean,
     override val controllerId: String,
+    private val prepareGlForDrain: () -> Boolean = prepareGl,
 ) : OhosGlImportSession {
     private val registrySession get() = OhosSkiaDirectContextRegistry.sessionFor(controllerId)
 
@@ -49,7 +56,14 @@ internal class SkiaGlImportSession(
 
     override fun ensureReadyForImport(): Boolean =
         render.ensureGpuSessionReady(prepareGl, directContextOnly = true) != null
+
+    override fun ensureReadyForDrain(): Boolean =
+        render.ensureGpuSessionReady(prepareGlForDrain, directContextOnly = true) != null
 }
 
 internal fun InternalArkUIViewController.prepareGlForDmaImport(): Boolean =
     (this as? BasicArkUIViewController)?.prepareGlForSkiaImport() == true
+
+/** Drain/purge variant: tolerates a released window surface (see [ensureReadyForDrain]). */
+internal fun InternalArkUIViewController.prepareGlForDmaDrain(): Boolean =
+    (this as? BasicArkUIViewController)?.prepareGlForSkiaImport(allowTeardownBind = true) == true

@@ -784,9 +784,7 @@ object OhosSkiaMemoryTrim {
         lastScrollSettleGpuPurgeAtNanos = now
         // TEMP-BISECT(remove): 每次生效的 trim 前进一档对照组合（档位随日志自证）。
         OhosReclaimBisectFlags.beginRound("scrollSettle")
-        // Invalidate L2 + bump `@gen` on every session so scroll-away bitmaps can be released. The
-        // resulting refresh is tiered by `prepareSkiaGenerationCompositionRefresh`: as long as the
-        // DirectContext stays alive this stays an image-only refresh, so text/glyph caches survive.
+        OhosImageCache.evictStaleRecent(now)
         trimAllDirectContexts()
     }
 }
