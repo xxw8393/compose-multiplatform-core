@@ -157,6 +157,14 @@ internal interface MediatorRenderDelegate {
     fun draw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long)
     fun dispose()
     fun resetSurface()
+
+    /**
+     * Called from native OnSurfaceHide **before** EGLSurface destroy. Parallel: cancel gate and
+     * unbind on the GL owner so this thread never steals eglMakeCurrent. Serial: unbind if
+     * current. Also marks Skia session eglReady=false without flush.
+     */
+    fun prepareGpuForNativeSurfaceHide() {}
+
     fun close()
 
     fun ensureSurface()

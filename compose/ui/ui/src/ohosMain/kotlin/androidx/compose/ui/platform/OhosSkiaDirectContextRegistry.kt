@@ -21,10 +21,14 @@ import androidx.compose.runtime.synchronized
 import androidx.compose.ui.AtomicReference
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
+import androidx.compose.ui.graphics.layer.OhosOffscreenGlobalCache
 import androidx.compose.ui.internal.identityHashCode
 import androidx.compose.ui.res.OhosImageCache
+import androidx.compose.ui.res.OhosSessionBoundImageReloadScheduler
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.EmptyCoroutineContext
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Runnable
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skiko.currentNanoTime
@@ -45,10 +49,34 @@ internal class OhosSkiaDirectContextSession(
     )
 
     internal val directContextState = mutableStateOf<DirectContext?>(null)
+    /**
+     * Parallel Skia keeps [directContextState] null (CompositionLocal must not expose the
+     * render-thread GL owner). Probe / soft-threshold / purge still need the live context —
+     * held here without feeding [ProvideSkiaCompositionLocals].
+     */
+    @Volatile
+    internal var renderDirectContext: DirectContext? = null
+
     internal val generationState = mutableStateOf(0)
     /** Bumped when GPU text caches are cleared so [LocalFontFamilyResolver] remeasures in the same frame. */
     internal val textLayoutRefreshEpochState = mutableStateOf(0)
     internal val eglReadyState = mutableStateOf(false)
+
+    /**
+     * Dedicated GL-owner dispatcher of the parallel render thread while it is alive.
+     * Set by [androidx.compose.ui.platform.SkiaParallelRenderDispatcher] when the render scope is
+     * created and cleared before that dispatcher is closed, so a DMA hop can no longer be scheduled
+     * onto a dead owner (K/N MultiWorker schedule-after-close aborts the process).
+     */
+    @Volatile
+    internal var glOwnerDispatcher: CoroutineDispatcher? = null
+
+    /**
+     * Stays true after [glOwnerDispatcher] is cleared on parallel close so DMA import must **not**
+     * silently fall back to Main (Main is not the creator EGL owner for the parallel render thread).
+     */
+    @Volatile
+    internal var dedicatedGlOwnerPublished: Boolean = false
 
     private val gpuSnapshot = AtomicReference(GpuSessionSnapshot())
     private var appliedLifecycleEpoch = 0
@@ -67,11 +95,72 @@ internal class OhosSkiaDirectContextSession(
      * how long a peer session can defer the active controller's composition refresh.
      */
     @Volatile private var inactiveAtNanos: Long = -1L
+    /**
+     * Set by [blockEglRecoverUntilSurfaceShow] (native hide) so an in-flight parallel frame that
+     * already `prepareDraw`'d cannot call [markEglReadyFromParallelRenderThread] and undo the
+     * hide gate before native `InvalidateEglSurface` — that race SEGVs in `DirectContext.flush`.
+     * Cleared on surface show when native EGL is ready again.
+     */
+    @Volatile private var eglRecoverBlockedUntilShow: Boolean = false
+
+    /**
+     * Set by [scheduleGpuPurge]; consumed by the render pipeline so the unlocked-resource purge
+     * runs on the GL-owning path rather than on the Main thread.
+     */
+    @Volatile private var pendingGpuPurge = false
+
+    /**
+     * DirectContext identity at the last composition refresh. -1 when this session has not refreshed
+     * yet. Used to detect a recreated DirectContext so the refresh goes full (text + image) instead
+     * of image-only — a recreated context holds no GPU caches.
+     */
+    @Volatile private var lastRefreshContextIdentity: Int = -1
+
+    /**
+     * Set when a DirectContext is published **after** a refresh already ran on this session, i.e. the
+     * GPU caches that refresh cleared belonged to a context that is now dead. A session's first
+     * DirectContext is not a recreation: nothing is stale yet, so it must not force the full (text)
+     * tier onto a visible instance — that cleared text/font caches under on-screen glyphs and left
+     * smeared text until the page was re-entered.
+     */
+    @Volatile private var contextRepublishedSinceRefresh = false
+
+    /**
+     * TEMP-BISECT(remove): 自上次 composition refresh 以来本 session 执行过 unlocked GPU 资源硬
+     * purge（`purgeUnlockedResources(kAllResources)`）。这类 purge 是进程级 GPU 缓存清理，框架无法
+     * 得知 Skia 文字侧（字形图集/GlyphVector 记录的采样坐标）是否仍然有效，故必须把文字也当作失效，
+     * 与 DirectContext 被重建同等对待。
+     */
+    @Volatile private var gpuPurgedSinceRefresh = false
+
+    /** TEMP-BISECT(remove): 见 [gpuPurgedSinceRefresh]。 */
+    internal fun markGpuPurgedSinceRefresh() {
+        gpuPurgedSinceRefresh = true
+    }
+
+    /** TEMP-BISECT(remove): 见 [gpuPurgedSinceRefresh]。 */
+    internal fun gpuPurgedSinceLastRefresh(): Boolean = gpuPurgedSinceRefresh
 
     val isEglReady: Boolean get() = gpuSnapshot.get().eglReady
 
     val isDirectContextValid: Boolean
         get() = gpuSnapshot.get().let { it.eglReady && it.directContextReady }
+
+    /** True when the DirectContext was recreated (or is absent) since the last composition refresh. */
+    internal fun directContextRecreatedSinceLastRefresh(): Boolean {
+        val current = directContextState.value ?: return true
+        if (contextRepublishedSinceRefresh) return true
+        // No refresh on this session yet → this context is not a recreation, it is the first one.
+        if (lastRefreshContextIdentity == -1) return false
+        return identityHashCode(current) != lastRefreshContextIdentity
+    }
+
+    /** Record the current DirectContext identity so the next refresh can detect recreation. */
+    internal fun recordRefreshContextIdentity() {
+        lastRefreshContextIdentity = identityHashCode(directContextState.value)
+        contextRepublishedSinceRefresh = false
+        gpuPurgedSinceRefresh = false
+    }
 
     fun markEglReady(ready: Boolean, bumpGeneration: Boolean = true) {
         val snapshot = recordEglReadyTransition(ready, bumpGeneration) ?: return
@@ -79,9 +168,30 @@ internal class OhosSkiaDirectContextSession(
             inactiveAtNanos = currentNanoTime()
         } else {
             inactiveAtNanos = -1L
+            eglRecoverBlockedUntilShow = false
         }
         applyGpuSnapshotOnMain(snapshot, directContextState.value)
-        if (ready) OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
+        if (ready) {
+            OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
+            // TEMP-BISECT(remove): 段④
+            if (!OhosReclaimBisectFlags.isOff("layerDrain", "eglReady")) {
+                LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
+            }
+            // Wake SessionBound draws that skipped while EGL was down; a static frame would otherwise
+            // keep showing the stale texture until something scrolls.
+            OhosSessionBoundImageReloadScheduler.onEglBecameReady(controllerId)
+            BasicArkUIViewController.getController(controllerId)?.takeIf { it.isActive() }?.invalidate()
+        }
+    }
+
+    /** Hide path: force session off and block parallel-thread eglReady resurrection until show. */
+    fun blockEglRecoverUntilSurfaceShow() {
+        eglRecoverBlockedUntilShow = true
+        markEglReady(ready = false, bumpGeneration = false)
+    }
+
+    fun allowEglRecoverAfterSurfaceShow() {
+        eglRecoverBlockedUntilShow = false
     }
 
     /**
@@ -90,6 +200,10 @@ internal class OhosSkiaDirectContextSession(
      * observable state and cache cleanup are applied on the main dispatcher.
      */
     internal fun markEglReadyFromParallelRenderThread(): Boolean {
+        if (eglRecoverBlockedUntilShow) {
+            kLog.d("CMP.SkiaParallel.EglReadyRecoverBlocked", "controller=$controllerId")
+            return false
+        }
         val snapshot = recordEglReadyTransition(ready = true, bumpGeneration = false) ?: return false
         inactiveAtNanos = -1L
         dispatchSkiaParallelGpuSnapshot(
@@ -113,8 +227,11 @@ internal class OhosSkiaDirectContextSession(
     fun currentGeneration(): Int = gpuSnapshot.get().generation
 
     /**
-     * Returns true once per generation value so text/image refresh + invalidate are not repeated
-     * from SideEffect, [onDirectContextGenerationChanged], and [onSurfaceShow] in the same bump.
+     * Returns true once per generation value so image refresh + invalidate are not repeated from
+     * SideEffect, [onDirectContextGenerationChanged], and [onSurfaceShow] in the same bump.
+     *
+     * This is image bookkeeping only: the text-layout refresh epoch is bumped by
+     * [bumpTextLayoutRefreshEpoch] from the refreshes that actually invalidate text/font caches.
      */
     internal fun markPendingCompositionRefresh() {
         pendingCompositionRefresh = true
@@ -129,7 +246,6 @@ internal class OhosSkiaDirectContextSession(
         }
         pendingCompositionRefresh = false
         lastCompositionRefreshGeneration = generation
-        textLayoutRefreshEpochState.value++
         return true
     }
 
@@ -138,17 +254,34 @@ internal class OhosSkiaDirectContextSession(
         textLayoutRefreshEpochState.value++
     }
 
+    /**
+     * Signals that text/font caches were invalidated (full text+image refresh) so the composition
+     * rebuilds its font family resolver.
+     *
+     * Callers must NOT bump this for image-only refreshes: the resolver is recreated with a fresh
+     * `FontCache`/`FontCollection` (`createFontFamilyResolver()`), which drops every resolved
+     * typeface and makes text remeasure asynchronously — with an alive DirectContext that renders
+     * glyph-less/smeared text on screen until the page is re-entered.
+     */
+    internal fun bumpTextLayoutRefreshEpoch() {
+        textLayoutRefreshEpochState.value++
+    }
+
     fun onDirectContextCreated(context: DirectContext) {
+        renderDirectContext = context
         val snapshot = recordDirectContextCreated()
         applyGpuSnapshotOnMain(snapshot, context)
     }
 
-    internal fun onSkiaParallelDirectContextCreated() {
+    internal fun onSkiaParallelDirectContextCreated(context: DirectContext) {
+        // Do not publish into directContextState (Main CompositionLocal); probe uses renderDirectContext.
+        renderDirectContext = context
         dispatchSkiaParallelGpuSnapshot(recordDirectContextCreated())
     }
 
     fun onDirectContextDisposed(bumpGeneration: Boolean = true) {
-        val disposedContext = directContextState.value
+        val disposedContext = directContextState.value ?: renderDirectContext
+        renderDirectContext = null
         val snapshot = recordDirectContextDisposed(bumpGeneration)
         applyGpuSnapshotOnMain(snapshot, null, disposedContext?.let(::identityHashCode))
     }
@@ -157,6 +290,7 @@ internal class OhosSkiaDirectContextSession(
         bumpGeneration: Boolean,
         contextIdentity: Int,
     ) {
+        renderDirectContext = null
         dispatchSkiaParallelGpuSnapshot(
             snapshot = recordDirectContextDisposed(bumpGeneration),
             orphanContextIdentity = contextIdentity,
@@ -167,6 +301,72 @@ internal class OhosSkiaDirectContextSession(
     internal fun markPeerGpuTeardownPending() {
         markPendingCompositionRefresh()
     }
+
+    /** Prefer composition Local context; fall back to parallel render-owned context. */
+    internal fun resolveDirectContextForGpuProbe(): DirectContext? =
+        directContextState.value ?: renderDirectContext
+
+    /**
+     * Requests an unlocked-GPU-resource purge consumed later by the render pipeline (never on the
+     * Main thread): Skia's `flush`/`submit` on a render-owned context stalls input and trips
+     * APP_INPUT_BLOCK.
+     */
+    fun scheduleGpuPurge() {
+        pendingGpuPurge = true
+    }
+
+    /** Consumes a previously [scheduleGpuPurge]d request. Returns true exactly once per request. */
+    fun consumePendingGpuPurge(): Boolean {
+        if (pendingGpuPurge) {
+            pendingGpuPurge = false
+            return true
+        }
+        return false
+    }
+
+    /**
+     * L2 clear only — no `@gen` bump.
+     *
+     * Route / Nav settle uses this while the destination stays composed: session-bound bitmaps
+     * (e.g. home icons under a NavHost) keep drawing; leaving-route entries are dropped from L2 via
+     * painter dispose. Bumping `@gen` here would force a mass async reload flash.
+     */
+    fun clearImageCacheKeepGeneration() {
+        OhosImageCache.clearForController(controllerId)
+    }
+
+    /**
+     * Clears L2 for this controller and bumps `@gen` without changing [isEglReady].
+     * Use when GPU textures may be stale (Hide / peer teardown) and session-bound bitmaps must
+     * recover via reload — not for ordinary forward/back Nav while the surface stays live.
+     */
+    fun invalidateImageCacheSession() {
+        OhosImageCache.clearForController(controllerId)
+        // 一次 hide 会叠加多个 purge 入口（purgeUnlockedAndDrainOnOwnerThread、
+        // abandonGpuResourcesLostContext、memory-trim、peer teardown），每个 @gen bump 都让
+        // session-bound bitmap 走一轮异步 reload —— 实测一次 hide 内 80ms 触发 7 次，属于纯浪费。
+        // L2 clear 仍每次都做（本身幂等、代价小），只把 bump 合并到窗口内首次。
+        // 极快 hide→show 时 surface 重建走 recordDirectContextCreated（同样 +1 epoch），不会漏失效。
+        // 并发下最坏情况是多 bump 一次，不影响正确性，故不做原子化。
+        val now = currentNanoTime()
+        val last = lastInvalidateNanos
+        if (last != 0L && now - last < INVALIDATE_COALESCE_WINDOW_NANOS) {
+            return
+        }
+        lastInvalidateNanos = now
+        val snapshot = updateGpuSnapshot { current ->
+            current.copy(
+                lifecycleEpoch = current.lifecycleEpoch + 1,
+                generation = current.generation + 1,
+            )
+        }
+        applyGpuSnapshotOnMain(snapshot, directContextState.value)
+    }
+
+    /** 一次 hide 内多次 purge 的 bump 合并窗口（约 6 帧）。 */
+    private val INVALIDATE_COALESCE_WINDOW_NANOS = 100_000_000L
+
+    private var lastInvalidateNanos = 0L
 
     private fun recordDirectContextCreated(): GpuSessionSnapshot =
         updateGpuSnapshot { current ->
@@ -226,6 +426,15 @@ internal class OhosSkiaDirectContextSession(
                 applyGpuSnapshotOnMain(snapshot, null, orphanContextIdentity)
                 if (clearInactiveImageCaches) {
                     OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
+                    // TEMP-BISECT(remove): 段④
+                    if (!OhosReclaimBisectFlags.isOff("layerDrain", "eglRecover")) {
+                        LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
+                    }
+                    // Parallel EGL recover: SessionBound may have skipped draws while eglReady=false.
+                    OhosSessionBoundImageReloadScheduler.onEglBecameReady(controllerId)
+                    BasicArkUIViewController.getController(controllerId)
+                        ?.takeIf { it.isActive() }
+                        ?.invalidate()
                 }
             },
         )
@@ -243,6 +452,15 @@ internal class OhosSkiaDirectContextSession(
         if (snapshot.lifecycleEpoch <= appliedLifecycleEpoch) return
 
         appliedLifecycleEpoch = snapshot.lifecycleEpoch
+        // A publish that follows a refresh with a different context means the cleared GPU caches
+        // belonged to a dead context → the next refresh must go full. First publish is not one.
+        if (
+            directContext != null &&
+            lastRefreshContextIdentity != -1 &&
+            identityHashCode(directContext) != lastRefreshContextIdentity
+        ) {
+            contextRepublishedSinceRefresh = true
+        }
         directContextState.value = directContext
         eglReadyState.value = snapshot.eglReady
         generationState.value = snapshot.generation
@@ -357,6 +575,111 @@ internal object OhosSkiaDirectContextRegistry {
         }
     }
 
+    /**
+     * K/N closeable dispatcher / MultiWorker schedule after `close()` surfaces as
+     * IllegalStateException (or process abort if unchecked). Shared by the DMA GL-owner hop and the
+     * parallel `warmEglOnRenderThread` hop.
+     */
+    internal fun isClosedOwnerScheduleFailure(t: Throwable): Boolean {
+        val msg = t.message.orEmpty()
+        return msg.contains("was closed") ||
+            msg.contains("attempted to schedule") ||
+            msg.contains("MultiWorkerDispatcher")
+    }
+
+    /**
+     * Run [block] on the GL-owner thread with a [DirectContext] that is ready for DMA import.
+     *
+     * Parallel: hops to the published render dispatcher and uses its import session
+     * ([OhosGlImportSession.ensureReadyForImport]); serial: Main is the GL owner and the published
+     * [OhosSkiaDirectContextSession.directContextState] is used.
+     *
+     * Returns `null` when the owner is gone or the context is unavailable — callers must treat that
+     * as "not drained" instead of assuming the Main thread can take over: after a dedicated parallel
+     * owner was published, Main is not the creator EGL context.
+     */
+    suspend fun <T> withGlOwnerForDmaImport(
+        controllerId: String,
+        preferredDirectContext: DirectContext? = null,
+        block: suspend (DirectContext) -> T,
+    ): T? {
+        if (controllerId.isBlank()) {
+            val dc = preferredDirectContext ?: return null
+            return block(dc)
+        }
+        val session = peekSession(controllerId)
+        val dedicated = session?.glOwnerDispatcher
+        val dispatcher = when {
+            dedicated != null -> dedicated
+            session?.dedicatedGlOwnerPublished == true -> {
+                kLog.d(
+                    "OhosComposeMemory:",
+                    "withGlOwnerForDmaImport refuse Main fallback after parallel GL owner " +
+                        "released controllerId=$controllerId",
+                )
+                return null
+            }
+            else -> MainDispatcherFactory.getDispatcher()
+        }
+        return try {
+            kotlinx.coroutines.withContext(dispatcher) {
+                // Re-check after the hop: the dispatcher may have been closed/replaced mid-flight.
+                if (session != null &&
+                    session.glOwnerDispatcher != null &&
+                    session.glOwnerDispatcher !== dispatcher
+                ) {
+                    kLog.d(
+                        "OhosComposeMemory:",
+                        "withGlOwnerForDmaImport dispatcher replaced controllerId=$controllerId",
+                    )
+                    return@withContext null
+                }
+                if (session != null &&
+                    session.glOwnerDispatcher == null &&
+                    dispatcher !== MainDispatcherFactory.getDispatcher()
+                ) {
+                    kLog.d(
+                        "OhosComposeMemory:",
+                        "withGlOwnerForDmaImport dispatcher closed controllerId=$controllerId",
+                    )
+                    return@withContext null
+                }
+                val factory = synchronized(lock) { importSessionFactories[controllerId] }
+                if (factory != null) {
+                    val importSession = factory.invoke()
+                    if (!importSession.ensureReadyForImport()) {
+                        kLog.d(
+                            "OhosComposeMemory:",
+                            "withGlOwnerForDmaImport ensureReady failed controllerId=$controllerId",
+                        )
+                        return@withContext null
+                    }
+                    return@withContext block(importSession.directContext)
+                }
+                val dc = preferredDirectContext ?: session?.directContextState?.value ?: session?.renderDirectContext
+                if (dc == null) {
+                    kLog.d(
+                        "OhosComposeMemory:",
+                        "withGlOwnerForDmaImport no DirectContext controllerId=$controllerId",
+                    )
+                    return@withContext null
+                }
+                block(dc)
+            }
+        } catch (e: IllegalStateException) {
+            if (isClosedOwnerScheduleFailure(e)) {
+                kLog.d(
+                    "OhosComposeMemory:",
+                    "withGlOwnerForDmaImport skipped closed dispatcher controllerId=$controllerId " +
+                        "msg=${e.message}",
+                )
+                null
+            } else {
+                throw e
+            }
+        }
+    }
+
     fun registeredControllerIds(): List<String> = synchronized(lock) {
         sessions.keys.toList()
     }
@@ -403,6 +726,63 @@ internal object OhosSkiaDirectContextRegistry {
                     OhosImageCache.clearForController(session.controllerId)
                 }
             }
+        }
+    }
+
+    /** Snapshot of every registered session, keyed by controller id. */
+    fun allSessions(): Map<String, OhosSkiaDirectContextSession> = synchronized(lock) {
+        sessions.toMap()
+    }
+
+    /** Schedules an unlocked-GPU purge on every session that still owns a live EGL/DirectContext. */
+    fun scheduleGpuPurgeForActiveSessions() {
+        allSessions().values.forEach { session ->
+            if (session.isEglReady && session.isDirectContextValid) {
+                session.scheduleGpuPurge()
+            }
+        }
+    }
+
+    /**
+     * L2 clear only (no `@gen` bump) for one controller.
+     * See [OhosSkiaDirectContextSession.clearImageCacheKeepGeneration].
+     */
+    fun clearImageCacheKeepGeneration(controllerId: String) {
+        sessionFor(controllerId).clearImageCacheKeepGeneration()
+    }
+
+    /**
+     * L2 clear + `@gen` bump for one controller while EGL readiness is unchanged.
+     * Gate callers ([OhosImageMemoryPolicy]) so reclaim-off builds stay inert.
+     */
+    fun invalidateImageCacheSession(controllerId: String) {
+        kLog.i("MEMPROBE:", "registry.invalidateImageCacheSession controllerId=$controllerId") // MEMPROBE(remove)
+        sessionFor(controllerId).invalidateImageCacheSession()
+    }
+
+    /**
+     * Compose-side invalidation that must run *before* a full unlocked-resource GPU purge: drops
+     * this controller's L2 images and bumps `@gen` so session-bound no-copy bitmaps reload instead
+     * of drawing stale textures, then clears offscreen snapshots and layer pools.
+     */
+    fun invalidateComposeGpuResourcesBeforePurge(controllerId: String) {
+        // TEMP-BISECT(remove): 段③ L2 clear + 图片 `@gen` bump / 段④ layer pool drain。
+        if (!OhosReclaimBisectFlags.isOff("imageGen", "invalidate")) {
+            invalidateImageCacheSession(controllerId)
+        } else {
+            kLog.i("MEMPROBE:", "imageGen DISABLED (bisect) controllerId=$controllerId") // MEMPROBE(remove)
+            // TEMP-BISECT(remove): 对照档 —— 不清任何缓存/不 bump @gen，只强制重绘一次，
+            // 用于区分"清理动作是根因"与"清理只是触发了重绘，真正坏的是文本渲染状态"；
+            // `repaint` 进入 off 集 = 连重绘也跳过（阴性对照：画面不变则不该花屏）。
+            if (!OhosReclaimBisectFlags.isOff("repaint", "invalidate")) {
+                BasicArkUIViewController.getController(controllerId)?.invalidate()
+            }
+        }
+        OhosOffscreenGlobalCache.clearSnapshotEntriesIfInstalled()
+        if (!OhosReclaimBisectFlags.isOff("layerDrain", "invalidate")) {
+            LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
+        } else {
+            kLog.i("MEMPROBE:", "layerDrain DISABLED (bisect) controllerId=$controllerId") // MEMPROBE(remove)
         }
     }
 

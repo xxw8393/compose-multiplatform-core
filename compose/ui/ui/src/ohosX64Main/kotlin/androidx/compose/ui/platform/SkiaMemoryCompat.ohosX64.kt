@@ -11,17 +11,13 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  */
+package androidx.compose.ui.platform
 
 import org.jetbrains.skia.DirectContext
 
-// Leaf actuals for the fork-only Skiko entry points declared in
-// `ohosMain/.../SkiaMemoryCompat.kt`. This source set is compiled for the OHOS platform klib only
-// (its classpath is the fork `skiko-ohosx64-api` klib), so the direct calls resolve here while
-// they would not in the shared `ohosMain` metadata compilation.
-
-internal actual fun directPurgeDeferredCleanup(context: DirectContext, msNotUsed: Long) {
-    context.performDeferredCleanup(msNotUsed)
-}
+// Leaf actuals for Skiko entry points declared in `ohosMain/.../SkiaMemoryCompat.kt`.
+// In official Skiko `0.150.1-0.1.0-06`, fork-only entry points are not published on DirectContext.
+// Use soft no-op if unavailable so callers degrade safely without crashing or breaking compilation.
 
 internal actual fun directPurgeUnlockedResources(context: DirectContext) {
     context.purgeUnlockedResources()

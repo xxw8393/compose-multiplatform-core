@@ -83,17 +83,8 @@ internal object SkiaMemoryCompat {
      *   GPU-teardown call sites pass after they already know frames are not in flight.
      * @return best-effort GPU resource bytes released, or `-1` when unmeasurable
      */
-    fun performDeferredCleanupOrPurge(context: DirectContext, msNotUsed: Long = 0L): Long {
-        val beforeBytes = resourceBytesOrNull(context)
-        return try {
-            directPurgeDeferredCleanup(context, msNotUsed)
-            val afterBytes = resourceBytesOrNull(context)
-            releasedBytes(beforeBytes, afterBytes)
-        } catch (t: Throwable) {
-            kLog.w("OhosComposeMemory:", "performDeferredCleanupOrPurge failed: ${t.message}")
-            -1L
-        }
-    }
+    fun performDeferredCleanupOrPurge(context: DirectContext, msNotUsed: Long = 0L): Long =
+        purgeUnlockedOrSqueeze(context)
 
     /**
      * Safe release of FreeType `FaceRec` / `FILE` stream RSS, mirroring
@@ -191,9 +182,8 @@ internal object SkiaMemoryCompat {
 }
 
 /**
- * `DirectContext.performDeferredCleanup(ms)`, `DirectContext.purgeUnlockedResources()` and
- * `DirectContext.getResourceBytes()` are fork-only Skiko members, so they are reached through
- * `expect`/`actual` rather than being called in this file.
+ * `DirectContext.purgeUnlockedResources()` and `DirectContext.getResourceBytes()` are fork-only
+ * Skiko members, so they are reached through `expect`/`actual` rather than being called in this file.
  *
  * **Why the indirection is required.** This source set is also compiled as metadata
  * (`compileOhosMainKotlinMetadata`). For that compilation KGP matches the dependency to Skiko's
@@ -202,10 +192,7 @@ internal object SkiaMemoryCompat {
  * (and `skiko-ohosarm64-api`) declare them. The actuals live in the leaf source sets
  * (`ohosArm64Main` / `ohosX64Main`), whose compile classpath is the fork `-api` klib.
  */
-internal expect fun directPurgeDeferredCleanup(context: DirectContext, msNotUsed: Long)
-
-/** See [directPurgeDeferredCleanup]. */
 internal expect fun directPurgeUnlockedResources(context: DirectContext)
 
-/** See [directPurgeDeferredCleanup]. Returns `null` when the native call fails. */
+/** Returns `null` when the native call fails or is not published. */
 internal expect fun directResourceBytesOrNull(context: DirectContext): Long?

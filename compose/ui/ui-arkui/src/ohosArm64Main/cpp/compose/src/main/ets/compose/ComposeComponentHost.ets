@@ -156,6 +156,30 @@ export class ComposeComponentHost {
   }
 
   /**
+   * Host-driven Compose reclaim. Call from aboutToDisappear, a background transition, or a product
+   * "clear cache" action when the host wants Compose to release caches immediately instead of
+   * waiting for a system onMemoryLevel event.
+   *
+   * Unlike [dispatchEnvironmentMemoryLevel] this does not go through host MemoryLevel mapping: the
+   * caller states the intended severity directly, and the source is reported as Lifecycle so the
+   * framework's `systemLowMemoryReclaimEnabled` gate does not apply.
+   *
+   * @param level 0 = Soft (L2/offscreen shrink), 1 = Normal (deeper cache clear, default),
+   *   2 = Hard (aggressive reclaim incl. the Critical font path).
+   * @param appInForeground when omitted, uses the tracked WindowStage foreground state.
+   */
+  reclaimMemory(level: number = 1, appInForeground?: boolean): void {
+    const safeLevel = level === 0 || level === 1 || level === 2 ? level : 1;
+    const fg = (appInForeground ?? this.appInForegroundByWindowStage) ? '1' : '0';
+    const payload = `${safeLevel},1,${fg}`;
+    ComposeLogger.i(
+      'ComposeComponentHost',
+      `reclaimMemory severity=${safeLevel} source=Lifecycle foreground=${fg}, payload=${payload}`
+    );
+    this.msgService.messenger.send('compose.ui:MemoryReclaim.request', payload);
+  }
+
+  /**
    * Lifecycle entry point: locale init, controller binding, messenger services, context setup.
    * Call this at the start of @Component.aboutToAppear(), before any mode-specific setup.
    * @param preComposed when true, controller init/initContext/initUIContext/aboutToAppear are

@@ -64,6 +64,73 @@ object DefaultLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
             ?: error("loadTypeface makeFromData failed")
 }
 
+/**
+ * Identity of a cached [SkTypeface]. Every input that can change the resolved typeface is part of the
+ * key, so a stale entry can never be served for a different request.
+ */
+internal data class TypefaceCacheKey(
+    val identity: String,
+    val weight: Int,
+    val width: Int,
+    val slant: FontSlant,
+    val variationSettings: String,
+)
+
+/**
+ * L3 typeface cache for [SystemFont] lookups.
+ *
+ * `FontMgr.legacyMakeTypeface` walks the platform font manager on every call and is the dominant cost
+ * of [loadTypeface] for system fonts under heavy text layout. The resolved [SkTypeface] is kept per
+ * [TypefaceCacheKey]; the map is bounded ([MAX_CACHE_ENTRIES]) so a font-heavy screen cannot grow it
+ * without limit.
+ *
+ * **Thread safety:** text layout / measurement can reach [loadTypeface] from more than one thread, so
+ * every access is guarded by [lock] — the same `makeSynchronizedObject()` + `synchronized()` pair used
+ * by `FontCache` / `GlobalTypefaceCache` in this module.
+ *
+ * **Invalidation:** [clear] is driven by the OHOS platform clear paths (LowMemory Low/Critical, and the
+ * hide / route full composition refresh) through [clearOhosSkiaTypefaceCache], so entries never
+ * outlive a font-configuration / memory-pressure reclaim.
+ */
+@InternalTextApi
+internal object SkiaTypefaceCache {
+    private const val MAX_CACHE_ENTRIES = 256
+
+    private val lock = makeSynchronizedObject()
+    private val cache = HashMap<TypefaceCacheKey, SkTypeface>()
+
+    fun getOrCreate(key: TypefaceCacheKey, create: () -> SkTypeface): SkTypeface =
+        synchronized(lock) {
+            val cached = cache[key]
+            if (cached != null) {
+                return@synchronized cached
+            }
+            val created = create()
+            if (cache.size > MAX_CACHE_ENTRIES) {
+                cache.clear()
+            }
+            cache[key] = created
+            created
+        }
+
+    fun clear() = synchronized(lock) { cache.clear() }
+}
+
+/**
+ * Cross-module clear entry for [SkiaTypefaceCache].
+ *
+ * The reference 1.12 implementation wires the cache into `TextPlatformFontCache.clearFontLoadCaches()`
+ * via `TextPlatformFontCache.onClearPlatformTypefaceCacheExtra`. That hook field does not exist in this
+ * repository's `skikoMain` `TextPlatformFontCache` (`PlatformFont.skiko.kt`), and `skikoMain` is out of
+ * scope here, so the clear is driven from the OHOS platform hooks in the `ui` module
+ * (`SkiaRendererBackendHooksRegistration`): LowMemory Low/Critical, and the hide / route full
+ * composition refresh.
+ */
+@InternalTextApi
+public fun clearOhosSkiaTypefaceCache() {
+    SkiaTypefaceCache.clear()
+}
+
 @OptIn(ExperimentalTextApi::class, InternalTextApi::class)
 internal actual fun loadTypeface(font: Font): SkTypeface {
     if (font !is PlatformFont) {
@@ -74,10 +141,21 @@ internal actual fun loadTypeface(font: Font): SkTypeface {
         when (font) {
             is LoadedFont -> LoadedFontTypefaceLoaders.active.loadTypeface(font.getData(), 0)
             is SystemFont -> {
-                val base =
-                    FontMgr.default.legacyMakeTypeface(font.identity, font.skFontStyle)
-                        ?: error("loadTypeface legacyMakeTypeface failed")
-                base.withOhosWghtAxis(font.weight.weight)
+                val style = font.skFontStyle
+                val key =
+                    TypefaceCacheKey(
+                        identity = font.identity,
+                        weight = style.weight,
+                        width = style.width,
+                        slant = style.slant,
+                        variationSettings = font.variationSettings.toString(),
+                    )
+                SkiaTypefaceCache.getOrCreate(key) {
+                    val base =
+                        FontMgr.default.legacyMakeTypeface(font.identity, style)
+                            ?: error("loadTypeface legacyMakeTypeface failed")
+                    base.withOhosWghtAxis(font.weight.weight)
+                }
             }
             else -> throw IllegalArgumentException("Unsupported font type: $font")
         }.cloneWithVariationSettings(font.variationSettings)
@@ -149,4 +227,41 @@ internal fun FontCache.ohosResolvePlatformTypefaces(
     }
     val typeface = first ?: return null
     return FontLoadResult(typeface, registeredAliases)
+}
+
+/**
+ * Global configuration for the OHOS Skia font strike cache.
+ *
+ * Sets an explicit memory budget ceiling [maxFontGlobalCacheBudgetBytes] (default 4MB = 4 * 1024 *
+ * 1024) to constrain FreeType glyph alpha-mask expansion in Native Heap during high-density text
+ * rendering (e.g. the 1500-text benchmark scenes).
+ *
+ * The budget is applied by the OHOS platform hooks (`SkiaRendererBackendHooksRegistration`) through
+ * the public skiko binding `Graphics.fontCacheLimit` (`SkGraphics::SetFontCacheLimit`).
+ */
+@InternalTextApi
+public object OhosFontCacheConfig {
+    /**
+     * Whether the font strike cache budget limit is enabled.
+     * Default **false** (opt-in for applications / benchmarks).
+     */
+    public var enableFontGlobalCacheLimit: Boolean = false
+        set(value) {
+            field = value
+            onBudgetChanged?.invoke(if (value) maxFontGlobalCacheBudgetBytes else -1L)
+        }
+
+    /**
+     * Maximum byte budget allocated for the Skia font global strike cache.
+     * Default **4MB** (4 * 1024 * 1024).
+     */
+    public var maxFontGlobalCacheBudgetBytes: Long = 4 * 1024 * 1024L
+        set(value) {
+            field = value
+            if (enableFontGlobalCacheLimit) {
+                onBudgetChanged?.invoke(value)
+            }
+        }
+
+    public var onBudgetChanged: ((Long) -> Unit)? = null
 }
