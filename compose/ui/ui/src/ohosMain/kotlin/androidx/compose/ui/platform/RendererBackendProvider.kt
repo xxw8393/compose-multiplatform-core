@@ -96,6 +96,21 @@ internal fun isFusionRenderer(): Boolean = resolveActiveBackendId() == FUSION_RE
 @InternalComposeUiApi
 public fun resolveActiveRendererBackendId(): Int = resolveActiveBackendId()
 
+/**
+ * Registration-time backend probe: `registerXxxStrategies()` runs while factories are still
+ * empty, so `resolveActiveRendererBackendId()` hits the `registered.isEmpty()` branch and
+ * throws "No strategies registered" (see step 3 in the file header), which aborts startup with
+ * `FileFailedToInitializeException`. When the table is empty, fall back to the first
+ * compile-time configured backend.
+ *
+ * Under `both`, registration order is fixed fusion→skia (see `rendererConfig/both`
+ * `registerConfiguredRendererStrategies`); by the time skia registers the table is non-empty,
+ * matching "default fusion, ArkTS overrides at runtime". Under the `skia` source set the probe
+ * is always skia itself.
+ */
+internal fun resolveBackendIdDuringRegistration(): Int =
+    if (registeredBackendIds().isEmpty()) CONFIGURED_BACKEND_IDS.first() else resolveActiveBackendId()
+
 internal fun registerFusionRendererFactories(factories: StrategyFactories) {
     fusionRendererFactories = factories
 }

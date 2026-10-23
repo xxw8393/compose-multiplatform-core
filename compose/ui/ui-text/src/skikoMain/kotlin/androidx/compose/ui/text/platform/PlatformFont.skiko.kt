@@ -277,11 +277,18 @@ internal class FontCache {
         PlatformFontLoadHook.resolvePlatformTypefaces
             ?.invoke(this, aliases, style, fontWeight)
             ?.let { return@synchronized it }
+        // Process-wide hit: FontCollection.findTypefaces + SkTypeface creation are expensive and
+        // identical for the same (aliases, weight, slant) across FontCache instances.
+        GlobalTypefaceCache.get(aliases, fontWeight.weight, style.slant.ordinal)?.let {
+            return@synchronized it
+        }
         val typeface = fonts.findTypefaces(aliases.toTypedArray(), style).firstOrNull()
             ?: error(
                 "loadPlatformTypes: no typeface for aliases=$aliases weight=${fontWeight.weight}"
             )
-        return@synchronized FontLoadResult(typeface, aliases)
+        val result = FontLoadResult(typeface, aliases)
+        GlobalTypefaceCache.put(aliases, fontWeight.weight, style.slant.ordinal, result)
+        return@synchronized result
     }
 
     internal fun ensureRegistered(
@@ -411,6 +418,55 @@ internal fun SkTypeface.cloneWithVariationSettings(variationSettings: FontVariat
     return makeClone(variations.toTypedArray())
 }
 
+/** Key for [GlobalTypefaceCache]: family aliases + intercepted weight + slant ordinal. */
+internal data class PlatformTypefaceKey(
+    val aliases: List<String>,
+    val weight: Int,
+    val slant: Int,
+)
+
+/**
+ * Process-wide typeface result cache for [FontCache.loadPlatformTypes].
+ *
+ * Upstream skiko 1.9/1.12 implementation that was dropped during the first 1.12 port of this
+ * fork; restored here. It is a different level than the per-[FontCache] `typefacesCache`: this
+ * one caches resolved family/alias lookups process-wide (every FontCache instance, resolver
+ * rebuilds, extra windows, route re-entry), keyed by (aliases, weight, slant). The
+ * per-instance `typefacesCache` caches per-`PlatformFont.cacheKey` loads with 1-minute
+ * expire-after-access. Both levels are invalidated together by [TextPlatformFontCache].
+ *
+ * Bounded LRU ([MAX_CACHE_SIZE]) with access-order promotion; guarded by [lock] so repeated
+ * FontCollection lookups / SkTypeface creation are avoided across threads and instances.
+ */
+internal object GlobalTypefaceCache {
+    private const val MAX_CACHE_SIZE = 128
+
+    private val lock = makeSynchronizedObject()
+    private val cache = LinkedHashMap<PlatformTypefaceKey, FontLoadResult>(16, 0.75f)
+
+    fun get(aliases: List<String>, weight: Int, slant: Int): FontLoadResult? = synchronized(lock) {
+        val key = PlatformTypefaceKey(aliases, weight, slant)
+        val value = cache.remove(key) ?: return@synchronized null
+        cache[key] = value
+        value
+    }
+
+    fun put(aliases: List<String>, weight: Int, slant: Int, result: FontLoadResult) =
+        synchronized(lock) {
+            val key = PlatformTypefaceKey(aliases, weight, slant)
+            cache.remove(key)
+            cache[key] = result
+            while (cache.size > MAX_CACHE_SIZE) {
+                val oldestKey = cache.keys.firstOrNull() ?: break
+                cache.remove(oldestKey)
+            }
+        }
+
+    fun clear() = synchronized(lock) {
+        cache.clear()
+    }
+}
+
 internal object FontCacheInstances {
     private val lock = makeSynchronizedObject()
     private val caches = ArrayList<WeakReference<FontCache>>()
@@ -429,12 +485,19 @@ internal object FontCacheInstances {
 }
 
 /**
- * Platform hook for low-memory font cache trimming (OHOS LowMemoryMonitor).
- * Commercial Skia path: FontCache load caches only (no GlobalTypefaceCache).
+ * Platform hook for font cache trimming: memory pressure (OHOS LowMemoryMonitor), font
+ * configuration / system font change, and full composition refresh.
+ *
+ * Both levels are cleared together so they cannot go out of sync: [GlobalTypefaceCache]
+ * (process-wide aliases/weight/slant results) and every registered [FontCache] load cache.
+ *
+ * Fact: the global typeface cache is upstream skiko 1.9/1.12 implementation. It existed in this
+ * fork up to 030d31ab0f5 ("Integrate ET 1.12 adaptation onto HW baseline") and was dropped during
+ * the later 1.12 port/rebase — this is a port gap, not a design choice.
  */
 object TextPlatformFontCache {
     fun clearGlobalTypefaceCache() {
-        // No-op: GlobalTypefaceCache removed per Compose Font for OHOS design.
+        GlobalTypefaceCache.clear()
     }
 
     fun clearFontLoadCaches() {

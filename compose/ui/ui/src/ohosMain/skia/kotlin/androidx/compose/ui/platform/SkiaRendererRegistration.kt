@@ -12,9 +12,27 @@ import androidx.compose.ui.res.registerSkiaImageDecodeBackend
 import androidx.compose.ui.scene.OhosParallelSceneDrawStrategy
 
 internal fun registerSkiaStrategies() {
-    registerSkiaNativeImageDecoding()
-    registerSkiaRendererBackendHooks()
-    registerSkiaImageDecodeBackend()
+    // A `both` build registers both skia and fusion strategies (see StrategyRegistrationConfig);
+    // the runtime may run fusion-renderer. The two registrations below are native bridges the
+    // host/platform invokes directly (native image decode fn, skia image decode backend) and
+    // call skiko skia-only externals; under fusion those symbols have no implementation, so
+    // invoke SIGSEGVs (SEGV_ACCERR) and `runCatching` cannot catch it. Same gate as
+    // `registerSkiaRendererBackendHooks()`: register only for skia.
+    // Note: fusion is already short-circuited by `directContext == null`
+    // (`tryLoadImageBitmapWithNativeDma` entry). This makes that remote invariant an explicit
+    // defense without changing any reachable path.
+    // Note: do not call resolveActiveRendererBackendId() during registration — this function
+    // *is* the registration entry, the factory table is still empty, and it would throw
+    // "No strategies registered" (skia source-set startup → FileFailedToInitializeException).
+    val backendId = resolveBackendIdDuringRegistration()
+    if (backendId == SKIA_BACKEND_ID) {
+        installSkiaOnlyRegistrations()
+    } else {
+        kLog.i(
+            "registerSkiaStrategies skip skia-only native decode bridge: " +
+                "active backend=$backendId (skia=$SKIA_BACKEND_ID)"
+        )
+    }
     registerSkiaRendererFactories(
         StrategyFactories(
             provideRendererLocals = { container, content ->
@@ -45,7 +63,35 @@ internal fun registerSkiaStrategies() {
             },
             // nestedScrollSupport: omitted — defaults to NoOpNestedScrollSupport.
             // Skia self-rendering does not bridge Compose<->ArkUI nested scroll.
+            //
+            // Under `both`, the registration-time backend is always
+            // `CONFIGURED_BACKEND_IDS.first()` (usually fusion), while the host switches with
+            // `setRendererBackendId(skia)` at runtime; skia-only bridges/hooks gated on the
+            // registration-time backend would never install, so eglReady stays false and no
+            // DirectContext is created. `setRendererBackendId` assigns `rendererBackendId` then
+            // calls `factoriesFor(id)?.onActivated`, and factoriesFor returns this factory set
+            // only when id==SKIA, so entering this callback means "current backend = skia".
+            onActivated = {
+                installSkiaOnlyRegistrations()
+                kLog.i("registerSkiaStrategies install skia-only bridges+hooks on activation.")
+            },
         )
     )
     kLog.i("registerSkiaRendererStrategies succeed.")
+}
+
+/** Set once so repeated activations (or activation after eager registration) never double-install. */
+private var skiaOnlyRegistrationsInstalled = false
+
+/**
+ * Installs the skia-only native bridges + host hooks. Idempotent; the caller must have verified that
+ * skia is the active backend (they call into skiko's skia-only externals, which a fusion-only build
+ * does not link).
+ */
+private fun installSkiaOnlyRegistrations() {
+    if (skiaOnlyRegistrationsInstalled) return
+    skiaOnlyRegistrationsInstalled = true
+    registerSkiaNativeImageDecoding()
+    registerSkiaImageDecodeBackend()
+    registerSkiaRendererBackendHooks()
 }

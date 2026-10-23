@@ -278,6 +278,10 @@ internal class SkiaRendererMediatorDelegate(
         ComposeSceneRender(
             controllerId = controllerId,
             skiaParallelRendering = skiaParallelRendering,
+            // Survive ControllerRegistry.Unregister racing ahead of owner-thread dispose:
+            // bind for GPU teardown ignores teardownPending, probe never steals eglMakeCurrent.
+            bindEglForGpuTeardown = { container.prepareDrawForGpuTeardown() },
+            isEglCurrentOnOwner = { container.isEglCurrent() },
             // ComposeScene.render(canvas, time) was replaced in 1.12 by the mediator-owned
             // FrameRecomposer + SingleComposeSceneRenderingScope pipeline.
             onDraw = { canvas, timestamp -> container.mediator?.render(canvas, timestamp) },
@@ -301,7 +305,11 @@ internal class SkiaRendererMediatorDelegate(
 
     override fun draw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long) {
         closeSkiaParallelDispatcherIfNeeded(bumpGeneration = false)
-        render.draw(targetTimestamp)
+        // A false return means the surface/EGL was not ready (startup race or teardown), so no frame
+        // was produced: request one instead of leaving the UI frozen until an unrelated invalidate.
+        if (!render.draw(targetTimestamp)) {
+            container.invalidate()
+        }
     }
 
     override fun drawWithInteropTransaction(
@@ -331,6 +339,65 @@ internal class SkiaRendererMediatorDelegate(
     override fun resetSurface() {
         closeSkiaParallelDispatcherIfNeeded(bumpGeneration = false)
         render.resetSurface()
+        // Surface show / peer-disruption path ([ComposeSceneMediator.onSurfaceShow] →
+        // resetSurface): always clear the hide latch — otherwise [eglRecoverBlockedUntilShow]
+        // stays stuck and refuses markEglReadyFromParallel forever. Cleared after the owner join
+        // so an in-flight parallel frame cannot re-publish eglReady while the owner is torn down.
+        OhosSkiaDirectContextRegistry.sessionFor(controllerId).allowEglRecoverAfterSurfaceShow()
+    }
+
+    /**
+     * Called from native OnSurfaceHide **before** EGLSurface destroy. Parallel: run the GPU
+     * unlock purge on the GL owner; serial: Main is the GL owner.
+     */
+    override fun prepareGpuForNativeSurfaceHide() {
+        // Force Skia off EGL + block in-flight prepareDraw→markEglReadyFromParallel resurrection
+        // before native DestroySurface (see OhosSkiaDirectContextSession.blockEglRecoverUntilSurfaceShow).
+        OhosSkiaDirectContextRegistry.sessionFor(controllerId)
+            .blockEglRecoverUntilSurfaceShow()
+        if (skiaParallelRendering) {
+            // Prefer teardown hop: must finish purge while window surface / EGL context still
+            // exist — native InvalidateEglSurface runs right after this callback.
+            val dispatcher = skiaParallelDispatcher
+            val purged =
+                dispatcher?.runOnOwnerForTeardownOrSkip {
+                    forcePurgeGpuUnlockedForSurfaceHide()
+                } == true
+            if (!purged) {
+                // Fallback: shorter pause path (same timeout) or log miss.
+                dispatcher?.pauseForSurfaceHide {
+                    forcePurgeGpuUnlockedForSurfaceHide()
+                }
+                kLog.w(
+                    "SkiaRendererStrategy($controllerId) surfaceHide GPU purge hop missed — " +
+                        "InvalidateEglSurface may race; Graph/Ion may stick",
+                )
+            }
+        } else {
+            forcePurgeGpuUnlockedForSurfaceHide()
+        }
+    }
+
+    /**
+     * Must run on the GL owner while the XComponent still has display/context (before
+     * InvalidateEglSurface). Uses the container bind — not the controller registry
+     * (Unregister may already have raced on dispose paths).
+     */
+    private fun forcePurgeGpuUnlockedForSurfaceHide() {
+        if (!OhosImageMemoryPolicy.trimGpuUnlockedOnHide) {
+            if (container.isEglCurrent()) container.releaseEglCurrent()
+            return
+        }
+        val bound =
+            container.prepareDrawForGpuTeardown() || container.prepareDraw()
+        if (bound) {
+            render.purgeUnlockedAndDrainOnOwnerThread()
+        } else {
+            kLog.w("SkiaRendererStrategy($controllerId) surfaceHide bindForGpuTeardown failed")
+        }
+        if (container.isEglCurrent()) {
+            container.releaseEglCurrent()
+        }
     }
 
     override fun close() {
@@ -356,7 +423,9 @@ internal class SkiaRendererMediatorDelegate(
             controllerId = controllerId,
             controllerIdentity = container.hashCode(),
             prepareDraw = container::prepareDraw,
+            prepareDrawForGpuTeardown = container::prepareDrawForGpuTeardown,
             finishDraw = container::finishDraw,
+            releaseEglCurrent = container::releaseEglCurrent,
             render = render,
         ).also {
             skiaParallelDispatcher = it

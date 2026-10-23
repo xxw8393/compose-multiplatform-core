@@ -39,6 +39,8 @@ internal object OhosScrollTraceReporter {
         OhosTrace.tracePoint("compose:scroll:drag_end")
         OhosTrace.traceValue("compose:scroll:drag_velocity_x", velocityX.toLong())
         OhosTrace.traceValue("compose:scroll:drag_velocity_y", velocityY.toLong())
+        // LazyList image memory: release unlocked GPU textures after the drag settles.
+        OhosSkiaMemoryTrim.trimGpuCachesAfterScrollSettle()
     }
 
     fun onScrollDelta(delta: Float, consumed: Float, sourceOrdinal: Int) {
@@ -69,6 +71,8 @@ internal object OhosScrollTraceReporter {
         OhosTrace.tracePoint("compose:scroll:fling_end")
         OhosTrace.traceValue("compose:scroll:fling_left_velocity", leftVelocity.toLong())
         OhosTrace.traceValue("compose:scroll:fling_cycle_count", cycleCount.toLong())
+        // LazyList image memory: release unlocked GPU textures after the fling settles.
+        OhosSkiaMemoryTrim.trimGpuCachesAfterScrollSettle()
     }
 
     fun onGestureBlockEntered(priorityOrd: Int, blockKindOrd: Int) = Unit
