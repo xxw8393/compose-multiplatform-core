@@ -91,7 +91,11 @@ import androidx.compose.ui.platform.LocalSemanticsOwner
 import androidx.compose.ui.platform.LocalUIContext
 import androidx.compose.ui.backhandler.PlatformBackHandlerDispatcherProviderRegistry
 import androidx.compose.ui.platform.LocalViewModelStoreOwner
+import androidx.compose.ui.platform.OhosImageMemoryPolicy
+import androidx.compose.ui.platform.OhosMemoryBudget
+import androidx.compose.ui.platform.OhosRouteMemoryObserver
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
+import androidx.compose.ui.platform.OhosSkiaMemoryTrim
 import androidx.compose.ui.platform.SelfRenderBackendHooks
 import androidx.compose.ui.platform.ensureStrategiesInitialized
 import androidx.compose.ui.platform.MainDispatcherFactory
@@ -168,6 +172,7 @@ import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_OK
 import platform.ArkUI.OH_DisplayManager.OH_NativeDisplayManager_GetDefaultDisplayOrientation
 
 private val coroutineDispatcher = Dispatchers.Main
+private val aboutToDisappearProbeCount = kotlin.native.concurrent.AtomicInt(0)
 
 @OptIn(InternalComposeApi::class, InternalComposeUiApi::class, ExperimentalComposeApi::class)
 internal class ComposeArkUIViewContainer(
@@ -563,6 +568,14 @@ internal class ComposeArkUIViewContainer(
         // on all three). Theme does not affect the resolver.
         if (densityChanged || fontWeightScaleChanged || localeChanged) {
             fontFamilyResolver = createFontFamilyResolver()
+            // Stale paragraph metrics after a density/font/locale change — soft clear only (no @gen
+            // bump, no Critical reshape). Correctness-first: this is NOT gated on
+            // proactiveReclaimActive, because stale metrics would be wrong, not merely cached.
+            OhosImageMemoryPolicy.softClearOnConfigurationChanged(
+                controllerId = id,
+                densityOrFontChanged = densityChanged || fontWeightScaleChanged,
+                localeChanged = localeChanged,
+            )
         }
         if (fontWeightScaleChanged) {
             (mediator?.scene as? BaseComposeScene)?.invalidateLayoutAfterDensityChange()
@@ -781,8 +794,11 @@ internal class ComposeArkUIViewContainer(
     override fun onSurfaceHide() {
         androidx.compose.ui.graphics.kLog.d("VsyncOnDemand[id=$id] reason=surface_hide")
         androidx.compose.ui.graphics.kLog.d("ArkUIViewController onSurfaceHide id=$id")
-        // Light tier: native OnSurfaceHide drops EGLSurface after active=false; Skia rebuild on show.
-        syncSkiaSessionEglReadyFromNative()
+        // Native calls Kotlin before InvalidateEglSurface: unbind the GL owner first so this
+        // thread never steals eglMakeCurrent. Mark eglReady false without flush.
+        // Do not syncSkiaSessionEglReadyFromNative here — native surface still exists until
+        // Invalidate returns after this call and would flip eglReady back to true.
+        mediator?.prepareGpuForNativeSurfaceHide()
         SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
         resetFusionRendererFrameState("surface_hide")
         notifyFrameDispatcherPageActive(false)
@@ -835,12 +851,35 @@ internal class ComposeArkUIViewContainer(
         surfaceHandler.onSurfaceDestroyed()
         // After scene.close() inside surfaceHandler; ref-counted reads may still finish safely.
         OhosAssetReader.removeContext(id)
+        // Must drop native renderMap here when aboutToDisappear was skipped — otherwise
+        // `_ArkUIViewController_onSurfaceDestroyed` only Unregisters Kotlin while
+        // XComponentRender stays noEgl/linked (Compose_14 Graph sticky / keeping EGL).
+        super.onSurfaceDestroyed()
     }
 
     override fun onHideCleanup() {
         androidx.compose.ui.graphics.kLog.d("ArkUIViewController($id) onHideCleanup (ClearSurface)")
+        // L2 / @gen invalidate + offscreen + layer pools. Gated on the controller still being
+        // inactive, so a visible sibling instance is never trimmed from here.
+        OhosImageMemoryPolicy.trimControllerOnHide(id)
+        // Last chance while XComponent render is still owned (destroyOwned calls us before
+        // destroyRender). Nested Compose_A/B often reach here eglReady but never purged.
+        mediator?.prepareGpuForNativeSurfaceHide()
+        // Deep Graph: unlock GPU while the DirectContext may still be live. Hide often skips
+        // flush/submit in disposeDirectContext and abandons without a purge, which leaves Graph
+        // PrivateDirty behind on a peer-alive background instance.
+        OhosImageMemoryPolicy.deepGpuReclaimOnHide(
+            id,
+            OhosImageMemoryPolicy.HideGpuReclaimPhase.BeforeCloseRender,
+        )
         mediator?.closeRender()
+        OhosImageMemoryPolicy.runPostCloseCpuRelease()
         super.onHideCleanup()
+        // After releaseEGL: DMA Ion/Graph PrivateDirty may still sit in the release queues.
+        OhosImageMemoryPolicy.deepGpuReclaimOnHide(
+            id,
+            OhosImageMemoryPolicy.HideGpuReclaimPhase.AfterReleaseEgl,
+        )
     }
 
     override fun aboutToDisappear() {
@@ -850,6 +889,11 @@ internal class ComposeArkUIViewContainer(
         surfaceCallbacksClosed = true
         nativeSurfaceHasBeenDestroyed = true
         windowContext.clearCoordinateOffsets()
+        OhosRouteMemoryObserver.cancelPending(id)
+        // Skia router-back / MultiInstance teardown often has no onSurfaceDestroyed, so mirror the
+        // removeContext at onSurfaceDestroyed above. Idempotent (unknown id returns immediately);
+        // a returning page re-registers through ProvideContainerCompositionLocals -> setContext.
+        OhosAssetReader.removeContext(id)
         LtpoControllerRegistry.unregister(id)
         ltpoReportingContext.animationAggregator.clearAllFrameRates()
         disposeLtpoFrameRateController()
@@ -859,12 +903,30 @@ internal class ComposeArkUIViewContainer(
         onFoldDisplayModeChangedDisposable = null
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
+        // (071841: Compose_B eglReady at peer releaseEGL, then teardownBind no display/context).
+        mediator?.prepareGpuForNativeSurfaceHide()
+        val seq = aboutToDisappearProbeCount.addAndGet(1)
+        val beforeCount = BasicArkUIViewController.getControllerCount()
+        kLog.d("CMP.LifecycleProbe: aboutToDisappear entry! id=$id seq=$seq beforeCount=$beforeCount")
         super.aboutToDisappear()
         // Only reset global font/accessibility state when this is the last instance (multi-instance isolation)
         if (BasicArkUIViewController.getControllerCount() <= 1) {
             OhosFontWeightScaleBridge.update(1.0f)
             OhosOffscreenGlobalCache.releaseIfInstalled()
         }
+        // Symmetric with onSurfaceDestroyed: this is the only teardown callback on the Skia
+        // router-back / MultiInstance path, so peers that deferred their heavy cleanup while a
+        // sibling was alive get their retry here. Heavy work still runs on each peer's own scope.
+        triggerDeferredCleanupForInactivePeers()
+        // 只做 native render 回收：disposeMediator/disposeAnything 会连带移除 ArkUI 根节点，
+        // 而 onSurfaceDestroyed 晚到时又走一次 removeView → SIGSEGV(SEGV_ACCERR)
+        // （实测栈：onSurfaceDestroyed → ArkUIRootView.remove*）。
+        // mediator / rootView 的完整 teardown 仍留给 onSurfaceDestroyed / napi Finalizer。
+        destroyOwnedXComponentRenderOnDisappear()
+        // 验证性补丁：对齐生命周期对称性，随出栈解注册控制器
+        unregisterController()
+        val afterCount = BasicArkUIViewController.getControllerCount()
+        kLog.d("CMP.LifecycleProbe: aboutToDisappear finished! id=$id afterCount=$afterCount")
     }
 
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
@@ -912,6 +974,10 @@ internal class ComposeArkUIViewContainer(
             }
         }
         OhosDeferredNoCopySkiaImageRelease.onFramePresentCompleted(id)
+        // Present completed (not the draw hot path): probe this session's GPU budget and, when over
+        // the soft threshold, schedule an in-pipeline unlocked purge. Inert unless the host opts in
+        // (see OhosSkiaMemoryTrim.proactiveGpuBudgetProbeEnabled).
+        OhosSkiaMemoryTrim.maybeScheduleGpuPurgeIfOverBudget(id)
         return true
     }
 
@@ -977,6 +1043,12 @@ internal class ComposeArkUIViewContainer(
 
     override fun onPageShow() {
         ensureOffscreenLayerCacheInstalled()
+        // Clears sticky low-memory pressure so this page can retry offscreen warmup and lazy
+        // prefetch. Pressure is set by OhosMemoryBudget's LowMemoryMonitor callback and stays set
+        // until reset here (or until the system immediately reports pressure again).
+        if (OhosImageMemoryPolicy.systemLowMemoryReclaimActive()) {
+            OhosMemoryBudget.reset()
+        }
         // Reset stale fusion-renderer flags so that the invalidate() call in
         // super.onPageShow() can successfully post a new frame callback.
         // Without this, fusionRendererInvalid may remain true from a pre-background
@@ -992,6 +1064,10 @@ internal class ComposeArkUIViewContainer(
         notifyFrameDispatcherPageActive(true)
         val hadDeferredConfiguration = configurationUpdateDeferred
 
+        // Router push/pop may pageHide+surfaceHide (sets eglRecoverBlockedUntilShow) then pageShow
+        // without a new OnSurfaceShow, so the surface-show paths never run and the latch would stay
+        // set — refusing markEglReadyFromParallelRenderThread forever (white page). Clear it here.
+        OhosSkiaDirectContextRegistry.sessionFor(id).allowEglRecoverAfterSurfaceShow()
         super.onPageShow()
         internalContext?.let { OhosAssetReader.setContext(it, id) }
         androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onPageShow")
@@ -1013,6 +1089,13 @@ internal class ComposeArkUIViewContainer(
         androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onPageHide")
         notifyFrameDispatcherPageActive(false)
         mediator?.onPageHide()
+        // Only when surface already hidden: full prepareGpu includes blockEglRecoverUntilSurfaceShow.
+        // If surface is still shown (pageHide without OnSurfaceHideCB), do NOT latch recover —
+        // ladder fix for that path is aboutToDisappear / onHideCleanup.
+        // Must read isSurfaceShown BEFORE super.onPageHide() (super clears the flag).
+        if (!isSurfaceShown) {
+            mediator?.prepareGpuForNativeSurfaceHide()
+        }
         super.onPageHide()
     }
 

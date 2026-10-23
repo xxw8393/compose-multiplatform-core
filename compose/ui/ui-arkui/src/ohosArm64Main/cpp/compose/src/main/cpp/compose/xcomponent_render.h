@@ -36,7 +36,22 @@ public:
 
     bool EglInit(void *window);
     bool EglPrepareDraw() const;
+    /**
+     * Bind EGL for hide/teardown GPU unlock purge+DMA drain only.
+     * Unlike [EglPrepareDraw], ignores teardownPending_ and never recreates a surface via EglInit.
+     * Prefer window surface when still alive; else surfaceless makeCurrent(context).
+     * Must not be used for normal frames (would race InvalidateEglSurface).
+     */
+    bool EglBindForGpuTeardown() const;
     bool EglFinishDraw() const;
+    /**
+     * If this render's EGL context is current on the calling thread, unbind it
+     * (NO_SURFACE / NO_CONTEXT). Required before another thread can eglMakeCurrent
+     * the same context (EGL_BAD_ACCESS otherwise) — e.g. serial→parallel resume.
+     */
+    void EglReleaseCurrentIfBound() const;
+    /** True when this render's EGL context is current on the calling thread. */
+    bool EglIsContextCurrent() const;
 
     bool IsEglReady() const;
     /** Light hide: drain GPU work and destroy EGLSurface; context/display unchanged. */
@@ -62,8 +77,8 @@ private:
     EGLContext eglContext = EGL_NO_CONTEXT;
     static EGLDisplay eglDisplay;
     static EGLConfig eglConfig;
-    OH_NativeXComponent_Callback callback;
-    OH_NativeXComponent_MouseEvent_Callback mouseCallback;
+    // The XComponent callback structs live as process-wide statics in the .cpp: OH_NativeXComponent
+    // retains the registered pointer past this object's lifetime.
     /** OH_NativeVSync* for DVSync; opaque to header consumers. */
     void *dvsyncNative_ = nullptr;
     /**

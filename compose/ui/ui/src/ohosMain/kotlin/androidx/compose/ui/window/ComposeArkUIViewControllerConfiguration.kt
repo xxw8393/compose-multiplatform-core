@@ -21,6 +21,7 @@ import androidx.compose.runtime.ExperimentalComposeApi
 import androidx.compose.ui.graphics.layer.DefaultOffscreenSurfacePool
 import androidx.compose.ui.platform.FrameMetricsSamplingConfig
 import androidx.compose.ui.platform.FrameMetricsUploader
+import androidx.compose.ui.platform.OhosGcCoordinator
 import androidx.compose.ui.platform.SlowFrameThresholdMode
 //import androidx.compose.ui.scene.MultiLayerComposeScene
 //import androidx.compose.ui.scene.SingleLayerComposeScene
@@ -46,13 +47,13 @@ class ComposeArkUIViewControllerConfiguration {
      * 抑制内存回收
      */
     @ExperimentalComposeApi
-    var internalStartGCSuppressor: () -> Unit = {}
+    var internalStartGCSuppressor: () -> Unit = { OhosGcCoordinator.startSuppress() }
 
     /**
      * 取消抑制内存回收
      */
     @ExperimentalComposeApi
-    var internalStopGCSuppressor: () -> Unit = {}
+    var internalStopGCSuppressor: () -> Unit = { OhosGcCoordinator.stopSuppress() }
 
     /**
      * Set a unique identifier for the controller, used for log differentiation and multi-instance management.
