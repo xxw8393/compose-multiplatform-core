@@ -18,6 +18,7 @@ package androidx.compose.ui.res
 
 import androidx.annotation.RestrictTo
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
@@ -40,6 +41,7 @@ import androidx.compose.ui.platform.LocalOhosSkiaDirectContext
 import androidx.compose.ui.platform.LocalOhosSkiaDirectContextGeneration
 import androidx.compose.ui.platform.resolveOhosImageDecodeSessionKey
 import androidx.compose.ui.res.internal.OhosAssetReader
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -326,8 +328,8 @@ fun rememberOhosComposeResourcePainter(
                 targetDensityDpi = targetDensityDpi,
             )
         } ?: return null
-    val targetWidthPx = target.widthPx
-    val targetHeightPx = target.heightPx
+    val targetWidthPx = target.widthPx ?: intrinsicSize.width.roundToInt().takeIf { it > 0 }
+    val targetHeightPx = target.heightPx ?: intrinsicSize.height.roundToInt().takeIf { it > 0 }
     val targetReady = resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY
     val shouldDecode = target.shouldStartDecode(targetReady)
     val decodeTargetWidthPx = if (decodeConfig.targetSizeDecodeEnabled) targetWidthPx else null
@@ -373,7 +375,7 @@ fun rememberOhosComposeResourcePainter(
     // A cache trim changes write eligibility, not the resource requested by the UI.
     val request = OhosPainterRequest(sourceIdentity, decodeKey, intrinsicSize)
     val painter =
-        remember(target) {
+        remember(cacheKey, target) {
             OhosAutoTargetPainter(
                 target,
                 null,
@@ -381,6 +383,20 @@ fun rememberOhosComposeResourcePainter(
                 preferIntrinsicHintAfterDecode = true,
             )
         }
+    val ownedPainterDisplayBitmap = remember(cacheKey) { arrayOfNulls<ImageBitmap>(1) }
+    DisposableEffect(cacheKey) {
+        val slot = ownedPainterDisplayBitmap
+        onDispose {
+            if (OhosImageLoadConfig.evictL2OnPainterDispose) {
+                OhosImageCache.evict(cacheKey)
+            } else {
+                OhosImageCache.markDisposed(cacheKey)
+            }
+            releaseDecodedImageBitmapFromComposition(slot[0])
+            slot[0] = null
+            painter.releaseCommittedFrame()
+        }
+    }
     val latestRequest by rememberUpdatedState(request)
     var synchronousRequest by remember(cachePolicy) { mutableStateOf<OhosPainterRequest?>(null) }
     val cachedBitmap = if (shouldDecode) {
@@ -390,8 +406,16 @@ fun rememberOhosComposeResourcePainter(
         // A warm frame is already ready. Apply it before drawing this composition instead of
         // postponing the cache hit to a coroutine and displaying the previous animation frame.
         if (cachedBitmap != null && !painter.isReadyFor(request)) {
-            painter.commitIfCurrent(painter.beginRequest(request), cachedBitmap)
-            cachePolicy.consumed(decodeKey, cacheConfiguration.epoch)
+            val token = painter.beginRequest(request)
+            if (painter.commitIfCurrent(token, cachedBitmap)) {
+                val prev = ownedPainterDisplayBitmap[0]
+                if (prev !== cachedBitmap) {
+                    ownedPainterDisplayBitmap[0] = cachedBitmap
+                    adoptDecodedImageBitmapForComposition(cachedBitmap)
+                    releaseDecodedImageBitmapFromComposition(prev)
+                }
+                cachePolicy.consumed(decodeKey, cacheConfiguration.epoch)
+            }
         }
     }
     LaunchedEffect(cachePolicy) {
@@ -412,8 +436,15 @@ fun rememberOhosComposeResourcePainter(
         val token = painter.beginRequest(request)
         val cacheSnapshot = OhosImageCache.snapshot()
         getCachedOhosComposeResourceImage(cacheKey, decodeSession, skiaDirectContext)?.let { cached ->
-            painter.commitIfCurrent(token, cached)
-            cachePolicy.consumed(decodeKey, cacheSnapshot.epoch)
+            if (painter.commitIfCurrent(token, cached)) {
+                val prev = ownedPainterDisplayBitmap[0]
+                if (prev !== cached) {
+                    ownedPainterDisplayBitmap[0] = cached
+                    adoptDecodedImageBitmapForComposition(cached)
+                    releaseDecodedImageBitmapFromComposition(prev)
+                }
+                cachePolicy.consumed(decodeKey, cacheSnapshot.epoch)
+            }
             return@LaunchedEffect
         }
         try {
@@ -487,6 +518,12 @@ fun rememberOhosComposeResourcePainter(
                     }
                 }
             if (painter.commitIfCurrent(token, decoded)) {
+                val prev = ownedPainterDisplayBitmap[0]
+                if (prev !== decoded) {
+                    ownedPainterDisplayBitmap[0] = decoded
+                    adoptDecodedImageBitmapForComposition(decoded)
+                    releaseDecodedImageBitmapFromComposition(prev)
+                }
                 cachePolicy.consumed(decodeKey, cacheSnapshot.epoch)
             }
         } catch (error: CancellationException) {

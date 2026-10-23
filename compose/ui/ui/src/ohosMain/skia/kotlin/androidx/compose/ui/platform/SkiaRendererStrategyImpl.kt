@@ -263,6 +263,7 @@ internal class SkiaRendererMediatorDelegate(
 ) : MediatorRenderDelegate, InteropTransactionRenderDelegate {
     private val controllerId = container.id
     private val prepareGl = { container.prepareGlForDmaImport() }
+    private val prepareGlForDrain = { container.prepareGlForDmaDrain() }
     private val skiaParallelRendering = context.skiaParallelRendering
     private val messenger = container.messenger as MessengerImpl
     private var skiaParallelDispatcher: SkiaParallelRenderDispatcher? = null
@@ -288,7 +289,7 @@ internal class SkiaRendererMediatorDelegate(
         ).also {
             if (!skiaParallelRendering) {
                 OhosSkiaDirectContextRegistry.registerImportSessionFactory(controllerId) {
-                    SkiaGlImportSession(it, prepareGl, controllerId)
+                    SkiaGlImportSession(it, prepareGl, controllerId, prepareGlForDrain)
                 }
             }
         }

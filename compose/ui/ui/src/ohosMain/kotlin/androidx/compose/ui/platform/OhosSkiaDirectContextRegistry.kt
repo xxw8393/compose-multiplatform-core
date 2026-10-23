@@ -588,6 +588,41 @@ internal object OhosSkiaDirectContextRegistry {
     }
 
     /**
+     * Same-thread variant of [withGlOwnerForDmaImport] for the ArkUI Main hide cleanup.
+     *
+     * Returns `null` — nothing was executed — unless Main actually **is** the GL owner: a live
+     * parallel [OhosSkiaDirectContextSession.glOwnerDispatcher], or a published-then-cleared one,
+     * means the caller's thread is not the creator EGL context and must fall back to the hop.
+     *
+     * Serial hide cleanup runs on Main with the XComponent surface still alive, so running the
+     * owner work inline completes **before** `closeRender()` / `releaseEGL`. The suspend variant
+     * re-queues the coroutine ([OhosUiDispatcher.isDispatchNeeded] is true outside the dispatch
+     * loop), which lands after `releaseEGL` and fails every `ensureReadyForDrain`.
+     */
+    internal fun <T> withGlOwnerForDmaImportInline(
+        controllerId: String,
+        block: (DirectContext) -> T,
+    ): T? {
+        if (controllerId.isBlank()) return null
+        val session = peekSession(controllerId) ?: return null
+        if (session.glOwnerDispatcher != null || session.dedicatedGlOwnerPublished) return null
+        val factory = synchronized(lock) { importSessionFactories[controllerId] }
+        if (factory != null) {
+            val importSession = factory.invoke()
+            if (!importSession.ensureReadyForDrain()) {
+                kLog.d(
+                    "OhosComposeMemory:",
+                    "withGlOwnerForDmaImport inline ensureReady failed controllerId=$controllerId",
+                )
+                return null
+            }
+            return block(importSession.directContext)
+        }
+        val dc = session.directContextState?.value ?: session.renderDirectContext ?: return null
+        return block(dc)
+    }
+
+    /**
      * Run [block] on the GL-owner thread with a [DirectContext] that is ready for DMA import.
      *
      * Parallel: hops to the published render dispatcher and uses its import session
@@ -647,7 +682,9 @@ internal object OhosSkiaDirectContextRegistry {
                 val factory = synchronized(lock) { importSessionFactories[controllerId] }
                 if (factory != null) {
                     val importSession = factory.invoke()
-                    if (!importSession.ensureReadyForImport()) {
+                    // Drain/purge variant: hide-phase drains run after releaseEGL, so they need the
+                    // teardown bind instead of the strict frame-time prepareDraw gate.
+                    if (!importSession.ensureReadyForDrain()) {
                         kLog.d(
                             "OhosComposeMemory:",
                             "withGlOwnerForDmaImport ensureReady failed controllerId=$controllerId",

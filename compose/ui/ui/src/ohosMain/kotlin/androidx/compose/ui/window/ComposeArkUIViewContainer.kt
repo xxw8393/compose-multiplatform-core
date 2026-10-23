@@ -172,7 +172,7 @@ import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_OK
 import platform.ArkUI.OH_DisplayManager.OH_NativeDisplayManager_GetDefaultDisplayOrientation
 
 private val coroutineDispatcher = Dispatchers.Main
-private val aboutToDisappearProbeCount = kotlin.native.concurrent.AtomicInt(0)
+private val aboutToDisappearProbeCount = kotlin.concurrent.AtomicInt(0)
 
 @OptIn(InternalComposeApi::class, InternalComposeUiApi::class, ExperimentalComposeApi::class)
 internal class ComposeArkUIViewContainer(
@@ -907,7 +907,7 @@ internal class ComposeArkUIViewContainer(
         mediator?.prepareGpuForNativeSurfaceHide()
         val seq = aboutToDisappearProbeCount.addAndGet(1)
         val beforeCount = BasicArkUIViewController.getControllerCount()
-        kLog.d("CMP.LifecycleProbe: aboutToDisappear entry! id=$id seq=$seq beforeCount=$beforeCount")
+        androidx.compose.ui.graphics.kLog.d("CMP.LifecycleProbe: aboutToDisappear entry! id=$id seq=$seq beforeCount=$beforeCount")
         super.aboutToDisappear()
         // Only reset global font/accessibility state when this is the last instance (multi-instance isolation)
         if (BasicArkUIViewController.getControllerCount() <= 1) {
@@ -926,7 +926,7 @@ internal class ComposeArkUIViewContainer(
         // 验证性补丁：对齐生命周期对称性，随出栈解注册控制器
         unregisterController()
         val afterCount = BasicArkUIViewController.getControllerCount()
-        kLog.d("CMP.LifecycleProbe: aboutToDisappear finished! id=$id afterCount=$afterCount")
+        androidx.compose.ui.graphics.kLog.d("CMP.LifecycleProbe: aboutToDisappear finished! id=$id afterCount=$afterCount")
     }
 
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
