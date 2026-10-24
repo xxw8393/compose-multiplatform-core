@@ -130,3 +130,19 @@ fun Modifier.ohosImageDecodeLayout(
     painter: Painter,
     decodeOnlyWhenVisible: Boolean = false,
 ): Modifier = then(buildOhosAutoDecodeModifier(painter, decodeOnlyWhenVisible))
+
+/**
+ * Layout (+ optional visibility) reporting for `OhosImageBitmapResource` / session bitmap
+ * auto-target. Same gate as [buildOhosAutoDecodeModifier], but driven by a decode target instead
+ * of a painter so `Image(bitmap=…)` can opt into auto-target without a painter instance.
+ */
+fun Modifier.ohosImageBitmapAutoDecode(
+    target: OhosImageDecodeTarget,
+    decodeOnlyWhenVisible: Boolean = false,
+): Modifier {
+    var result: Modifier = ohosImageDecodeTarget(target)
+    if (decodeOnlyWhenVisible || target.requireVisibleForDecode) {
+        result = result.ohosDecodeWhenVisible(target)
+    }
+    return result
+}

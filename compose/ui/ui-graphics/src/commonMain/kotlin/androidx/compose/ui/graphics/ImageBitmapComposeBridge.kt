@@ -14,6 +14,24 @@
 
 package androidx.compose.ui.graphics
 
+import androidx.compose.ui.graphics.painter.BitmapPainter
+import androidx.compose.ui.graphics.painter.Painter
+
+/**
+ * Platform hook so session-aware bitmaps can route
+ * `androidx.compose.foundation.Image` `(bitmap=…)` through auto-target painters
+ * without putting platform symbols in foundation/commonMain.
+ *
+ * Default behavior matches historical [BitmapPainter]. Layout-modifier hooks live in
+ * `ImageBitmapAutoDecodeModifierBridge` (ui module).
+ */
+object ImageBitmapComposeBridge {
+    var contentKey: (ImageBitmap) -> Any? = { null }
+
+    var createPainter: (ImageBitmap, FilterQuality) -> Painter =
+        { bitmap, filterQuality -> BitmapPainter(bitmap, filterQuality = filterQuality) }
+}
+
 /**
  * ImageBitmap that forwards pixels to another instance (e.g. session auto-target host).
  * [unwrapImageBitmap] walks this chain before Skia/no-copy lookups.
