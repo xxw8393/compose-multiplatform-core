@@ -800,6 +800,9 @@ internal class ComposeArkUIViewContainer(
         // Invalidate returns after this call and would flip eglReady back to true.
         mediator?.prepareGpuForNativeSurfaceHide()
         SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
+        // MEMPROBE(hide-drain): proves the hide-side DMA drain actually ran (the symbol is
+        // available again with skiko-ohos 0.150.1-0.1.0-99). Remove with the other probes.
+        androidx.compose.ui.graphics.kLog.d("OhosComposeMemory: drainOnSurfaceHide id=$id")
         resetFusionRendererFrameState("surface_hide")
         notifyFrameDispatcherPageActive(false)
         super.onSurfaceHide()
@@ -862,24 +865,15 @@ internal class ComposeArkUIViewContainer(
         // L2 / @gen invalidate + offscreen + layer pools. Gated on the controller still being
         // inactive, so a visible sibling instance is never trimmed from here.
         OhosImageMemoryPolicy.trimControllerOnHide(id)
-        // Last chance while XComponent render is still owned (destroyOwned calls us before
-        // destroyRender). Nested Compose_A/B often reach here eglReady but never purged.
+        // GPU purge + DMA drain already ran in onSurfaceHide (prepareGpuForNativeSurfaceHide,
+        // while the DirectContext and the window surface were still live). This 2s cleanup job
+        // fires after disposeDirectContext, so any drain here can only fail in
+        // ensureReadyForDrain (25/25 on device) — keep this path CPU-only.
+        // destroyOwned calls us before destroyRender, so still force the EGL recover block.
         mediator?.prepareGpuForNativeSurfaceHide()
-        // Deep Graph: unlock GPU while the DirectContext may still be live. Hide often skips
-        // flush/submit in disposeDirectContext and abandons without a purge, which leaves Graph
-        // PrivateDirty behind on a peer-alive background instance.
-        OhosImageMemoryPolicy.deepGpuReclaimOnHide(
-            id,
-            OhosImageMemoryPolicy.HideGpuReclaimPhase.BeforeCloseRender,
-        )
         mediator?.closeRender()
         OhosImageMemoryPolicy.runPostCloseCpuRelease()
         super.onHideCleanup()
-        // After releaseEGL: DMA Ion/Graph PrivateDirty may still sit in the release queues.
-        OhosImageMemoryPolicy.deepGpuReclaimOnHide(
-            id,
-            OhosImageMemoryPolicy.HideGpuReclaimPhase.AfterReleaseEgl,
-        )
     }
 
     override fun aboutToDisappear() {

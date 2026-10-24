@@ -15,7 +15,6 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.ui.arkui.BasicArkUIViewController
-import androidx.compose.ui.currentTimeMillis
 import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
@@ -242,68 +241,6 @@ object OhosImageMemoryPolicy {
         }
     }
 
-    /**
-     * Phase of [deepGpuReclaimOnHide] relative to the container's hide cleanup closeRender /
-     * releaseEGL ordering.
-     */
-    enum class HideGpuReclaimPhase {
-        /** DirectContext may still exist — schedule/owner unlocked purge. */
-        BeforeCloseRender,
-        /** EGL surface may be gone — Main/owner DMA drain for Ion/Graph PrivateDirty. */
-        AfterReleaseEgl,
-    }
-
-    /**
-     * Inactive-instance deep Graph reclaim (second Ability background). See
-     * [trimGpuUnlockedOnHide]. Does **not** clear text caches or process-wide Skia font caches.
-     */
-    fun deepGpuReclaimOnHide(controllerId: String, phase: HideGpuReclaimPhase) {
-        if (!trimGpuUnlockedOnHide) return
-        if (controllerId.isBlank()) return
-        if (BasicArkUIViewController.getController(controllerId)?.isActive() == true) return
-        when (phase) {
-            HideGpuReclaimPhase.BeforeCloseRender -> {
-                composeMemoryReclaimLog {
-                    "deepGpuReclaimOnHide beforeCloseRender controllerId=$controllerId " +
-                        OhosNoCopyImageBitmapPins.diagnosticSummary()
-                }
-                if (OHOS_GPU_PROBE_API_ENABLED) {
-                    OhosSkiaMemoryTrim.logSnapshot(controllerId)
-                }
-                // Synchronous, schedule-only: never runBlocking. aboutToDisappear → destroyOwned
-                // runs the hide cleanup on Main; waiting on the GL owner parks a Worker →
-                // AppFreeze (pthread_cond_timedwait under ArkUIViewController_aboutToDisappear).
-                // The GL purge is deferred too: on the serial path the DirectContext is published,
-                // so a purgeUnlocked() issued once the XComponent surface is hidden (i.e. from
-                // AfterReleaseEgl) would submit GL from Main → input stall / AppFreeze (see
-                // purgeUnlockedDeferred KDoc). Here the surface is still alive, so the inline
-                // drain below may submit synchronously.
-                OhosSkiaMemoryTrim.purgeUnlockedDeferred(controllerId)
-                // Inline first: this runs on the ArkUI Main thread, which is the GL owner on the
-                // serial path, and the XComponent surface is still alive (closeRender comes next).
-                // The dispatch hop below is only for the parallel owner — on Main it re-queues and
-                // lands after releaseEGL, where ensureReadyForDrain fails (26/26 on device).
-                if (!drainDmaReleasesOnGlOwnerInline(controllerId, "hide_deep_gpu_preclose")) {
-                    reclaimScope.launch {
-                        drainDmaReleasesOnGlOwner(controllerId, reason = "hide_deep_gpu_preclose")
-                    }
-                }
-            }
-            HideGpuReclaimPhase.AfterReleaseEgl -> {
-                composeMemoryReclaimLog {
-                    "deepGpuReclaimOnHide afterReleaseEgl controllerId=$controllerId"
-                }
-                // Fire-and-forget: the Main drain still frees NativeBuffers even when EGL is gone.
-                reclaimScope.launch {
-                    drainDmaReleasesOnGlOwner(controllerId, reason = "hide_deep_gpu")
-                    if (OHOS_GPU_PROBE_API_ENABLED) {
-                        OhosSkiaMemoryTrim.logSnapshot(controllerId)
-                    }
-                }
-            }
-        }
-    }
-
     /** Immediate trim when a route scope leaves composition. */
     fun trimOnRouteDisposed(controllerId: String, routeKey: String? = null) {
         kLog.i("MEMPROBE:", "trimOnRouteDisposed controllerId=$controllerId routeKey=$routeKey") // MEMPROBE(remove)
@@ -460,46 +397,6 @@ object OhosImageMemoryPolicy {
             "OhosComposeMemory:",
             "dmaDrainOnGlOwner reason=$reason controllerId=$controllerId ok=${drained == true}",
         )
-    }
-
-    /**
-     * Inline (same-thread) DMA drain used by [HideGpuReclaimPhase.BeforeCloseRender].
-     *
-     * Runs while the XComponent surface is still alive, so `submit(syncCpu = true)` is legal and
-     * the `BorrowTextureFrom` wrappers leave the resource cache in this same pass — that is what
-     * lets `OhosTextureReleaseProc` enqueue and the release drain actually free Ion/Graph
-     * NativeBuffers.
-     *
-     * Returns false when Main is **not** the GL owner (live/released parallel dispatcher) or no
-     * EGL/DirectContext is reachable; the caller then falls back to the async hop.
-     */
-    private fun drainDmaReleasesOnGlOwnerInline(controllerId: String, reason: String): Boolean {
-        if (controllerId.isBlank()) return false
-        val startMs = currentTimeMillis()
-        OhosSkiaDirectContextRegistry.peekSession(controllerId)?.scheduleGpuPurge()
-        val drained = OhosSkiaDirectContextRegistry.withGlOwnerForDmaImportInline(controllerId) { dc ->
-            // Already flushes + submits(syncCpu) before purging: that is what makes the
-            // BorrowTextureFrom wrappers leave the cache so OhosTextureReleaseProc enqueues.
-            val released = SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc)
-            val drainHook = SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases
-            if (drainHook != null) {
-                runCatching { drainHook() }
-            } else {
-                drainOhosSurfaceBufferReleasesIfSkia()
-            }
-            kLog.d(
-                "OhosComposeMemory:",
-                "dmaDrainOnGlOwner purge+drain inline=true reason=$reason " +
-                    "controllerId=$controllerId releasedBytes=$released",
-            )
-            true
-        }
-        kLog.d(
-            "OhosComposeMemory:",
-            "dmaDrainOnGlOwner inline=true reason=$reason controllerId=$controllerId " +
-                "ok=${drained == true} costMs=${currentTimeMillis() - startMs}",
-        )
-        return drained == true
     }
 
     /**
