@@ -82,6 +82,7 @@ import org.jetbrains.skia.Codec
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint as SkPaint
@@ -2852,13 +2853,24 @@ private fun decodeBytesToImageBitmapWithTargetFallback(
             "path=decodeToImageBitmap_full_intrinsic source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey reason=target_sized_paths_exhausted"
         )
     }
-    if (decodeConfig != null) return bytes.decodeToImageBitmap()
-    return loadImageBitmap(
-        bytes = bytes,
-        directContext = requireNotNull(directContext),
-        controllerId = controllerId,
-        sourceKey = sourceKey,
-    )
+    // Target-sized paths are exhausted: finish on the CPU only. Never route back through
+    // loadImageBitmap / SkiaImageDecodeBackend from here — decodeBytes() re-enters
+    // loadImageBitmapInternal, which lands in this same fallback again, so the chain recursed
+    // until the stack overflowed (SIGSEGV_ACCERR@0x7fb8c2ffa0, 4 cppcrash dumps on device).
+    return runCatching {
+        val image = Image.makeFromEncoded(bytes)
+        try {
+            Bitmap.makeFromImage(image).asComposeImageBitmap()
+        } finally {
+            image.close()
+        }
+    }.getOrElse {
+        kLog.w(
+            "ImageDecode:",
+            "path=cpu_fulldecode_failed source=$sourceKey reason=${it.message}"
+        )
+        throwIllegalImageDecodeFailure(sourceKey)
+    }
 }
 
 /**
@@ -3455,6 +3467,17 @@ private fun tryDecodeImageBitmapWithSkiaCodec(
         val srcW = codec.size.x
         val srcH = codec.size.y
         if (srcW <= 0 || srcH <= 0) return null
+        // OHOS routes SkCodec PNG decode through the system extplugin (SkOHOSSampledCodec →
+        // ExtDecoder::DoSampleDecode → libskia_canvaskit SkPngCodec::processData), which
+        // segfaults on some PNGs: SEGV_MAPERR@0x5d7257ddd8, cppcrash 20261023221645842.
+        // Read PNGs through Image.makeFromEncoded instead, which stays inside skiko's own skia.
+        if (codec.encodedImageFormat == EncodedImageFormat.PNG) {
+            kLog.d(
+                "ImageDecode:",
+                "path=png_codec_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} reason=ohos_extplugin_png_unsafe"
+            )
+            return null
+        }
         val plan = buildDecodePlan(
             srcWidth = srcW,
             srcHeight = srcH,
