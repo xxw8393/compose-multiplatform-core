@@ -498,3 +498,21 @@ tasks.register("generateNotoFontFallbackData", GenerateNotoFontFallbackDataTask.
         "src/webMain/kotlin/androidx/compose/ui/platform/NotoFontFallbackData.web.kt"
     )
 }
+
+/**
+ * OHOS test executables pull in cinterop wrappers for the OHOS resource manager and the
+ * ui-arkui dispatch layer (`androidx_compose_ui_arkui_ArkUIViewController_*`); those symbols
+ * only exist inside the production `libkn.so`. Pure-logic ohosTest cases never call them, so
+ * let the linker leave them unresolved instead of failing `linkDebugTestOhosArm64`.
+ * OHOS production artifacts are klibs and are unaffected (no linker step involved).
+ */
+kotlin {
+    targets.configureEach { target ->
+        if (target.name.startsWith("ohos") &&
+            target instanceof org.jetbrains.kotlin.gradle.plugin.mpp.KotlinNativeTarget) {
+            target.binaries.configureEach { binary ->
+                binary.linkerOpts("-Wl,--unresolved-symbols=ignore-all")
+            }
+        }
+    }
+}
