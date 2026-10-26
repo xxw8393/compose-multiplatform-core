@@ -303,9 +303,12 @@ internal object OhosPlatformPrefetchScheduler {
                 // Either this frame follows an idle period (no rendering pressure at all) or the
                 // frame callback was severely delayed; both mean relaxed-budget execution is
                 // safe. Mirrors the iOS scheduler's draw-idle treatment (Long.MAX_VALUE below).
+                // The delay is measured from the VSync receipt: the drain runs synchronously
+                // moments after frameStartTimeNanos is taken, so a dispatch-time anchor can
+                // never exceed the threshold and would miss a delayed callback.
                 requestScope.isFrameIdle =
                     lastFrameWasAfterIdlePeriod ||
-                        now > frameStartTimeNanos + 2 * frameIntervalNanos
+                        now > frameVsyncReceiptNanos + 2 * frameIntervalNanos
                 // Deadline anchored at the VSync receipt: the budget is the true remaining time
                 // of the frame that requested this work, not a full interval from dispatch time.
                 requestScope.nextFrameTimeNanos = frameVsyncReceiptNanos + frameIntervalNanos
@@ -318,10 +321,13 @@ internal object OhosPlatformPrefetchScheduler {
             // budget to the first frame after the source switches back to vsync.
             lastFrameWasAfterIdlePeriod = false
             if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
-                val realtimeElapsedNanos = max(0L, now - frameStartTimeNanos)
+                // Anchored at the VSync receipt like the budget above, so the snapshot stays
+                // self-consistent (deadline - start = interval); now - frameStartTimeNanos is
+                // only microseconds since the drain runs synchronously.
+                val realtimeElapsedNanos = max(0L, now - frameVsyncReceiptNanos)
                 val dynamicBudgetNanos = max(0L, frameIntervalNanos - realtimeElapsedNanos)
                 LazyPrefetchTrace.point("scheduler_frame_snapshot") {
-                    "frame=$frameId|start=$frameStartTimeNanos|interval=$frameIntervalNanos|" +
+                    "frame=$frameId|start=$frameVsyncReceiptNanos|interval=$frameIntervalNanos|" +
                         "idle=${requestScope.isFrameIdle.asInt()}|reported=0|reported_valid=0|" +
                         "realtime=$realtimeElapsedNanos|realtime_valid=1|" +
                         "resolved=$realtimeElapsedNanos|margin=0|budget=$dynamicBudgetNanos|" +
