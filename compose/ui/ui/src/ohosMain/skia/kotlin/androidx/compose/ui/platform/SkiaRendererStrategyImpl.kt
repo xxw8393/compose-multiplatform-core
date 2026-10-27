@@ -37,7 +37,17 @@ internal class SkiaRendererSurfaceLifecycleHandler(
         if (currentEnv != null) {
             JsEnv.init(currentEnv)
         }
+        val rebound = container.mediator != null
         container.createMediatorIfNeeded(component)
+        if (rebound) {
+            // onPageShow clears eglRecoverBlockedUntilShow before this XComponent exists. A hide
+            // that lands after that leaves the latch set, so the first frame never marks EGL ready
+            // (white) until a later peer page-show. Native EglInit has already run; reset the GPU
+            // target against this surface the same way OnSurfaceShow / peer disruption does.
+            kLog.i("ArkUIViewController(${container.id}) onSurfaceCreated rebind existing scene")
+            OhosSkiaDirectContextRegistry.sessionFor(container.id).allowEglRecoverAfterSurfaceShow()
+            container.mediator?.onSurfaceShow()
+        }
         container.syncSkiaSessionEglReadyFromNative()
         container.mediator?.setSize(width, height)
         container.windowContext.setContainerSize(IntSize(width, height))
@@ -69,11 +79,11 @@ internal class SkiaRendererSurfaceLifecycleHandler(
 
     override fun onSurfaceDestroyed() {
         kLog.d("ArkUIViewController(${container.id}) onSurfaceDestroyed")
-        container.contentBinding.onMediatorDisposed()
+        // XComponent unmount (page hide) drops this surface's GPU target only. The scene and
+        // content binding stay so ON_PAGE_SHOW can rebind a new EGL context and draw again.
         container.mediator?.closeRender()
         container.superOnSurfaceDestroyed()
         container.nativeSurfaceHasBeenDestroyed = true
-        container.disposeMediator()
     }
 }
 
