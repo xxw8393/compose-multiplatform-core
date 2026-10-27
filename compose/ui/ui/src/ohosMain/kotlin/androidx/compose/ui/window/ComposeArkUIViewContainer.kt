@@ -914,6 +914,7 @@ internal class ComposeArkUIViewContainer(
         // （实测栈：onSurfaceDestroyed → ArkUIRootView.remove*）。
         // mediator / rootView 的完整 teardown 仍留给 onSurfaceDestroyed / napi Finalizer。
         destroyOwnedXComponentRenderOnDisappear()
+        SelfRenderBackendHooks.disposeControllerSession?.invoke(id)
         // 验证性补丁：对齐生命周期对称性，随出栈解注册控制器
         unregisterController()
         val afterCount = BasicArkUIViewController.getControllerCount()
