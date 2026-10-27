@@ -502,14 +502,16 @@ object OhosImageMemoryPolicy {
         kLog.d("OhosComposeMemory:", "layerDrain reason=$reason")
     }
 
-    /** Hide / GPU-stale path: L2 clear + `@gen` bump (session-bound bitmaps must reload). */
-    private fun invalidateImageCacheSession(controllerId: String) {
-        OhosSkiaDirectContextRegistry.invalidateImageCacheSession(controllerId)
-    }
-
-    /** Hide cleanup: L2/@gen invalidate plus a native DMA drain when the surface is going away. */
+    /**
+     * Hide cleanup: drop this controller's L2 images plus a native DMA drain when the surface is
+     * going away. Deliberately does NOT bump `@gen`: on hide (status-bar pull-down, focus loss)
+     * the DirectContext and its textures stay alive — logs show
+     * `nativeSurfaceHasBeenDestroyed=false` throughout — so bumping invalidated every on-screen
+     * bitmap and left the list blank until the async re-decode caught up. A real DirectContext
+     * recreation still bumps via `recordDirectContextCreated`.
+     */
     private fun trimImageCacheAndDrainDma(controllerId: String) {
-        invalidateImageCacheSession(controllerId)
+        OhosImageCache.clearForController(controllerId)
         drainOhosSurfaceBufferReleasesIfSkia()
     }
 

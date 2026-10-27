@@ -44,6 +44,12 @@ internal object OhosReclaimBisectFlags {
      *  - `imageGen`   L2 clear + 图片 `@gen` bump
      *  - `layerDrain` graphics-layer pool / 图层快照 drain
      */
+    // A/B verified 2026-10-27: with "imageGen" ON, log showed gen 6->7 (contextRecreated=true,
+    // legitimate) immediately followed by 7->8 and 8->9 with contextRecreated=false — two active
+    // invalidations within 60ms, which blanked every image; with "imageGen" OFF the list rendered
+    // correctly. Restored to the baseline on 2026-10-27: `invalidateComposeGpuResourcesBeforePurge`
+    // now bumps only when the DirectContext actually got recreated, so `imageGen` is no longer a
+    // mass-invalidation switch.
     private val disabledByBuild: Set<String> = emptySet()
 
     /**
