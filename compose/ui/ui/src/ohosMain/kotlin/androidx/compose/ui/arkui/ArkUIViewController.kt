@@ -1379,7 +1379,35 @@ abstract class BasicArkUIViewController(
         // Before tearing this instance down, give any peer controllers that previously deferred
         // their heavy cleanup (due to multi-instance) a chance to run it now.
         triggerDeferredCleanupForInactivePeers()
-        disposeAnything()
+        // A destroyed surface does not mean the page is gone: dropping the XComponent node is how
+        // the app asks ArkUI to reclaim its dmabuf buffers on page hide, and the same controller is
+        // rebuilt afterwards. Tearing it down here wiped the ViewModel and composition, leaving the
+        // rebuilt node with nothing to draw (white screen on back navigation). Only drop the
+        // GPU-side targets; the real dispose still runs from aboutToDisappear / onFinalize.
+        releaseSurfaceTargetsOnly()
+    }
+
+    /**
+     * Releases the EGL surface and the Skia surface targets while keeping this controller, its
+     * ViewModel store and its composition alive, so a rebuilt XComponent can render again.
+     */
+    private fun releaseSurfaceTargetsOnly() {
+        val releaseEgl: () -> Boolean = {
+            render?.let { androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(it) } ?: false
+        }
+        try {
+            // mode=both Core registers Skia hooks globally, but Fusion runtime has no Skia
+            // DirectContext — draining OhosSurfaceBuffer there SIGSEGVs (same as onHideCleanup).
+            val hook = if (isFusionRenderer()) null else SelfRenderBackendHooks.releaseHideCleanup
+            if (hook != null) {
+                hook.invoke(id, releaseEgl)
+            } else {
+                releaseEgl()
+            }
+            kLog.i("ArkUIViewController($id) onSurfaceDestroyed: surface targets released, controller kept alive")
+        } catch (t: Throwable) {
+            kLog.e("ArkUIViewController($id) releaseSurfaceTargetsOnly failed: ${t.message}", t)
+        }
     }
 
     /**
@@ -1838,18 +1866,24 @@ fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {
     } catch (throwable: Throwable) {
         println("ComposeOHOS ArkUIViewController surfaceDestroyed failed message=${throwable.message}")
         throwable.printStackTrace()
+    }
+    // Page-hide unmount keeps the Skia scene. Dropping the StableRef here made the remounted
+    // XComponent unable to find the composition (white screen on back). Real teardown still
+    // disposes the ref: aboutToDisappear sets surfaceCallbacksClosed, Fusion disposes the mediator.
+    val container = controller as? androidx.compose.ui.window.ComposeArkUIViewContainer
+    val keepForRemount = container != null && !container.surfaceCallbacksClosed && container.mediator != null
+    if (keepForRemount) {
+        kLog.i("ArkUIViewController(${container.id}) onSurfaceDestroyed: controller kept for remount")
+        return
+    }
+    try {
+        controller?.unregisterController()
     } finally {
-        try {
-            controller?.unregisterController()
-        } finally {
-            // Release DisposableRef's reference even when native surface cleanup fails.
-            // wasActive guard: onFinalize may already have disposed it.
-            val wasActive = synchronized(activeControllerLock) {
-                activeControllerRefs.remove(controllerRef)
-            }
-            if (wasActive) {
-                controllerRef.asStableRef<DisposableRef<BasicArkUIViewController>>().dispose()
-            }
+        val wasActive = synchronized(activeControllerLock) {
+            activeControllerRefs.remove(controllerRef)
+        }
+        if (wasActive) {
+            controllerRef.asStableRef<DisposableRef<BasicArkUIViewController>>().dispose()
         }
     }
 }

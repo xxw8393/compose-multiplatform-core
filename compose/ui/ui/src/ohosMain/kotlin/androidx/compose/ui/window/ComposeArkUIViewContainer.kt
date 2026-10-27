@@ -852,11 +852,8 @@ internal class ComposeArkUIViewContainer(
 
     override fun onSurfaceDestroyed() {
         surfaceHandler.onSurfaceDestroyed()
-        // After scene.close() inside surfaceHandler; ref-counted reads may still finish safely.
+        // Page-hide unmount keeps the Skia scene. onPageShow puts the asset context back.
         OhosAssetReader.removeContext(id)
-        // Must drop native renderMap here when aboutToDisappear was skipped — otherwise
-        // `_ArkUIViewController_onSurfaceDestroyed` only Unregisters Kotlin while
-        // XComponentRender stays noEgl/linked (Compose_14 Graph sticky / keeping EGL).
         super.onSurfaceDestroyed()
     }
 
