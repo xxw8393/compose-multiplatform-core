@@ -671,6 +671,13 @@ internal class OhosSessionBoundImageBitmap(
     internal fun resolveDelegateForNoCopyDrawOrNull(): ImageBitmap? {
         val snapshot = state
         if (!isBindingValid(snapshot)) {
+            // Composition is drawing this wrapper again after it had been released (scroll-back /
+            // route return reuses the painter-cached wrapper). Revive the SessionBound pin, otherwise
+            // `releasedFromComposition` stays true forever: every frame is skipped (blank image) and
+            // `applyReloadResult` abandons the reload, so the image can never come back.
+            if (releasedFromComposition) {
+                adoptForComposition()
+            }
             OhosSessionBoundImageReloadScheduler.schedule(this)
             return null
         }
