@@ -764,13 +764,30 @@ internal object OhosSkiaDirectContextRegistry {
 
     /**
      * Compose-side invalidation that must run *before* a full unlocked-resource GPU purge: drops
-     * this controller's L2 images and bumps `@gen` so session-bound no-copy bitmaps reload instead
-     * of drawing stale textures, then clears offscreen snapshots and layer pools.
+     * this controller's L2 images, and bumps `@gen` **only when the DirectContext was actually
+     * replaced** (so session-bound no-copy bitmaps reload instead of drawing stale textures), then
+     * clears offscreen snapshots and layer pools.
      */
     fun invalidateComposeGpuResourcesBeforePurge(controllerId: String) {
         // TEMP-BISECT(remove): 段③ L2 clear + 图片 `@gen` bump / 段④ layer pool drain。
         if (!OhosReclaimBisectFlags.isOff("imageGen", "invalidate")) {
-            invalidateImageCacheSession(controllerId)
+            val session = sessionFor(controllerId)
+            // 只在 DirectContext 真被换过之后才 bump `@gen`（判据与 composition refresh 日志里的
+            // `contextRecreated=` 同源）。hide/route/settle 触发的 purge 期间 DirectContext 与纹理都
+            // 还活着（`nativeSurfaceHasBeenDestroyed=false`），bump 只会让屏幕上的位图整片失效，异步
+            // reload 追不上一帧 → 列表图片空白；真正的重建已由 `recordDirectContextCreated` 自己
+            // +1 generation（并推一次 full refresh），不会漏失效。
+            // 并行渲染不向 CompositionLocal 发布 DirectContext（`directContextState` 恒 null），
+            // 按"未重建"处理，与串行同口径。
+            if (
+                session.directContextState.value != null &&
+                    session.directContextRecreatedSinceLastRefresh()
+            ) {
+                invalidateImageCacheSession(controllerId)
+            } else {
+                kLog.i("MEMPROBE:", "imageGen skip bump, context alive controllerId=$controllerId") // MEMPROBE(remove)
+                session.clearImageCacheKeepGeneration()
+            }
         } else {
             kLog.i("MEMPROBE:", "imageGen DISABLED (bisect) controllerId=$controllerId") // MEMPROBE(remove)
             // TEMP-BISECT(remove): 对照档 —— 不清任何缓存/不 bump @gen，只强制重绘一次，

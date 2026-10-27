@@ -1282,10 +1282,13 @@ object OhosImageCache {
         when (level) {
             LowMemoryLevel.Critical -> clear()
             LowMemoryLevel.Low, LowMemoryLevel.Moderate -> {
-                if (foreground) {
-                    OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
-                } else {
-                    clearForAllRegisteredControllers()
+                // The host flag also flips on INACTIVE (focus loss), so `false` is not proof that
+                // nothing renders. Clearing every registered controller in that case erased the
+                // caches of images still on screen, and they never got re-decoded (blank list).
+                // Only inactive sessions and orphan context entries are dropped here; Critical
+                // still clears everything.
+                OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
+                if (!foreground) {
                     clearForOrphanContextEntries()
                 }
             }
