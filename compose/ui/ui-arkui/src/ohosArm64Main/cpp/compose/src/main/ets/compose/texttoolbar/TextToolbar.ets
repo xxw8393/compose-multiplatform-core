@@ -220,10 +220,10 @@ export struct TextToolbarOverlay {
             this.params?.onCut?.()
           })
           .fontSize(14)
-          .fontColor(Color.Black)
+          .fontColor($r('sys.color.font_primary'))
           .padding({ left: "12vp", right: "12vp" })
           .borderRadius('50%')
-          .backgroundColor(Color.White)
+          .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
       }
 
       if (this.params?.onCopy) {
@@ -233,10 +233,10 @@ export struct TextToolbarOverlay {
             this.params?.onCopy?.()
           })
           .fontSize(14)
-          .fontColor(Color.Black)
+          .fontColor($r('sys.color.font_primary'))
           .padding({ left: "12vp", right: "12vp" })
           .borderRadius('50%')
-          .backgroundColor(Color.White)
+          .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
       }
 
       if (this.params?.onPaste) {
@@ -246,10 +246,10 @@ export struct TextToolbarOverlay {
               this.params?.onPaste?.()
             })
             .fontSize(14)
-            .fontColor(Color.Black)
+            .fontColor($r('sys.color.font_primary'))
             .padding({ left: "12vp", right: "12vp" })
             .borderRadius('50%')
-            .backgroundColor(Color.White)
+            .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
         }
         .onTouch((event) => {
           event.stopPropagation()
@@ -263,15 +263,15 @@ export struct TextToolbarOverlay {
             this.params?.onSelectAll?.()
           })
           .fontSize(14)
-          .fontColor(Color.Black)
+          .fontColor($r('sys.color.font_primary'))
           .padding({ left: "12vp", right: "12vp" })
           .borderRadius('50%')
-          .backgroundColor(Color.White)
+          .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
       }
     }
     .padding($r('sys.float.corner_radius_level3'))
     .height("40vp")
-    .backgroundColor(Color.White)
+    .backgroundColor($r('sys.color.ohos_id_color_dialog_bg'))
     .borderRadius('50%')
     .shadow({ radius: 40, color: "#32000000" })
   }
