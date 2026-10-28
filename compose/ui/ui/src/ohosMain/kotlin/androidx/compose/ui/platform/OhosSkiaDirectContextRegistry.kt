@@ -20,6 +20,7 @@ import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
 import androidx.compose.ui.AtomicReference
 import androidx.compose.ui.arkui.BasicArkUIViewController
+import androidx.compose.ui.window.ComposeArkUIViewContainer
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
 import androidx.compose.ui.graphics.layer.OhosOffscreenGlobalCache
@@ -125,22 +126,6 @@ internal class OhosSkiaDirectContextSession(
      */
     @Volatile private var contextRepublishedSinceRefresh = false
 
-    /**
-     * TEMP-BISECT(remove): 自上次 composition refresh 以来本 session 执行过 unlocked GPU 资源硬
-     * purge（`purgeUnlockedResources(kAllResources)`）。这类 purge 是进程级 GPU 缓存清理，框架无法
-     * 得知 Skia 文字侧（字形图集/GlyphVector 记录的采样坐标）是否仍然有效，故必须把文字也当作失效，
-     * 与 DirectContext 被重建同等对待。
-     */
-    @Volatile private var gpuPurgedSinceRefresh = false
-
-    /** TEMP-BISECT(remove): 见 [gpuPurgedSinceRefresh]。 */
-    internal fun markGpuPurgedSinceRefresh() {
-        gpuPurgedSinceRefresh = true
-    }
-
-    /** TEMP-BISECT(remove): 见 [gpuPurgedSinceRefresh]。 */
-    internal fun gpuPurgedSinceLastRefresh(): Boolean = gpuPurgedSinceRefresh
-
     val isEglReady: Boolean get() = gpuSnapshot.get().eglReady
 
     val isDirectContextValid: Boolean
@@ -159,7 +144,6 @@ internal class OhosSkiaDirectContextSession(
     internal fun recordRefreshContextIdentity() {
         lastRefreshContextIdentity = identityHashCode(directContextState.value)
         contextRepublishedSinceRefresh = false
-        gpuPurgedSinceRefresh = false
     }
 
     fun markEglReady(ready: Boolean, bumpGeneration: Boolean = true) {
@@ -173,10 +157,7 @@ internal class OhosSkiaDirectContextSession(
         applyGpuSnapshotOnMain(snapshot, directContextState.value)
         if (ready) {
             OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
-            // TEMP-BISECT(remove): 段④
-            if (!OhosReclaimBisectFlags.isOff("layerDrain", "eglReady")) {
-                LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
-            }
+            LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
             // Wake SessionBound draws that skipped while EGL was down; a static frame would otherwise
             // keep showing the stale texture until something scrolls.
             OhosSessionBoundImageReloadScheduler.onEglBecameReady(controllerId)
@@ -342,12 +323,12 @@ internal class OhosSkiaDirectContextSession(
      */
     fun invalidateImageCacheSession() {
         OhosImageCache.clearForController(controllerId)
-        // 一次 hide 会叠加多个 purge 入口（purgeUnlockedAndDrainOnOwnerThread、
-        // abandonGpuResourcesLostContext、memory-trim、peer teardown），每个 @gen bump 都让
-        // session-bound bitmap 走一轮异步 reload —— 实测一次 hide 内 80ms 触发 7 次，属于纯浪费。
-        // L2 clear 仍每次都做（本身幂等、代价小），只把 bump 合并到窗口内首次。
-        // 极快 hide→show 时 surface 重建走 recordDirectContextCreated（同样 +1 epoch），不会漏失效。
-        // 并发下最坏情况是多 bump 一次，不影响正确性，故不做原子化。
+        // One hide stacks several purge entry points (purgeUnlockedAndDrainOnOwnerThread,
+        // abandonGpuResourcesLostContext, memory-trim, peer teardown). Each @gen bump forces
+        // session-bound bitmaps through an async reload, so coalesce bumps to the first one in
+        // the window. L2 clear still runs every time (idempotent, cheap). A very fast hide→show
+        // still goes through recordDirectContextCreated (+1 epoch), so invalidation is not
+        // missed. Worst case under concurrency is one extra bump; no atomics needed.
         val now = currentNanoTime()
         val last = lastInvalidateNanos
         if (last != 0L && now - last < INVALIDATE_COALESCE_WINDOW_NANOS) {
@@ -363,7 +344,7 @@ internal class OhosSkiaDirectContextSession(
         applyGpuSnapshotOnMain(snapshot, directContextState.value)
     }
 
-    /** 一次 hide 内多次 purge 的 bump 合并窗口（约 6 帧）。 */
+    /** Coalesce window for @gen bumps across multiple purges in one hide (~6 frames). */
     private val INVALIDATE_COALESCE_WINDOW_NANOS = 100_000_000L
 
     private var lastInvalidateNanos = 0L
@@ -426,10 +407,7 @@ internal class OhosSkiaDirectContextSession(
                 applyGpuSnapshotOnMain(snapshot, null, orphanContextIdentity)
                 if (clearInactiveImageCaches) {
                     OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
-                    // TEMP-BISECT(remove): 段④
-                    if (!OhosReclaimBisectFlags.isOff("layerDrain", "eglRecover")) {
-                        LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
-                    }
+                    LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
                     // Parallel EGL recover: SessionBound may have skipped draws while eglReady=false.
                     OhosSessionBoundImageReloadScheduler.onEglBecameReady(controllerId)
                     BasicArkUIViewController.getController(controllerId)
@@ -769,40 +747,29 @@ internal object OhosSkiaDirectContextRegistry {
      * clears offscreen snapshots and layer pools.
      */
     fun invalidateComposeGpuResourcesBeforePurge(controllerId: String) {
-        // TEMP-BISECT(remove): 段③ L2 clear + 图片 `@gen` bump / 段④ layer pool drain。
-        if (!OhosReclaimBisectFlags.isOff("imageGen", "invalidate")) {
-            val session = sessionFor(controllerId)
-            // 只在 DirectContext 真被换过之后才 bump `@gen`（判据与 composition refresh 日志里的
-            // `contextRecreated=` 同源）。hide/route/settle 触发的 purge 期间 DirectContext 与纹理都
-            // 还活着（`nativeSurfaceHasBeenDestroyed=false`），bump 只会让屏幕上的位图整片失效，异步
-            // reload 追不上一帧 → 列表图片空白；真正的重建已由 `recordDirectContextCreated` 自己
-            // +1 generation（并推一次 full refresh），不会漏失效。
-            // 并行渲染不向 CompositionLocal 发布 DirectContext（`directContextState` 恒 null），
-            // 按"未重建"处理，与串行同口径。
-            if (
+        val session = sessionFor(controllerId)
+        // Bump `@gen` only after the DirectContext was really replaced (same predicate as
+        // `contextRecreated=` in the composition-refresh log). During hide/route/settle
+        // purge the DirectContext and textures are still alive
+        // (`nativeSurfaceHasBeenDestroyed=false`); bumping only blanks on-screen bitmaps and
+        // async reload cannot catch the next frame → empty list images. A real recreate
+        // already +1s generation in `recordDirectContextCreated` (and pushes a full refresh),
+        // so invalidation is not missed.
+        val controller = BasicArkUIViewController.getController(controllerId)
+        val surfaceDestroyed = (controller as? ComposeArkUIViewContainer)?.nativeSurfaceHasBeenDestroyed == true
+        if (
+            surfaceDestroyed || (
                 session.directContextState.value != null &&
                     session.directContextRecreatedSinceLastRefresh()
-            ) {
-                invalidateImageCacheSession(controllerId)
-            } else {
-                kLog.i("MEMPROBE:", "imageGen skip bump, context alive controllerId=$controllerId") // MEMPROBE(remove)
-                session.clearImageCacheKeepGeneration()
-            }
+            )
+        ) {
+            invalidateImageCacheSession(controllerId)
         } else {
-            kLog.i("MEMPROBE:", "imageGen DISABLED (bisect) controllerId=$controllerId") // MEMPROBE(remove)
-            // TEMP-BISECT(remove): 对照档 —— 不清任何缓存/不 bump @gen，只强制重绘一次，
-            // 用于区分"清理动作是根因"与"清理只是触发了重绘，真正坏的是文本渲染状态"；
-            // `repaint` 进入 off 集 = 连重绘也跳过（阴性对照：画面不变则不该花屏）。
-            if (!OhosReclaimBisectFlags.isOff("repaint", "invalidate")) {
-                BasicArkUIViewController.getController(controllerId)?.invalidate()
-            }
+            kLog.i("MEMPROBE:", "imageGen skip bump, context alive controllerId=$controllerId") // MEMPROBE(remove)
+            session.clearImageCacheKeepGeneration()
         }
         OhosOffscreenGlobalCache.clearSnapshotEntriesIfInstalled()
-        if (!OhosReclaimBisectFlags.isOff("layerDrain", "invalidate")) {
-            LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
-        } else {
-            kLog.i("MEMPROBE:", "layerDrain DISABLED (bisect) controllerId=$controllerId") // MEMPROBE(remove)
-        }
+        LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
     }
 
     /**

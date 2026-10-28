@@ -20,8 +20,10 @@ import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
 import androidx.compose.ui.graphics.layer.OhosOffscreenGlobalCache
 import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
+import androidx.compose.ui.res.OhosDeferredNoCopySkiaImageRelease
 import androidx.compose.ui.res.OhosImageCache
 import androidx.compose.ui.res.OhosNoCopyImageBitmapPins
+import androidx.compose.ui.window.ComposeArkUIViewContainer
 import androidx.compose.ui.text.platform.TextPlatformLayoutCache
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -511,7 +513,19 @@ object OhosImageMemoryPolicy {
      * recreation still bumps via `recordDirectContextCreated`.
      */
     private fun trimImageCacheAndDrainDma(controllerId: String) {
-        OhosImageCache.clearForController(controllerId)
+        val controller = BasicArkUIViewController.getController(controllerId)
+        val surfaceDestroyed = (controller as? ComposeArkUIViewContainer)?.nativeSurfaceHasBeenDestroyed == true
+        val inactive = controller == null || !controller.isActive()
+        if (surfaceDestroyed || inactive) {
+            // Surface is genuinely gone or controller stayed hidden for >=HIDE_TRIM_DELAY_MS (including pooled slots):
+            // bump @gen, force-unpin display bitmaps, and immediately drain pending DMA releases.
+            OhosSkiaDirectContextRegistry.invalidateImageCacheSession(controllerId)
+            OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
+            OhosDeferredNoCopySkiaImageRelease.drainPendingImmediately(controllerId)
+        } else {
+            // Transient hide / focus loss: drop L2 entries only, keeping textures valid for immediate resume.
+            OhosImageCache.clearForController(controllerId)
+        }
         drainOhosSurfaceBufferReleasesIfSkia()
     }
 

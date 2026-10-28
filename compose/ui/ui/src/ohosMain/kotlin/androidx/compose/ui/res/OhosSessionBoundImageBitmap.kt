@@ -14,6 +14,7 @@
 
 package androidx.compose.ui.res
 
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.graphics.DelegatingImageBitmap
 import androidx.compose.ui.graphics.GpuImageBitmapDrawGate
 import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
@@ -575,7 +576,7 @@ internal class OhosSessionBoundImageBitmap(
             if (adoptedForComposition && !releasedFromComposition) return
             releasedFromComposition = false
             adoptedForComposition = true
-            OhosNoCopyImageBitmapPins.pinDisplayBitmap(state.delegate)
+            OhosNoCopyImageBitmapPins.pinDisplayBitmap(state.delegate, state.binding.controllerId)
         }
     }
 
@@ -622,12 +623,18 @@ internal class OhosSessionBoundImageBitmap(
         // CAS loop: two concurrent reloads must not both defer-close the same previous bitmap —
         // only the CAS winner owns the release.
         synchronized(releaseLock) {
-            if (releasedFromComposition || !adoptedForComposition) {
+            val targetBinding = reloaded.gpuSessionBinding() ?: state.binding
+            val controllerId = targetBinding.controllerId?.takeIf { it.isNotBlank() }
+            val controller = controllerId?.let { BasicArkUIViewController.getController(it) }
+            val isControllerActive = controller != null && controller.isActive()
+
+            if ((releasedFromComposition || !adoptedForComposition) && !isControllerActive) {
                 abandonUnconsumedDecodedImageBitmap(reloaded)
                 return@synchronized false
             }
+
             while (true) {
-                if (releasedFromComposition || !adoptedForComposition) {
+                if ((releasedFromComposition || !adoptedForComposition) && !isControllerActive) {
                     abandonUnconsumedDecodedImageBitmap(reloaded)
                     return@synchronized false
                 }
@@ -635,23 +642,36 @@ internal class OhosSessionBoundImageBitmap(
                 if (current.delegate === reloaded) return@synchronized false
                 val newState = SessionState(
                     delegate = reloaded,
-                    binding = reloaded.gpuSessionBinding() ?: current.binding,
+                    binding = targetBinding,
                 )
                 if (!stateRef.compareAndSet(current, newState)) continue
-                if (releasedFromComposition || !adoptedForComposition) {
-                    stateRef.value = current
-                    abandonUnconsumedDecodedImageBitmap(reloaded)
-                    return@synchronized false
+
+                // Note: isReleasedFromComposition() is filtered upstream by the reload scheduler.
+                // A false adoptedForComposition here indicates an edge-case reload arriving while unadopted;
+                // if active, we accept and mark adopted, skipping previous unpin since it was never composition-pinned.
+                val wasRevivedFromRelease = releasedFromComposition || !adoptedForComposition
+                if (wasRevivedFromRelease) {
+                    if (isControllerActive) {
+                        releasedFromComposition = false
+                        adoptedForComposition = true
+                    } else {
+                        stateRef.value = current
+                        abandonUnconsumedDecodedImageBitmap(reloaded)
+                        return@synchronized false
+                    }
                 }
+
                 val previous = current.delegate
-                val controllerId = newState.binding.controllerId?.takeIf { it.isNotBlank() }
                 if (controllerId != null) {
                     OhosDeferredNoCopySkiaImageRelease.defer(previous, controllerId)
                 } else {
                     previous.releaseNoCopySkiaImageIfHeld()
                 }
-                OhosNoCopyImageBitmapPins.unpinDisplayBitmap(previous)
-                OhosNoCopyImageBitmapPins.pin(reloaded)
+
+                if (!wasRevivedFromRelease) {
+                    OhosNoCopyImageBitmapPins.unpinDisplayBitmap(previous)
+                }
+                OhosNoCopyImageBitmapPins.pin(reloaded, controllerId)
                 return@synchronized true
             }
             @Suppress("UNREACHABLE_CODE")
@@ -671,13 +691,6 @@ internal class OhosSessionBoundImageBitmap(
     internal fun resolveDelegateForNoCopyDrawOrNull(): ImageBitmap? {
         val snapshot = state
         if (!isBindingValid(snapshot)) {
-            // Composition is drawing this wrapper again after it had been released (scroll-back /
-            // route return reuses the painter-cached wrapper). Revive the SessionBound pin, otherwise
-            // `releasedFromComposition` stays true forever: every frame is skipped (blank image) and
-            // `applyReloadResult` abandons the reload, so the image can never come back.
-            if (releasedFromComposition) {
-                adoptForComposition()
-            }
             OhosSessionBoundImageReloadScheduler.schedule(this)
             return null
         }

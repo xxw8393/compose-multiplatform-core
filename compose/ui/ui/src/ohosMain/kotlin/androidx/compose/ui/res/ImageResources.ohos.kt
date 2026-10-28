@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
@@ -1282,14 +1283,13 @@ object OhosImageCache {
         when (level) {
             LowMemoryLevel.Critical -> clear()
             LowMemoryLevel.Low, LowMemoryLevel.Moderate -> {
-                // The host flag also flips on INACTIVE (focus loss), so `false` is not proof that
-                // nothing renders. Clearing every registered controller in that case erased the
-                // caches of images still on screen, and they never got re-decoded (blank list).
-                // Only inactive sessions and orphan context entries are dropped here; Critical
-                // still clears everything.
                 OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
                 if (!foreground) {
                     clearForOrphanContextEntries()
+                    OhosSkiaDirectContextRegistry.registeredControllerIds().forEach { id ->
+                        val c = BasicArkUIViewController.getController(id)
+                        if (c == null || !c.isActive()) OhosImageCache.clearForController(id)
+                    }
                 }
             }
         }
