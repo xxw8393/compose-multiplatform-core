@@ -417,6 +417,13 @@ fun rememberOhosComposeResourcePainter(
                 cachePolicy.consumed(decodeKey, cacheConfiguration.epoch)
             }
         }
+        val activeBitmap = painter.currentBitmap
+        if (activeBitmap != null && ownedPainterDisplayBitmap[0] !== activeBitmap) {
+            val prev = ownedPainterDisplayBitmap[0]
+            ownedPainterDisplayBitmap[0] = activeBitmap
+            adoptDecodedImageBitmapForComposition(activeBitmap)
+            releaseDecodedImageBitmapFromComposition(prev)
+        }
     }
     LaunchedEffect(cachePolicy) {
         cachePolicy.pressure.filterNotNull().collect { pressure ->

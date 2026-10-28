@@ -41,6 +41,7 @@ import kotlin.concurrent.Volatile
 internal object OhosNoCopyImageBitmapPins {
     private val lock = platformLockObject()
     private val counts = mutableMapOf<ImageBitmap, Int>()
+    private val controllerBinding = mutableMapOf<ImageBitmap, String>()
 
     private fun ImageBitmap.hasReleasableSkiaBacking(): Boolean =
         asSkiaImageOrNull() != null || asSkiaBitmapOrNull() != null
@@ -54,10 +55,15 @@ internal object OhosNoCopyImageBitmapPins {
         probeUnpinMissCount = 0
     }
 
-    fun pin(bitmap: ImageBitmap) {
+    fun pin(bitmap: ImageBitmap, controllerId: String? = null) {
         if (!bitmap.hasReleasableSkiaBacking()) return
+        val targetControllerId = controllerId?.takeIf { it.isNotBlank() }
+            ?: bitmap.gpuSessionBinding()?.controllerId?.takeIf { it.isNotBlank() }
         synchronized(lock) {
             counts[bitmap] = (counts[bitmap] ?: 0) + 1
+            if (targetControllerId != null) {
+                controllerBinding[bitmap] = targetControllerId
+            }
         }
     }
 
@@ -72,6 +78,7 @@ internal object OhosNoCopyImageBitmapPins {
             }
             if (count <= 1) {
                 counts.remove(bitmap)
+                controllerBinding.remove(bitmap)
                 true
             } else {
                 counts[bitmap] = count - 1
@@ -84,8 +91,8 @@ internal object OhosNoCopyImageBitmapPins {
     }
 
     /** Pin/unpin the Skia delegate behind a session-bound wrapper. */
-    fun pinDisplayBitmap(bitmap: ImageBitmap) {
-        pin(displayDelegateForPin(bitmap))
+    fun pinDisplayBitmap(bitmap: ImageBitmap, controllerId: String? = null) {
+        pin(displayDelegateForPin(bitmap), controllerId)
     }
 
     fun unpinDisplayBitmap(bitmap: ImageBitmap) {
@@ -120,9 +127,12 @@ internal object OhosNoCopyImageBitmapPins {
         val id = controllerId.takeIf { it.isNotBlank() } ?: return 0
         val toRelease = synchronized(lock) {
             val matched = counts.keys.filter { bmp ->
-                bmp.gpuSessionBinding()?.controllerId == id
+                controllerBinding[bmp] == id || bmp.gpuSessionBinding()?.controllerId == id
             }
-            matched.forEach { counts.remove(it) }
+            matched.forEach {
+                counts.remove(it)
+                controllerBinding.remove(it)
+            }
             matched
         }
         // Holders (painters, L2-less composables) may still reference these; they only stop drawing
