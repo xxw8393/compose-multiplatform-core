@@ -3,11 +3,11 @@
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
-package androidx.compose.ui.platform
+package androidx.compose.ui.adaptive.window
 
-import kotlinx.coroutines.CoroutineDispatcher
-import kotlinx.coroutines.Dispatchers
+import androidx.compose.runtime.Composable
 
-internal actual val GlobalSnapshotManagerDispatcher: CoroutineDispatcher = Dispatchers.Main
-
-
+@Composable
+actual fun rememberWindowAvoidArea(type: AvoidAreaType): AvoidArea {
+    return AvoidArea.Zero
+}

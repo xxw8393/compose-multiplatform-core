@@ -23,10 +23,12 @@
 )
 package androidx.compose.ui.platform
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.platform.textinput.EnterKeyType
 import androidx.compose.ui.platform.textinput.InputConnection
 import androidx.compose.ui.platform.textinput.InputMethodManager
@@ -34,9 +36,9 @@ import androidx.compose.ui.platform.textinput.OhosTextConfig
 import androidx.compose.ui.text.input.BackspaceCommand
 import androidx.compose.ui.text.input.CommitTextCommand
 import androidx.compose.ui.text.input.EditCommand
-import androidx.compose.ui.text.input.EditProcessor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PlatformTextInputService
+import androidx.compose.ui.text.input.SetSelectionCommand
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -63,6 +65,7 @@ internal class PlatformContextImpl(
     /** Retained for source compatibility; the cache is global in Compose 1.12. */
     private val offscreenLayerSnapshotCacheEnabled: Boolean = false,
     override val prefetchScheduler: PlatformPrefetchScheduler,
+    private val sendImeKeyEvent: (KeyEvent) -> Unit,
 ) : PlatformContext by PlatformContext.Empty() {
 
     override val windowInfo: WindowInfo
@@ -104,11 +107,18 @@ internal class PlatformContextImpl(
         // to Compose via request.onEditCommand / request.onImeAction.
 
         val initialValue = runCatching { request.value() }.getOrElse { TextFieldValue() }
-        val editProcessor = EditProcessor().apply { reset(initialValue, null) }
+        var lastSyncedValue = initialValue
+        val editGeneration = mutableIntStateOf(0)
 
         fun applyImeCommands(commands: List<EditCommand>) {
-            editProcessor.apply(commands)
             request.onEditCommand(commands)
+            // Read back the editor state after input transformations, including rejected edits.
+            val newValue = request.value()
+            lastSyncedValue = newValue
+            InputMethodManager.updateEditorSnapshot(newValue)
+            InputMethodManager.notifySelectionChange(newValue)
+            // Recheck even when a legacy field rejects the edit and restores the previous value.
+            editGeneration.intValue++
         }
 
         val inputConnection = object : InputConnection {
@@ -118,6 +128,14 @@ internal class PlatformContextImpl(
 
             override fun deleteBackward() {
                 applyImeCommands(listOf(BackspaceCommand()))
+            }
+
+            override fun sendKeyEvent(event: KeyEvent) {
+                sendImeKeyEvent(event)
+            }
+
+            override fun selectRange(start: Int, end: Int) {
+                applyImeCommands(listOf(SetSelectionCommand(start, end)))
             }
 
             override fun performEditorAction(editorAction: Int): Boolean {
@@ -151,16 +169,17 @@ internal class PlatformContextImpl(
         try {
             coroutineScope {
                 launch {
-                    snapshotFlow { request.value() }.collect { value ->
-                        val internal = editProcessor.toTextFieldValue()
-                        val selectionChanged =
-                            internal.text != value.text || internal.selection != value.selection
-                        editProcessor.reset(value, null)
-                        InputMethodManager.updateEditorSnapshot(value)
-                        if (selectionChanged) {
-                            InputMethodManager.notifySelectionChange(value)
+                    snapshotFlow { editGeneration.intValue to request.value() }
+                        .collect { (_, value) ->
+                            val selectionChanged =
+                                lastSyncedValue.text != value.text ||
+                                    lastSyncedValue.selection != value.selection
+                            lastSyncedValue = value
+                            InputMethodManager.updateEditorSnapshot(value)
+                            if (selectionChanged) {
+                                InputMethodManager.notifySelectionChange(value)
+                            }
                         }
-                    }
                 }
                 awaitCancellation()
             }

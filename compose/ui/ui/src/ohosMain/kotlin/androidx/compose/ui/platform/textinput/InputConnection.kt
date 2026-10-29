@@ -17,11 +17,43 @@
 
 package androidx.compose.ui.platform.textinput
 
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import platform.IMEKit.InputMethod.IME_DIRECTION_DOWN
+import platform.IMEKit.InputMethod.IME_DIRECTION_LEFT
+import platform.IMEKit.InputMethod.IME_DIRECTION_RIGHT
+import platform.IMEKit.InputMethod.IME_DIRECTION_UP
+
 internal interface InputConnection {
 
     fun insertText(text: String)
 
     fun deleteBackward()
 
+    fun sendKeyEvent(event: KeyEvent)
+
+    fun selectRange(start: Int, end: Int)
+
     fun performEditorAction(editorAction: Int): Boolean
+}
+
+@OptIn(InternalComposeUiApi::class)
+internal fun InputConnection.moveCursor(direction: Int, extendSelection: Boolean = false) {
+    val key =
+        when (direction) {
+            IME_DIRECTION_UP.toInt() -> Key.DirectionUp
+            IME_DIRECTION_DOWN.toInt() -> Key.DirectionDown
+            IME_DIRECTION_LEFT.toInt() -> Key.DirectionLeft
+            IME_DIRECTION_RIGHT.toInt() -> Key.DirectionRight
+            else -> return
+        }
+    // Reuse TextField's layout/grapheme navigation without inheriting held hardware modifiers.
+    sendKeyEvent(
+        KeyEvent(key, KeyEventType.KeyDown, isShiftPressed = extendSelection, nativeEvent = this)
+    )
+    sendKeyEvent(
+        KeyEvent(key, KeyEventType.KeyUp, isShiftPressed = extendSelection, nativeEvent = this)
+    )
 }

@@ -17,6 +17,7 @@ androidXMultiplatform {
         namespace = "androidx.compose.ui.adaptive"
     }
     ios()
+    mac()
     ohos()
 
     defaultPlatform(PlatformIdentifier.ANDROID)

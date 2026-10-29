@@ -36,6 +36,11 @@ internal object InputMethodManager {
     private const val EVENT_SEND_FUNCTION_KEY = "sendFunctionKey"
     private const val EVENT_SEND_KEYBOARD_STATUS = "sendKeyboardStatus"
     private const val EVENT_GET_LEFT_TEXT = "getLeftTextOfCursor"
+    private const val EVENT_GET_RIGHT_TEXT = "getRightTextOfCursor"
+    private const val EVENT_GET_CURSOR_INDEX = "getTextIndexAtCursor"
+    private const val EVENT_MOVE_CURSOR = "moveCursor"
+    private const val EVENT_SELECT_BY_RANGE = "selectByRange"
+    private const val EVENT_SELECT_BY_MOVEMENT = "selectByMovement"
 
     /**
      * Session token to guard against out-of-order async callbacks when switching focus quickly.
@@ -55,6 +60,11 @@ internal object InputMethodManager {
     private var onSendFunctionKeyCallback: JsFunction<InputMethodManager, Boolean?>? = null
     private var onSendKeyboardStatusCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onGetLeftTextCallback: JsFunction<InputMethodManager, String>? = null
+    private var onGetRightTextCallback: JsFunction<InputMethodManager, String>? = null
+    private var onGetCursorIndexCallback: JsFunction<InputMethodManager, Int>? = null
+    private var onMoveCursorCallback: JsFunction<InputMethodManager, Unit?>? = null
+    private var onSelectByRangeCallback: JsFunction<InputMethodManager, Unit?>? = null
+    private var onSelectByMovementCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var currentEditorValue: TextFieldValue = TextFieldValue()
 
     /**
@@ -172,6 +182,13 @@ internal object InputMethodManager {
             .coerceIn(0, text.length)
         val start = (cursor - length.coerceAtLeast(0)).coerceAtLeast(0)
         return text.substring(start, cursor)
+    }
+
+    private fun textRightOfCursor(length: Int): String {
+        val text = currentEditorValue.text
+        val cursor = currentEditorValue.selection.max.coerceIn(0, text.length)
+        val end = cursor + length.coerceIn(0, text.length - cursor)
+        return text.substring(cursor, end)
     }
 
     internal fun currentListenedToken(): Long = listenedToken
@@ -293,10 +310,25 @@ internal object InputMethodManager {
         return controller
     }
 
-    private fun bindGetLeftTextListener(controller: napi_value?) {
-        onGetLeftTextCallback = jsFunction<InputMethodManager, Int, String>(this) { length ->
-            textLeftOfCursor(length ?: 0)
-        }.apply { bindListener(controller, EVENT_GET_LEFT_TEXT, jsValue) }
+    private fun bindTextQueryListeners(controller: napi_value?, token: Long) {
+        onGetLeftTextCallback =
+            jsFunction<InputMethodManager, Int, String>(this) { length ->
+                    if (token != activeToken || token != listenedToken) return@jsFunction ""
+                    textLeftOfCursor(length ?: 0)
+                }
+                .apply { bindListener(controller, EVENT_GET_LEFT_TEXT, jsValue) }
+        onGetRightTextCallback =
+            jsFunction<InputMethodManager, Int, String>(this) { length ->
+                    if (token != activeToken || token != listenedToken) return@jsFunction ""
+                    textRightOfCursor(length ?: 0)
+                }
+                .apply { bindListener(controller, EVENT_GET_RIGHT_TEXT, jsValue) }
+        onGetCursorIndexCallback =
+            jsFunction<InputMethodManager, Int>(this) {
+                    if (token != activeToken || token != listenedToken) return@jsFunction 0
+                    currentEditorValue.selection.end.coerceIn(0, currentEditorValue.text.length)
+                }
+                .apply { bindListener(controller, EVENT_GET_CURSOR_INDEX, jsValue) }
     }
 
     private fun bindListener(controller: napi_value?, event: String, callback: napi_value?) {
@@ -373,7 +405,36 @@ internal object InputMethodManager {
             bindListener(controller, EVENT_SEND_KEYBOARD_STATUS, jsValue)
         }
 
-        bindGetLeftTextListener(controller)
+        onMoveCursorCallback =
+            jsFunction<InputMethodManager, Int, Unit?>(this) { direction ->
+                    if (token != activeToken || token != listenedToken) return@jsFunction
+                    direction?.let { inputConnection?.moveCursor(it) }
+                    null
+                }
+                .apply { bindListener(controller, EVENT_MOVE_CURSOR, jsValue) }
+
+        onSelectByRangeCallback =
+            jsFunction<InputMethodManager, JsObject, Unit?>(this) { range ->
+                    if (token != activeToken || token != listenedToken) return@jsFunction
+                    val start = JsEnv.getValueInt32(range?.get("start")) ?: return@jsFunction
+                    val end = JsEnv.getValueInt32(range?.get("end")) ?: return@jsFunction
+                    val length = currentEditorValue.text.length
+                    inputConnection?.selectRange(start.coerceIn(0, length), end.coerceIn(0, length))
+                    null
+                }
+                .apply { bindListener(controller, EVENT_SELECT_BY_RANGE, jsValue) }
+
+        onSelectByMovementCallback =
+            jsFunction<InputMethodManager, JsObject, Unit?>(this) { movement ->
+                    if (token != activeToken || token != listenedToken) return@jsFunction
+                    val direction =
+                        JsEnv.getValueInt32(movement?.get("direction")) ?: return@jsFunction
+                    inputConnection?.moveCursor(direction, extendSelection = true)
+                    null
+                }
+                .apply { bindListener(controller, EVENT_SELECT_BY_MOVEMENT, jsValue) }
+
+        bindTextQueryListeners(controller, token)
         notifySelectionChange(currentEditorValue)
     }
 
@@ -408,6 +469,31 @@ internal object InputMethodManager {
             unbindListener(controller, EVENT_GET_LEFT_TEXT, jsValue)
             dispose()
             onGetLeftTextCallback = null
+        }
+        onGetRightTextCallback?.apply {
+            unbindListener(controller, EVENT_GET_RIGHT_TEXT, jsValue)
+            dispose()
+            onGetRightTextCallback = null
+        }
+        onGetCursorIndexCallback?.apply {
+            unbindListener(controller, EVENT_GET_CURSOR_INDEX, jsValue)
+            dispose()
+            onGetCursorIndexCallback = null
+        }
+        onMoveCursorCallback?.apply {
+            unbindListener(controller, EVENT_MOVE_CURSOR, jsValue)
+            dispose()
+            onMoveCursorCallback = null
+        }
+        onSelectByRangeCallback?.apply {
+            unbindListener(controller, EVENT_SELECT_BY_RANGE, jsValue)
+            dispose()
+            onSelectByRangeCallback = null
+        }
+        onSelectByMovementCallback?.apply {
+            unbindListener(controller, EVENT_SELECT_BY_MOVEMENT, jsValue)
+            dispose()
+            onSelectByMovementCallback = null
         }
     }
 }

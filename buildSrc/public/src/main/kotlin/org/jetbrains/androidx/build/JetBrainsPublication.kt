@@ -57,7 +57,8 @@ object JetBrainsPublication {
             //region ohos
             ComposeComponent(
                 ":compose:ui:ui-adaptive",
-                supportedPlatforms = ComposePlatforms.SKIKO_SUPPORT,
+                supportedPlatforms =
+                    ComposePlatforms.ANDROID + ComposePlatforms.IOS + ComposePlatforms.OHOS + ComposePlatforms.MACOS_NATIVE,
             ),
             ComposeComponent(
                 ":compose:ui:ui-arkui",
