@@ -21,9 +21,6 @@ import androidx.compose.ui.interop.OhosTrace
 import kotlin.concurrent.Volatile
 import kotlin.math.max
 import kotlin.math.min
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import org.jetbrains.skiko.currentNanoTime
 
 /**
@@ -50,14 +47,25 @@ internal object OhosPlatformPrefetchScheduler {
     private const val HighPriority = 1
     private val lock = platformLockObject()
     private val queue = mutableListOf<PrefetchTask>()
-    private val coroutineScope = CoroutineScope(Dispatchers.Main)
     private val requestScope = PrefetchRequestScopeImpl()
     private val vsyncIntervalTracker = OhosVsyncIntervalTracker()
 
     @Volatile
     private var executionScheduled = false
     private var frameStartTimeNanos = 0L
+
+    // Monotonic-clock receipt time of the VSync that drove the currently executing prefetch
+    // frame. The per-frame budget deadline is anchored here, not at frameStartTimeNanos (the
+    // later dispatch time): anchoring at dispatch grants a full frame interval measured from
+    // after the frame's own work already ran, i.e. over-grants by exactly the frame's own
+    // elapsed time — a gap that compounds as frames get heavier (see 1.9.2's
+    // SharedPrefetchTaskScheduler, which capped its budget by frameInterval - elapsed).
+    private var frameVsyncReceiptNanos = 0L
     private var lastAcceptedFrameTimeNanos = 0L
+
+    // True for the first accepted frame after the screen has been idle for more than two
+    // frame intervals; consumed (and reset) by the next executeRequests() run.
+    private var lastFrameWasAfterIdlePeriod = false
     private var frameId = 0L
     private var activeFusionOwnerCount = 0
 
@@ -202,6 +210,37 @@ internal object OhosPlatformPrefetchScheduler {
                 OhosTrace.traceValue("compose:lazy:prefetch:idle_overflow", nowNanos)
             }
         }
+
+        // The ArkUI idle notification means this frame's rendering is done and time is left;
+        // no recomposition is running, so this is the safest moment to advance the queue.
+        // The idle callback arrives on the UI main thread (same thread as executeRequests),
+        // so calling synchronously cannot interleave with it, and a queued recomposition
+        // cannot slip in between the notification and the drain.
+        drainOneIdleRequest()
+    }
+
+    /**
+     * Executes at most one queued request during a fusion idle notification, with the relaxed
+     * idle budget (see [PrefetchRequestScopeImpl.availableTimeNanos]). One request per idle
+     * notification keeps the idle time from being monopolized; the rest waits for the next
+     * notification or the next frame.
+     */
+    private fun drainOneIdleRequest() {
+        OhosTrace.traceSync("compose:lazy:prefetch:idle_drain") {
+            val task = synchronized(lock) { queue.firstOrNull() } ?: return@traceSync
+            requestScope.isFrameIdle = true
+            val hasMoreWork = runRequest(task)
+            requestScope.isFrameIdle = false
+            if (!hasMoreWork) {
+                synchronized(lock) {
+                    if (queue.firstOrNull() === task) queue.removeAt(0) else queue.remove(task)
+                }
+            } else {
+                // The request still holds unfinished (possibly paused) work; make sure it is
+                // driven again even if no further idle notification arrives.
+                task.owner.requestFrame()
+            }
+        }
     }
 
     internal fun onFrame(frameTimeNanos: Long) {
@@ -220,6 +259,15 @@ internal object OhosPlatformPrefetchScheduler {
                         ownersToRequestFrame = pendingOwnersLocked()
                         false
                     } else {
+                        // A gap of more than two frame intervals since the last accepted frame
+                        // means the screen was idle in between (no rendering happened), so this
+                        // prefetch-driven frame carries no rendering pressure. The first frame
+                        // after such an idle period gets a relaxed budget in executeRequests,
+                        // so pending paused precompositions can be finished (and their window
+                        // closed) while no recomposition can race with them.
+                        lastFrameWasAfterIdlePeriod =
+                            lastAcceptedFrameTimeNanos > 0L &&
+                                frameTimeNanos - lastAcceptedFrameTimeNanos > 2 * frameIntervalNanos
                         lastAcceptedFrameTimeNanos = frameTimeNanos
                         executionScheduled = false
                         true
@@ -233,11 +281,18 @@ internal object OhosPlatformPrefetchScheduler {
             frameIntervalNanos = vsyncIntervalTracker.onVsync(frameTimeNanos)
             // The raw timestamp remains useful for interval estimation, but the trusted fallback
             // deadline must stay in the currentNanoTime clock domain.
+            frameVsyncReceiptNanos =
+                ChoreographerManager.getLastVsyncReceiptMonotonicNs().takeIf { it > 0L }
+                    ?: currentNanoTime()
             frameStartTimeNanos = currentNanoTime()
             LazyPrefetchTrace.point("frame_draw_finished") {
                 "frame=$frameId|source=frame_callback|finished=$frameStartTimeNanos|draw_elapsed=0"
             }
-            coroutineScope.launch { executeRequests() }
+            // Execute synchronously in the frame callback, mirroring the iOS scheduler's
+            // display-link execution: queueing the drain behind the main dispatcher would let
+            // the frame's recomposition run first and hit a still-pending paused
+            // precomposition before prefetch gets a chance to close it (b/455589928).
+            executeRequests()
         }
     }
 
@@ -245,17 +300,34 @@ internal object OhosPlatformPrefetchScheduler {
         OhosTrace.traceSync("compose:lazy:prefetch:shared_run") {
             val now = currentNanoTime()
             if (requestScope.budgetSource == OhosPrefetchBudgetSource.TrustedVsyncDeadline) {
-                requestScope.isFrameIdle = now > frameStartTimeNanos + 2 * frameIntervalNanos
-                requestScope.nextFrameTimeNanos = frameStartTimeNanos + frameIntervalNanos
+                // Either this frame follows an idle period (no rendering pressure at all) or the
+                // frame callback was severely delayed; both mean relaxed-budget execution is
+                // safe. Mirrors the iOS scheduler's draw-idle treatment (Long.MAX_VALUE below).
+                // The delay is measured from the VSync receipt: the drain runs synchronously
+                // moments after frameStartTimeNanos is taken, so a dispatch-time anchor can
+                // never exceed the threshold and would miss a delayed callback.
+                requestScope.isFrameIdle =
+                    lastFrameWasAfterIdlePeriod ||
+                        now > frameVsyncReceiptNanos + 2 * frameIntervalNanos
+                // Deadline anchored at the VSync receipt: the budget is the true remaining time
+                // of the frame that requested this work, not a full interval from dispatch time.
+                requestScope.nextFrameTimeNanos = frameVsyncReceiptNanos + frameIntervalNanos
             } else {
                 requestScope.isFrameIdle = false
                 requestScope.nextFrameTimeNanos = 0L
             }
+            // Consume the marker on every path: while the fusion budget source is active the
+            // frame branch above is skipped, and a stale true value would grant a relaxed
+            // budget to the first frame after the source switches back to vsync.
+            lastFrameWasAfterIdlePeriod = false
             if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Core)) {
-                val realtimeElapsedNanos = max(0L, now - frameStartTimeNanos)
+                // Anchored at the VSync receipt like the budget above, so the snapshot stays
+                // self-consistent (deadline - start = interval); now - frameStartTimeNanos is
+                // only microseconds since the drain runs synchronously.
+                val realtimeElapsedNanos = max(0L, now - frameVsyncReceiptNanos)
                 val dynamicBudgetNanos = max(0L, frameIntervalNanos - realtimeElapsedNanos)
                 LazyPrefetchTrace.point("scheduler_frame_snapshot") {
-                    "frame=$frameId|start=$frameStartTimeNanos|interval=$frameIntervalNanos|" +
+                    "frame=$frameId|start=$frameVsyncReceiptNanos|interval=$frameIntervalNanos|" +
                         "idle=${requestScope.isFrameIdle.asInt()}|reported=0|reported_valid=0|" +
                         "realtime=$realtimeElapsedNanos|realtime_valid=1|" +
                         "resolved=$realtimeElapsedNanos|margin=0|budget=$dynamicBudgetNanos|" +
@@ -338,6 +410,16 @@ internal object OhosPlatformPrefetchScheduler {
         @Volatile var budgetSource = OhosPrefetchBudgetSource.TrustedVsyncDeadline
 
         override fun availableTimeNanos(): Long {
+            // While the frame is considered idle (idle period just ended, or fusion idle
+            // drain) the normal per-frame deadline is ignored, like the iOS scheduler does
+            // for draw-idle frames. This lets a paused precomposition finish composing and
+            // apply within one execution, closing the cross-frame window during which a
+            // concurrent recomposition of the same key would crash SaveableStateHolder.
+            // runRequest() resets isFrameIdle after a single request, so the relaxed budget
+            // never applies to more than one request per trigger.
+            if (isFrameIdle) {
+                return Long.MAX_VALUE
+            }
             val calculationNowNanos = currentNanoTime()
             lastCalculationNowNanos = calculationNowNanos
             return calculatePrefetchAvailableTimeNanos(

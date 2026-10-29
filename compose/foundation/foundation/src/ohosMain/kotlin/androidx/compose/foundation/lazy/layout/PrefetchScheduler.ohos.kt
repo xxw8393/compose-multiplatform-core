@@ -58,7 +58,10 @@ internal class OhosPrefetchScheduler(private val platformScheduler: PlatformPref
 
     private companion object {
         init {
-            ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled = true
+            // isPausableCompositionInPrefetchEnabled deliberately left untouched here: its
+            // upstream default is already true, and forcing it at class load would silently
+            // override an app-side write made before the first Lazy layout. Text prelayout in
+            // prefetch defaults to false, so OHOS opts in explicitly below.
             ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled = true
         }
     }
