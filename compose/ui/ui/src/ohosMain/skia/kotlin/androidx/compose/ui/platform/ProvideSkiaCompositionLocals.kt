@@ -31,22 +31,18 @@ internal fun ProvideSkiaCompositionLocals(
     container: ComposeArkUIViewContainer,
     content: @Composable () -> Unit,
 ) {
-    val skiaSession = remember(container.id) {
-        OhosSkiaDirectContextRegistry.sessionFor(container.id)
-    }
+    val skiaSession =
+        remember(container.id) { OhosSkiaDirectContextRegistry.sessionFor(container.id) }
     val skiaDirectContext by skiaSession.directContextState
     val skiaDirectContextGeneration by skiaSession.generationState
-    val imageDecodeContext = remember(
-        container.id,
-        skiaDirectContext,
-        skiaDirectContextGeneration,
-    ) {
-        if (skiaDirectContext == null) {
-            null
-        } else {
-            OhosImageDecodeContext(container.id, skiaDirectContextGeneration)
+    val imageDecodeContext =
+        remember(container.id, skiaDirectContext, skiaDirectContextGeneration) {
+            if (skiaDirectContext == null) {
+                null
+            } else {
+                OhosImageDecodeContext(container.id, skiaDirectContextGeneration)
+            }
         }
-    }
     val imageInteropSession =
         remember(imageDecodeContext) {
             imageDecodeContext?.let(::SkiaOhosImageInteropSession)
@@ -55,16 +51,19 @@ internal fun ProvideSkiaCompositionLocals(
     val textLayoutRefreshEpoch by skiaSession.textLayoutRefreshEpochState
     val fontWeightScale by container.fontWeightScaleState
     val locale by OhosAppLocaleHolder.localeState
-    // Recreate resolver when Skia generation, text-cache refresh epoch, font config, or locale changes
+    // Recreate resolver when Skia generation, text-cache refresh epoch, font config, or locale
+    // changes
     // so Text remeasures without key() { content() } (which would reset navigation remember state).
-    val skiaGenerationFontFamilyResolver = remember(
-        skiaDirectContextGeneration,
-        textLayoutRefreshEpoch,
-        fontWeightScale,
-        locale,
-    ) {
-        createFontFamilyResolver()
-    }
+    val skiaGenerationFontFamilyResolver =
+        remember(skiaDirectContextGeneration, textLayoutRefreshEpoch, fontWeightScale, locale) {
+            createFontFamilyResolver().also {
+                androidx.compose.ui.graphics.kLog.d(
+                    "FONT_DIAG resolver controller=${container.id} resolver=${it.hashCode()} " +
+                        "generation=$skiaDirectContextGeneration epoch=$textLayoutRefreshEpoch " +
+                        "scale=$fontWeightScale locale=$locale"
+                )
+            }
+        }
 
     CompositionLocalProvider(
         LocalOhosSkiaDirectContext provides skiaDirectContext,

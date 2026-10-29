@@ -19,11 +19,15 @@ import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.text.font.OHOSResolveInterceptor
 
 /**
- * Single write path for [Configuration.fontWeightScale] → Compose text stack.
- * Do not assign [OHOSResolveInterceptor.fontWeightScale] from property getters.
+ * Single write path for [Configuration.fontWeightScale] → Compose text stack. Do not assign
+ * [OHOSResolveInterceptor.fontWeightScale] from property getters.
  */
 internal object OhosFontWeightScaleBridge {
     fun update(scale: Float) {
+        val previous = OHOSResolveInterceptor.fontWeightScale
+        if (previous != scale) {
+            androidx.compose.ui.graphics.kLog.d("FONT_DIAG scale previous=$previous next=$scale")
+        }
         OHOSResolveInterceptor.fontWeightScale = scale
     }
 
@@ -31,13 +35,12 @@ internal object OhosFontWeightScaleBridge {
      * Writes scale and, when [refreshTextLayout], bumps this controller's
      * [androidx.compose.ui.platform.ProvideSkiaCompositionLocals] text epoch.
      */
-    fun update(
-        controllerId: String,
-        scale: Float,
-        refreshTextLayout: Boolean,
-    ) {
+    fun update(controllerId: String, scale: Float, refreshTextLayout: Boolean) {
         update(scale)
         if (refreshTextLayout) {
+            androidx.compose.ui.graphics.kLog.d(
+                "FONT_DIAG refresh controller=$controllerId scale=$scale"
+            )
             OhosSkiaDirectContextRegistry.sessionFor(controllerId)
                 .notifyFontWeightConfigurationChanged()
         }
