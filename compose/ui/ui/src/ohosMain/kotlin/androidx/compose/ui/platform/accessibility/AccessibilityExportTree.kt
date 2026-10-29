@@ -78,7 +78,8 @@ internal object AccessibilityExportTreeBindingManager {
     fun isBindDebugMode(): Boolean = accessibilityExportTreeBindDebugMode
 
     /**
-     * OS Bind 或 debug stub 才会改语义树。两者都没有时不插占位，与未引入 ExportTree 相同。
+     * Only OS Bind or the debug stub mutate the semantics tree. With neither, insert no
+     * placeholder — same as before ExportTree existed.
      */
     fun affectsSemanticsTree(): Boolean = platformSupported || accessibilityExportTreeBindDebugMode
 
