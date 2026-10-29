@@ -16,16 +16,21 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ref
  * Shared ArkUIView ExportTree wiring for Skia stacked and Fusion RenderNode paths.
  */
 internal object AccessibilityExportTreeInterop {
-    fun placeholderSemanticsModifier(interopInstanceId: Long): Modifier =
-        Modifier.semantics(mergeDescendants = false) {
+    fun placeholderSemanticsModifier(interopInstanceId: Long): Modifier {
+        if (!AccessibilityExportTreeBindingManager.affectsSemanticsTree()) {
+            return Modifier
+        }
+        return Modifier.semantics(mergeDescendants = false) {
             accessibilityExportTreeToken(AccessibilityExportTreeToken(interopInstanceId))
         }
+    }
 
     fun registerExportedRootFromArkUIView(
         composeId: String,
         interopInstanceId: Long,
         jsArkUIViewRef: napi_ref?,
     ) {
+        if (!AccessibilityExportTreeBindingManager.affectsSemanticsTree()) return
         if (composeId.isEmpty()) {
             kLog.w(
                 "ComposeA11y:",
