@@ -375,7 +375,7 @@ internal class ComposeSceneMediator(
         val densityChanged = previousDensity.density != newDensity.density ||
             previousDensity.fontScale != newDensity.fontScale
         androidx.compose.ui.graphics.kLog.i("FONT ComposeSceneMediator:setSize[v2] density=$density, fontScale=$fontScale, fontWeightScale=$fontWeightScale, size=${width}x$height")
-        androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale = fontWeightScale
+        androidx.compose.ui.ohos.OhosFontWeightScaleBridge.update(fontWeightScale)
         scene.density = newDensity
         (controller as? ComposeArkUIViewContainer)?.syncComposeDensityState()
         val bounds = scene.size
@@ -417,17 +417,26 @@ internal class ComposeSceneMediator(
     }
 
     fun onConfigurationUpdate() {
-        // Update font weight configuration to interceptor
-        androidx.compose.ui.text.font.OHOSResolveInterceptor.fontWeightScale = controller.fontWeightScale
-
         val previousDensity = scene.density
         val newDensity = Density(controller.density, controller.fontScale)
         val densityChanged = previousDensity.density != newDensity.density ||
             previousDensity.fontScale != newDensity.fontScale
-
-        androidx.compose.ui.graphics.kLog.d("FONT ComposeSceneMediator onConfigurationUpdate: density=${newDensity.density}, fontScale=${newDensity.fontScale}, fontWeightScale=${controller.fontWeightScale}")
-
         val container = controller as? ComposeArkUIViewContainer
+        val fontWeightScaleChanged =
+            container?.fontWeightScaleState?.value != controller.fontWeightScale
+
+        androidx.compose.ui.ohos.OhosFontWeightScaleBridge.update(
+            controller.id,
+            controller.fontWeightScale,
+            refreshTextLayout = fontWeightScaleChanged,
+        )
+
+        androidx.compose.ui.graphics.kLog.d(
+            "FONT ComposeSceneMediator onConfigurationUpdate: density=${newDensity.density}, " +
+                "fontScale=${newDensity.fontScale}, fontWeightScale=${controller.fontWeightScale}, " +
+                "fontWeightScaleChanged=$fontWeightScaleChanged"
+        )
+
         if (densityChanged) {
             // Backend owns native density sync + whether cached px size should drive setSize.
             val surfaceSize = container?.surfaceHandler?.syncAfterDensityConfigurationChange()
@@ -452,7 +461,7 @@ internal class ComposeSceneMediator(
 
         // Avoid registering frameClock awaiters while inactive (native vsync suspended).
         if (!controller.isActive()) return
-        if (densityChanged) {
+        if (densityChanged || fontWeightScaleChanged) {
             controller.invalidate()
         }
     }
