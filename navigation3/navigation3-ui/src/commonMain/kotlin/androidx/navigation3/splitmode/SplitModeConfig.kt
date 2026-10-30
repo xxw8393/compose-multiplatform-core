@@ -15,6 +15,11 @@ import androidx.compose.ui.unit.dp
  * [ratio] is the left pane's share of the container and is always kept within
  * the supported 1:2 to 2:1 range. JSON parsing happens before this value reaches
  * the layout, so the layout never needs to interpret configuration strings.
+ *
+ * When [isDraggable] is true, [ratio] is completely ignored — the split starts
+ * at 1:1, follows the user's drag gesture, and snaps to 1:2 / 1:1 / 2:1 on
+ * release. The configured [ratio] does not participate as the initial or
+ * resting position in that case.
  */
 @Immutable
 public data class SplitPaneOptions(
