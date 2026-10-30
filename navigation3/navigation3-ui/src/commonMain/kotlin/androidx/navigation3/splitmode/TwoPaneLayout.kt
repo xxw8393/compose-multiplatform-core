@@ -364,7 +364,7 @@ internal fun <T : Any> TwoPaneLayout(
                     .offset(x = homePaneWidth - (dragHotzoneWidth - dividerPaneWidth) / 2)
                     .width(dragHotzoneWidth)
                     .fillMaxHeight()
-                    .pointerInput(paneConfigurationKey, windowSize.width) {
+                    .pointerInput(paneOptions, paneConfigurationKey, windowSize.width) {
                         detectHorizontalDragGestures(
                             onDragStart = {
                                 previewRatio = snappedRatio
