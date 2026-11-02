@@ -27,6 +27,7 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <native_vsync/native_vsync.h>
+#include <native_window/external_window.h>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -37,6 +38,16 @@ namespace androidx::compose::ui::arkui::utils {
 
 namespace {
 std::recursive_mutex gEglDisplayMutex;
+
+void ReleaseNativeWindow(void **slot) {
+    void *window = *slot;
+    if (window == nullptr) {
+        return;
+    }
+    *slot = nullptr;
+    LOGI("XComponentRender: ReleaseNativeWindow: destroy nativeWindow=%{public}p", window);
+    OH_NativeWindow_DestroyNativeWindow(reinterpret_cast<OHNativeWindow *>(window));
+}
 } // namespace
 
 EGLDisplay XComponentRender::eglDisplay = EGL_NO_DISPLAY;
@@ -65,14 +76,25 @@ static void OnFrameCallbackCB(OH_NativeXComponent *component, uint64_t timestamp
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
     if (controller == nullptr) {
         LOGE("XComponentRender: OnFrameCallbackCB: controller is null for component %{public}p", component);
+        OH_NativeXComponent_UnregisterOnFrameCallback(component);
         return;
     }
     ArkUIViewController_onFrame(controller, timestamp, targetTimestamp);
 }
 
+/**
+ * 对照实验 G（2026-10-30）：对照工程 native 侧只注册 create/changed/destroy 三件套且退页 100% 回收；
+ * CMP 额外注册了 OnFrameCallback（VSync 请求）与 SurfaceShow/Hide/Focus/Key 回调。帧回调会让 ArkUI
+ * 认为该 component 仍活跃（持续请求帧），是「节点 detach 后既不派发 OnSurfaceDestroyedCB 也不析构」
+ * 的最后一个未验差异。为 false 时只注册基础三件套，判定帧/显隐回调是否阻断销毁回调。
+ */
+constexpr bool kRegisterExtendedXComponentCallbacks = true;
+
 static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
     LOGI("XComponentRender: OnSurfaceCreatedCB, component=%{public}p, window=%{public}p", component, window);
-    OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCallbackCB);
+    if (kRegisterExtendedXComponentCallbacks) {
+        OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCallbackCB);
+    }
 
     if (component == nullptr || window == nullptr) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: component or window is null");
@@ -84,6 +106,13 @@ static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: render is null");
         return;
     }
+    if (render->nativeWindow != window) {
+        // A new window without an intervening destroy. Drop the surface bound to the old window
+        // before EglInit reuses a live EGLSurface, then release that window's swapchain buffer.
+        render->InvalidateEglSurface();
+        ReleaseNativeWindow(&render->nativeWindow);
+    }
+    render->nativeWindow = window;
     if (!render->EglInit(window)) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: EglInit failed");
     }
@@ -183,11 +212,25 @@ static void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window) {
     LOGI("XComponentRender: OnSurfaceDestroyedCB");
     OH_NativeXComponent_UnregisterOnFrameCallback(component);
 
-    auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
-    ArkUIViewController_onSurfaceDestroyed(controller);
-
-    auto render = XComponentHolder::GetInstance()->GetXComponentRender(component);
-    // render is nullable, but it has no effect to delete a nullptr.
+    auto *holder = XComponentHolder::GetInstance();
+    auto *render = holder->GetXComponentRender(component);
+    auto *controller = holder->GetArkUIViewController(component);
+    if (controller != nullptr) {
+        ArkUIViewController_onSurfaceDestroyed(controller);
+    }
+    if (render == nullptr) {
+        return;
+    }
+    // Unlink before delete. Leaving renderMap and the Kotlin pointer live makes the next
+    // registerFrameCallback read a freed XComponent (SIGSEGV in RegisterOnFrameCallback).
+    holder->RemoveXComponentRender(render->id);
+    holder->MarkRenderDestroyed(render);
+    if (controller != nullptr) {
+        ArkUIViewController_setXComponentRender(controller, nullptr);
+    }
+    render->controller = nullptr;
+    LOGI("XComponentRender: OnSurfaceDestroyedCB destroy render id=%{public}s render=%{public}p",
+         render->id.c_str(), static_cast<void *>(render));
     delete render;
 }
 
@@ -261,9 +304,11 @@ XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
     : id(XComponentUtils::GetXComponentId(nativeXComponent)), component(nativeXComponent) {
 
     OH_NativeXComponent_RegisterCallback(this->component, &g_xcomponentCallback);
-    OH_NativeXComponent_RegisterSurfaceShowCallback(this->component, OnSurfaceShowCB);
-    OH_NativeXComponent_RegisterSurfaceHideCallback(this->component, OnSurfaceHideCB);
-    OH_NativeXComponent_RegisterFocusEventCallback(this->component, OnFocusEventCB);
+    if (kRegisterExtendedXComponentCallbacks) {
+        OH_NativeXComponent_RegisterSurfaceShowCallback(this->component, OnSurfaceShowCB);
+        OH_NativeXComponent_RegisterSurfaceHideCallback(this->component, OnSurfaceHideCB);
+        OH_NativeXComponent_RegisterFocusEventCallback(this->component, OnFocusEventCB);
+    }
     // API < 20: OH_NativeXComponent_GetKeyEventModifierKeyStates is absent (SIGSEGV if called).
     // Keys on low API Skia are dispatched from ArkTS onKeyEvent instead.
     if (OH_GetSdkApiVersion() >= OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN) {
@@ -287,6 +332,7 @@ XComponentRender::~XComponentRender() {
     }
     XComponentHolder::GetInstance()->RemoveXComponentRender(this->id);
     terminateEGL();
+    ReleaseNativeWindow(&nativeWindow);
 };
 
 void XComponentRender::terminateEGL() {

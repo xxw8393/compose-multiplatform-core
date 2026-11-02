@@ -22,6 +22,7 @@
 #include <ace/xcomponent/native_interface_xcomponent.h>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace androidx::compose::ui::arkui::utils {
 typedef struct ArkUIViewController ArkUIViewController;
@@ -37,6 +38,10 @@ public:
 
     void RemoveXComponentRender(const std::string &id);
     void RemoveArkUIViewController(const std::string &id);
+    /** Pointer compare only. Safe after the render has been deleted. */
+    void MarkRenderDestroyed(XComponentRender *render);
+    bool IsRenderDestroyed(const XComponentRender *render) const;
+    void ClearRenderDestroyed(const XComponentRender *render);
 
     XComponentRender *GetXComponentRender(const std::string &id) const;
     XComponentRender *GetXComponentRender(OH_NativeXComponent *component) const;
@@ -48,6 +53,8 @@ private:
     static XComponentHolder instance;
 
     std::unordered_map<std::string, XComponentRender *> renderMap;
+    /** Addresses already deleted. Never dereference these pointers. */
+    std::unordered_set<XComponentRender *> destroyedRenders;
     std::unordered_map<std::string, ArkUIViewController *> controllerMap;
 };
 } // namespace androidx::compose::ui::arkui::utils

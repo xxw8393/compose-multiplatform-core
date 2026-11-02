@@ -168,11 +168,12 @@ import org.jetbrains.skiko.currentNanoTime
 import org.jetbrains.skiko.currentSystemTheme
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 import kotlinx.cinterop.*
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeBindingManager
 import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_OK
 import platform.ArkUI.OH_DisplayManager.OH_NativeDisplayManager_GetDefaultDisplayOrientation
 
 private val coroutineDispatcher = Dispatchers.Main
-private val aboutToDisappearProbeCount = kotlin.concurrent.AtomicInt(0)
 
 @OptIn(InternalComposeApi::class, InternalComposeUiApi::class, ExperimentalComposeApi::class)
 internal class ComposeArkUIViewContainer(
@@ -857,6 +858,27 @@ internal class ComposeArkUIViewContainer(
         super.onSurfaceDestroyed()
     }
 
+    /**
+     * Idempotent unbind: clear ExportTree bindings rooted at this component id and unregister
+     * the native node handle. Prerequisite for ArkUI's normal destroy path.
+     */
+    private fun releaseAccessibilityExportTreeBinding() {
+        if (id.isEmpty()) {
+            return
+        }
+        try {
+            memScoped {
+                AccessibilityExportTreeBindingManager.unbindAllForComposeId(id)
+                androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(id.cstr.ptr)
+            }
+        } catch (t: Throwable) {
+            androidx.compose.ui.graphics.kLog.w(
+                "ComposeArkUIViewContainer",
+                "releaseAccessibilityExportTreeBinding failed id=$id: ${t.message}"
+            )
+        }
+    }
+
     override fun onHideCleanup() {
         androidx.compose.ui.graphics.kLog.d("ArkUIViewController($id) onHideCleanup (ClearSurface)")
         // L2 / @gen invalidate + offscreen + layer pools. Gated on the controller still being
@@ -874,6 +896,9 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun aboutToDisappear() {
+        // Unbind the accessibility ExportTree first. While the provider holds the XComponent
+        // FrameNode, ArkUI may only DetachFromMainTree and keep the BufferQueue's last frame.
+        releaseAccessibilityExportTreeBinding()
         // Close the resize gate before the host starts tearing down the controller. ArkUI may
         // still deliver an already queued area-change callback between aboutToDisappear and
         // onSurfaceDestroyed.
@@ -881,9 +906,8 @@ internal class ComposeArkUIViewContainer(
         nativeSurfaceHasBeenDestroyed = true
         windowContext.clearCoordinateOffsets()
         OhosRouteMemoryObserver.cancelPending(id)
-        // Skia router-back / MultiInstance teardown often has no onSurfaceDestroyed, so mirror the
-        // removeContext at onSurfaceDestroyed above. Idempotent (unknown id returns immediately);
-        // a returning page re-registers through ProvideContainerCompositionLocals -> setContext.
+        // Mirror onSurfaceDestroyed asset cleanup for paths that tear down without that
+        // callback. Idempotent; a returning page re-registers via ProvideContainerCompositionLocals.
         OhosAssetReader.removeContext(id)
         LtpoControllerRegistry.unregister(id)
         ltpoReportingContext.animationAggregator.clearAllFrameRates()
@@ -894,31 +918,22 @@ internal class ComposeArkUIViewContainer(
         onFoldDisplayModeChangedDisposable = null
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
-        // (071841: Compose_B eglReady at peer releaseEGL, then teardownBind no display/context).
         mediator?.prepareGpuForNativeSurfaceHide()
-        val seq = aboutToDisappearProbeCount.addAndGet(1)
-        val beforeCount = BasicArkUIViewController.getControllerCount()
-        androidx.compose.ui.graphics.kLog.d("CMP.LifecycleProbe: aboutToDisappear entry! id=$id seq=$seq beforeCount=$beforeCount")
         super.aboutToDisappear()
         // Only reset global font/accessibility state when this is the last instance (multi-instance isolation)
         if (BasicArkUIViewController.getControllerCount() <= 1) {
             OhosFontWeightScaleBridge.update(1.0f)
             OhosOffscreenGlobalCache.releaseIfInstalled()
         }
-        // Symmetric with onSurfaceDestroyed: this is the only teardown callback on the Skia
-        // router-back / MultiInstance path, so peers that deferred their heavy cleanup while a
-        // sibling was alive get their retry here. Heavy work still runs on each peer's own scope.
+        // Retry peers that deferred heavy cleanup while a sibling was alive. Heavy work still
+        // runs on each peer's own scope.
         triggerDeferredCleanupForInactivePeers()
-        // 只做 native render 回收：disposeMediator/disposeAnything 会连带移除 ArkUI 根节点，
-        // 而 onSurfaceDestroyed 晚到时又走一次 removeView → SIGSEGV(SEGV_ACCERR)
-        // （实测栈：onSurfaceDestroyed → ArkUIRootView.remove*）。
-        // mediator / rootView 的完整 teardown 仍留给 onSurfaceDestroyed / napi Finalizer。
-        destroyOwnedXComponentRenderOnDisappear()
+        // Drop Scene / DirectContext here. Do not destroyRender in aboutToDisappear: that made
+        // ArkUI skip OnSurfaceDestroyedCB and leak a surface set per round. Native render
+        // teardown is owned by disposeOnDetach (ETS) / OnSurfaceDestroyedCB.
+        disposeMediator()
         SelfRenderBackendHooks.disposeControllerSession?.invoke(id)
-        // 验证性补丁：对齐生命周期对称性，随出栈解注册控制器
         unregisterController()
-        val afterCount = BasicArkUIViewController.getControllerCount()
-        androidx.compose.ui.graphics.kLog.d("CMP.LifecycleProbe: aboutToDisappear finished! id=$id afterCount=$afterCount")
     }
 
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
