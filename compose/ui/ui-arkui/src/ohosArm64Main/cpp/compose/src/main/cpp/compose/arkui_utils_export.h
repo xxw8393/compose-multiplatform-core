@@ -53,6 +53,8 @@ void androidx_compose_ui_arkui_utils_xcomponent_releaseCurrent(void *render);
 /** True when this render's EGL context is current on the calling thread. */
 Boolean androidx_compose_ui_arkui_utils_xcomponent_isEglCurrent(void *render);
 Boolean androidx_compose_ui_arkui_utils_xcomponent_isEglReady(void *render);
+/** Pointer compare only: true when this render handle has already been deleted. */
+Boolean androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(void *render);
 /** @return true when the shared EGL display was terminated (no renders remain). */
 Boolean androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(void *render);
 /**

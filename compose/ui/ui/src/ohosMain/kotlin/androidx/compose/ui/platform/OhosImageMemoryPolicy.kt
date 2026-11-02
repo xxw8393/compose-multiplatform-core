@@ -333,11 +333,13 @@ object OhosImageMemoryPolicy {
      * dedicated GL-owner thread on this repository.
      */
     /**
-     * `drainOhosSurfaceBufferReleases()` 属 skiko 的 **skia 专用**源集（`ohosMain/skia/.../ImageOhos.kt`）。
-     * `both` 构建会注册 skia 策略、但运行时可能是 fusion-renderer，此时该外部符号没有有效实现：调用即 `SIGSEGV(SEGV_ACCERR)`；SIGSEGV
-     * 不是异常，外层 `runCatching` 抓不住，进程直接死。 宿主 hide / 前台低内存 / DMA 释放都会走到这里，故统一在此收口（真机 17:44 崩溃即此路径）。
+     * `drainOhosSurfaceBufferReleases()` lives in skiko's **skia-only** source set
+     * (`ohosMain/skia/.../ImageOhos.kt`). A `both` build registers the skia strategy, but the
+     * runtime may be fusion-renderer, where that external symbol has no implementation: calling
+     * it SIGSEGVs (SEGV_ACCERR). SIGSEGV is not a throwable, so outer `runCatching` cannot catch
+     * it. Host hide / foreground low-memory / DMA release all reach here, so gate in one place.
      */
-    /** 当前运行时后端是否 skia（决定能否安全调用 skiko 的 skia 专用外部符号，见下）。 */
+    /** True when the active runtime backend is skia (safe to call skiko skia-only externals). */
     private val skikoCallsAllowed: Boolean
         get() = resolveActiveRendererBackendId() == SKIA_BACKEND_ID
 
@@ -384,7 +386,7 @@ object OhosImageMemoryPolicy {
             kLog.d(
                 "OhosComposeMemory:",
                 "dmaDrainOnGlOwner purge+drain reason=$reason controllerId=$controllerId " +
-                    "resourceBytes before=$beforeBytes after=$afterBytes",
+                    "resourceBytes before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)} after=${SkiaMemoryCompat.formatResourceBytes(afterBytes)}",
             )
             true
         }
@@ -456,7 +458,7 @@ object OhosImageMemoryPolicy {
             kLog.d(
                 "OhosComposeMemory:",
                 "releaseAndDrainDmaOnGlOwner purge+drain reason=$reason controllerId=$controllerId " +
-                    "resourceBytes before=$beforeBytes after=$afterBytes",
+                    "resourceBytes before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)} after=${SkiaMemoryCompat.formatResourceBytes(afterBytes)}",
             )
             true
         }
@@ -492,8 +494,6 @@ object OhosImageMemoryPolicy {
     private fun drainOffscreenAndGraphicsLayerPools(reason: String) {
         kLog.i("MEMPROBE:", "layerPoolDrain reason=$reason") // MEMPROBE(remove)
         if (!trimOffscreenLayersOnReclaim) return
-        // TEMP-BISECT(remove): 段④
-        if (OhosReclaimBisectFlags.isOff("layerDrain", "imagePolicy")) return
         runCatching {
                 OhosOffscreenGlobalCache.clearSnapshotEntriesIfInstalled()
                 LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)

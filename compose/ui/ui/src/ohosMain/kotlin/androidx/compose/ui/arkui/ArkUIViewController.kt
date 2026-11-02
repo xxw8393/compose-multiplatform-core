@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeBinding
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_wrapped
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_finishDraw
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isEglReady
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.SelfRenderBackendHooks
 import androidx.compose.ui.platform.isFusionRenderer
@@ -512,6 +513,8 @@ abstract class BasicArkUIViewController(
     internal var internalContext: ContextImpl? = null
     internal var internalUiContext: UIContextImpl? = null
     internal var render: COpaquePointer? = null
+    /** Last live native render. Used when [render] was cleared but teardown still needs a bind. */
+    internal var retainedRender: COpaquePointer? = null
     internal var backRootView: ArkUIRootView? = null
     internal var foreRootView: ArkUIRootView? = null
     internal var touchableRootView: ArkUIRootView? = null
@@ -1477,6 +1480,7 @@ abstract class BasicArkUIViewController(
             OhosNativeDvsync.releaseForRender(owned)
             // destroyRender 内部同时做 RemoveArkUIViewController(id)。
             androidx_compose_ui_arkui_utils_xcomponent_destroyRender(owned)
+            retainedRender = null
         } else if (id.isNotEmpty()) {
             // render 已删，native controllerMap 可能还在。
             memScoped {
@@ -1530,7 +1534,6 @@ abstract class BasicArkUIViewController(
         SelfRenderBackendHooks.disposeControllerSession?.invoke(this.id)
     }
 
-
     internal fun prepareDraw(): Boolean =
         if (render == null) false else androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(render)
 
@@ -1539,12 +1542,16 @@ abstract class BasicArkUIViewController(
      * [prepareDraw] returns false after [MarkTeardownPendingForHide]; this still makeCurrents
      * (window surface if alive, else surfaceless) without recreating EGL. Do **not** use for frames.
      */
-    internal fun prepareDrawForGpuTeardown(): Boolean =
-        if (render == null) {
-            false
-        } else {
-            androidx_compose_ui_arkui_utils_xcomponent_bindForGpuTeardown(render)
+    internal fun prepareDrawForGpuTeardown(): Boolean {
+        val handle = render ?: retainedRender
+        if (handle == null) {
+            return false
         }
+        if (androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(handle)) {
+            return false
+        }
+        return androidx_compose_ui_arkui_utils_xcomponent_bindForGpuTeardown(handle)
+    }
 
     /** True when this controller's EGL context is current on the calling thread. */
     internal fun isEglCurrent(): Boolean =
@@ -1710,8 +1717,13 @@ fun _ArkUIViewController_sendMessage(controllerRef: COpaquePointer, type: String
     }
 
 @InternalComposeApi
-fun _ArkUIViewController_setXComponentRender(controllerRef: COpaquePointer, render: COpaquePointer) {
-    controllerRef.getController()?.render = render
+fun _ArkUIViewController_setXComponentRender(controllerRef: COpaquePointer, render: COpaquePointer?) {
+    controllerRef.getController()?.let {
+        it.render = render
+        if (render != null) {
+            it.retainedRender = render
+        }
+    }
 }
 
 @InternalComposeApi
@@ -1867,6 +1879,9 @@ fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {
         println("ComposeOHOS ArkUIViewController surfaceDestroyed failed message=${throwable.message}")
         throwable.printStackTrace()
     }
+    // Native deletes the XComponentRender after this returns. Null the Kotlin pointer first so a
+    // later hide-cleanup does not call releaseEGL on the freed address.
+    controller?.render = null
     // Page-hide unmount keeps the Skia scene. Dropping the StableRef here made the remounted
     // XComponent unable to find the composition (white screen on back). Real teardown still
     // disposes the ref: aboutToDisappear sets surfaceCallbacksClosed, Fusion disposes the mediator.

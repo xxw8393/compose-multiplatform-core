@@ -69,7 +69,9 @@ public:
 
     std::string const id;
     OH_NativeXComponent *const component;
-    ArkUIViewController *controller;
+    ArkUIViewController *controller = nullptr;
+    /** OHNativeWindow* from OnSurfaceCreated. Not the EGLSurface. */
+    void *nativeWindow = nullptr;
 
 private:
     EGLNativeWindowType eglWindow;
