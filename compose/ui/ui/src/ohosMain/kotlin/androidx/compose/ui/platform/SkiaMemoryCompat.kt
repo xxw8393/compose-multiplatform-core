@@ -15,6 +15,7 @@
 package androidx.compose.ui.platform
 
 import androidx.compose.ui.graphics.kLog
+import kotlin.concurrent.Volatile
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Graphics
 
@@ -146,39 +147,25 @@ internal object SkiaMemoryCompat {
     fun purgeUnlockedOrSqueeze(context: DirectContext): Long {
         val beforeBytes = resourceBytesOrNull(context)
         return try {
-            // TEMP-BISECT(remove): 把 flush/submit 与 purge 拆开，用于区分"purge 本身"与
-            // "GPU 工作仍在飞时 purge"（`syncCpuFalse` 关掉 = 改用同步提交）。
-            if (!OhosReclaimBisectFlags.isOff("flushSubmit", "purge")) {
-                val syncCpu = !OhosReclaimBisectFlags.isOff("syncCpuFalse", "purge")
-                runCatching { context.flush() }
-                runCatching { context.submit(syncCpu = syncCpu) }
-                if (!syncCpu) {
-                    kLog.i("MEMPROBE:", "purgeSubmit syncCpu=true") // MEMPROBE(remove)
-                }
-            } else {
-                kLog.i("MEMPROBE:", "flushSubmit DISABLED (bisect)") // MEMPROBE(remove)
-            }
-            if (!OhosReclaimBisectFlags.isOff("purgeCall", "purge")) {
-                if (!purgeUnlockedUnavailable) {
-                    try {
-                        directPurgeUnlockedResources(context)
-                    } catch (t: Throwable) {
-                        if (t.message?.contains("No function found for symbol") == true) {
-                            purgeUnlockedUnavailable = true
-                            kLog.w(
-                                "OhosComposeMemory:",
-                                "purgeUnlockedResources unavailable: deployed libskiko.so does not " +
-                                    "export the fork entry point; GPU purge is a no-op in this " +
-                                    "process (rebuild/redeploy the fork skiko .so to enable it). " +
-                                    "cause=${t.message}",
-                            )
-                        } else {
-                            throw t
-                        }
+            runCatching { context.flush() }
+            runCatching { context.submit(syncCpu = true) }
+            if (!purgeUnlockedUnavailable) {
+                try {
+                    directPurgeUnlockedResources(context)
+                } catch (t: Throwable) {
+                    if (t.message?.contains("No function found for symbol") == true) {
+                        purgeUnlockedUnavailable = true
+                        kLog.w(
+                            "OhosComposeMemory:",
+                            "purgeUnlockedResources unavailable: deployed libskiko.so does not " +
+                                "export the fork entry point; GPU purge is a no-op in this " +
+                                "process (rebuild/redeploy the fork skiko .so to enable it). " +
+                                "cause=${t.message}",
+                        )
+                    } else {
+                        throw t
                     }
                 }
-            } else {
-                kLog.i("MEMPROBE:", "purgeCall DISABLED (bisect)") // MEMPROBE(remove)
             }
             val afterBytes = resourceBytesOrNull(context)
             releasedBytes(beforeBytes, afterBytes)
@@ -207,9 +194,33 @@ internal object SkiaMemoryCompat {
      * The fork-only Skiko member is reached through `expect`/`actual` — see
      * [directResourceBytesOrNull] for why the indirection is required.
      *
+     * When the deployed libskiko does not publish the member the probe is blind (always `null`);
+     * one WARN is emitted so logs never read as a valid measurement — use [formatResourceBytes]
+     * for diagnostics instead of printing the raw nullable value.
+     *
      * @return bytes, or `null` when Skia cannot report them
      */
-    fun resourceBytesOrNull(context: DirectContext): Long? = directResourceBytesOrNull(context)
+    fun resourceBytesOrNull(context: DirectContext): Long? {
+        val bytes = directResourceBytesOrNull(context)
+        if (bytes == null && !resourceBytesProbeUnavailableLogged) {
+            resourceBytesProbeUnavailableLogged = true
+            kLog.w(
+                "OhosComposeMemory:",
+                "gpuResourceBytes probe unavailable: deployed libskiko.so does not publish " +
+                    "DirectContext.getResourceBytes(); byte-based GPU purge thresholds are inert " +
+                    "in this process (rebuild/redeploy the fork skiko .so to enable). " +
+                    "Logs will show resourceBytes=unavailable, not a real value.",
+            )
+        }
+        return bytes
+    }
+
+    /** Diagnostic form of [resourceBytesOrNull]: `unavailable` instead of a misleading `null`. */
+    fun formatResourceBytes(bytes: Long?): String = bytes?.toString() ?: "unavailable"
+
+    /** Set once when the byte probe turns out to be blind (fork Skiko not deployed). */
+    @Volatile
+    private var resourceBytesProbeUnavailableLogged = false
 }
 
 /**
