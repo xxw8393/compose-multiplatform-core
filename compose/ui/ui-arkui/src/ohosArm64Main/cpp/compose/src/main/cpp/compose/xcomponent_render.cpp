@@ -48,6 +48,21 @@ void ReleaseNativeWindow(void **slot) {
     LOGI("XComponentRender: ReleaseNativeWindow: destroy nativeWindow=%{public}p", window);
     OH_NativeWindow_DestroyNativeWindow(reinterpret_cast<OHNativeWindow *>(window));
 }
+
+/**
+ * Drop producer-side queued buffers before DestroyNativeWindow.
+ * Only call documented NDK APIs (API 20: OH_NativeWindow_CleanCache). Do not dlsym
+ * invented names such as AbortBufferQueue — they are absent from the public ABI.
+ */
+void DrainNativeWindowQueue(void **slot) {
+    void *window = *slot;
+    if (window == nullptr) {
+        return;
+    }
+    auto *nativeWindow = reinterpret_cast<OHNativeWindow *>(window);
+    const int32_t cacheRc = OH_NativeWindow_CleanCache(nativeWindow);
+    LOGI("XComponentRender: DrainNativeWindowQueue: CleanCache window=%{public}p rc=%{public}d", window, cacheRc);
+}
 } // namespace
 
 EGLDisplay XComponentRender::eglDisplay = EGL_NO_DISPLAY;
@@ -82,12 +97,7 @@ static void OnFrameCallbackCB(OH_NativeXComponent *component, uint64_t timestamp
     ArkUIViewController_onFrame(controller, timestamp, targetTimestamp);
 }
 
-/**
- * 对照实验 G（2026-10-30）：对照工程 native 侧只注册 create/changed/destroy 三件套且退页 100% 回收；
- * CMP 额外注册了 OnFrameCallback（VSync 请求）与 SurfaceShow/Hide/Focus/Key 回调。帧回调会让 ArkUI
- * 认为该 component 仍活跃（持续请求帧），是「节点 detach 后既不派发 OnSurfaceDestroyedCB 也不析构」
- * 的最后一个未验差异。为 false 时只注册基础三件套，判定帧/显隐回调是否阻断销毁回调。
- */
+/** When false, only register create/changed/destroy (no frame / show-hide / focus callbacks). */
 constexpr bool kRegisterExtendedXComponentCallbacks = true;
 
 static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
@@ -110,6 +120,7 @@ static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
         // A new window without an intervening destroy. Drop the surface bound to the old window
         // before EglInit reuses a live EGLSurface, then release that window's swapchain buffer.
         render->InvalidateEglSurface();
+        DrainNativeWindowQueue(&render->nativeWindow);
         ReleaseNativeWindow(&render->nativeWindow);
     }
     render->nativeWindow = window;
@@ -332,6 +343,9 @@ XComponentRender::~XComponentRender() {
     }
     XComponentHolder::GetInstance()->RemoveXComponentRender(this->id);
     terminateEGL();
+    // EGLSurface is already unbound. Drain the queued buffer before dropping the window handle,
+    // otherwise that buffer stays in the kernel with no consumer left.
+    DrainNativeWindowQueue(&nativeWindow);
     ReleaseNativeWindow(&nativeWindow);
 };
 
