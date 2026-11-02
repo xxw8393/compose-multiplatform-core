@@ -90,7 +90,7 @@ add_library(ohos_icu_shim OBJECT ${OHOS_ICU_SHIM_CPP})
 target_include_directories(ohos_icu_shim PRIVATE ${OHOS_ICU_CINTEROP_INCLUDE})
 
 add_library(compose_arkui_utils STATIC
-    napi_init.cpp
+    # napi_init.cpp — DevEco demo; #if 0 reference only, not listed here.
     ${SOURCES}
     $<TARGET_OBJECTS:ohos_icu_shim>
 )
@@ -120,7 +120,7 @@ set(SKIKOBRIDGE_ROOT ${NATIVERENDER_ROOT_PATH}/skikobridge)
 include_directories(${SKIKOBRIDGE_ROOT} ${SKIKOBRIDGE_ROOT}/include ${SKIKOBRIDGE_ROOT}/include/skikobridge ${SKIKOBRIDGE_ROOT}/src)
 
 set(SKIKOBRIDGE_SOURCES
-    ${SKIKOBRIDGE_ROOT}/napi_init.cpp
+    # ${SKIKOBRIDGE_ROOT}/napi_init.cpp — reference only (#if 0); jsenv bound in arkui_utils_export init.
     ${SKIKOBRIDGE_ROOT}/src/ohosMain/event/SkikoBridgeTouchEvent.cpp
     ${SKIKOBRIDGE_ROOT}/src/ohosMain/dispatcher/ComposeDispatcher.cpp
     ${SKIKOBRIDGE_ROOT}/src/ohosMain/dispatcher/Performance.cpp
