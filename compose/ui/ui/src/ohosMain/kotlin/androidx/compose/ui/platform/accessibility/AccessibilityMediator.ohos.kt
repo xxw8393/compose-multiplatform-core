@@ -601,6 +601,7 @@ internal class AccessibilityMediator(
     }
 
     private fun syncExportTreePlaceholders(map: Map<Int, SemanticsNodeWithAdjustedBounds>) {
+        if (!AccessibilityExportTreeBindingManager.affectsSemanticsTree()) return
         val composeId = hostArkUIViewControllerId
         if (composeId.isEmpty()) return
         map.values.forEach { wrapper ->
@@ -632,9 +633,11 @@ internal class AccessibilityMediator(
         }
     }
 
-    private fun SemanticsNode.exportTreeTokenOrNull(): AccessibilityExportTreeToken? =
-        unmergedConfig.getOrNull(AccessibilityExportTreeTokenKey)
+    private fun SemanticsNode.exportTreeTokenOrNull(): AccessibilityExportTreeToken? {
+        if (!AccessibilityExportTreeBindingManager.affectsSemanticsTree()) return null
+        return unmergedConfig.getOrNull(AccessibilityExportTreeTokenKey)
             ?: config.getOrNull(AccessibilityExportTreeTokenKey)
+    }
 
     private fun shouldHandoffForBoundExportTree(fromId: Int, nextId: Int): Boolean {
         val composeId = hostArkUIViewControllerId

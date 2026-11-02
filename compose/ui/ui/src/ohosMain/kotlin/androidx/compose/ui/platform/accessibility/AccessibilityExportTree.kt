@@ -77,6 +77,11 @@ internal object AccessibilityExportTreeBindingManager {
 
     fun isBindDebugMode(): Boolean = accessibilityExportTreeBindDebugMode
 
+    /**
+     * OS Bind 或 debug stub 才会改语义树。两者都没有时不插占位，与未引入 ExportTree 相同。
+     */
+    fun affectsSemanticsTree(): Boolean = platformSupported || accessibilityExportTreeBindDebugMode
+
     fun registerExportedRoot(
         composeId: String,
         interopInstanceId: Long,
@@ -150,6 +155,7 @@ internal object AccessibilityExportTreeBindingManager {
      * (owner may have appeared after an earlier Failed Bind).
      */
     fun retryPendingBinds(composeId: String) {
+        if (!affectsSemanticsTree()) return
         if (composeId.isEmpty()) return
         recordsByInstanceId.values.forEach { record ->
             if (record.composeId != composeId) return@forEach
