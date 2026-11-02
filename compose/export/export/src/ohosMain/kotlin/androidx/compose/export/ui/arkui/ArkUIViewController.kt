@@ -33,6 +33,7 @@ import androidx.compose.ui.arkui._ArkUIViewController_dispatchTouchEvent
 import androidx.compose.ui.arkui._ArkUIViewController_getId
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillHide
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillShow
+import androidx.compose.ui.arkui._ArkUIViewController_disposeOnDetach
 import androidx.compose.ui.arkui._ArkUIViewController_onBackPress
 import androidx.compose.ui.arkui._ArkUIViewController_onConfigurationUpdate
 import androidx.compose.ui.arkui._ArkUIViewController_onFinalize
@@ -183,6 +184,11 @@ fun _Export_ArkUIViewController_onConfigurationUpdate(controllerRef: COpaquePoin
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onBackPress")
 fun _Export_ArkUIViewController_onBackPress(controllerRef: COpaquePointer): Boolean =
     _ArkUIViewController_onBackPress(controllerRef)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_disposeOnDetach")
+fun _Export_ArkUIViewController_disposeOnDetach(controllerRef: COpaquePointer) =
+    _ArkUIViewController_disposeOnDetach(controllerRef)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceCreated")
