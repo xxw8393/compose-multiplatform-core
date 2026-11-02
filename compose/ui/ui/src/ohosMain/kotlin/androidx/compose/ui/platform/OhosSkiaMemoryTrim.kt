@@ -187,6 +187,9 @@ object OhosSkiaMemoryTrim {
 
     @Volatile private var gpuPurgeArmed: Boolean = true
 
+    /** Set once when the per-context byte probe turns out to be blind (fork Skiko not deployed). */
+    @Volatile private var gpuBudgetProbeBlindLogged: Boolean = false
+
     @Volatile private var lastScrollSettleGpuPurgeAtNanos: Long = 0L
 
     /**
@@ -569,17 +572,13 @@ object OhosSkiaMemoryTrim {
             }
             return
         }
-        // A 策略：活动（可见）session 不做 GPU 资源硬驱逐。驱逐会破坏 Skia 的 GPU 字形状态，
-        // 而框架侧没有重建手段（②/⑧ 证明任意 Eviction 均可复现；⑦/⑨ 证明框架侧失效与 Skia
-        // 字体缓存清理都修不回，见 handoff 追加 3.13/3.14）。口径与 OhosImageMemoryPolicy 的
-        // `getController(id)?.isActive() == true -> return` 一致。
-        // 必须置于 invalidateComposeGpuResourcesBeforePurge 之前：失效（L2 clear + @gen bump）
-        // 与 GPU 驱逐须整体执行或整体不执行。只失效不驱逐会让活动实例落入半程回收，其下一帧
-        // flush → beginCommandBuffer → RequestBuffer 永久阻塞（THREAD_BLOCK_6S）。
-        // TEMP-BISECT(remove): 面板 ⑩ 取消勾选即回到旧行为（活动 session 也驱逐）做对照。
-        if (!OhosReclaimBisectFlags.isOff("liveGpuPurge", "trim") &&
-            BasicArkUIViewController.getController(controllerId)?.isActive() == true
-        ) {
+        // Policy A: do not hard-evict GPU resources for an active (visible) session. Eviction
+        // breaks Skia's GPU glyph state and the framework has no rebuild path. Same rule as
+        // OhosImageMemoryPolicy's `getController(id)?.isActive() == true -> return`.
+        // Must run before invalidateComposeGpuResourcesBeforePurge: invalidation (L2 clear +
+        // @gen bump) and GPU eviction must both run or both skip. Invalidating without eviction
+        // leaves an active instance half-reclaimed; its next flush can block in RequestBuffer.
+        if (BasicArkUIViewController.getController(controllerId)?.isActive() == true) {
             kLog.i(
                 "MEMPROBE:",
                 "liveGpuPurge SKIP active session (no invalidate/purge) controllerId=$controllerId",
@@ -588,23 +587,13 @@ object OhosSkiaMemoryTrim {
         }
         // A full unlocked-resource purge must not free textures Compose still references.
         OhosSkiaDirectContextRegistry.invalidateComposeGpuResourcesBeforePurge(controllerId)
-        // TEMP-BISECT(remove): 段②真正的 GPU unlocked purge（③④ 仍走
-        // invalidateComposeGpuResourcesBeforePurge，故三种组合可独立二分）。
-        val gpuPurgeOff = OhosReclaimBisectFlags.isOff("gpuPurge", "trim")
         val session = OhosSkiaDirectContextRegistry.sessionFor(controllerId)
         val mainCtx = session.directContextState.value
         if (mainCtx == null) {
-            if (gpuPurgeOff) {
-                kLog.i("MEMPROBE:", "gpuPurge DISABLED skip schedule controllerId=$controllerId") // MEMPROBE(remove)
-                return
-            }
             // Parallel Skia: the DirectContext is render-thread owned and never published to the
             // session. A Main-thread flush/submit deadlocks or stalls input (>8s →
             // APP_INPUT_BLOCK), so only schedule the in-pipeline purge.
             session.scheduleGpuPurge()
-            // TEMP-BISECT(remove): 硬 purge 一旦执行，框架必须把文字侧也当失效（见
-            // OhosSkiaDirectContextSession.gpuPurgedSinceRefresh）。
-            session.markGpuPurgedSinceRefresh()
             composeMemoryReclaimLog {
                 "trimDirectContextGpuCache scheduled in-pipeline purge " +
                     "controllerId=$controllerId eglReady=${session.isEglReady} " +
@@ -613,77 +602,30 @@ object OhosSkiaMemoryTrim {
             }
             return
         }
-        if (gpuPurgeOff) {
-            kLog.i("MEMPROBE:", "gpuPurge DISABLED skip direct purge controllerId=$controllerId") // MEMPROBE(remove)
-            return
-        }
-        // TEMP-BISECT(remove): 走框架既有的安全点（ComposeSceneRender.flush() 末尾消费
-        // consumePendingGpuPurge）而不是在 Main 上 inline flush/submit/purge。
-        if (OhosReclaimBisectFlags.isOff("settlePurgeInline", "trim")) {
-            session.scheduleGpuPurge()
-            session.markGpuPurgedSinceRefresh() // TEMP-BISECT(remove)
-            kLog.i(
-                "MEMPROBE:",
-                "settlePurgeInline DISABLED defer to pipeline controllerId=$controllerId",
-            ) // MEMPROBE(remove)
-            return
-        }
-        // 线程/时机口径对齐 github（OhosImageMemoryPolicy hide 路径同款判据 + 帧边界安全点
-        // ComposeSceneRender.flush 消费点）：只有 EGL 在**当前线程**为 current 时才就地做 GL/DC
-        // 清理，否则改交带 EGL/DC/closed 守卫的帧边界安全点。hook 未注册时 fail-open（维持原行为）。
-        // TEMP-BISECT(remove): 面板 ⑪ 取消勾选即跳过本判据（回到"任意线程就地 purge"）。
+        // Same predicate as OhosImageMemoryPolicy hide + the ComposeSceneRender.flush drain
+        // point: only do in-place GL/DC cleanup when EGL is current on **this** thread;
+        // otherwise hand off to the frame-boundary safe point that guards EGL/DC/closed.
+        // Fail-open when the hook is unregistered (keep old behavior).
         val eglCurrentHere = SelfRenderBackendHooks.isEglCurrentOnCallingThread?.invoke(controllerId)
-        if (!OhosReclaimBisectFlags.isOff("purgeOnEglCurrent", "trim") && eglCurrentHere == false) {
+        if (eglCurrentHere == false) {
             session.scheduleGpuPurge()
-            session.markGpuPurgedSinceRefresh()
             kLog.i(
                 "MEMPROBE:",
                 "purgeOnEglCurrent DEFER egl not current here controllerId=$controllerId",
             ) // MEMPROBE(remove)
             return
         }
-        session.markGpuPurgedSinceRefresh() // TEMP-BISECT(remove)
         runCatching {
                 val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(mainCtx)
-                // TEMP-BISECT(remove): ⑧ 用 Skia 自己的预算回收（limit squeeze + deferred cleanup）
-                // 取代直连 purgeUnlockedResources，看是否还能复现花屏。
-                val squeeze = OhosReclaimBisectFlags.isOff("directUnlockedPurge", "trim")
-                val released =
-                    if (squeeze) {
-                        val prevLimit = runCatching { mainCtx.resourceCacheLimit }.getOrNull()
-                        if (prevLimit != null) {
-                            runCatching { mainCtx.resourceCacheLimit = 0 }
-                        }
-                        val r =
-                            runCatching {
-                                    SkiaMemoryCompat.performDeferredCleanupOrPurge(
-                                        mainCtx,
-                                        msNotUsed = 0L,
-                                    )
-                                }
-                                .getOrDefault(-1L)
-                        if (prevLimit != null) {
-                            runCatching { mainCtx.resourceCacheLimit = prevLimit }
-                        }
-                        r
-                    } else {
-                        SkiaMemoryCompat.purgeUnlockedOrSqueeze(mainCtx)
-                    }
-                // TEMP-BISECT(remove): ⑨ purge 后补清 Skia 侧字形/字体缓存，强制字形重新入图集。
-                if (OhosReclaimBisectFlags.isOff("purgeGpuOnly", "trim") && skikoGraphicsCallable) {
-                    runCatching { Graphics.purgeFontCache() }
-                    runCatching { SkiaMemoryCompat.safePurgeFontFaceCache() }
-                }
-                // TEMP-BISECT(remove): 让"②确实执行了/释放了多少"在 hilog 可见（原日志走门控）。
+                val released = SkiaMemoryCompat.purgeUnlockedOrSqueeze(mainCtx)
                 kLog.i(
                     "MEMPROBE:",
                     "purgeUnlockedOrSqueeze controllerId=$controllerId released=$released " +
-                        "before=$beforeBytes squeeze=$squeeze strikePurge=" +
-                        OhosReclaimBisectFlags.isOff("purgeGpuOnly", "trim"),
+                        "before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)}",
                 ) // MEMPROBE(remove)
                 composeMemoryReclaimLog {
                     "trimDirectContextGpuCache controllerId=$controllerId " +
-                        "released=$released bytes (before=$beforeBytes)"
+                        "released=$released bytes (before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)})"
                 }
             }
             .onFailure {
@@ -717,7 +659,22 @@ object OhosSkiaMemoryTrim {
         val session = OhosSkiaDirectContextRegistry.peekSession(controllerId) ?: return
         if (!session.isDirectContextValid) return
         val ctx = session.resolveDirectContextForGpuProbe() ?: return
-        val totalBytes = SkiaMemoryCompat.resourceBytesOrNull(ctx) ?: return
+        val totalBytes = SkiaMemoryCompat.resourceBytesOrNull(ctx)
+        if (totalBytes == null) {
+            // Blind probe (deployed libskiko has no getResourceBytes): the budget gate cannot
+            // decide, so the whole proactive purge policy would silently no-op. When the switch
+            // is on, warn once and disable it so it does not look as if it were working.
+            if (!gpuBudgetProbeBlindLogged) {
+                gpuBudgetProbeBlindLogged = true
+                kLog.w(
+                    "OhosComposeMemory:",
+                    "gpuBudgetProbe disabled: resourceBytes probe is blind (libskiko without " +
+                        "DirectContext.getResourceBytes) controllerId=$controllerId; proactive GPU " +
+                        "purge will not trigger (deploy the fork skiko to enable)",
+                )
+            }
+            return
+        }
 
         if (
             OHOS_GPU_PROBE_API_ENABLED &&
@@ -773,17 +730,10 @@ object OhosSkiaMemoryTrim {
      */
     internal fun trimGpuCachesAfterScrollSettle() {
         if (!gpuPurgeEnabled) return
-        // TEMP-BISECT(remove): 段①整个 settle trim。
-        if (OhosReclaimBisectFlags.isOff("settleTrim", "settle")) {
-            kLog.i("MEMPROBE:", "settleTrim DISABLED (bisect)") // MEMPROBE(remove)
-            return
-        }
         val now = currentNanoTime()
         if (now - lastScrollSettleGpuPurgeAtNanos < scrollSettleGpuPurgeCooldownMs * 1_000_000L)
             return
         lastScrollSettleGpuPurgeAtNanos = now
-        // TEMP-BISECT(remove): 每次生效的 trim 前进一档对照组合（档位随日志自证）。
-        OhosReclaimBisectFlags.beginRound("scrollSettle")
         OhosImageCache.evictStaleRecent(now)
         trimAllDirectContexts()
     }

@@ -27,5 +27,7 @@ internal actual fun directPurgeUnlockedResources(context: DirectContext) {
  * Best-effort GPU resource bytes for [context].
  * Official Skiko `0.150.1-0.1.0-06` does not publish `DirectContext.getResourceBytes()`.
  * Return null explicitly so callers know per-context bytes are unmeasurable and ignore probe thresholds.
+ * `SkiaMemoryCompat.resourceBytesOrNull` then WARNs once per process and logs `unavailable`, so a
+ * blind probe can never be mistaken for a valid measurement (e.g. `before=null` in hilog).
  */
 internal actual fun directResourceBytesOrNull(context: DirectContext): Long? = null
