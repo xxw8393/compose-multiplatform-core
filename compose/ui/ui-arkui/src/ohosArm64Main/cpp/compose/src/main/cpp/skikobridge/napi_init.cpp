@@ -1,12 +1,22 @@
+/*
+ * REFERENCE ONLY — not compiled into libskikobridge.so (see CMakeLists.txt).
+ *
+ * Former DevEco NAPI scaffold: napi_module_register("skikobridge") + demo bridgeAdd.
+ * Production jsenv binding lives in androidx_compose_ui_arkui_utils_init()
+ * (compose/arkui_utils_export.cpp), invoked from Kotlin export / libkn NAPI init.
+ *
+ * Ensure libskikobridge.so is loaded before libkn init (see ComposeComponentHost.ets import order).
+ */
+
+#if 0
+
 #include "napi/native_api.h"
-#include <cstdio>
 #include <hilog/log.h>
 #include <pthread.h>
 
 #include "skikobridge/ComposeDispatcher.h"
 
 static napi_value Add(napi_env env, napi_callback_info info) {
-    size_t requireArgc = 2;
     size_t argc = 2;
     napi_value args[2] = {nullptr};
 
@@ -54,3 +64,5 @@ static napi_module demoModule = {
 extern "C" __attribute__((constructor)) void RegisterSkikobridgeModule(void) {
     napi_module_register(&demoModule);
 }
+
+#endif
