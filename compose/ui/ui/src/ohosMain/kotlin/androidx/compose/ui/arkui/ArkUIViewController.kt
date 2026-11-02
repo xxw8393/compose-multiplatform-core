@@ -1422,8 +1422,7 @@ abstract class BasicArkUIViewController(
      * scope so we never block the onSurfaceDestroyed callback thread.
      *
      * `protected` (not private) so [androidx.compose.ui.window.ComposeArkUIViewContainer]
-     * .aboutToDisappear can also use it as the retry entry: Skia router-back / MultiInstance
-     * teardown frequently never delivers onSurfaceDestroyed.
+     * .aboutToDisappear can also retry peers that deferred cleanup while a sibling was alive.
      */
     protected fun triggerDeferredCleanupForInactivePeers() {
         // Snapshot the map values under lock to avoid ConcurrentModificationException.
@@ -1453,12 +1452,9 @@ abstract class BasicArkUIViewController(
     private var anythingDisposed = false
 
     /**
-     * router-back / MultiInstance 出栈常常不投递 onSurfaceDestroyed（见 [ComposeArkUIViewContainer]
-     * aboutToDisappear 的注释），此时 Kotlin 侧 unregister 成功但 native `renderMap` 仍持有
-     * XComponentRender，SurfaceBuffer 因此常驻 —— 每轮进出净漏一套 surface。
-     *
-     * 移植自 github 线 cu9b2bcfb1e2 / 89db27a5901：先做一次 hide cleanup 把 EGL/surface 降到
-     * 安全态，再删 render；顺序颠倒会让 ArkUI 后续那一帧读到脏 surface。
+     * Drop the owned native XComponentRender while disposing this controller.
+     * Run hide cleanup first so EGL/surface is quiet, then delete; reversing that order can
+     * leave ArkUI reading a dirty surface on a later frame.
      */
     @OptIn(ExperimentalForeignApi::class)
     protected fun destroyOwnedXComponentRenderOnDisappear() {
@@ -1478,11 +1474,11 @@ abstract class BasicArkUIViewController(
         render = null
         if (owned != null) {
             OhosNativeDvsync.releaseForRender(owned)
-            // destroyRender 内部同时做 RemoveArkUIViewController(id)。
+            // destroyRender also removes the ArkUIViewController(id) entry.
             androidx_compose_ui_arkui_utils_xcomponent_destroyRender(owned)
             retainedRender = null
         } else if (id.isNotEmpty()) {
-            // render 已删，native controllerMap 可能还在。
+            // render is already gone; native controllerMap may still hold the id.
             memScoped {
                 androidx_compose_ui_arkui_utils_xcomponent_unbindController(id.cstr.ptr)
             }
@@ -1525,13 +1521,23 @@ abstract class BasicArkUIViewController(
         foreRootView = null
         touchableRootView?.dispose()
         touchableRootView = null
-        // 出栈常不投递 onSurfaceDestroyed，不删 native renderMap 会让 XComponentRender 常驻且
-        // SurfaceBuffer 不释放。destroyOwned 内部完成 releaseForRender / frameController.dispose
-        // / render 置空 / 删 render，这里不再重复。
+        // Controller dispose must also drop the native render: controllerMap holds a strong
+        // ref, so the napi finalizer never runs. destroyOwned covers releaseForRender /
+        // frameController.dispose / null render / delete — do not repeat that here.
         destroyOwnedXComponentRenderOnDisappear()
         env = null
         unregisterController()
         SelfRenderBackendHooks.disposeControllerSession?.invoke(this.id)
+    }
+
+    /**
+     * Classic pop: release this controller and its composition without waiting for the napi
+     * finalizer. controllerMap keeps a strong reference, so the finalizer never runs and each
+     * page visit leaks one controller.
+     */
+    fun disposeOnDetach() {
+        kLog.i("CMP.ControllerRegistry.DisposeOnDetach id=$id")
+        disposeAnything()
     }
 
     internal fun prepareDraw(): Boolean =
@@ -1794,6 +1800,11 @@ fun _ArkUIViewController_onBackPress(controllerRef: COpaquePointer): Boolean =
     controllerRef.getController()?.onBackPress() ?: false
 
 @InternalComposeApi
+fun _ArkUIViewController_disposeOnDetach(controllerRef: COpaquePointer) {
+    controllerRef.getController()?.disposeOnDetach()
+}
+
+@InternalComposeApi
 fun _ArkUIViewController_onSurfaceCreated(
     controllerRef: COpaquePointer,
     xcomponentPtr: COpaquePointer?,
@@ -1869,9 +1880,9 @@ private val onFinalizeProbeCount = kotlin.concurrent.AtomicInt(0)
 fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {
     val seq = onSurfaceDestroyedProbeCount.addAndGet(1)
     kLog.d("CMP.LifecycleProbe: _ArkUIViewController_onSurfaceDestroyed entry! seq=$seq")
-    // 不能裸读 asStableRef：aboutToDisappear 已 teardown 时 StableRef 可能已被 onFinalize
-    // 释放，直接读会 SIGSEGV(SEGV_ACCERR)（实测栈顶就是本函数）。getController() 先查
-    // activeControllerRefs 才碰 StableRef。
+    // Do not bare-read asStableRef: after aboutToDisappear teardown, onFinalize may already
+    // have disposed it and a direct read SIGSEGVs (SEGV_ACCERR). getController() checks
+    // activeControllerRefs before touching StableRef.
     val controller = controllerRef.getController()
     try {
         controller?.onSurfaceDestroyed()

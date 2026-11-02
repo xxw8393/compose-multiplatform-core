@@ -261,6 +261,13 @@ export struct SkiaRenderCompose {
 
   aboutToDisappear(): void {
     if (!this.hostInitialized) {
+      try {
+        const ctrl = this.requireController();
+        ctrl.aboutToDisappear();
+        ctrl.disposeOnDetach();
+      } catch (e) {
+        console.warn(`ComposeSurface: controller destroy skipped id=${this.componentId} err=${e}`);
+      }
       return;
     }
     this.host.msgService.windowStateManager?.aboutToDisappear();
@@ -281,6 +288,7 @@ export struct SkiaRenderCompose {
     this.accessibilityStateManager = null;
     this.mediaQueryProxy = null;
     this.knownNativeIds.clear();
+    ctrl.disposeOnDetach();
     this.hostInitialized = false;
   }
 

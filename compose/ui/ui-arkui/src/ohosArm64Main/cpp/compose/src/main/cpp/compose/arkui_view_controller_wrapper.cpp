@@ -429,6 +429,19 @@ static napi_value OnBackPress(napi_env env, napi_callback_info info) {
     return result;
 }
 
+static napi_value DisposeOnDetach(napi_env env, napi_callback_info info) {
+    size_t argc = 0;
+    napi_value thisArg = nullptr;
+    napi_get_cb_info(env, info, &argc, nullptr, &thisArg, nullptr);
+
+    void *controller = nullptr;
+    if (napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
+        return nullptr;
+    }
+    ArkUIViewController_disposeOnDetach(reinterpret_cast<ArkUIViewController *>(controller));
+    return nullptr;
+}
+
 static napi_value DispatchTouchEvent(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value args[2] = {nullptr, nullptr};
@@ -1081,6 +1094,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     bindFunction(env, result, "onSurfaceShow", OnSurfaceShow);
     bindFunction(env, result, "onSurfaceHide", OnSurfaceHide);
     bindFunction(env, result, "onBackPress", OnBackPress);
+    bindFunction(env, result, "disposeOnDetach", DisposeOnDetach);
     bindFunction(env, result, "dispatchTouchEvent", DispatchTouchEvent);
     bindFunction(env, result, "dispatchComposeMouseEvent", DispatchComposeMouseEvent);
     bindFunction(env, result, "dispatchComposePinchEvent", DispatchComposePinchEvent);
