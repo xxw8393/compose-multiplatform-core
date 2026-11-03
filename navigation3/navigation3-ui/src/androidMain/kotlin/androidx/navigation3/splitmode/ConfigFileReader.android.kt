@@ -9,3 +9,5 @@ package androidx.navigation3.splitmode
 internal actual fun readConfigFileContent(fileName: String): String? {
     return null
 }
+
+internal actual fun loadSplitModeConfigFromPlatform(): SplitModeConfig? = null

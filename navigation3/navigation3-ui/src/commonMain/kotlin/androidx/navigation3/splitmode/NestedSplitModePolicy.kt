@@ -10,3 +10,7 @@ import androidx.compose.runtime.Composable
 /** Whether a surrounding adaptive container requires this display to remain single-pane. */
 @Composable
 internal expect fun isNestedSplitModeSuppressed(): Boolean
+
+/** Provides ForceSinglePane to nested NavDisplays so they do not double-split. */
+@Composable
+internal expect fun provideForceSinglePane(content: @Composable () -> Unit)

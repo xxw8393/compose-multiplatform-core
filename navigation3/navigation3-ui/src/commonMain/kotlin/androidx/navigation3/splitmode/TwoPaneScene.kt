@@ -98,17 +98,19 @@ internal class TwoPaneScene<T : Any>(
             LocalIsInsideSplitMode provides true,
             LocalNavEntryMaxLifecycleOverrides provides lifecycleOverrides
         ) {
-            NotifySplitModeActive()
-            TwoPaneLayout(
-                homeEntry = homeEntry,
-                detailEntry = detailEntry,
-                currentEntry = currentEntry,
-                layoutMode = layoutMode,
-                placeholder = { DefaultPlaceholder() },
-                paneOptions = paneOptions,
-                paneConfigurationKey = paneConfigurationKey,
-                config = config
-            )
+            provideForceSinglePane {
+                NotifySplitModeActive()
+                TwoPaneLayout(
+                    homeEntry = homeEntry,
+                    detailEntry = detailEntry,
+                    currentEntry = currentEntry,
+                    layoutMode = layoutMode,
+                    placeholder = if (config.disablePlaceholder) ({}) else ({ DefaultPlaceholder() }),
+                    paneOptions = paneOptions,
+                    paneConfigurationKey = paneConfigurationKey,
+                    config = config
+                )
+            }
         }
     }
 

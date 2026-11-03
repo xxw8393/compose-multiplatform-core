@@ -188,6 +188,9 @@ kotlin {
             api(project(":compose:ui:ui"))
             api(project(":compose:ui:ui-arkui"))
             implementation(project(":compose:foundation:foundation"))
+            // Navigation3 split-mode rendering cases are part of the fixed visual catalog.
+            implementation(project(":navigation3:navigation3-ui"))
+            implementation(project(":compose:ui:ui-adaptive"))
             if (rendererBackend == "fusion-renderer") {
                 implementation("org.jetbrains.skiko:skiko-ohosarm64-api:$ohosSkikoVersion")
             }

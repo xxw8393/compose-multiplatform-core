@@ -1,0 +1,9 @@
+{
+  "common": {
+    "splitOptions": {
+      "enableWideWindowSplit": true,
+      "homePage": "home",
+      "homeNavigationId": "nav_home"
+    }
+  }
+}
