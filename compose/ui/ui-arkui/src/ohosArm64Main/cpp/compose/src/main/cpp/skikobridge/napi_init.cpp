@@ -1,14 +1,9 @@
 /*
- * REFERENCE ONLY — not compiled into libskikobridge.so (see CMakeLists.txt).
+ * Skiko NAPI module registration (libskikobridge.so).
  *
- * Former DevEco NAPI scaffold: napi_module_register("skikobridge") + demo bridgeAdd.
- * Production jsenv binding lives in androidx_compose_ui_arkui_utils_init()
- * (compose/arkui_utils_export.cpp), invoked from Kotlin export / libkn NAPI init.
- *
- * Ensure libskikobridge.so is loaded before libkn init (see ComposeComponentHost.ets import order).
+ * Binds napi_env for ComposeDispatcher / vsync / clipboard helpers on module Init.
+ * Demo `bridgeAdd` is kept under #if 0 for reference (DevEco scaffold).
  */
-
-#if 0
 
 #include "napi/native_api.h"
 #include <hilog/log.h>
@@ -16,6 +11,7 @@
 
 #include "skikobridge/ComposeDispatcher.h"
 
+#if 0
 static napi_value Add(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value args[2] = {nullptr};
@@ -39,14 +35,17 @@ static napi_value Add(napi_env env, napi_callback_info info) {
 
     return sum;
 }
+#endif
 
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports) {
     OH_LOG_Print(LOG_APP, LOG_DEBUG, 0, "GavinTag", " SkikoBridge InitAAA thread_id=%{public}ld", pthread_self());
 
     skikobridge_compose_coroutines_dispatcher_bind_jsenv(env);
+#if 0
     napi_property_descriptor desc[] = {{"bridgeAdd", nullptr, Add, nullptr, nullptr, nullptr, napi_default, nullptr}};
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
+#endif
     return exports;
 }
 EXTERN_C_END
@@ -64,5 +63,3 @@ static napi_module demoModule = {
 extern "C" __attribute__((constructor)) void RegisterSkikobridgeModule(void) {
     napi_module_register(&demoModule);
 }
-
-#endif

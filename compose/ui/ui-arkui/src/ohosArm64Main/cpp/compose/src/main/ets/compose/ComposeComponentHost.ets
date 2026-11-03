@@ -3,7 +3,6 @@
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
-import 'libskikobridge.so'; // load before libkn; jsenv bound in androidx_compose_ui_arkui_utils_init
 import { Configuration } from '@ohos.app.ability.Configuration';
 import { InternalArkUIViewController } from 'libcompose_arkui_utils.so';
 import { ArkUIRootView } from './ArkUIRootView';
@@ -19,6 +18,7 @@ import { initLocaleAndStringProviders } from './locale/LocaleProvider';
 import { ControllerManager } from './ControllerManager';
 import { ComposeMessengerServices } from './ComposeMessengerServices';
 import ComposeLogger from './logger/ComposeLogger';
+import 'libskikobridge.so';   // init skikobridge napi (merged into compose cpp)
 
 /**
  * Selects who owns [ArkUIViewController] page visibility transitions.

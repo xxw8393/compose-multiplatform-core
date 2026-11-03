@@ -23,7 +23,8 @@
  *
  * Production ArkTS ↔ native exports:
  *   - androidx_compose_ui_arkui_utils_init() in compose/arkui_utils_export.cpp
- *   - Kotlin export (ArkUIViewInitializer → libkn NAPI init); skikobridge jsenv bound there too.
+ *   - Kotlin export (ArkUIViewInitializer → libkn NAPI init).
+ *   - skikobridge jsenv: libskikobridge.so / RegisterSkikobridgeModule (separate modname).
  *
  * To try the minimal NAPI pattern locally, wrap the #if 0 block below back into the build
  * (add napi_init.cpp to add_library(compose_arkui_utils ...)) and resolve any duplicate
