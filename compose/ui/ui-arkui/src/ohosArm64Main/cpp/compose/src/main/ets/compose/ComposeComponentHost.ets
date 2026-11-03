@@ -251,7 +251,7 @@ export class ComposeComponentHost {
     this.keyboardManager?.aboutToDisappear();
     this.physicalKeyboardManager = new PhysicalKeyboardManager(this.msgService.messenger);
     this.physicalKeyboardManager.aboutToAppear();
-    this.keyboardManager = new KeyboardManager(abilityCtx, ctrl);
+    this.keyboardManager = new KeyboardManager(abilityCtx, ctrl, this.msgService.messenger);
     this.keyboardManager.aboutToAppear();
     this.lifecycle.aboutToAppear();
   }

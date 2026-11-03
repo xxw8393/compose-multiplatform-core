@@ -97,13 +97,6 @@ internal interface InteropContentWrappingDelegate {
 
     /** Called when keyboard hides. Fusion clears stale IME session stolen by embedded ArkUI TextInput; skia no-op. */
     fun onKeyboardHide(focusManager: ComposeSceneFocusManager) {}
-
-    /**
-     * Whether the keyboard inset should be animated to follow the keyboard's slide-up/slide-down
-     * (fusion / unified rendering), instead of snapping to its final value in a single step.
-     * Defaults to false so self-render (skia) keeps its original one-step behavior and is unaffected.
-     */
-    fun shouldAnimateKeyboardInset(): Boolean = false
 }
 
 /**
