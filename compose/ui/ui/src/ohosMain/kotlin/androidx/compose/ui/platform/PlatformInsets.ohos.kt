@@ -39,6 +39,7 @@ import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.JsFunction
 import androidx.compose.ui.napi.JsObject
+import androidx.compose.ui.napi.asDouble
 import androidx.compose.ui.napi.asInt
 import androidx.compose.ui.napi.asJsObject
 import androidx.compose.ui.napi.jsFunction
@@ -63,6 +64,8 @@ import androidx.compose.ui.window.WindowDecorApiSupport
 import androidx.compose.ui.window.clearNapiException
 import androidx.compose.ui.window.getWindowDecorHeight
 import androidx.compose.ui.window.getTitleButtonRect
+import kotlin.math.roundToInt
+import kotlinx.coroutines.CoroutineScope
 
 /**
  * Composition local for SafeArea of ComposeUIViewController
@@ -434,6 +437,12 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
 
     var keyboardArea by mutableStateOf(initAvoidAreaValue(owner.context, TYPE_KEYBOARD))
         private set
+    private val keyboardAnimation = OhosImeInsetsAnimation(
+        initialHeightPx = keyboardArea.bottomRect.height.toFloat(),
+        coroutineScope = CoroutineScope(MainDispatcherFactory.getDispatcher()),
+    )
+    internal val keyboardOverlapHeightPx: Float
+        get() = keyboardAnimation.heightPx
     val ime: PlatformInsetsValues
         get() = platformInsets(TYPE_KEYBOARD, keyboardArea, containerSize.width, containerSize.height)
 
@@ -460,6 +469,7 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
                 }
 
                 override fun onDestroy(owner: LifecycleOwner) {
+                    keyboardAnimation.dispose()
                     if (owner is ArkUIViewController) {
                         unbindListener(owner.context)
                         unbindTitleButtonRectListener(owner.context)
@@ -476,6 +486,37 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
             return
         }
 
+        internalOwner.messenger.onReceive("compose.ui:WindowInsets.imeAnimation") { message ->
+            try {
+                val parameters = JsEnv.getGlobal().asJsObject()["JSON"].asJsObject()
+                    .call("parse", JsEnv.createStringUtf8(message)).asJsObject()
+                val showing = parameters["showing"].asBoolean() ?: return@onReceive ""
+                val animated = parameters["animated"].asBoolean() ?: return@onReceive ""
+                val spec = if (animated) {
+                    val curve = parameters["curve"].asInt() ?: return@onReceive ""
+                    val duration = parameters["duration"].asDouble() ?: return@onReceive ""
+                    val params = parameters["params"].asJsObject()
+                    val count = params["length"].asInt() ?: return@onReceive ""
+                    if (count != 0 && count != 4) return@onReceive ""
+                    val values = DoubleArray(count)
+                    for (index in values.indices) {
+                        values[index] = JsEnv.getElement(params.jsValue, index).asDouble()
+                            ?: return@onReceive ""
+                    }
+                    createOhosImeAnimationSpec(curve, duration, values)
+                } else {
+                    createOhosImeAnimationSpec(0, 0.0, doubleArrayOf())
+                }
+                if (spec != null) {
+                    keyboardAnimation.prepareSystemAnimation(showing, spec)
+                }
+            } catch (e: Throwable) {
+                clearNapiException()
+                kLog.w("PlatformInsetsHolder: invalid keyboard animation: ${e.message}")
+            }
+            ""
+        }
+
         internalOwner.messenger.onReceive("compose.ui:WindowInsets.refreshAll") {
             try {
                 windowDecor = initWindowDecorInsets(owner.context)
@@ -484,6 +525,10 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
                 navigationBarArea = initAvoidAreaValue(owner.context, TYPE_NAVIGATION_INDICATOR)
                 displayCutoutArea = initAvoidAreaValue(owner.context, TYPE_CUTOUT)
                 keyboardArea = initAvoidAreaValue(owner.context, TYPE_KEYBOARD)
+                keyboardAnimation.animateTo(
+                    keyboardArea.bottomRect.height.toFloat(),
+                    animate = isFusionRenderer(),
+                )
                 systemGestureArea = initAvoidAreaValue(owner.context, TYPE_SYSTEM_GESTURE)
             } catch (e: Throwable) {
                 kLog.w("PlatformInsetsHolder: refreshAll failed: ${e.message}")
@@ -514,7 +559,13 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
                 TYPE_SYSTEM -> statusBarArea = area
                 TYPE_CUTOUT -> displayCutoutArea = area
                 TYPE_SYSTEM_GESTURE -> systemGestureArea = area
-                TYPE_KEYBOARD -> keyboardArea = area
+                TYPE_KEYBOARD -> {
+                    keyboardArea = area
+                    keyboardAnimation.animateTo(
+                        area.bottomRect.height.toFloat(),
+                        animate = isFusionRenderer(),
+                    )
+                }
                 TYPE_NAVIGATION_INDICATOR -> navigationBarArea = area
             }
             (owner as? ComposeArkUIViewContainer)?.windowDecorManager?.refreshImmersiveLayout()
@@ -590,12 +641,12 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
         rect: PlatformAvoidRect,
         containerHeight: Int
     ): Int =
-        insetOrZero(rect.height) {
-            when (type) {
-                // In non-immersive mode, the keyboard avoid area includes the navigation bar inset.
-                TYPE_KEYBOARD -> (rect.height - keyboardNavigationBottomInset()).coerceAtLeast(0)
-                TYPE_NAVIGATION_INDICATOR -> rect.height
-                else -> containerHeight - rect.top
+        if (type == TYPE_KEYBOARD) {
+            // Use the animated height even after the target keyboard rectangle becomes empty.
+            (keyboardOverlapHeightPx.roundToInt() - keyboardNavigationBottomInset()).coerceAtLeast(0)
+        } else {
+            insetOrZero(rect.height) {
+                if (type == TYPE_NAVIGATION_INDICATOR) rect.height else containerHeight - rect.top
             }
         }
 
