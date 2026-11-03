@@ -1030,9 +1030,20 @@ static napi_value SetAccessibilityFrameNode(napi_env env, napi_callback_info inf
     auto typedController = reinterpret_cast<ArkUIViewController *>(controller);
     auto composeId = ArkUIViewController_getId(typedController);
 
+    napi_value jsResult = nullptr;
+    // Owner stays on XComponent (provider host). Without Bind/Unbind symbols, registering the
+    // FrameNode still makes ArkUI DetachWithoutDestroy → per-Ability dmabuf ladder. Skip the
+    // GetNodeHandleFromNapiValue path entirely when ExportTree is unavailable on this ROM.
+    if (androidx_compose_ui_arkui_utils_accessibilityExportTreeSupported() == 0) {
+        LOGW(
+            "SetAccessibilityFrameNode SKIP composeId=%{public}s reason=ExportTreeUnsupported",
+            composeId.c_str());
+        napi_get_boolean(env, false, &jsResult);
+        return jsResult;
+    }
+
     ArkUI_NodeHandle nodeHandle = nullptr;
     int32_t result = OH_ArkUI_GetNodeHandleFromNapiValue(env, argv[0], &nodeHandle);
-    napi_value jsResult = nullptr;
     if (result != 0 || nodeHandle == nullptr) {
         LOGW(
             "SetAccessibilityFrameNode FAILED composeId=%{public}s result=%{public}d nodeHandle=%{public}p",
