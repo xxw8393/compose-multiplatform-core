@@ -896,8 +896,9 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun aboutToDisappear() {
-        // Unbind the accessibility ExportTree first. While the provider holds the XComponent
-        // FrameNode, ArkUI may only DetachFromMainTree and keep the BufferQueue's last frame.
+        // Idempotent fallback: preferred unbind is onPageHide (before DetachFromMainTree).
+        // While the provider holds the XComponent FrameNode, ArkUI may only DetachFromMainTree
+        // and keep the BufferQueue's last frame.
         releaseAccessibilityExportTreeBinding()
         // Close the resize gate before the host starts tearing down the controller. ArkUI may
         // still deliver an already queued area-change callback between aboutToDisappear and
@@ -1094,6 +1095,16 @@ internal class ComposeArkUIViewContainer(
 
     override fun onPageHide() {
         androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onPageHide")
+        // Unbind ExportTree / owner FrameNode BEFORE ArkUI DetachFromMainTree.
+        // Observed Ability terminate order: onPageHide → DetachFromMainTree → aboutToDisappear
+        // (unregister). Unbind only in aboutToDisappear is too late: ArkUI already chose Detach
+        // without OnSurfaceDestroyed, leaving one xcomponent dmabuf per churn (§17 / handoff).
+        // Idempotent; aboutToDisappear still calls the same helper. onPageShow / onAreaChange
+        // re-registers the owner when the page becomes visible again.
+        releaseAccessibilityExportTreeBinding()
+        androidx.compose.ui.graphics.kLog.d(
+            "ComposeA11y: ExportTree unbound onPageHide (pre-Detach) id=$id"
+        )
         notifyFrameDispatcherPageActive(false)
         mediator?.onPageHide()
         // Only when surface already hidden: full prepareGpu includes blockEglRecoverUntilSurfaceShow.
