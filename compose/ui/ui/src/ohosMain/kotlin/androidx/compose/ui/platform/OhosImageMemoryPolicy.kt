@@ -14,6 +14,8 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.runtime.platformLockObject
+import androidx.compose.runtime.synchronized
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.kLog
@@ -25,6 +27,7 @@ import androidx.compose.ui.res.OhosImageCache
 import androidx.compose.ui.res.OhosNoCopyImageBitmapPins
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import androidx.compose.ui.text.platform.TextPlatformLayoutCache
+import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
@@ -62,6 +65,13 @@ import org.jetbrains.skia.drainOhosSurfaceBufferReleases
  * `aboutToDisappear` → AppFreeze).
  */
 object OhosImageMemoryPolicy {
+    init {
+        // close() only enqueues OhosTextureReleaseProc; flush the queue on the GL owner.
+        OhosNoCopyImageBitmapPins.onNoCopySkiaImageClosed = { controllerId ->
+            scheduleDmaDrainAfterImageClose(controllerId)
+        }
+    }
+
     /** Master gate: framework auto memory reclaim is enabled by default. */
     var autoMemoryReclaimEnabled: Boolean = true
 
@@ -484,6 +494,42 @@ object OhosImageMemoryPolicy {
 
     private val reclaimScope =
         CoroutineScope(SupervisorJob() + MainDispatcherFactory.getDispatcher())
+
+    private val pendingCloseDrainIds = mutableSetOf<String>()
+    private val closeDrainLock = platformLockObject()
+    @Volatile private var closeDrainScheduled = false
+
+    /**
+     * Coalesce pin-driven Image.close() into one GL-owner purge+drain wave, so a page that drops
+     * several no-copy bitmaps does not hop the owner once per unpin.
+     */
+    private fun scheduleDmaDrainAfterImageClose(controllerId: String) {
+        val id = controllerId.takeIf { it.isNotBlank() } ?: return
+        val launchNow = synchronized(closeDrainLock) {
+            pendingCloseDrainIds.add(id)
+            if (closeDrainScheduled) {
+                false
+            } else {
+                closeDrainScheduled = true
+                true
+            }
+        }
+        if (!launchNow) return
+        reclaimScope.launch {
+            while (true) {
+                val ids = synchronized(closeDrainLock) {
+                    if (pendingCloseDrainIds.isEmpty()) {
+                        closeDrainScheduled = false
+                        return@launch
+                    }
+                    pendingCloseDrainIds.toList().also { pendingCloseDrainIds.clear() }
+                }
+                for (controller in ids) {
+                    drainDmaReleasesOnGlOwner(controller, reason = "image_close")
+                }
+            }
+        }
+    }
 
     /** Route/Nav soft path: L2 only, keep `@gen` so visible session bitmaps do not reload-flash. */
     private fun clearImageCacheKeepGeneration(controllerId: String) {

@@ -1302,7 +1302,13 @@ object OhosImageCache {
     private fun createCache(size: Long) = LruCache<String, CacheEntry>(
         maxSizeBytes = size,
         sizeOf = { entry -> entry.bitmap.width.toLong() * entry.bitmap.height.toLong() * 4L },
-        onEvicted = { entry -> OhosNoCopyImageBitmapPins.unpin(entry.bitmap) },
+        onEvicted = { entry ->
+            // Same pin key as composition/painter (Skia delegate), not the SessionBound wrapper.
+            OhosNoCopyImageBitmapPins.unpinDisplayBitmap(entry.bitmap)
+            if (!OhosNoCopyImageBitmapPins.isPinned(entry.bitmap)) {
+                entry.bitmap.releaseSkiaBackingIfHeld()
+            }
+        },
     )
 
     /**
@@ -1473,9 +1479,9 @@ object OhosImageCache {
             ) {
                 return OhosImageCachePutResult.Stored
             }
-            // Pin only when LruCache accepts the entry (onStored under the LruCache lock).
+            // Pin the Skia delegate (not SessionBound wrapper) so L2 shares refcount with composition.
             val accepted = cache.put(key, CacheEntry(bitmap)) { entry ->
-                OhosNoCopyImageBitmapPins.pin(entry.bitmap)
+                OhosNoCopyImageBitmapPins.pinDisplayBitmap(entry.bitmap)
             }
             if (accepted) {
                 OhosImageCachePutResult.Stored
