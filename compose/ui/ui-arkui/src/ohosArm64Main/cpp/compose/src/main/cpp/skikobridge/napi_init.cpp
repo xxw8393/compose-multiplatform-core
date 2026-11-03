@@ -1,18 +1,12 @@
-/*
- * Skiko NAPI module registration (libskikobridge.so).
- *
- * Binds napi_env for ComposeDispatcher / vsync / clipboard helpers on module Init.
- * Demo `bridgeAdd` is kept under #if 0 for reference (DevEco scaffold).
- */
-
 #include "napi/native_api.h"
+#include <cstdio>
 #include <hilog/log.h>
 #include <pthread.h>
 
 #include "skikobridge/ComposeDispatcher.h"
 
-#if 0
 static napi_value Add(napi_env env, napi_callback_info info) {
+    size_t requireArgc = 2;
     size_t argc = 2;
     napi_value args[2] = {nullptr};
 
@@ -35,17 +29,14 @@ static napi_value Add(napi_env env, napi_callback_info info) {
 
     return sum;
 }
-#endif
 
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports) {
     OH_LOG_Print(LOG_APP, LOG_DEBUG, 0, "GavinTag", " SkikoBridge InitAAA thread_id=%{public}ld", pthread_self());
 
     skikobridge_compose_coroutines_dispatcher_bind_jsenv(env);
-#if 0
     napi_property_descriptor desc[] = {{"bridgeAdd", nullptr, Add, nullptr, nullptr, nullptr, napi_default, nullptr}};
     napi_define_properties(env, exports, sizeof(desc) / sizeof(desc[0]), desc);
-#endif
     return exports;
 }
 EXTERN_C_END
