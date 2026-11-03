@@ -24,7 +24,6 @@
 #include "xcomponent_holder.h"
 #include "xcomponent_log.h"
 #include "xcomponent_render.h"
-#include "skikobridge/ComposeDispatcher.h"
 #include "deviceinfo.h"
 #include <ace/xcomponent/native_interface_xcomponent.h>
 #include <arkui/native_type.h>
@@ -1540,8 +1539,6 @@ void androidx_compose_ui_arkui_utils_releaseSurfaceBuffer(void *surfaceBuffer) {
 
 void androidx_compose_ui_arkui_utils_init(napi_env env, napi_value exports) {
     LOGD("androidx_compose_ui_arkui_utils_init: start");
-    // Skiko bridge: bind jsenv here instead of skikobridge/napi_init RegisterSkikobridgeModule.
-    skikobridge_compose_coroutines_dispatcher_bind_jsenv(env);
     auto holder = androidx::compose::ui::arkui::utils::XComponentHolder::GetInstance();
     holder->InitXComponent(env, exports);
 }
