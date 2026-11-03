@@ -9,7 +9,8 @@ package androidx.navigation3.splitmode
  * Global runtime configuration holder for split mode.
  *
  * Notes:
- * - Only the 1:1 pane ratio is currently supported.
+ * - Split ratio can be configured independently for wide and square windows
+ *   via wideSplit / squareSplit in the runtime config.
  * - The width threshold is fixed at 600dp.
  * - Split mode falls back to disabled when no config asset is available.
  * - The config is loaded once and then treated as stable for the lifetime of the process.

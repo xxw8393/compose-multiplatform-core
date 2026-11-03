@@ -10,13 +10,31 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
+ * The resolved split-pane settings for one window form factor.
+ *
+ * [ratio] is the left pane's share of the container and is always kept within
+ * the supported 1:2 to 2:1 range. JSON parsing happens before this value reaches
+ * the layout, so the layout never needs to interpret configuration strings.
+ *
+ * When [isDraggable] is true, [ratio] is completely ignored — the split starts
+ * at 1:1, follows the user's drag gesture, and snaps to 1:2 / 1:1 / 2:1 on
+ * release. The configured [ratio] does not participate as the initial or
+ * resting position in that case.
+ */
+@Immutable
+public data class SplitPaneOptions(
+    val ratio: Float = SplitModeConfig.SPLIT_RATIO,
+    val isDraggable: Boolean = false,
+)
+
+/**
  * Split mode configuration for Navigation3.
  *
  * Controls when a large-screen layout should render home content on the left
  * and detail content on the right.
  *
  * Current constraints:
- * - Split ratio is fixed to 1:1 to match HarmonyOS behavior.
+ * - Split ratio can be configured independently for wide and square windows.
  * - Width threshold is fixed at 600dp.
  * - Aspect ratio threshold is fixed at 1.2.
  */
@@ -38,7 +56,13 @@ public data class SplitModeConfig(
     val enableReducedContainerSize: Boolean = false,
 
     /** Allows fullscreen fallback for landscape-only pages. */
-    val supportLandscapeFullscreen: Boolean = false
+    val supportLandscapeFullscreen: Boolean = false,
+
+    /** Split-pane settings used for wide windows. */
+    val wideSplit: SplitPaneOptions = SplitPaneOptions(),
+
+    /** Split-pane settings used for square-like windows. */
+    val squareSplit: SplitPaneOptions = SplitPaneOptions(),
 ) {
     public companion object {
         /** Minimum width required for split mode. */
@@ -57,8 +81,14 @@ public data class SplitModeConfig(
         /** Threshold used to separate portrait and wide/square windows. */
         public const val ASPECT_RATIO_THRESHOLD: Float = 1.2f
 
-        /** Fixed 1:1 split ratio. */
+        /** Default 1:1 split ratio. */
         public const val SPLIT_RATIO: Float = 0.5f
+
+        /** Smallest supported left-pane share (1:2). */
+        internal const val MIN_SPLIT_RATIO: Float = 1f / 3f
+
+        /** Largest supported left-pane share (2:1). */
+        internal const val MAX_SPLIT_RATIO: Float = 2f / 3f
 
         /** Disabled split mode configuration. */
         public val Disabled: SplitModeConfig = SplitModeConfig()
