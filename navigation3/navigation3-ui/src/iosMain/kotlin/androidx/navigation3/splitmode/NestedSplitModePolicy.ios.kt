@@ -9,3 +9,6 @@ import androidx.compose.runtime.Composable
 
 @Composable
 internal actual fun isNestedSplitModeSuppressed(): Boolean = false
+
+@Composable
+internal actual fun provideForceSinglePane(content: @Composable () -> Unit) = content()

@@ -6,9 +6,17 @@
 package androidx.navigation3.splitmode
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.adaptive.navigation.LocalNestedSplitPolicy
 import androidx.compose.ui.adaptive.navigation.NestedSplitPolicy
 
 @Composable
 internal actual fun isNestedSplitModeSuppressed(): Boolean =
     LocalNestedSplitPolicy.current == NestedSplitPolicy.ForceSinglePane
+
+@Composable
+internal actual fun provideForceSinglePane(content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalNestedSplitPolicy provides NestedSplitPolicy.ForceSinglePane) {
+        content()
+    }
+}

@@ -231,6 +231,22 @@ internal object OhosRenderingVisualTestCatalog {
             viewport = stableScreenshotViewport,
             skiaParallelRendering = true,
             composeContent = { casePrefix -> SkiaParallelSingleInstanceRenderingVisualTestCase(casePrefix) }
+        ),
+        ohosComposeRenderingVisualTest(
+            id = "navigation3.split.parent_container.force_single_pane",
+            suite = "Navigation3 SplitMode",
+            title = "Parent container forces single pane",
+            viewport = stableScreenshotViewport,
+            composeContent = { casePrefix ->
+                Navigation3ParentContainerForceSinglePane(casePrefix)
+            }
+        ),
+        ohosComposeRenderingVisualTest(
+            id = "navigation3.split.nav_display.actual_split",
+            suite = "Navigation3 SplitMode",
+            title = "NavDisplay splits without parent container",
+            viewport = stableScreenshotViewport,
+            composeContent = { casePrefix -> Navigation3NavDisplaySplits(casePrefix) }
         )
     )
 

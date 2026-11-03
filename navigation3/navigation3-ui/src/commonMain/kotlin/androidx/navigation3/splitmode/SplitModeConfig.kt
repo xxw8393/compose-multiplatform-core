@@ -6,6 +6,7 @@
 package androidx.navigation3.splitmode
 
 import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -25,6 +26,21 @@ import androidx.compose.ui.unit.dp
 public data class SplitPaneOptions(
     val ratio: Float = SplitModeConfig.SPLIT_RATIO,
     val isDraggable: Boolean = false,
+)
+
+/**
+ * Split divider color pair supporting light/dark modes.
+ *
+ * Mirrors the native easy_go.json `splitDividerColor` object structure
+ * with `light` and `dark` hex color fields.
+ */
+@Immutable
+public data class SplitDividerColor(
+    /** Divider color used in light theme. Null falls back to [dark], then the built-in default. */
+    val light: Color? = null,
+
+    /** Divider color used in dark theme. Null falls back to [light], then the built-in default. */
+    val dark: Color? = null,
 )
 
 /**
@@ -63,6 +79,37 @@ public data class SplitModeConfig(
 
     /** Split-pane settings used for square-like windows. */
     val squareSplit: SplitPaneOptions = SplitPaneOptions(),
+
+    /**
+     * Identifier of the home Navigation component that should serve as the
+     * split-pane host. Null uses the outermost NavDisplay (default).
+     *
+     * Mirrors the native easy_go.json `navigationSplitOptions.homeNavigationId`.
+     */
+    val homeNavigationId: String? = null,
+
+    /**
+     * When true, hides the placeholder page shown in the right pane when no
+     * detail entry is available.
+     *
+     * Mirrors the native easy_go.json `navigationSplitOptions.disablePlaceholder`.
+     */
+    val disablePlaceholder: Boolean = false,
+
+    /**
+     * When true, hides the divider between the home and detail panes.
+     *
+     * Mirrors the native easy_go.json `navigationSplitOptions.disableDivider`.
+     */
+    val disableDivider: Boolean = false,
+
+    /**
+     * Custom divider color for light/dark themes. Null uses the built-in
+     * default colors.
+     *
+     * Mirrors the native easy_go.json `navigationSplitOptions.splitDividerColor`.
+     */
+    val splitDividerColor: SplitDividerColor? = null,
 ) {
     public companion object {
         /** Minimum width required for split mode. */

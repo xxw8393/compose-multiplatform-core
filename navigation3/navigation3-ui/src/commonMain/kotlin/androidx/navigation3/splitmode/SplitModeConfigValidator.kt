@@ -5,6 +5,8 @@
 
 package androidx.navigation3.splitmode
 
+import androidx.compose.ui.graphics.Color
+
 internal object SplitModeConfigValidator {
 
     private val allowedFields =
@@ -17,6 +19,10 @@ internal object SplitModeConfigValidator {
             "fullScreenPages",
             "enableReducedContainerSize",
             "supportLandscapeFullscreen",
+            "homeNavigationId",
+            "disablePlaceholder",
+            "disableDivider",
+            "splitDividerColor",
         )
 
     fun validate(fieldValues: Map<String, String>): ValidationResult {
@@ -85,6 +91,32 @@ internal object SplitModeConfigValidator {
                 errors = errors,
             ) ?: false
 
+        val homeNavigationId = parseNullableStringField(
+            fieldValues = fieldValues,
+            fieldName = "homeNavigationId",
+            errors = errors,
+            warnings = warnings
+        )
+
+        val disablePlaceholder = parseBooleanField(
+            fieldValues = fieldValues,
+            fieldName = "disablePlaceholder",
+            errors = errors
+        ) ?: false
+
+        val disableDivider = parseBooleanField(
+            fieldValues = fieldValues,
+            fieldName = "disableDivider",
+            errors = errors
+        ) ?: false
+
+        val splitDividerColor = parseSplitDividerColorField(
+            fieldValues = fieldValues,
+            fieldName = "splitDividerColor",
+            errors = errors,
+            warnings = warnings
+        )
+
         if (errors.isNotEmpty()) {
             return ValidationResult(config = null, warnings = warnings, errors = errors)
         }
@@ -99,7 +131,12 @@ internal object SplitModeConfigValidator {
                 fullScreenPages = fullScreenPages,
                 enableReducedContainerSize = enableReducedContainerSize,
                 supportLandscapeFullscreen = supportLandscapeFullscreen,
+                homeNavigationId = homeNavigationId,
+                disablePlaceholder = disablePlaceholder,
+                disableDivider = disableDivider,
+                splitDividerColor = splitDividerColor,
             )
+
 
         return ValidationResult(config = config, warnings = warnings, errors = emptyList())
     }
@@ -307,6 +344,70 @@ internal object SplitModeConfigValidator {
     }
 
     private val RATIO_PATTERN = Regex("\\s*([1-9]\\d*)\\s*\\|\\s*([1-9]\\d*)\\s*")
+    private fun parseSplitDividerColorField(
+        fieldValues: Map<String, String>,
+        fieldName: String,
+        errors: MutableList<String>,
+        warnings: MutableList<String>
+    ): SplitDividerColor? {
+        val rawValue = fieldValues[fieldName] ?: return null
+        if (rawValue == "null") return null
+        if (!rawValue.trim().startsWith("{")) {
+            warnings += "Field '$fieldName' must be an object with 'light' and/or 'dark' color strings, but was: $rawValue"
+            return null
+        }
+
+        val nestedFields = SplitModeJsonParser.parseJsonObjectFields(rawValue)
+        if (nestedFields == null) {
+            warnings += "Field '$fieldName' could not be parsed as a JSON object."
+            return null
+        }
+
+        val allowedColorKeys = setOf("light", "dark")
+        nestedFields.keys
+            .filterNot { it in allowedColorKeys }
+            .forEach { warnings += "Unknown key '$it' in '$fieldName' will be ignored." }
+
+        val lightHex = nestedFields["light"]?.let { parseColorString(it, fieldName, "light", warnings) }
+        val darkHex = nestedFields["dark"]?.let { parseColorString(it, fieldName, "dark", warnings) }
+
+        if (lightHex == null && darkHex == null) {
+            warnings += "Field '$fieldName' has no valid 'light' or 'dark' color; ignoring."
+            return null
+        }
+
+        return SplitDividerColor(light = lightHex, dark = darkHex)
+    }
+
+    private fun parseColorString(
+        rawValue: String,
+        parentFieldName: String,
+        colorRole: String,
+        warnings: MutableList<String>
+    ): Color? {
+        if (rawValue == "null") return null
+        if (rawValue.length < 2 || rawValue.first() != '"' || rawValue.last() != '"') {
+            warnings += "Field '$parentFieldName.$colorRole' must be a string, but was: $rawValue"
+            return null
+        }
+        val hexStr = rawValue.substring(1, rawValue.length - 1).trim()
+        if (hexStr.isEmpty()) return null
+
+        val cleaned = hexStr.removePrefix("#").removePrefix("0x")
+        val value = cleaned.toLongOrNull(16)
+        if (value == null) {
+            warnings += "Field '$parentFieldName.$colorRole' is not a valid hex color: $hexStr"
+            return null
+        }
+        return when (cleaned.length) {
+            8 -> Color(value)
+            else -> {
+                warnings += "Field '$parentFieldName.$colorRole' must be #AARRGGBB, but was: $hexStr"
+                null
+            }
+        }
+    }
+
 
     internal data class ValidationResult(
         val config: SplitModeConfig?,
