@@ -43,6 +43,14 @@ internal object OhosNoCopyImageBitmapPins {
     private val counts = mutableMapOf<ImageBitmap, Int>()
     private val controllerBinding = mutableMapOf<ImageBitmap, String>()
 
+    /**
+     * Invoked after a pin drop closes a no-copy Skia [Image] so the caller can purge+drain the
+     * deferred `OhosTextureReleaseProc` queue on the GL owner. Set from
+     * [androidx.compose.ui.platform.OhosImageMemoryPolicy] to avoid a module cycle.
+     */
+    @Volatile
+    var onNoCopySkiaImageClosed: ((controllerId: String) -> Unit)? = null
+
     private fun ImageBitmap.hasReleasableSkiaBacking(): Boolean =
         asSkiaImageOrNull() != null || asSkiaBitmapOrNull() != null
 
@@ -70,6 +78,7 @@ internal object OhosNoCopyImageBitmapPins {
     fun unpin(bitmap: ImageBitmap) {
         // Always clear the pin table entry even if the Skia backing was already closed; otherwise
         // the diagnostic pin count leaks forever and a purge can never reclaim.
+        var releasedControllerId: String? = null
         val shouldRelease = synchronized(lock) {
             val count = counts[bitmap]
             if (count == null) {
@@ -78,7 +87,8 @@ internal object OhosNoCopyImageBitmapPins {
             }
             if (count <= 1) {
                 counts.remove(bitmap)
-                controllerBinding.remove(bitmap)
+                releasedControllerId = controllerBinding.remove(bitmap)
+                    ?: bitmap.gpuSessionBinding()?.controllerId
                 true
             } else {
                 counts[bitmap] = count - 1
@@ -86,7 +96,13 @@ internal object OhosNoCopyImageBitmapPins {
             }
         }
         if (shouldRelease && bitmap.hasReleasableSkiaBacking()) {
+            // SkImages::BorrowTextureFrom only enqueues OhosTextureReleaseProc on destroy; the
+            // NativeBuffer stays mapped until DrainOhosReleaseQueue runs with EGL current.
             bitmap.releaseSkiaBackingIfHeld()
+            val id = releasedControllerId?.takeIf { it.isNotBlank() }
+            if (id != null) {
+                onNoCopySkiaImageClosed?.invoke(id)
+            }
         }
     }
 
@@ -144,10 +160,15 @@ internal object OhosNoCopyImageBitmapPins {
                 session.invalidateImageCacheSession()
             }
         }
+        var closed = 0
         toRelease.forEach { bmp ->
             if (bmp.hasReleasableSkiaBacking()) {
                 bmp.releaseSkiaBackingIfHeld()
+                closed++
             }
+        }
+        if (closed > 0) {
+            onNoCopySkiaImageClosed?.invoke(id)
         }
         return toRelease.size
     }

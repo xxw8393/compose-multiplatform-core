@@ -1273,17 +1273,29 @@ static bool DecodeRawFileToPixelmapNativeWithParams(
     return ok;
 }
 
-static bool ExportReferencedSurfaceBuffer(const DecodedPixelmapResult &result, void **outSurfaceBuffer) {
+/**
+ * Transfer [result.nativeBuffer] to the caller and drop the PixelMap.
+ * Refcount matches decodeToSurfaceBuffer: Reference → Release(pixelmap) → Unreference,
+ * leaving the caller with only the OH_PixelmapNative_GetNativeBuffer ref.
+ */
+static bool ExportReferencedSurfaceBuffer(DecodedPixelmapResult &result, void **outSurfaceBuffer) {
     if (outSurfaceBuffer == nullptr || result.nativeBuffer == nullptr) {
         return false;
     }
     *outSurfaceBuffer = nullptr;
-    if (OH_NativeBuffer_Reference(result.nativeBuffer) != 0) {
-        OH_PixelmapNative_Release(result.pixelmap);
+    OH_NativeBuffer *exported = result.nativeBuffer;
+    if (OH_NativeBuffer_Reference(exported) != 0) {
+        ReleaseDecodedPixelmapResult(&result, true);
         return false;
     }
     OH_PixelmapNative_Release(result.pixelmap);
-    *outSurfaceBuffer = reinterpret_cast<void *>(result.nativeBuffer);
+    result.pixelmap = nullptr;
+    // Drop the temporary Reference; caller retains the GetNativeBuffer ref.
+    if (OH_NativeBuffer_Unreference(exported) != 0) {
+        LOGE("ExportReferencedSurfaceBuffer: native buffer unreference failed");
+    }
+    result.nativeBuffer = nullptr;
+    *outSurfaceBuffer = reinterpret_cast<void *>(exported);
     return true;
 }
 
