@@ -7,3 +7,5 @@ package androidx.navigation3.splitmode
 
 /** macOS does not read split mode config files from bundled assets. */
 internal actual fun readConfigFileContent(fileName: String): String? = null
+
+internal actual fun loadSplitModeConfigFromPlatform(): SplitModeConfig? = null

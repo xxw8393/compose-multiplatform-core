@@ -43,7 +43,15 @@ internal object SplitModeNavDisplayHookImpl : NavDisplaySplitModeHook {
         onBack: () -> Unit,
     ): BackStackHookResult<T> {
         val loadedSplitModeConfig = rememberLoadedSplitModeConfig()
-        val suppressSplitMode = isNestedSplitModeSuppressed()
+        val navDisplayId = LocalNavDisplayId.current
+        val homeNavId = loadedSplitModeConfig.homeNavigationId
+        val configuredId = homeNavId?.trim()?.takeIf { it.isNotEmpty() }
+        val suppressSplitMode =
+            if (configuredId == null) {
+                isNestedSplitModeSuppressed()
+            } else {
+                navDisplayId != configuredId || isNestedSplitModeSuppressed()
+            }
         val splitModeConfig =
             if (suppressSplitMode) SplitModeConfig.Disabled else loadedSplitModeConfig
         val isSplitModeEnabled = SplitMode.isEnabled && !suppressSplitMode
@@ -179,7 +187,13 @@ internal object SplitModeNavDisplayHookImpl : NavDisplaySplitModeHook {
      */
     @Composable
     override fun <T : Any> ObserveCurrentEntry(entries: List<NavEntry<T>>) {
-        if (isNestedSplitModeSuppressed()) return
+        val homeNavId = SplitMode.config.homeNavigationId
+        val configuredId = homeNavId?.trim()?.takeIf { it.isNotEmpty() }
+        if (configuredId == null) {
+            if (isNestedSplitModeSuppressed()) return
+        } else {
+            if (LocalNavDisplayId.current != configuredId || isNestedSplitModeSuppressed()) return
+        }
         if (!SplitMode.isEnabled) return
         val currentEntry = entries.last()
         LaunchedEffect(currentEntry.contentKey) {

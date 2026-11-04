@@ -68,6 +68,7 @@ import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.scene.rememberNavigationEventState
 import androidx.navigation3.scene.rememberSceneState
+import androidx.navigation3.splitmode.LocalNavDisplayId
 import androidx.navigation3.splitmode.LocalNavDisplaySplitModeHook
 import androidx.navigation3.splitmode.usesSplitPaneRootInsets
 import androidx.navigation3.ui.NavDisplay.popTransitionSpec
@@ -292,27 +293,17 @@ public fun <T : Any> NavDisplay(
 }
 
 /**
- * A nav display that renders and animates between different [Scene]s, each of which can render one
- * or more [NavEntry]s.
+ * A nav display overload without a `navDisplayId`.
  *
- * The [Scene]s are calculated with the given list of [SceneStrategy] in the order of the list. If
- * no [Scene] is calculated, the fallback will be to a [SinglePaneSceneStrategy].
+ * This overload keeps the parameter order of previous releases, so existing source calls that
+ * pass [modifier] or other parameters positionally continue to compile. It delegates to the
+ * overload with an explicit `navDisplayId` by passing `null`, which keeps split mode limited to
+ * the outermost NavDisplay unless
+ * [androidx.navigation3.splitmode.SplitModeConfig.homeNavigationId] is also `null`.
  *
- * It is allowable for different [Scene]s to render the same [NavEntry]s, perhaps on some conditions
- * as determined by the [sceneStrategies] based on window size, form factor, other arbitrary logic.
- *
- * If this happens, and these [Scene]s are rendered at the same time due to animation or predictive
- * back, then the content for the [NavEntry] will only be rendered in the most recent [Scene] that
- * is the target for being the current scene as determined by [sceneStrategies]. This enforces a
- * unique invocation of each [NavEntry], even if it is displayable by two different [Scene]s.
- *
- * By default, AnimatedContent transitions are prioritized in this order:
- * ```
- * transitioning [NavEntry.metadata] > current [Scene.metadata] > NavDisplay defaults
- * ```
- *
- * However, a [Scene.metadata] does have the ability to override [NavEntry.metadata]. Nevertheless,
- * the final fallback will always be the NavDisplay's default transitions.
+ * Callers that need to match
+ * [androidx.navigation3.splitmode.SplitModeConfig.homeNavigationId] should use the overload with
+ * the `navDisplayId` parameter instead.
  *
  * @param backStack the collection of keys that represents the state that needs to be handled
  * @param modifier the modifier to be applied to the layout.
@@ -361,36 +352,136 @@ public fun <T : Any> NavDisplay(
         defaultPredictivePopTransitionSpec(),
     entryProvider: (key: T) -> NavEntry<T>,
 ) {
-    require(backStack.isNotEmpty()) { "NavDisplay backstack cannot be empty" }
-
-    val splitMode =
-        LocalNavDisplaySplitModeHook.current.rememberBackStackHookResult(
-            backStack = backStack,
-            sceneStrategies = sceneStrategies,
-            entryDecorators = entryDecorators,
-            entryProvider = entryProvider,
-            onBack = onBack,
-        )
-    val entries =
-        rememberDecoratedNavEntries(
-            backStack = splitMode.effectiveBackStack,
-            entryDecorators = splitMode.effectiveEntryDecorators,
-            entryProvider = splitMode.effectiveEntryProvider,
-        )
-
     NavDisplay(
-        entries = entries,
-        sceneStrategies = splitMode.effectiveSceneStrategies,
-        sceneDecoratorStrategies = sceneDecoratorStrategies,
-        sharedTransitionScope = sharedTransitionScope,
+        backStack = backStack,
+        navDisplayId = null,
         modifier = modifier,
         contentAlignment = contentAlignment,
+        onBack = onBack,
+        entryDecorators = entryDecorators,
+        sceneStrategies = sceneStrategies,
+        sceneDecoratorStrategies = sceneDecoratorStrategies,
+        sharedTransitionScope = sharedTransitionScope,
         sizeTransform = sizeTransform,
         transitionSpec = transitionSpec,
         popTransitionSpec = popTransitionSpec,
         predictivePopTransitionSpec = predictivePopTransitionSpec,
-        onBack = splitMode.effectiveOnBack,
+        entryProvider = entryProvider,
     )
+}
+
+/**
+ * A nav display that renders and animates between different [Scene]s, each of which can render one
+ * or more [NavEntry]s.
+ *
+ * The [Scene]s are calculated with the given list of [SceneStrategy] in the order of the list. If
+ * no [Scene] is calculated, the fallback will be to a [SinglePaneSceneStrategy].
+ *
+ * It is allowable for different [Scene]s to render the same [NavEntry]s, perhaps on some conditions
+ * as determined by the [sceneStrategies] based on window size, form factor, other arbitrary logic.
+ *
+ * If this happens, and these [Scene]s are rendered at the same time due to animation or predictive
+ * back, then the content for the [NavEntry] will only be rendered in the most recent [Scene] that
+ * is the target for being the current scene as determined by [sceneStrategies]. This enforces a
+ * unique invocation of each [NavEntry], even if it is displayable by two different [Scene]s.
+ *
+ * By default, AnimatedContent transitions are prioritized in this order:
+ * ```
+ * transitioning [NavEntry.metadata] > current [Scene.metadata] > NavDisplay defaults
+ * ```
+ *
+ * However, a [Scene.metadata] does have the ability to override [NavEntry.metadata]. Nevertheless,
+ * the final fallback will always be the NavDisplay's default transitions.
+ *
+ * @param backStack the collection of keys that represents the state that needs to be handled
+ * @param navDisplayId identifier for this NavDisplay instance. When non-null, it is provided via
+ *   [androidx.navigation3.splitmode.LocalNavDisplayId] so that
+ *   [androidx.navigation3.splitmode.SplitModeConfig.homeNavigationId] can match this instance.
+ *   When null, this NavDisplay only activates split mode when homeNavigationId is also null (use
+ *   outermost). Mirrors the native easy_go.json homeNavigationId semantics. Callers that do not
+ *   need an identifier should use the overload without this parameter, which is equivalent to
+ *   passing null.
+ * @param modifier the modifier to be applied to the layout.
+ * @param contentAlignment The [Alignment] of the [AnimatedContent]
+ * @param onBack a callback for handling system back press. By default, this pops a single item off
+ *   of the given back stack if it is a [MutableList], otherwise you should provide this parameter.
+ * @param entryDecorators list of [NavEntryDecorator] to add information to the entry content
+ * @param sceneStrategies the list of [SceneStrategy] to determine which scene to render a list of
+ *   entries.
+ * @param sceneDecoratorStrategies list of [SceneDecoratorStrategy] to add content to the scene.
+ * @param sharedTransitionScope the [SharedTransitionScope] to allow transitions between scenes.
+ * @param sizeTransform the [SizeTransform] for the [AnimatedContent].
+ * @param transitionSpec Default [ContentTransform] when navigating to [NavEntry]s.
+ * @param popTransitionSpec Default [ContentTransform] when popping [NavEntry]s.
+ * @param predictivePopTransitionSpec Default [ContentTransform] when popping with predictive back
+ *   [NavEntry]s.
+ * @param entryProvider lambda used to construct each possible [NavEntry]
+ * @sample androidx.navigation3.ui.samples.SceneNav
+ * @sample androidx.navigation3.ui.samples.SceneNavSharedEntrySample
+ * @sample androidx.navigation3.ui.samples.SceneNavSharedElementSample
+ */
+@Composable
+public fun <T : Any> NavDisplay(
+    backStack: List<T>,
+    navDisplayId: String?,
+    modifier: Modifier = Modifier,
+    contentAlignment: Alignment = Alignment.TopStart,
+    onBack: () -> Unit = {
+        if (backStack is MutableList<T>) {
+            backStack.removeLastOrNull()
+        }
+    },
+    entryDecorators: List<NavEntryDecorator<T>> =
+        listOf(rememberSaveableStateHolderNavEntryDecorator()),
+    sceneStrategies: List<SceneStrategy<T>> = listOf(SinglePaneSceneStrategy()),
+    sceneDecoratorStrategies: List<SceneDecoratorStrategy<T>> = emptyList(),
+    sharedTransitionScope: SharedTransitionScope? = null,
+    sizeTransform: SizeTransform? = null,
+    transitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform =
+        defaultTransitionSpec(),
+    popTransitionSpec: AnimatedContentTransitionScope<Scene<T>>.() -> ContentTransform =
+        defaultPopTransitionSpec(),
+    predictivePopTransitionSpec:
+        AnimatedContentTransitionScope<Scene<T>>.(
+            @NavigationEvent.SwipeEdge Int
+        ) -> ContentTransform =
+        defaultPredictivePopTransitionSpec(),
+    entryProvider: (key: T) -> NavEntry<T>,
+) {
+    // OHOS-LOCAL: provide navDisplayId via LocalNavDisplayId so SplitModeConfig.homeNavigationId
+    // can match this NavDisplay instance.
+    CompositionLocalProvider(LocalNavDisplayId provides navDisplayId) {
+        require(backStack.isNotEmpty()) { "NavDisplay backstack cannot be empty" }
+
+        val splitMode =
+            LocalNavDisplaySplitModeHook.current.rememberBackStackHookResult(
+                backStack = backStack,
+                sceneStrategies = sceneStrategies,
+                entryDecorators = entryDecorators,
+                entryProvider = entryProvider,
+                onBack = onBack,
+            )
+        val entries =
+            rememberDecoratedNavEntries(
+                backStack = splitMode.effectiveBackStack,
+                entryDecorators = splitMode.effectiveEntryDecorators,
+                entryProvider = splitMode.effectiveEntryProvider,
+            )
+
+        NavDisplay(
+            entries = entries,
+            sceneStrategies = splitMode.effectiveSceneStrategies,
+            sceneDecoratorStrategies = sceneDecoratorStrategies,
+            sharedTransitionScope = sharedTransitionScope,
+            modifier = modifier,
+            contentAlignment = contentAlignment,
+            sizeTransform = sizeTransform,
+            transitionSpec = transitionSpec,
+            popTransitionSpec = popTransitionSpec,
+            predictivePopTransitionSpec = predictivePopTransitionSpec,
+            onBack = splitMode.effectiveOnBack,
+        )
+    }
 }
 
 /**

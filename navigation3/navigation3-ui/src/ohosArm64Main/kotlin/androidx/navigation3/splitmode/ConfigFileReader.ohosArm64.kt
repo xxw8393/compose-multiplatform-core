@@ -20,3 +20,6 @@ internal actual fun readConfigFileContent(fileName: String): String? {
     }
     return bytes.decodeToString()
 }
+
+internal actual fun loadSplitModeConfigFromPlatform(): SplitModeConfig? =
+    SplitModeConfigLoader.loadFromFile()

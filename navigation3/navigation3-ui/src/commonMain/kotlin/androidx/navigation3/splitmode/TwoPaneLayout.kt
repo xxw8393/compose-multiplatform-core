@@ -17,6 +17,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
@@ -82,13 +83,17 @@ internal fun <T : Any> TwoPaneLayout(
     modifier: Modifier = Modifier
 ) {
     val density = LocalDensity.current
-    val dividerColor = if (isSystemInDarkTheme()) SplitDividerColorDark else SplitDividerColorLight
+    val isDarkTheme = isSystemInDarkTheme()
+    val dividerColor = config.splitDividerColor?.let { customColor ->
+        if (isDarkTheme) customColor.dark ?: customColor.light ?: SplitDividerColorDark
+        else customColor.light ?: customColor.dark ?: SplitDividerColorLight
+    } ?: if (isDarkTheme) SplitDividerColorDark else SplitDividerColorLight
     val dividerWidth = with(density) { 1.toDp() }
     val windowSize = LocalWindowInfo.current.containerSize
-    val dividerWidthPx = with(density) { dividerWidth.toPx().toInt() }
-    val paneHeightPx = windowSize.height
-    val windowWidth = with(density) { windowSize.width.toDp() }
+    val dividerWidthPx =
+        if (config.disableDivider) 0 else with(density) { dividerWidth.toPx().toInt() }
     val isTwoPane = layoutMode == SplitModeLayoutMode.TwoPane
+
     val isSinglePane = layoutMode == SplitModeLayoutMode.SinglePane
     val isDetailFullScreen = layoutMode == SplitModeLayoutMode.DetailFullScreen
     var snappedRatio by remember(paneOptions, paneConfigurationKey, isTwoPane) {
@@ -116,25 +121,10 @@ internal fun <T : Any> TwoPaneLayout(
         } else {
             clampSplitRatio(paneOptions.ratio)
         }
-    val splitHomeWidthPx = (windowSize.width * effectiveRatio).toInt()
-    val splitDetailWidthPx = maxOf(0, windowSize.width - splitHomeWidthPx - dividerWidthPx)
     val showHomeInSinglePane = isSinglePane && currentEntry.contentKey == homeEntry.contentKey
     val showDetailInSinglePane = isSinglePane && !showHomeInSinglePane
-    val targetHomePaneWidthPx =
-        when {
-            isDetailFullScreen || showDetailInSinglePane -> 0
-            showHomeInSinglePane -> windowSize.width
-            else -> splitHomeWidthPx
-        }
-    val targetDetailPaneWidthPx =
-        when {
-            isDetailFullScreen || showDetailInSinglePane -> windowSize.width
-            showHomeInSinglePane -> 0
-            else -> splitDetailWidthPx
-        }
-    val targetDividerWidth = if (isTwoPane) dividerWidth else 0.dp
-    val targetHomePaneWidth = with(density) { targetHomePaneWidthPx.toDp() }
-    val targetDetailPaneWidth = with(density) { targetDetailPaneWidthPx.toDp() }
+    val targetDividerWidth = if (isTwoPane && !config.disableDivider) dividerWidth else 0.dp
+
 
     var previousLayoutMode by remember { mutableStateOf(layoutMode) }
     val closingSplitToSinglePane =
@@ -143,16 +133,6 @@ internal fun <T : Any> TwoPaneLayout(
     val homeWidthAnimation = if (isDragging) snap<Dp>() else tween(durationMillis = 260)
     val detailWidthAnimation = if (isDragging) snap<Dp>() else tween(durationMillis = 260)
     val dividerWidthAnimation = tween<Dp>(durationMillis = 180)
-    val animatedHomePaneWidth by animateDpAsState(
-        targetValue = targetHomePaneWidth,
-        animationSpec = homeWidthAnimation,
-        label = "split_home_width"
-    )
-    val animatedDetailPaneWidth by animateDpAsState(
-        targetValue = targetDetailPaneWidth,
-        animationSpec = detailWidthAnimation,
-        label = "split_detail_width"
-    )
     val animatedDividerWidth by animateDpAsState(
         targetValue = targetDividerWidth,
         animationSpec = dividerWidthAnimation,
@@ -162,44 +142,84 @@ internal fun <T : Any> TwoPaneLayout(
         previousLayoutMode = layoutMode
     }
 
-    val homePaneWidth =
-        if (closingSplitToSinglePane && showDetailInSinglePane) {
-            0.dp
-        } else {
-            animatedHomePaneWidth
-        }
-    val detailPaneWidth =
-        if (closingSplitToSinglePane && showHomeInSinglePane) {
-            0.dp
-        } else {
-            animatedDetailPaneWidth
-        }
-    val dividerPaneWidth =
-        if (homePaneWidth == 0.dp || detailPaneWidth == 0.dp) {
-            0.dp
-        } else {
-            animatedDividerWidth
-        }
-    val homePaneWidthForConfig = with(density) { homePaneWidth.toPx().toInt() }
-    val detailPaneWidthForConfig = with(density) { detailPaneWidth.toPx().toInt() }
-    val keepHomeMeasuredAtSplitWidth =
-        !showHomeInSinglePane &&
-            !showDetailInSinglePane &&
-            homePaneWidthForConfig < splitHomeWidthPx
-    val homeContentWidthPx =
-        if (keepHomeMeasuredAtSplitWidth) splitHomeWidthPx else homePaneWidthForConfig
-    val homeContentWidth =
-        if (keepHomeMeasuredAtSplitWidth) with(density) { homeContentWidthPx.toDp() } else null
-    val shouldComposeHomePane =
-        (!showDetailInSinglePane && !(isDetailFullScreen && homeEntry.contentKey == currentEntry.contentKey)) ||
-            homePaneWidth > 0.dp
-    val shouldComposeDetailPane =
-        isDetailFullScreen || showDetailInSinglePane ||
-            layoutMode == SplitModeLayoutMode.TwoPane ||
-            detailPaneWidth > 0.dp
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        // Use actual container constraints instead of window size so that inner NavDisplays
+        // (selected via homeNavigationId) compute pane widths from their real container size,
+        // not the full window. For the outer NavDisplay, fillMaxSize makes constraints == window
+        // size, so behavior is unchanged.
+        // Guard against unbounded constraints (e.g. inside scrollable containers) by falling back
+        // to window size, matching the original behavior.
+        val containerWidthPx = if (maxWidth.value.isFinite()) with(density) { maxWidth.toPx().toInt() } else windowSize.width
+        val containerHeightPx = if (maxHeight.value.isFinite()) with(density) { maxHeight.toPx().toInt() } else windowSize.height
+        val containerWidth = if (maxWidth.value.isFinite()) maxWidth else with(density) { windowSize.width.toDp() }
+        val paneHeightPx = containerHeightPx
+        val splitHomeWidthPx = (containerWidthPx * effectiveRatio).toInt()
+        val splitDetailWidthPx = maxOf(0, containerWidthPx - splitHomeWidthPx - dividerWidthPx)
 
-    Box(modifier = modifier.fillMaxSize()) {
+        val targetHomePaneWidthPx =
+            when {
+                isDetailFullScreen || showDetailInSinglePane -> 0
+                showHomeInSinglePane -> containerWidthPx
+                else -> splitHomeWidthPx
+            }
+        val targetDetailPaneWidthPx =
+            when {
+                isDetailFullScreen || showDetailInSinglePane -> containerWidthPx
+                showHomeInSinglePane -> 0
+                else -> splitDetailWidthPx
+            }
+        val targetHomePaneWidth = with(density) { targetHomePaneWidthPx.toDp() }
+        val targetDetailPaneWidth = with(density) { targetDetailPaneWidthPx.toDp() }
+
+        val animatedHomePaneWidth by animateDpAsState(
+            targetValue = targetHomePaneWidth,
+            animationSpec = homeWidthAnimation,
+            label = "split_home_width"
+        )
+        val animatedDetailPaneWidth by animateDpAsState(
+            targetValue = targetDetailPaneWidth,
+            animationSpec = detailWidthAnimation,
+            label = "split_detail_width"
+        )
+
+        val homePaneWidth =
+            if (closingSplitToSinglePane && showDetailInSinglePane) {
+                0.dp
+            } else {
+                animatedHomePaneWidth
+            }
+        val detailPaneWidth =
+            if (closingSplitToSinglePane && showHomeInSinglePane) {
+                0.dp
+            } else {
+                animatedDetailPaneWidth
+            }
+        val dividerPaneWidth =
+            if (homePaneWidth == 0.dp || detailPaneWidth == 0.dp) {
+                0.dp
+            } else {
+                animatedDividerWidth
+            }
+        val homePaneWidthForConfig = with(density) { homePaneWidth.toPx().toInt() }
+        val detailPaneWidthForConfig = with(density) { detailPaneWidth.toPx().toInt() }
+        val keepHomeMeasuredAtSplitWidth =
+            !showHomeInSinglePane &&
+                !showDetailInSinglePane &&
+                homePaneWidthForConfig < splitHomeWidthPx
+        val homeContentWidthPx =
+            if (keepHomeMeasuredAtSplitWidth) splitHomeWidthPx else homePaneWidthForConfig
+        val homeContentWidth =
+            if (keepHomeMeasuredAtSplitWidth) with(density) { homeContentWidthPx.toDp() } else null
+        val shouldComposeHomePane =
+            (!showDetailInSinglePane && !(isDetailFullScreen && homeEntry.contentKey == currentEntry.contentKey)) ||
+                homePaneWidth > 0.dp
+        val shouldComposeDetailPane =
+            isDetailFullScreen || showDetailInSinglePane ||
+                layoutMode == SplitModeLayoutMode.TwoPane ||
+                detailPaneWidth > 0.dp
+
         // Pre-compute right pane size and offset from effectiveRatio at layout time so that
+
         // dialogs opened on the first frame already center correctly in the right pane,
         // without waiting for onSizeChanged / onGloballyPositioned callbacks.
         val precomputedRightPaneSize: IntSize
@@ -210,7 +230,7 @@ internal fun <T : Any> TwoPaneLayout(
                 precomputedRightPaneOffset = IntOffset(splitHomeWidthPx + dividerWidthPx, 0)
             }
             isDetailFullScreen || showDetailInSinglePane -> {
-                precomputedRightPaneSize = IntSize(windowSize.width, paneHeightPx)
+                precomputedRightPaneSize = IntSize(containerWidthPx, paneHeightPx)
                 precomputedRightPaneOffset = IntOffset.Zero
             }
             else -> {
@@ -284,7 +304,7 @@ internal fun <T : Any> TwoPaneLayout(
             PaneBox(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .width(detailPaneWidth.coerceAtLeast(0.dp).coerceAtMost(windowWidth))
+                    .width(detailPaneWidth.coerceAtLeast(0.dp).coerceAtMost(containerWidth))
                     .fillMaxHeight()
                     .trackSplitPaneInteractions(SplitPane.Right)
                     .onSizeChanged { rightPaneSize = it }
@@ -364,7 +384,7 @@ internal fun <T : Any> TwoPaneLayout(
                     .offset(x = homePaneWidth - (dragHotzoneWidth - dividerPaneWidth) / 2)
                     .width(dragHotzoneWidth)
                     .fillMaxHeight()
-                    .pointerInput(paneOptions, paneConfigurationKey, windowSize.width) {
+                    .pointerInput(paneOptions, paneConfigurationKey, containerWidthPx) {
                         detectHorizontalDragGestures(
                             onDragStart = {
                                 previewRatio = snappedRatio
@@ -380,9 +400,9 @@ internal fun <T : Any> TwoPaneLayout(
                                 isDragging = false
                             },
                             onHorizontalDrag = { _, dragAmount ->
-                                if (windowSize.width > 0) {
+                                if (containerWidthPx > 0) {
                                     previewRatio = clampSplitRatio(
-                                        previewRatio + dragAmount / windowSize.width.toFloat()
+                                        previewRatio + dragAmount / containerWidthPx.toFloat()
                                     )
                                 }
                             },

@@ -6,6 +6,12 @@
 package androidx.navigation3.splitmode
 
 /**
+ * Loads split mode config from the platform-specific source.
+ * OHOS reads from cmp_assets/multi_device_config.json; other platforms return null.
+ */
+internal expect fun loadSplitModeConfigFromPlatform(): SplitModeConfig?
+
+/**
  * Global runtime configuration holder for split mode.
  *
  * Notes:
@@ -24,7 +30,7 @@ public object SplitMode {
         }
 
     internal fun ensureConfigLoaded(
-        loader: () -> SplitModeConfig? = { SplitModeConfigLoader.loadFromFile() }
+        loader: () -> SplitModeConfig? = { loadSplitModeConfigFromPlatform() }
     ): SplitModeConfig {
         if (!isConfigInitialized) {
             loadedConfig = loader() ?: SplitModeConfig.Disabled
