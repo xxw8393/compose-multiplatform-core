@@ -162,16 +162,21 @@ internal object SplitModeNavDisplayHookImpl : NavDisplaySplitModeHook {
             effectiveSceneStrategies = effectiveSceneStrategies,
             effectiveBackStack = effectiveBackStack,
             effectiveEntryDecorators = effectiveEntryDecorators,
-            effectiveOnBack = {
-                popBackStackForSplitMode(
-                    sourceBackStack = backStack,
-                    effectiveBackStack = effectiveBackStack,
-                    config = splitModeConfig,
-                    isSplitModeEnabled = isSplitModeEnabled,
-                    entryProvider = entryProvider,
-                    fallbackOnBack = onBack,
-                )
-            },
+            effectiveOnBack =
+                if (handlesSplitBackStack) {
+                    {
+                        popBackStackForSplitMode(
+                            sourceBackStack = backStack,
+                            effectiveBackStack = effectiveBackStack,
+                            config = splitModeConfig,
+                            isSplitModeEnabled = true,
+                            entryProvider = entryProvider,
+                            fallbackOnBack = onBack,
+                        )
+                    }
+                } else {
+                    onBack
+                },
             effectiveEntryProvider = effectiveEntryProvider,
         )
     }

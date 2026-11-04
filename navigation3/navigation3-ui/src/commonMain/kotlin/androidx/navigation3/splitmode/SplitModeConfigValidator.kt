@@ -201,61 +201,11 @@ internal object SplitModeConfigValidator {
         warnings: MutableList<String>,
     ): List<String> {
         val rawValue = fieldValues[fieldName] ?: return emptyList()
-        if (!rawValue.startsWith("[") || !rawValue.endsWith("]")) {
-            errors += "Field '$fieldName' must be an array of strings, but was: $rawValue"
-            return emptyList()
+        val items = SplitModeJsonObjects.parseStringArray(rawValue, warnings, fieldName)
+        if (items == null) {
+            errors += "Field '$fieldName' was invalid and has been ignored."
         }
-
-        val arrayContent = rawValue.substring(1, rawValue.length - 1).trim()
-        if (arrayContent.isEmpty()) return emptyList()
-
-        val items = mutableListOf<String>()
-        var index = 0
-        while (index < arrayContent.length) {
-            while (
-                index < arrayContent.length &&
-                    (arrayContent[index].isWhitespace() || arrayContent[index] == ',')
-            ) {
-                index++
-            }
-            if (index >= arrayContent.length) break
-            if (arrayContent[index] != '"') {
-                errors +=
-                    "Field '$fieldName' must contain only strings, but found: ${arrayContent.substring(index)}"
-                return emptyList()
-            }
-
-            val start = index + 1
-            var end = start
-            var escaping = false
-            while (end < arrayContent.length) {
-                val ch = arrayContent[end]
-                when {
-                    escaping -> escaping = false
-                    ch == '\\' -> escaping = true
-                    ch == '"' -> break
-                }
-                end++
-            }
-            if (end >= arrayContent.length) {
-                errors += "Field '$fieldName' contains an unterminated string value."
-                return emptyList()
-            }
-
-            val value = arrayContent.substring(start, end).trim()
-            if (value.isEmpty()) {
-                warnings += "Field '$fieldName' contains a blank page name that will be ignored."
-            } else {
-                items += value
-            }
-            index = end + 1
-        }
-
-        val deduplicated = LinkedHashSet(items).toList()
-        if (deduplicated.size != items.size) {
-            warnings += "Field '$fieldName' contains duplicate page names; duplicates were removed."
-        }
-        return deduplicated
+        return items ?: emptyList()
     }
 
     private fun parseSplitPaneOptions(

@@ -18,6 +18,7 @@ internal object SplitModeJsonObjects {
     /**
      * Parses a JSON string array like `["a", "b"]` into a list of strings.
      * Returns null (with a warning) when the input is not a valid array.
+     * Deduplicates items (preserving order) and warns on duplicates.
      */
     fun parseStringArray(
         rawValue: String,
@@ -68,7 +69,11 @@ internal object SplitModeJsonObjects {
             }
             index = end + 1
         }
-        return items
+        val deduplicated = LinkedHashSet(items).toList()
+        if (deduplicated.size != items.size) {
+            warnings += "Field '$fieldName' contains duplicate items; duplicates were removed."
+        }
+        return deduplicated
     }
 
     /**

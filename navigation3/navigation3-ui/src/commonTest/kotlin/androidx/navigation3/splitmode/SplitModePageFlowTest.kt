@@ -26,7 +26,6 @@ class SplitModePageFlowTest {
     @AfterTest
     fun tearDown() {
         SplitModePaneNavigationTracker.resetForTests()
-        SplitFlowBlankLog.resetForTests()
     }
 
     // ── Test helpers ──────────────────────────────────────────────────────────
