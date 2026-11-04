@@ -71,12 +71,21 @@ public class TwoPaneSceneStrategy<T : Any> internal constructor(
         val paneState = resolveTwoPaneState(entries, config)
         val homeEntry = paneState.leftEntry
         val isCurrentFullScreen = fullScreenResolver.isFullScreenEntry(currentEntry)
+        // Shopping mode stays in TwoPane even when the right pane is null (placeholder),
+        // to avoid SinglePane <-> TwoPane toggling causing nested AnimatedContent white screens.
         val canUseTwoPane = canNormalizeBackStack
+        // Page-pairs mode keeps the TwoPaneScene even when unmatched (single-pane) so the
+        // previous pane arrangement is remembered for the next matched transition.
+        val keepSplitSceneForPagePairs =
+            canNormalizeBackStack && config.effectivePagePairs.isNotEmpty()
 
         val layoutMode =
             when {
-                isCurrentFullScreen && canUseTwoPane -> SplitModeLayoutMode.DetailFullScreen
-                canUseTwoPane -> SplitModeLayoutMode.TwoPane
+                isCurrentFullScreen && canUseTwoPane && paneState.useTwoPane ->
+                    SplitModeLayoutMode.DetailFullScreen
+                canUseTwoPane && paneState.useTwoPane -> SplitModeLayoutMode.TwoPane
+                // Shopping mode with null right pane still enters TwoPane to keep the scene stable.
+                canUseTwoPane && config.isShoppingMode -> SplitModeLayoutMode.TwoPane
                 else -> SplitModeLayoutMode.SinglePane
             }
 
@@ -84,7 +93,10 @@ public class TwoPaneSceneStrategy<T : Any> internal constructor(
             layoutMode == SplitModeLayoutMode.SinglePane &&
                 singlePaneBridgeState?.shouldRenderBridge(entries) == true
 
-        if (layoutMode == SplitModeLayoutMode.SinglePane && !useSplitSceneForSinglePane) {
+        if (layoutMode == SplitModeLayoutMode.SinglePane &&
+            !useSplitSceneForSinglePane &&
+            !keepSplitSceneForPagePairs
+        ) {
             return null
         }
 
@@ -113,8 +125,8 @@ public class TwoPaneSceneStrategy<T : Any> internal constructor(
             config = config,
             paneOptions = paneOptions,
             paneConfigurationKey = paneConfigurationKey,
-            useStableSceneKey = canUseTwoPane || useSplitSceneForSinglePane,
-            disableSceneTransitions = canUseTwoPane || useSplitSceneForSinglePane,
+            useStableSceneKey = canUseTwoPane || useSplitSceneForSinglePane || keepSplitSceneForPagePairs,
+            disableSceneTransitions = canUseTwoPane || useSplitSceneForSinglePane || keepSplitSceneForPagePairs,
         )
     }
 
@@ -396,10 +408,6 @@ private val DEFAULT_HOME_PAGE_BLACKLIST = listOf("guide", "load", "splash", "log
 private val DEFAULT_HOME_PAGE_WHITELIST_NORMALIZED = DEFAULT_HOME_PAGE_WHITELIST.map(::normalizePageName)
 private val DEFAULT_HOME_PAGE_BLACKLIST_NORMALIZED = DEFAULT_HOME_PAGE_BLACKLIST.map(::normalizePageName)
 
-internal fun <T : Any> getPageName(entry: NavEntry<T>): String {
-    return entry.pageName()
-}
-
 internal fun <T : Any> isHomePage(entry: NavEntry<T>, config: SplitModeConfig): Boolean {
     val pageName = getPageName(entry)
     val normalizedPageName = normalizePageName(pageName)
@@ -492,26 +500,6 @@ internal fun <T : Any> isDetailEntry(
     return true
 }
 
-internal data class TwoPaneState<T : Any>(
-    val leftEntry: NavEntry<T>,
-    val rightEntry: NavEntry<T>?,
-)
-
-internal fun <T : Any> resolveTwoPaneState(
-    entries: List<NavEntry<T>>,
-    config: SplitModeConfig
-): TwoPaneState<T> {
-    val currentEntry = entries.last()
-    val anchorIndex = findSplitHomeEntry(entries, config)
-    if (anchorIndex >= 0) {
-        if (anchorIndex == entries.lastIndex) {
-            return TwoPaneState(leftEntry = entries[anchorIndex], rightEntry = null)
-        }
-        return TwoPaneState(leftEntry = entries[anchorIndex], rightEntry = currentEntry)
-    }
-
-    return TwoPaneState(leftEntry = currentEntry, rightEntry = null)
-}
 
 internal fun <T : Any> findFirstHomeEntry(
     entries: List<NavEntry<T>>,

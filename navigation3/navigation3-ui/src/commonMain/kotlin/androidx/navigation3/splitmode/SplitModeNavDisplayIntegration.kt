@@ -41,17 +41,38 @@ internal fun <T : Any> rememberNormalizedSplitModeBackStack(
 
     val currentBackStack = backStack.toList()
     var previousEffectiveBackStack by remember { mutableStateOf(currentBackStack) }
-    val modeOverride = remember(currentBackStack, previousEffectiveBackStack, config) {
+
+    // Related page key resolver for NavKey-based backStacks.
+    val relatedKeyResolver = LocalRelatedPageKeyResolver.current
+
+    // Page-flow pipeline: materialize -> inject -> override -> normalize.
+    // Order matters: materialize related page before injection, then resolve
+    // the detail mode override, then normalize.
+    @Suppress("UNCHECKED_CAST")
+    val typedResolver = relatedKeyResolver as? ((String) -> T?)
+    val materialized = SplitModeRelatedPage.maybeMaterializeRelatedPage(
+        previousSource = previousEffectiveBackStack,
+        currentSource = currentBackStack,
+        config = config,
+        relatedKeyResolver = typedResolver,
+    )
+    val injected = SplitModeRelatedPage.maybeInjectRelatedPage(
+        backStack = materialized,
+        config = config,
+        entryProvider = entryProvider,
+        relatedKeyResolver = typedResolver,
+    )
+    val modeOverride = remember(injected, previousEffectiveBackStack, config) {
         resolveCurrentDetailModeOverride(
             previousBackStack = previousEffectiveBackStack,
-            currentBackStack = currentBackStack,
+            currentBackStack = injected,
             config = config,
             entryProvider = entryProvider
         )
     }
 
     val normalizedBackStack = normalizeBackStackForSplitMode(
-        backStack = currentBackStack,
+        backStack = injected,
         config = config,
         entryProvider = entryProvider,
         currentDetailModeOverride = modeOverride
@@ -71,8 +92,16 @@ internal fun <T : Any> syncNormalizedBackStack(
     isSplitModeEnabled: Boolean,
 ) {
     if (isSplitModeEnabled && sourceBackStack is MutableList<T> && effectiveBackStack != sourceBackStack) {
-        SideEffect {
-            sourceBackStack.replaceAllWithoutTransientEmpty(effectiveBackStack)
+        // Display-only injection (source size 1, effective size 2) must NOT sync back
+        // to the source stack; the related page is a framework display artifact.
+        val isDisplayOnlyInjection = SplitModeRelatedPage.isDisplayOnlyRelatedInjection(
+            source = sourceBackStack,
+            effective = effectiveBackStack,
+        )
+        if (!isDisplayOnlyInjection) {
+            SideEffect {
+                sourceBackStack.replaceAllWithoutTransientEmpty(effectiveBackStack)
+            }
         }
     }
 }
@@ -80,10 +109,18 @@ internal fun <T : Any> syncNormalizedBackStack(
 internal fun <T : Any> popBackStackForSplitMode(
     sourceBackStack: List<T>,
     effectiveBackStack: List<T>,
+    config: SplitModeConfig,
     isSplitModeEnabled: Boolean,
+    entryProvider: (key: T) -> NavEntry<T>,
     fallbackOnBack: () -> Unit,
 ) {
     if (!isSplitModeEnabled || sourceBackStack !is MutableList<T> || effectiveBackStack.isEmpty()) {
+        fallbackOnBack()
+        return
+    }
+
+    // Home | related landing pair: forward to host (system back / exit).
+    if (SplitModeRelatedPage.shouldIgnoreSplitModePop(effectiveBackStack, config, entryProvider)) {
         fallbackOnBack()
         return
     }
@@ -145,17 +182,30 @@ internal fun <T : Any> normalizeBackStackForSplitMode(
 ): List<T> {
     if (backStack.isEmpty()) return backStack
 
-    val entries = backStack.map(entryProvider)
+    // Shopping mode has its own normalization (left-pane replace folding,
+    // transition page no-fold). Page-pairs mode does not fold by home anchor.
+    if (config.isShoppingMode) {
+        return normalizeShoppingBackStack(
+            backStack = backStack,
+            config = config,
+            entryProvider = entryProvider,
+            currentDetailModeOverride = currentDetailModeOverride,
+        )
+    }
+    if (config.effectivePagePairs.isNotEmpty()) {
+        // Page pairs do not collapse by home anchor.
+        return backStack
+    }
 
-    val anchorIndex = findSplitHomeEntry(entries, config)
+    // Default: home anchor folding (existing behavior).
+    val entries = backStack.map(entryProvider)
+    val anchorIndex = entries.indexOfFirst { isEligibleSplitHomePage(it, config) }
     if (anchorIndex < 0) {
         return backStack
     }
-
     if (anchorIndex == entries.lastIndex) {
         return backStack
     }
-
     if (currentDetailModeOverride == null) {
         return backStack
     }
@@ -167,8 +217,27 @@ internal fun <T : Any> normalizeBackStackForSplitMode(
     ) {
         return backStack.subList(0, anchorIndex + 1) + backStack[currentDetailIndex]
     }
-
     return backStack
+}
+
+/**
+ * Shopping normalization: only folds on Replace with stack depth > 2.
+ * When the previous page is a transition page, does NOT fold (keeps the
+ * transition page in the stack so selection can exclude it from the left pane).
+ */
+private fun <T : Any> normalizeShoppingBackStack(
+    backStack: List<T>,
+    config: SplitModeConfig,
+    entryProvider: (key: T) -> NavEntry<T>,
+    currentDetailModeOverride: DetailNavigationMode?,
+): List<T> {
+    if (backStack.size <= 2) return backStack
+    if (currentDetailModeOverride != DetailNavigationMode.Replace) return backStack
+    val entries = backStack.map(entryProvider)
+    // Previous page is a transition page: do not fold (keep it for right-replace).
+    if (isTransPage(entries[entries.lastIndex - 1], config)) return backStack
+    // Left-pane peer replace: drop the replaced right page.
+    return backStack.dropLast(2) + backStack.last()
 }
 
 private data class SplitModeDetailContext<T : Any>(
@@ -258,6 +327,17 @@ private fun <T : Any> resolveCurrentDetailModeOverride(
         return paneMode
     }
 
+    // Shopping: landing (home|related) then push with unknown pane defaults to Stack,
+    // so a forward push from the right pane keeps the previous page on the left
+    // (right-push-left). Left-pane peer switches are still handled above via the
+    // explicit SplitPane.Left -> Replace interaction signal.
+    if (config.isShoppingMode &&
+        SplitModeRelatedPage.isShoppingHomeRelatedRoot(previousBackStack, config, entryProvider) &&
+        currentBackStack.size == previousBackStack.size + 1
+    ) {
+        return DetailNavigationMode.Stack
+    }
+
     // If the visible detail chain was extended from the same split-mode home anchor and there is
     // no contrary interaction signal, prefer preserving the existing detail stack. This avoids
     // collapsing rememberSaveable state when a right-pane navigation happens before the pane
@@ -272,4 +352,3 @@ private fun resolveDetailModeFromInteractionPane(): DetailNavigationMode? {
         null -> null
     }
 }
-

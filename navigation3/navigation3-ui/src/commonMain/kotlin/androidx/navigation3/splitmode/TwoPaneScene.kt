@@ -42,15 +42,42 @@ internal class TwoPaneScene<T : Any>(
     /**
      * Scene identity is based on the home key only so detail changes do not
      * recreate the whole scene and flash the home pane.
+     *
+     * Shopping mode anchors to the configured homePage name (or a constant)
+     * so detail changes do not rebuild the scene. Page-pairs mode anchors to
+     * [PAGE_PAIRS_SCENE_ANCHOR] so unmatched/matched transitions keep the same
+     * scene and the previous pane arrangement is remembered.
      */
     override val key: Any =
         if (useStableSceneKey) {
-            SplitModeSceneKey(
-                mode = SplitModeLayoutMode.TwoPane,
-                homeKey = homeEntry.contentKey,
-                currentKey = homeEntry.contentKey,
-                detailKey = null
-            )
+            when {
+                config.isShoppingMode -> {
+                    val anchor = config.homePage?.let { normalizeSplitPageName(it) }
+                        ?: SHOPPING_SCENE_ANCHOR
+                    SplitModeSceneKey(
+                        mode = SplitModeLayoutMode.TwoPane,
+                        homeKey = anchor,
+                        currentKey = anchor,
+                        detailKey = null
+                    )
+                }
+                config.effectivePagePairs.isNotEmpty() -> {
+                    SplitModeSceneKey(
+                        mode = SplitModeLayoutMode.TwoPane,
+                        homeKey = PAGE_PAIRS_SCENE_ANCHOR,
+                        currentKey = PAGE_PAIRS_SCENE_ANCHOR,
+                        detailKey = null
+                    )
+                }
+                else -> {
+                    SplitModeSceneKey(
+                        mode = SplitModeLayoutMode.TwoPane,
+                        homeKey = homeEntry.contentKey,
+                        currentKey = homeEntry.contentKey,
+                        detailKey = null
+                    )
+                }
+            }
         } else {
             SplitModeSceneKey(
                 mode = layoutMode,
@@ -83,16 +110,22 @@ internal class TwoPaneScene<T : Any>(
         }
 
     override val content: @Composable () -> Unit = {
-        // In right full-screen mode, home stays composed for state retention but is hidden.
-        // Downgrade its lifecycle while hidden.
+        // Lifecycle clamping:
+        // - DetailFullScreen with hidden home: home -> CREATED (existing behavior)
+        // - Shopping TwoPane with both panes visible: home -> STARTED (visible but not RESUMED)
+        // - Otherwise: no override (right pane stays RESUMED)
+        val bothPanesVisible = layoutMode == SplitModeLayoutMode.TwoPane &&
+            detailEntry != null &&
+            homeEntry.contentKey != currentEntry.contentKey
         val lifecycleOverrides =
-            if (
+            when {
                 layoutMode == SplitModeLayoutMode.DetailFullScreen &&
-                    homeEntry.contentKey != currentEntry.contentKey
-            ) {
-                mapOf(homeEntry.contentKey to Lifecycle.State.CREATED)
-            } else {
-                emptyMap()
+                    homeEntry.contentKey != currentEntry.contentKey ->
+                    mapOf(homeEntry.contentKey to Lifecycle.State.CREATED)
+                layoutMode == SplitModeLayoutMode.TwoPane &&
+                    config.isShoppingMode && bothPanesVisible ->
+                    mapOf(homeEntry.contentKey to Lifecycle.State.STARTED)
+                else -> emptyMap()
             }
         CompositionLocalProvider(
             LocalIsInsideSplitMode provides true,
@@ -145,7 +178,8 @@ internal class TwoPaneScene<T : Any>(
             layoutMode == other.layoutMode &&
             paneOptions == other.paneOptions &&
             paneConfigurationKey == other.paneConfigurationKey &&
-            detailEntry?.contentKey == other.detailEntry?.contentKey
+            detailEntry?.contentKey == other.detailEntry?.contentKey &&
+            currentEntry.contentKey == other.currentEntry.contentKey
     }
 
     override fun hashCode(): Int {
@@ -154,6 +188,7 @@ internal class TwoPaneScene<T : Any>(
         result = 31 * result + paneOptions.hashCode()
         result = 31 * result + paneConfigurationKey.hashCode()
         result = 31 * result + (detailEntry?.contentKey?.hashCode() ?: 0)
+        result = 31 * result + currentEntry.contentKey.hashCode()
         return result
     }
 

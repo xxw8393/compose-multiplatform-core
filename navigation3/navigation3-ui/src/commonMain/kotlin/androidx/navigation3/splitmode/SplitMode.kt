@@ -5,6 +5,10 @@
 
 package androidx.navigation3.splitmode
 
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.navigation3.runtime.NavKey
+
 /**
  * Loads split mode config from the platform-specific source.
  * OHOS reads from cmp_assets/multi_device_config.json; other platforms return null.
@@ -32,10 +36,15 @@ public object SplitMode {
     internal fun ensureConfigLoaded(
         loader: () -> SplitModeConfig? = { loadSplitModeConfigFromPlatform() }
     ): SplitModeConfig {
+        // First-frame null does not pin Disabled forever: subsequent compositions
+        // retry the loader until the asset context is ready (design 4.1.2.1).
         if (!isConfigInitialized) {
-            loadedConfig = loader() ?: SplitModeConfig.Disabled
+            val loaded = loader()
+            if (loaded != null) {
+                loadedConfig = loaded
+            }
         }
-        return loadedConfig
+        return if (isConfigInitialized) loadedConfig else SplitModeConfig.Disabled
     }
 
     internal fun resetLoadedConfigForTests() {
@@ -51,3 +60,24 @@ public object SplitMode {
     public val isEnabled: Boolean
         get() = config.enableWideWindowSplit || config.enableSquareWindowSplit
 }
+
+/**
+ * Resolver for creating [NavKey] instances from related page name strings.
+ *
+ * When the backStack uses NavKey-based keys (not String), the framework cannot
+ * cast the `relatedPage` config string to a NavKey. The app provides this resolver
+ * so the framework can inject the related page without manual backStack changes.
+ *
+ * Usage:
+ * ```
+ * CompositionLocalProvider(LocalRelatedPageKeyResolver provides { pageName ->
+ *     when (pageName) {
+ *         "CategoryPage" -> CategoryPage()
+ *         "EditProfilePage" -> EditProfilePage()
+ *         else -> null
+ *     }
+ * }) { NavDisplay(...) }
+ * ```
+ */
+public val LocalRelatedPageKeyResolver: ProvidableCompositionLocal<((String) -> NavKey?)?> =
+    staticCompositionLocalOf { null }
