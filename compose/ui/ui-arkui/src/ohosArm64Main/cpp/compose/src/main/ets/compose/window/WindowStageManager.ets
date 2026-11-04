@@ -243,7 +243,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       } catch (err) {
         ComposeLogger.w(TAG, `WindowStageManager: rotationChange not available (API 19+), using fallback - ${err}`)
         try {
-          display.on("change", this.displayRotationFallbackCallback)
+          display.on('change', this.displayRotationFallbackCallback)
           ComposeLogger.d(TAG, 'WindowStageManager: display change rotation fallback registered')
         } catch (fallbackErr) {
           ComposeLogger.w(TAG, `WindowStageManager: display change rotation fallback not available - ${fallbackErr}`)
@@ -306,7 +306,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     this.appeared = false
 
     try {
-      display.off("change", this.displayRotationFallbackCallback)
+      display.off('change', this.displayRotationFallbackCallback)
     } catch (err) {
       // Not registered when rotationChange (API 19+) is available; ignore.
     }
