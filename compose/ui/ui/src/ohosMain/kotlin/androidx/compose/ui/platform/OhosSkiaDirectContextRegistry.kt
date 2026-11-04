@@ -341,7 +341,13 @@ internal class OhosSkiaDirectContextSession(
                 generation = current.generation + 1,
             )
         }
-        applyGpuSnapshotOnMain(snapshot, directContextState.value)
+        // Atomic gpuSnapshot is visible immediately for draw-time binding checks; Compose
+        // mutableState must publish on Main. Callers include the parallel GL owner
+        // (releaseGpuResourcesOnOwnerThread → disposeDirectContext → before-purge invalidate).
+        dispatchSkiaParallelGpuSnapshot(
+            snapshot = snapshot,
+            preserveDirectContext = true,
+        )
     }
 
     /** Coalesce window for @gen bumps across multiple purges in one hide (~6 frames). */
@@ -400,11 +406,18 @@ internal class OhosSkiaDirectContextSession(
         snapshot: GpuSessionSnapshot,
         orphanContextIdentity: Int? = null,
         clearInactiveImageCaches: Boolean = false,
+        /**
+         * When true, keep [directContextState] as-is (generation / eglReady-only publishes such as
+         * [invalidateImageCacheSession]). Parallel create/dispose paths pass false and publish
+         * `null` so CompositionLocal never exposes the render-thread GL owner.
+         */
+        preserveDirectContext: Boolean = false,
     ) {
         MainDispatcherFactory.getDispatcher().dispatch(
             EmptyCoroutineContext,
             Runnable {
-                applyGpuSnapshotOnMain(snapshot, null, orphanContextIdentity)
+                val context = if (preserveDirectContext) directContextState.value else null
+                applyGpuSnapshotOnMain(snapshot, context, orphanContextIdentity)
                 if (clearInactiveImageCaches) {
                     OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
                     LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(0f)
