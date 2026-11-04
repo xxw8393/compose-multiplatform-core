@@ -3223,7 +3223,11 @@ internal class AccessibilityMediator(
 
         // Sticky Bounds: 为焦点节点维护最后一次有效 bounds，避免 LazyGrid/LazyList 竞态导致
         // ArkUI 在 FOCUSED 事件后回查时拿到 0x0 坐标并触发内置焦点恢复（默认落到 Title）。
-        val rawBounds = semanticsNodeWithAdjustedBounds.adjustedBounds
+        // 恢复 1.9.2（74a10a190e8）的终点 live 重算：缓存 adjustedBounds 在动画 motion-defer /
+        // 纯位移布局（语义不变）后会过期（探针包 -12 实证：切全屏后 78 节点中 66 个报出分栏旧坐标）。
+        // createNodeInfo 是全部查询路径（递归预取/FindByText/单点/FindNext/sendEvent）的公共出口，
+        // 此处一律用实时裁剪坐标；merge 上游时勿回退为缓存值（上游 ca51ef7809a 即缓存写法）。
+        val rawBounds = semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds
         val effectiveAdjustedBounds: androidx.compose.ui.geometry.Rect = if (virtualViewId == accessibilityFocusedId) {
             val nowMs = nowMs
             if (rawBounds.width > 1f && rawBounds.height > 1f) {
