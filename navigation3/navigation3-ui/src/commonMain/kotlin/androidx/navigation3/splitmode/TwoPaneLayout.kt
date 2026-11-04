@@ -231,30 +231,32 @@ internal fun <T : Any> TwoPaneLayout(
         val prevDetail = savedDetailEntry
         val keysChanged = prevHome.contentKey != homeEntry.contentKey ||
             prevDetail?.contentKey != detailEntry?.contentKey
-        if (keysChanged && layoutMode == SplitModeLayoutMode.TwoPane) {
-            val isReplaceTrans = config.isShoppingMode && (
-                (prevDetail != null && isTransPage(prevDetail, config)) ||
-                (detailEntry != null && isTransPage(detailEntry, config))
-            )
-            val leftInteracted =
-                SplitModePaneNavigationTracker.peekRecentInteractionPane() == SplitPane.Left
-            val snapshot = SplitPaneSnapshot(
-                previousLeft = prevHome,
-                previousRight = prevDetail,
-                currentLeft = homeEntry,
-                currentRight = detailEntry,
-                isReplaceTransition = isReplaceTrans,
-                leftPaneInteracted = leftInteracted,
-            )
-            val motion = detectSplitPaneMotion(snapshot)
-            val strip = linkedPaneStripOrNull(
-                motion, prevHome, prevDetail, homeEntry, detailEntry,
-            )
-            if (strip != null) {
-                heldStrip = strip
-                stripAnimatable.snapTo(0f)
-                stripAnimatable.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
-                heldStrip = null
+        if (keysChanged) {
+            if (layoutMode == SplitModeLayoutMode.TwoPane) {
+                val isReplaceTrans = config.isShoppingMode && (
+                    (prevDetail != null && isTransPage(prevDetail, config)) ||
+                    (detailEntry != null && isTransPage(detailEntry, config))
+                )
+                val leftInteracted =
+                    SplitModePaneNavigationTracker.peekRecentInteractionPane() == SplitPane.Left
+                val snapshot = SplitPaneSnapshot(
+                    previousLeft = prevHome,
+                    previousRight = prevDetail,
+                    currentLeft = homeEntry,
+                    currentRight = detailEntry,
+                    isReplaceTransition = isReplaceTrans,
+                    leftPaneInteracted = leftInteracted,
+                )
+                val motion = detectSplitPaneMotion(snapshot)
+                val strip = linkedPaneStripOrNull(
+                    motion, prevHome, prevDetail, homeEntry, detailEntry,
+                )
+                if (strip != null) {
+                    heldStrip = strip
+                    stripAnimatable.snapTo(0f)
+                    stripAnimatable.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
+                    heldStrip = null
+                }
             }
             savedHomeEntry = homeEntry
             savedDetailEntry = detailEntry
