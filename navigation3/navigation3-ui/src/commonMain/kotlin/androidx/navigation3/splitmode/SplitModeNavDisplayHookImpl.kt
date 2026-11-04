@@ -162,19 +162,16 @@ internal object SplitModeNavDisplayHookImpl : NavDisplaySplitModeHook {
             effectiveSceneStrategies = effectiveSceneStrategies,
             effectiveBackStack = effectiveBackStack,
             effectiveEntryDecorators = effectiveEntryDecorators,
-            effectiveOnBack =
-                if (handlesSplitBackStack) {
-                    {
-                        popBackStackForSplitMode(
-                            sourceBackStack = backStack,
-                            effectiveBackStack = effectiveBackStack,
-                            isSplitModeEnabled = true,
-                            fallbackOnBack = onBack,
-                        )
-                    }
-                } else {
-                    onBack
-                },
+            effectiveOnBack = {
+                popBackStackForSplitMode(
+                    sourceBackStack = backStack,
+                    effectiveBackStack = effectiveBackStack,
+                    config = splitModeConfig,
+                    isSplitModeEnabled = isSplitModeEnabled,
+                    entryProvider = entryProvider,
+                    fallbackOnBack = onBack,
+                )
+            },
             effectiveEntryProvider = effectiveEntryProvider,
         )
     }
@@ -196,8 +193,10 @@ internal object SplitModeNavDisplayHookImpl : NavDisplaySplitModeHook {
         }
         if (!SplitMode.isEnabled) return
         val currentEntry = entries.last()
+        val config = SplitMode.config
+        val modeLabel = if (config.isShoppingMode) "shopping" else "navigation"
         LaunchedEffect(currentEntry.contentKey) {
-            kLog.d("[NavDisplay] currentPageName=${currentEntry.pageName()}")
+            kLog.d("[NavDisplay] currentPageName=${currentEntry.pageName()} mode=$modeLabel")
         }
     }
 }

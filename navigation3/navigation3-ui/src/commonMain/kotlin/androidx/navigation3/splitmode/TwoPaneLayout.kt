@@ -6,6 +6,8 @@
 package androidx.navigation3.splitmode
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeOut
@@ -218,9 +220,150 @@ internal fun <T : Any> TwoPaneLayout(
                 layoutMode == SplitModeLayoutMode.TwoPane ||
                 detailPaneWidth > 0.dp
 
-        // Pre-compute right pane size and offset from effectiveRatio at layout time so that
+    // ── LinkedPaneStripHost state ──────────────────────────────────────────────
+    var savedHomeEntry by remember { mutableStateOf(homeEntry) }
+    var savedDetailEntry by remember { mutableStateOf(detailEntry) }
+    var heldStrip by remember { mutableStateOf<LinkedPaneStrip<T>?>(null) }
+    val stripAnimatable = remember { Animatable(1f) }
 
-        // dialogs opened on the first frame already center correctly in the right pane,
+    LaunchedEffect(homeEntry.contentKey, detailEntry?.contentKey) {
+        val prevHome = savedHomeEntry
+        val prevDetail = savedDetailEntry
+        val keysChanged = prevHome.contentKey != homeEntry.contentKey ||
+            prevDetail?.contentKey != detailEntry?.contentKey
+        if (keysChanged && layoutMode == SplitModeLayoutMode.TwoPane) {
+            val isReplaceTrans = config.isShoppingMode && (
+                (prevDetail != null && isTransPage(prevDetail, config)) ||
+                (detailEntry != null && isTransPage(detailEntry, config))
+            )
+            val leftInteracted =
+                SplitModePaneNavigationTracker.peekRecentInteractionPane() == SplitPane.Left
+            val snapshot = SplitPaneSnapshot(
+                previousLeft = prevHome,
+                previousRight = prevDetail,
+                currentLeft = homeEntry,
+                currentRight = detailEntry,
+                isReplaceTransition = isReplaceTrans,
+                leftPaneInteracted = leftInteracted,
+            )
+            val motion = detectSplitPaneMotion(snapshot)
+            val strip = linkedPaneStripOrNull(
+                motion, prevHome, prevDetail, homeEntry, detailEntry,
+            )
+            if (strip != null) {
+                heldStrip = strip
+                stripAnimatable.snapTo(0f)
+                stripAnimatable.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
+                heldStrip = null
+            }
+            savedHomeEntry = homeEntry
+            savedDetailEntry = detailEntry
+        }
+    }
+
+    val stripActive = heldStrip != null && stripAnimatable.value < 1f
+    val stripProgress = stripAnimatable.value
+
+    val enterSlideAnimatable = remember { Animatable(1f) }
+    LaunchedEffect(detailEntry?.contentKey) {
+        if (!stripActive && layoutMode == SplitModeLayoutMode.TwoPane) {
+            val prevDetail = savedDetailEntry
+            val newDetail = detailEntry
+            if (prevDetail != null && newDetail != null &&
+                prevDetail.contentKey != newDetail.contentKey
+            ) {
+                enterSlideAnimatable.snapTo(0f)
+                enterSlideAnimatable.animateTo(1f, tween(800, easing = FastOutSlowInEasing))
+            }
+        }
+    }
+    val enterSlideOffset = if (enterSlideAnimatable.value < 1f && !stripActive) {
+        val slidePx = (splitDetailWidthPx * (1f - enterSlideAnimatable.value)).toInt()
+        with(density) { slidePx.toDp() }
+    } else 0.dp
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        val strip = heldStrip
+        if (stripActive && strip != null) {
+            val placement = linkedPaneStripPlacement(
+                progress = stripProgress,
+                homeWidth = splitHomeWidthPx,
+                detailWidth = splitDetailWidthPx,
+                dividerWidth = dividerWidthPx,
+                isPush = strip.isPush,
+            )
+            if (placement.firstWidth > 0) {
+                PaneBox(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = with(density) { placement.firstOffset.toDp() })
+                        .width(with(density) { placement.firstWidth.toDp() })
+                        .fillMaxHeight()
+                        .clipToBounds(),
+                    enableReducedContainerSize = config.enableReducedContainerSize,
+                    paneWidthPx = placement.firstWidth,
+                    paneHeightPx = paneHeightPx,
+                    originalWidthPx = windowSize.width,
+                    originalHeightPx = windowSize.height,
+                ) {
+                    key(strip.first.contentKey) {
+                        strip.first.Content()
+                    }
+                }
+            }
+            if (placement.secondWidth > 0) {
+                PaneBox(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = with(density) { placement.secondOffset.toDp() })
+                        .width(with(density) { placement.secondWidth.toDp() })
+                        .fillMaxHeight()
+                        .clipToBounds(),
+                    enableReducedContainerSize = config.enableReducedContainerSize,
+                    paneWidthPx = placement.secondWidth,
+                    paneHeightPx = paneHeightPx,
+                    originalWidthPx = windowSize.width,
+                    originalHeightPx = windowSize.height,
+                ) {
+                    key(strip.second.contentKey) {
+                        strip.second.Content()
+                    }
+                }
+            }
+            if (placement.thirdWidth > 0 && placement.thirdOffset < windowSize.width) {
+                PaneBox(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = with(density) { placement.thirdOffset.toDp() })
+                        .width(with(density) { placement.thirdWidth.toDp() })
+                        .fillMaxHeight()
+                        .clipToBounds(),
+                    enableReducedContainerSize = config.enableReducedContainerSize,
+                    paneWidthPx = placement.thirdWidth,
+                    paneHeightPx = paneHeightPx,
+                    originalWidthPx = windowSize.width,
+                    originalHeightPx = windowSize.height,
+                ) {
+                    key(strip.third.contentKey) {
+                        strip.third.Content()
+                    }
+                }
+            }
+            if (placement.secondWidth > 0 && placement.thirdWidth > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .offset(x = with(density) {
+                            (placement.secondOffset + placement.secondWidth).toDp()
+                        })
+                        .width(dividerWidth)
+                        .fillMaxHeight()
+                        .drawBehind { drawRect(dividerColor) }
+                )
+            }
+        } else {
+            // Pre-compute right pane size and offset from effectiveRatio at layout time so that
+            // dialogs opened on the first frame already center correctly in the right pane,
         // without waiting for onSizeChanged / onGloballyPositioned callbacks.
         val precomputedRightPaneSize: IntSize
         val precomputedRightPaneOffset: IntOffset
@@ -304,6 +447,7 @@ internal fun <T : Any> TwoPaneLayout(
             PaneBox(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
+                    .offset(x = enterSlideOffset)
                     .width(detailPaneWidth.coerceAtLeast(0.dp).coerceAtMost(containerWidth))
                     .fillMaxHeight()
                     .trackSplitPaneInteractions(SplitPane.Right)
@@ -335,48 +479,22 @@ internal fun <T : Any> TwoPaneLayout(
                         }
                     }
                     else -> {
-                        AnimatedContent(
-                            targetState = detailEntry,
-                            contentKey = { entry -> entry?.contentKey },
-                            transitionSpec = {
-                                val enterFromRight =
-                                    SplitModePaneNavigationTracker.peekRecentInteractionPane() ==
-                                        SplitPane.Right
-                                val enterOffset = if (enterFromRight) {
-                                    { fullWidth: Int -> fullWidth }
-                                } else {
-                                    { fullWidth: Int -> -fullWidth }
-                                }
-                                val exitOffset = if (enterFromRight) {
-                                    { fullWidth: Int -> -fullWidth / 5 }
-                                } else {
-                                    { fullWidth: Int -> fullWidth / 5 }
-                                }
-                                (slideInHorizontally(animationSpec = tween(220), initialOffsetX = enterOffset) +
-                                    fadeIn(animationSpec = tween(220))) togetherWith
-                                    (slideOutHorizontally(animationSpec = tween(220), targetOffsetX = exitOffset) +
-                                        fadeOut(animationSpec = tween(180)))
-                            },
-                            label = "detail_animated_content"
-                        ) { entry ->
-                            if (entry != null) {
-                                key(entry.contentKey) {
-                                    entry.Content()
-                                }
-                            } else {
-                                placeholder()
-                            }
+                        // Shopping mode: skip AnimatedContent to avoid key conflict when
+                        // old right page becomes new left page (decorator's key(contentKey)
+                        // would appear in both home pane and AnimatedContent exiting content).
+                        if (detailEntry != null) {
+                            detailEntry.Content()
+                        } else {
+                            placeholder()
                         }
                     }
                 }
             }
         }
+        }
 
         val canDragDivider = isTwoPane && paneOptions.isDraggable && dividerPaneWidth > 0.dp
         if (canDragDivider) {
-            // Keep the visual divider at 1dp while exposing a touch-friendly hit target. The
-            // target is only composed with a visible divider, so hiding that divider cannot leave
-            // an invisible gesture region behind.
             val dragHotzoneWidth = 24.dp
             Box(
                 modifier = Modifier
@@ -410,6 +528,7 @@ internal fun <T : Any> TwoPaneLayout(
                     }
             )
         }
+    }
     }
 }
 

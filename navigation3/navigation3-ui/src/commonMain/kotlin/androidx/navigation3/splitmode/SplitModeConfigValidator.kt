@@ -23,6 +23,11 @@ internal object SplitModeConfigValidator {
             "disablePlaceholder",
             "disableDivider",
             "splitDividerColor",
+            // Page-flow fields:
+            "mode",
+            "relatedPage",
+            "transPages",
+            "pagePairs",
         )
 
     fun validate(fieldValues: Map<String, String>): ValidationResult {
@@ -117,6 +122,13 @@ internal object SplitModeConfigValidator {
             warnings = warnings
         )
 
+        // Parse the page-flow fields with field-level silent degradation.
+        val pageFlow = SplitModePageFlowFields.parse(
+            fieldValues = fieldValues,
+            homePage = homePage,
+            warnings = warnings,
+        )
+
         if (errors.isNotEmpty()) {
             return ValidationResult(config = null, warnings = warnings, errors = errors)
         }
@@ -135,6 +147,10 @@ internal object SplitModeConfigValidator {
                 disablePlaceholder = disablePlaceholder,
                 disableDivider = disableDivider,
                 splitDividerColor = splitDividerColor,
+                mode = pageFlow.mode,
+                relatedPage = pageFlow.relatedPage,
+                transPages = pageFlow.transPages,
+                pagePairs = pageFlow.pagePairs,
             )
 
 
