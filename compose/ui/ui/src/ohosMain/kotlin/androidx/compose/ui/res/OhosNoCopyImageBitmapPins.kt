@@ -16,6 +16,7 @@ package androidx.compose.ui.res
 
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asSkiaBitmapOrNull
 import androidx.compose.ui.graphics.asSkiaImageOrNull
@@ -179,3 +180,69 @@ internal fun displayDelegateForPin(bitmap: ImageBitmap): ImageBitmap =
         is OhosSessionBoundImageBitmap -> bitmap.unwrapDelegateForDraw()
         else -> bitmap
     }
+
+/**
+ * Public test hooks for pin-key unification and close→drain contracts (busytown HAP / ohosTest).
+ * Production code should keep using [OhosNoCopyImageBitmapPins] directly.
+ */
+object OhosNoCopyImageBitmapPinsForTesting {
+    var onNoCopySkiaImageClosed: ((controllerId: String) -> Unit)?
+        get() = OhosNoCopyImageBitmapPins.onNoCopySkiaImageClosed
+        set(value) {
+            OhosNoCopyImageBitmapPins.onNoCopySkiaImageClosed = value
+        }
+
+    fun pin(bitmap: ImageBitmap, controllerId: String? = null) {
+        OhosNoCopyImageBitmapPins.pin(bitmap, controllerId)
+    }
+
+    fun unpin(bitmap: ImageBitmap) {
+        OhosNoCopyImageBitmapPins.unpin(bitmap)
+    }
+
+    fun pinDisplayBitmap(bitmap: ImageBitmap, controllerId: String? = null) {
+        OhosNoCopyImageBitmapPins.pinDisplayBitmap(bitmap, controllerId)
+    }
+
+    fun unpinDisplayBitmap(bitmap: ImageBitmap) {
+        OhosNoCopyImageBitmapPins.unpinDisplayBitmap(bitmap)
+    }
+
+    fun isPinned(bitmap: ImageBitmap): Boolean = OhosNoCopyImageBitmapPins.isPinned(bitmap)
+
+    fun forceReleaseBackingsForController(controllerId: String): Int =
+        OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
+
+    fun displayDelegate(bitmap: ImageBitmap): ImageBitmap = displayDelegateForPin(bitmap)
+
+    fun diagnosticSummary(): String = OhosNoCopyImageBitmapPins.diagnosticSummary()
+
+    fun resetProbeCounters() {
+        OhosNoCopyImageBitmapPins.resetProbeCounters()
+    }
+
+    /** Builds a session-bound wrapper so HAP/ohosTest can assert pin-key unwrap. */
+    fun sessionBoundForTesting(
+        delegate: ImageBitmap,
+        controllerId: String,
+        generation: Int = 1,
+    ): ImageBitmap =
+        OhosSessionBoundImageBitmap(
+            initial = delegate,
+            binding = GpuImageBitmapSessionBinding(
+                controllerId = controllerId,
+                generation = generation,
+            ),
+            reloadContext =
+                OhosImageReloadContext.Bytes(
+                    bytes = byteArrayOf(0x1),
+                    sourceKey = "pins-for-testing",
+                    targetWidthPx = null,
+                    targetHeightPx = null,
+                    contentScale = null,
+                    enableTargetSizeDecodeOverride = null,
+                    tryNativeDma = false,
+                    trySkia = true,
+                ),
+        )
+}

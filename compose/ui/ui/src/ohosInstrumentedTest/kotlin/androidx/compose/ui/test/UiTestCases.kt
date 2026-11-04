@@ -21,6 +21,7 @@ import androidx.compose.ui.interop.performActions
 import androidx.compose.ui.res.OhosDecodeStorageRoute
 import androidx.compose.ui.res.OhosImageCache
 import androidx.compose.ui.res.OhosImageLoadConfig
+import androidx.compose.ui.res.OhosNoCopyImageBitmapPinsForTesting
 import androidx.compose.ui.res.probeOhosNativeDmaRuntimeForTesting
 import androidx.compose.ui.res.resolveOhosDecodeStorageRouteForTesting
 import kotlin.io.encoding.Base64
@@ -41,12 +42,84 @@ object UiTestCases {
         registerCollectionTests()
         registerIdleTests()
         registerImageDecodeConfigTests()
+        registerMemoryPinTests()
         registerInteropTransactionTests()
         RootColumnOverflowReporterTestCases.registerAll()
         PrefetchFrameTimingTestCases.registerAll()
         DvsyncTestCases.registerAll()
         // Compose UI foundation API tests are registered in InAppTestEntryPoint.kt
         // and run within @Composable context, not via NAPI thread.
+    }
+
+    private fun registerMemoryPinTests() {
+        ohosComputationTest(
+            "memory.pin_display_bitmap_shares_delegate_key",
+            "MemoryPinTests",
+        ) {
+            val previous = OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed
+            val closed = mutableListOf<String>()
+            val controller = "Compose_hap_pins_a"
+            val delegate = ImageBitmap(3, 3)
+            val wrapper =
+                OhosNoCopyImageBitmapPinsForTesting.sessionBoundForTesting(delegate, controller)
+            try {
+                OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed = { closed += it }
+                OhosNoCopyImageBitmapPinsForTesting.resetProbeCounters()
+
+                assert(
+                    OhosNoCopyImageBitmapPinsForTesting.displayDelegate(wrapper) === delegate
+                ) {
+                    "SessionBound pin key must unwrap to the Skia delegate"
+                }
+
+                OhosNoCopyImageBitmapPinsForTesting.pinDisplayBitmap(wrapper, controller)
+                OhosNoCopyImageBitmapPinsForTesting.pin(delegate, controller)
+                assert(OhosNoCopyImageBitmapPinsForTesting.isPinned(wrapper)) {
+                    "wrapper must report pinned via delegate key"
+                }
+                OhosNoCopyImageBitmapPinsForTesting.unpinDisplayBitmap(wrapper)
+                assert(OhosNoCopyImageBitmapPinsForTesting.isPinned(delegate)) {
+                    "shared refcount must keep delegate pinned after one unpin"
+                }
+                assert(closed.isEmpty()) { "close hook must wait for zero refs" }
+
+                OhosNoCopyImageBitmapPinsForTesting.unpin(delegate)
+                assertEquals(
+                    listOf(controller),
+                    closed,
+                    "unpin-to-zero must notify close→drain with controller id",
+                )
+            } finally {
+                OhosNoCopyImageBitmapPinsForTesting.forceReleaseBackingsForController(controller)
+                OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed = previous
+                OhosNoCopyImageBitmapPinsForTesting.resetProbeCounters()
+            }
+        }
+
+        ohosComputationTest(
+            "memory.force_release_controller_fires_close_hook_once",
+            "MemoryPinTests",
+        ) {
+            val previous = OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed
+            val closed = mutableListOf<String>()
+            val controller = "Compose_hap_pins_force"
+            try {
+                OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed = { closed += it }
+                OhosNoCopyImageBitmapPinsForTesting.pin(ImageBitmap(2, 2), controller)
+                OhosNoCopyImageBitmapPinsForTesting.pin(ImageBitmap(2, 2), controller)
+                val released =
+                    OhosNoCopyImageBitmapPinsForTesting.forceReleaseBackingsForController(controller)
+                assertEquals(2, released, "force-release must close both pinned bitmaps")
+                assertEquals(
+                    listOf(controller),
+                    closed,
+                    "force-release must coalesce close→drain to one callback",
+                )
+            } finally {
+                OhosNoCopyImageBitmapPinsForTesting.forceReleaseBackingsForController(controller)
+                OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed = previous
+            }
+        }
     }
 
     private fun registerInteropTransactionTests() {
