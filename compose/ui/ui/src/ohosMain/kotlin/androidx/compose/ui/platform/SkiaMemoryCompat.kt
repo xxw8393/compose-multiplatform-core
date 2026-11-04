@@ -88,6 +88,7 @@ internal object SkiaMemoryCompat {
      * stops the noise; a rebuild/redeploy with the fork `.so` makes it available again in the next
      * process.
      */
+    @Volatile
     private var purgeUnlockedUnavailable = false
 
     /**
