@@ -15,7 +15,7 @@
  * limitations under the License.
  */
 
-import { window } from '@kit.ArkUI';
+import { display, window } from '@kit.ArkUI';
 import { ComponentLifecycle, ComponentLifecycleObserver } from '../lifecycle/ComponentLifecycle';
 import { Messenger } from '../messenger/Messenger';
 import ComposeLogger from '../logger/ComposeLogger';
@@ -77,6 +77,8 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private windowReadyRetryId: number | undefined = undefined
   private windowReadyRetryDelayMs: number = WINDOW_READY_RETRY_INITIAL_MS
   private disposed: boolean = false
+  /** Last rotation sent by the display-change fallback; -1 = nothing sent yet. */
+  private lastFallbackRotation: number = -1
   private readonly retryScheduler: WindowReadyRetryScheduler
   private windowStageEventCallback: Callback<window.WindowStageEventType> = (event) => {
     const eventString = this.eventToString(event)
@@ -114,6 +116,34 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     return
   }
 
+  /**
+   * Fallback rotation source for API < 19 (no rotationChange event): on display change,
+   * re-read display.orientation and send it in the same DISPLAY_MANAGER 0-3 encoding.
+   * Needed for floating windows whose size stays frozen across rotation — without this,
+   * Kotlin only refreshes orientation on rotationChange (API 19+) or surface size change.
+   * Deduplicated: display change also fires for non-rotation updates (refresh rate, DPI),
+   * and Kotlin runs the full rotation pipeline per message — only send when rotation actually changed.
+   */
+  private displayRotationFallbackCallback: Callback<number> = (_data: number) => {
+    if (this.disposed) {
+      return
+    }
+    try {
+      // display.orientation returns the Orientation enum (PORTRAIT=0/LANDSCAPE=1/PORTRAIT_INVERTED=2/
+      // LANDSCAPE_INVERTED=3), matching the DISPLAY_MANAGER encoding Kotlin expects (same practice
+      // as FoldDisplayHandler.getDisplayOrientation). Do NOT use display.rotation: it is the physical
+      // rotation angle relative to natural orientation, which mismatches on landscape-natural devices.
+      const orientation = display.getDefaultDisplaySync().orientation
+      if (orientation >= 0 && orientation <= 3 && orientation !== this.lastFallbackRotation) {
+        this.lastFallbackRotation = orientation
+        ComposeLogger.d(TAG, `WindowStageManager: display rotation fallback send orientation=${orientation}`)
+        this.messenger.send('compose.ui:WindowStage.onRotationChanged', String(orientation))
+      }
+    } catch (err) {
+      ComposeLogger.w(TAG, `WindowStageManager: display rotation fallback read failed - ${err}`)
+    }
+  }
+
   constructor(windowStage: window.WindowStage, messenger: Messenger, componentLifecycle: ComponentLifecycle,
     retryScheduler: WindowReadyRetryScheduler = new DefaultWindowReadyRetryScheduler()) {
     this.windowStage = windowStage
@@ -139,7 +169,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
 
   private sendRotationRegistration(): void {
     if (!this.disposed && this.windowReady && this.cachedWindowId !== null) {
-      this.messenger.send("compose.ui:WindowStage.rotationRegistration",
+      this.messenger.send('compose.ui:WindowStage.rotationRegistration',
         `${this.cachedWindowId},${this.participating ? 1 : 0}`)
     }
   }
@@ -204,12 +234,20 @@ export class WindowStageManager implements ComponentLifecycleObserver {
         return
       }
 
-      // Register rotation change listener (API 19+). Fallback: if not supported (e.g. 801), skip and Kotlin uses CAPI/container size.
+      // Register rotation change listener (API 19+). Fallback for API < 19: display change
+      // re-reads display.orientation and feeds the same onRotationChanged message (see
+      // displayRotationFallbackCallback) — required for floating windows with frozen size.
       try {
         mainWindow.on("rotationChange", this.rotationChangeCallback)
-        ComposeLogger.d(TAG, "WindowStageManager: rotationChange listener registered")
+        ComposeLogger.d(TAG, 'WindowStageManager: rotationChange listener registered')
       } catch (err) {
         ComposeLogger.w(TAG, `WindowStageManager: rotationChange not available (API 19+), using fallback - ${err}`)
+        try {
+          display.on('change', this.displayRotationFallbackCallback)
+          ComposeLogger.d(TAG, 'WindowStageManager: display change rotation fallback registered')
+        } catch (fallbackErr) {
+          ComposeLogger.w(TAG, `WindowStageManager: display change rotation fallback not available - ${fallbackErr}`)
+        }
       }
       if (this.disposed) {
         return
@@ -266,7 +304,13 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       }
     }
     this.appeared = false
-    
+
+    try {
+      display.off('change', this.displayRotationFallbackCallback)
+    } catch (err) {
+      // Not registered when rotationChange (API 19+) is available; ignore.
+    }
+
     // Unregister main window event listeners
     if (this.mainWindow) {
       try {
