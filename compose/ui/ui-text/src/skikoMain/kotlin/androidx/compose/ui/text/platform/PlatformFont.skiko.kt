@@ -20,9 +20,11 @@ import org.jetbrains.skia.Typeface as SkTypeface
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.ExpireAfterAccessCache
 import androidx.compose.ui.text.InternalTextApi
+import androidx.compose.ui.text.WeakKeysCache
 import androidx.compose.ui.text.font.DefaultFontFamily
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontFamilyResolverImpl
 import androidx.compose.ui.text.font.FontListFontFamily
 import androidx.compose.ui.text.font.FontLoadingStrategy
 import androidx.compose.ui.text.font.FontStyle
@@ -37,6 +39,7 @@ import androidx.compose.ui.util.fastMapNotNull
 import org.jetbrains.skia.FontMgrWithFallback
 import org.jetbrains.skia.paragraph.FontCollection
 import org.jetbrains.skia.paragraph.TypefaceFontProviderWithFallback
+import org.jetbrains.skia.paragraph.TextStyle as SkTextStyle
 
 actual sealed class PlatformFont : Font {
     actual abstract val identity: String
@@ -233,6 +236,10 @@ internal typealias PlatformTypefaceResolveHook = (
  */
 internal object PlatformFontLoadHook {
     var resolvePlatformTypefaces: PlatformTypefaceResolveHook? = null
+
+    // Installed only by ohosMain. Null keeps ParagraphBuilder's original shared cache policy.
+    var paragraphStyleCacheForResolver:
+        ((FontFamilyResolverImpl) -> WeakKeysCache<Any, SkTextStyle>)? = null
 }
 
 @OptIn(ExperimentalTextApi::class, InternalTextApi::class)
