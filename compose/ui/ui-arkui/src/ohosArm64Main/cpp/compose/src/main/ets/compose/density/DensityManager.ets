@@ -48,8 +48,8 @@ export class DensityManager {
 
   private lastConfig: ConfigurationWithWeight | null = null
   /**
-   * Latest [Configuration.fontWeightScale] from ApplicationContext `environment` (global).
-   * Ability [UIAbilityContext.config] can lag ~50–100ms after task switch; prefer this snapshot.
+   * Fallback when [UIAbilityContext.config] omits `fontWeightScale` (~50–100ms lag after task switch).
+   * Do **not** prefer this over live ability config — sticky snapshot caused mixed glyph weights in Compose.
    */
   private latestFontWeightScale: number | null = null
   /** Last density ratio (vp2px(1)) that triggered a Kotlin sync; skips LTPO refresh-rate-only display.change. */
@@ -109,11 +109,23 @@ export class DensityManager {
   }
 
   private seedFontWeightScaleFromContext(): void {
+    this.syncFontWeightScaleFromAbilityContext('seed')
+  }
+
+  /** Live ability config first; updates [latestFontWeightScale] when the field is present. */
+  private syncFontWeightScaleFromAbilityContext(reason: string): void {
     try {
       const context = getContext(this) as common.UIAbilityContext
       const config = context.config as ConfigurationWithWeight
       if (config?.fontWeightScale !== undefined && config.fontWeightScale !== null) {
         this.latestFontWeightScale = config.fontWeightScale
+        hilog.debug(
+          DOMAIN,
+          TAG,
+          'FONT syncFontWeightScale reason=%{public}s value=%{public}f',
+          reason,
+          config.fontWeightScale,
+        )
       }
     } catch (_e) {
       // ignore
@@ -129,6 +141,7 @@ export class DensityManager {
       return
     }
     this.lastConfig = null
+    this.syncFontWeightScaleFromAbilityContext('notifyDensityChanged')
     this.lastNotifiedDensity = density
     hilog.info(DOMAIN, TAG, 'notifyDensityChanged source=%{public}s vp2px(1)=%{public}f', source, density)
     // Kotlin updates scene.density / LocalDensity; ArkTS backends may refresh native mapping separately.
@@ -237,19 +250,19 @@ export class DensityManager {
     let weightScale: number = 1.0;
     let source: string = "initial";
     try {
-      if (this.latestFontWeightScale !== null) {
+      this.syncFontWeightScaleFromAbilityContext('getFontWeightScale')
+      let config = this.lastConfig
+      if (!config) {
+        const context = getContext(this) as common.UIAbilityContext
+        config = context.config as ConfigurationWithWeight
+      }
+      if (config && config.fontWeightScale !== undefined && config.fontWeightScale !== null) {
+        weightScale = config.fontWeightScale
+        this.latestFontWeightScale = config.fontWeightScale
+        source = "context_config"
+      } else if (this.latestFontWeightScale !== null) {
         weightScale = this.latestFontWeightScale
         source = "environment_snapshot"
-      } else {
-        let config = this.lastConfig
-        if (!config) {
-          const context = getContext(this) as common.UIAbilityContext
-          config = context.config as ConfigurationWithWeight
-        }
-        if (config && config.fontWeightScale !== undefined && config.fontWeightScale !== null) {
-          weightScale = config.fontWeightScale
-          source = "context_config"
-        }
       }
       hilog.info(DOMAIN, TAG, 'FONT getFontWeightScale result: %{public}s, source: %{public}s', weightScale.toString(), source)
     } catch (e) {
