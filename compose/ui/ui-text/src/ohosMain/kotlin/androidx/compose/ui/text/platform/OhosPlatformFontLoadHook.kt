@@ -21,6 +21,7 @@ package androidx.compose.ui.text.platform
  * [FontCache.loadPlatformTypes] sees the hook before the first generic family resolve.
  */
 internal fun installOhosPlatformFontLoadHookIfNeeded() {
+    installOhosParagraphStyleCacheIfNeeded()
     if (PlatformFontLoadHook.resolvePlatformTypefaces != null) return
     PlatformFontLoadHook.resolvePlatformTypefaces = FontCache::ohosResolvePlatformTypefaces
 }
