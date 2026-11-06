@@ -34,28 +34,27 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
- * Per-thread depth while `OhosUiDispatcher` runs its trampoline / vsync frame callback.
- * Must be file-level [ThreadLocal] (Kotlin/Native does not allow @ThreadLocal on companion).
+ * Per-thread depth while `OhosUiDispatcher` runs its trampoline / vsync frame callback. Must be
+ * file-level [ThreadLocal] (Kotlin/Native does not allow @ThreadLocal on companion).
  */
-@ThreadLocal
-private var ohosUiDispatcherDispatchLoopDepth: Int = 0
+@ThreadLocal private var ohosUiDispatcherDispatchLoopDepth: Int = 0
 
 /**
  * Ported from AndroidUiDispatcher.
  *
- * This dispatcher handles events using both Handler.post and Choreographer.postFrameCallback.
- * It processes tasks whenever the first callback occurs (either onFrame or run), 
- * ensuring tasks are executed as early as possible within a frame.
+ * This dispatcher handles events using both Handler.post and Choreographer.postFrameCallback. It
+ * processes tasks whenever the first callback occurs (either onFrame or run), ensuring tasks are
+ * executed as early as possible within a frame.
  *
- * Implements [MonotonicFrameClock] to ensure [withFrameNanos] can drive [ChoreographerManager]
- * for frame-based animations while the page is active.
+ * Implements [MonotonicFrameClock] to ensure [withFrameNanos] can drive [ChoreographerManager] for
+ * frame-based animations while the page is active.
  */
-class OhosUiDispatcher private constructor(
-    val choreographer: Choreographer,
-    private val handler: Handler
-) : CoroutineDispatcher(), MonotonicFrameClock {
+class OhosUiDispatcher
+private constructor(val choreographer: Choreographer, private val handler: Handler) :
+    CoroutineDispatcher(), MonotonicFrameClock {
 
-    override val key: CoroutineContext.Key<*> get() = ContinuationInterceptor
+    override val key: CoroutineContext.Key<*>
+        get() = ContinuationInterceptor
 
     @Suppress("UNCHECKED_CAST")
     override fun <E : CoroutineContext.Element> get(key: CoroutineContext.Key<E>): E? {
@@ -74,23 +73,23 @@ class OhosUiDispatcher private constructor(
 
     override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R {
         return suspendCancellableCoroutine { continuation ->
-            val callback = object : FrameCallback {
-                // region ohos
-                override val isFrameClockAwaiter: Boolean = true
-                // endregion
-
-                override fun doFrame(frameTimeNanos: Long) {
+            val callback =
+                object : FrameCallback {
                     // region ohos
-                    if (!continuation.isActive) return
+                    override val isFrameClockAwaiter: Boolean = true
+
                     // endregion
-                    continuation.resume(onFrame(frameTimeNanos))
+
+                    override fun doFrame(frameTimeNanos: Long) {
+                        // region ohos
+                        if (!continuation.isActive) return
+                        // endregion
+                        continuation.resume(onFrame(frameTimeNanos))
+                    }
                 }
-            }
             choreographer.postFrameCallback(callback)
             // region ohos
-            continuation.invokeOnCancellation {
-                choreographer.removeFrameCallback(callback)
-            }
+            continuation.invokeOnCancellation { choreographer.removeFrameCallback(callback) }
             // endregion
         }
     }
@@ -105,9 +104,10 @@ class OhosUiDispatcher private constructor(
     private var scheduledFrameDispatch = false
 
     /**
-     * Per-thread depth while [dispatchCallback] is executing (see file-level `ohosUiDispatcherDispatchLoopDepth`).
-     * A process-wide counter is wrong: Ace accessibility hover runs on another thread; if that thread saw
-     * "already inside loop", [isDispatchNeeded] would be false and Compose would run off-thread (SIGSEGV).
+     * Per-thread depth while [dispatchCallback] is executing (see file-level
+     * `ohosUiDispatcherDispatchLoopDepth`). A process-wide counter is wrong: Ace accessibility
+     * hover runs on another thread; if that thread saw "already inside loop", [isDispatchNeeded]
+     * would be false and Compose would run off-thread (SIGSEGV).
      */
     override fun isDispatchNeeded(context: CoroutineContext): Boolean {
         // region OHOS
@@ -118,53 +118,49 @@ class OhosUiDispatcher private constructor(
         // endregion
     }
 
-    private val dispatchCallback = object : FrameCallback, Runnable {
-        override fun run() {
-            ohosUiDispatcherDispatchLoopDepth++
-            var failure: Throwable? = null
-            try {
-                performTrampolineDispatch()
-                synchronized(lock) {
-                    if (toRunOnFrame.isEmpty()) {
-                        choreographer.removeFrameCallback(this)
-                        scheduledFrameDispatch = false
+    private val dispatchCallback =
+        object : FrameCallback, Runnable {
+            override fun run() {
+                ohosUiDispatcherDispatchLoopDepth++
+                var failure: Throwable? = null
+                try {
+                    performTrampolineDispatch()
+                    synchronized(lock) {
+                        if (toRunOnFrame.isEmpty()) {
+                            choreographer.removeFrameCallback(this)
+                            scheduledFrameDispatch = false
+                        }
                     }
+                } catch (throwable: Throwable) {
+                    failure = throwable
+                    throw throwable
+                } finally {
+                    failure?.let { recoverDispatchAfterFailure(ranFromFrameCallback = false, it) }
+                    ohosUiDispatcherDispatchLoopDepth--
                 }
-            } catch (throwable: Throwable) {
-                failure = throwable
-                throw throwable
-            } finally {
-                failure?.let {
-                    recoverDispatchAfterFailure(ranFromFrameCallback = false, it)
+            }
+
+            override fun doFrame(frameTimeNanos: Long) {
+                ohosUiDispatcherDispatchLoopDepth++
+                var failure: Throwable? = null
+                try {
+                    synchronized(lock) { handler.removeCallbacks(this) }
+                    performTrampolineDispatch()
+                    performFrameDispatch(frameTimeNanos)
+                } catch (throwable: Throwable) {
+                    failure = throwable
+                    throw throwable
+                } finally {
+                    failure?.let { recoverDispatchAfterFailure(ranFromFrameCallback = true, it) }
+                    ohosUiDispatcherDispatchLoopDepth--
                 }
-                ohosUiDispatcherDispatchLoopDepth--
             }
         }
 
-        override fun doFrame(frameTimeNanos: Long) {
-            ohosUiDispatcherDispatchLoopDepth++
-            var failure: Throwable? = null
-            try {
-                synchronized(lock) {
-                    handler.removeCallbacks(this)
-                }
-                performTrampolineDispatch()
-                performFrameDispatch(frameTimeNanos)
-            } catch (throwable: Throwable) {
-                failure = throwable
-                throw throwable
-            } finally {
-                failure?.let {
-                    recoverDispatchAfterFailure(ranFromFrameCallback = true, it)
-                }
-                ohosUiDispatcherDispatchLoopDepth--
-            }
+    private fun nextTask(): CoroutineDispatcherTask? =
+        synchronized(lock) {
+            return toRunTrampolined.removeFirstOrNull()
         }
-    }
-
-    private fun nextTask(): CoroutineDispatcherTask? = synchronized(lock) {
-        return toRunTrampolined.removeFirstOrNull()
-    }
 
     private fun performTrampolineDispatch() {
         do {
@@ -183,10 +179,7 @@ class OhosUiDispatcher private constructor(
         )
     }
 
-    private fun recoverDispatchAfterFailure(
-        ranFromFrameCallback: Boolean,
-        throwable: Throwable,
-    ) {
+    private fun recoverDispatchAfterFailure(ranFromFrameCallback: Boolean, throwable: Throwable) {
         try {
             synchronized(lock) {
                 // Remove the callback that lost the Handler/Choreographer race. The callback that
@@ -222,14 +215,15 @@ class OhosUiDispatcher private constructor(
     }
 
     private fun performFrameDispatch(frameTimeNanos: Long) {
-        val toRun = synchronized(lock) {
-            if (!scheduledFrameDispatch) return
-            scheduledFrameDispatch = false
-            val result = toRunOnFrame
-            toRunOnFrame = spareToRunOnFrame
-            spareToRunOnFrame = result
-            result
-        }
+        val toRun =
+            synchronized(lock) {
+                if (!scheduledFrameDispatch) return
+                scheduledFrameDispatch = false
+                val result = toRunOnFrame
+                toRunOnFrame = spareToRunOnFrame
+                spareToRunOnFrame = result
+                result
+            }
         for (i in 0 until toRun.size) {
             // This callback will not and must not throw, see AndroidUiFrameClock
             toRun[i].doFrame(frameTimeNanos)
@@ -252,12 +246,12 @@ class OhosUiDispatcher private constructor(
         }
     }
 
-    /**
-     * Check if the dispatcher has pending tasks or frame callbacks.
-     */
+    /** Check if the dispatcher has pending tasks or frame callbacks. */
     fun hasPendingTasks(): Boolean {
         synchronized(lock) {
-            return toRunTrampolined.isNotEmpty() || toRunOnFrame.isNotEmpty() || scheduledFrameDispatch
+            return toRunTrampolined.isNotEmpty() ||
+                toRunOnFrame.isNotEmpty() ||
+                scheduledFrameDispatch
         }
     }
 
@@ -279,20 +273,22 @@ class Choreographer {
 
 class Handler {
 
+    private val lock = platformLockObject()
     private val jobs = mutableMapOf<Runnable, Job>()
 
     fun removeCallbacks(action: Runnable) {
-        jobs.remove(action)?.cancel(DefaultException.exception)
+        val job = synchronized(lock) { jobs.remove(action) }
+        job?.cancel(DefaultException.exception)
     }
 
     fun post(action: Runnable) {
-        val job = CoroutineScope(Dispatchers.Main).launch {
-            action.run()
-        }
-        jobs[action] = job
+        val job = CoroutineScope(Dispatchers.Main).launch { action.run() }
+        synchronized(lock) { jobs[action] = job }
         job.invokeOnCompletion {
-            if (jobs[action] === job) {
-                jobs.remove(action)
+            synchronized(lock) {
+                if (jobs[action] === job) {
+                    jobs.remove(action)
+                }
             }
         }
     }
