@@ -30,6 +30,7 @@
 #include <native_window/external_window.h>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <mutex>
 
 using namespace androidx::compose::ui::arkui::utils::XComponentUtils;
@@ -38,6 +39,35 @@ namespace androidx::compose::ui::arkui::utils {
 
 namespace {
 std::recursive_mutex gEglDisplayMutex;
+
+/** OH_NativeWindow_CleanCache — public ABI from API 19. Never strong-link it (composeApp min is API 12). */
+constexpr int kNativeWindowCleanCacheApiMin = 19;
+using NativeWindowCleanCacheFn = int32_t (*)(OHNativeWindow *);
+
+NativeWindowCleanCacheFn ResolveNativeWindowCleanCache() {
+    static NativeWindowCleanCacheFn fn = []() -> NativeWindowCleanCacheFn {
+        const int api = OH_GetSdkApiVersion();
+        if (api < kNativeWindowCleanCacheApiMin) {
+            LOGI("XComponentRender: CleanCache skipped (api=%{public}d < %{public}d)", api,
+                 kNativeWindowCleanCacheApiMin);
+            return nullptr;
+        }
+        // Prefer already-mapped native_window; fall back to explicit dlopen for cold paths.
+        void *sym = dlsym(RTLD_DEFAULT, "OH_NativeWindow_CleanCache");
+        if (sym == nullptr) {
+            void *handle = dlopen("libnative_window.so", RTLD_LAZY);
+            if (handle != nullptr) {
+                sym = dlsym(handle, "OH_NativeWindow_CleanCache");
+            }
+        }
+        if (sym == nullptr) {
+            LOGW("XComponentRender: OH_NativeWindow_CleanCache unresolved (api=%{public}d)", api);
+            return nullptr;
+        }
+        return reinterpret_cast<NativeWindowCleanCacheFn>(sym);
+    }();
+    return fn;
+}
 
 void ReleaseNativeWindow(void **slot) {
     void *window = *slot;
@@ -51,8 +81,8 @@ void ReleaseNativeWindow(void **slot) {
 
 /**
  * Drop producer-side queued buffers before DestroyNativeWindow.
- * Only call documented NDK APIs (API 20: OH_NativeWindow_CleanCache). Do not dlsym
- * invented names such as AbortBufferQueue — they are absent from the public ABI.
+ * Uses documented OH_NativeWindow_CleanCache (API 19+) via dlsym so API 12–18
+ * still load this .so. Do not invent undocumented AbortBufferQueue symbols.
  */
 void DrainNativeWindowQueue(void **slot) {
     void *window = *slot;
@@ -60,7 +90,11 @@ void DrainNativeWindowQueue(void **slot) {
         return;
     }
     auto *nativeWindow = reinterpret_cast<OHNativeWindow *>(window);
-    const int32_t cacheRc = OH_NativeWindow_CleanCache(nativeWindow);
+    auto cleanCache = ResolveNativeWindowCleanCache();
+    if (cleanCache == nullptr) {
+        return;
+    }
+    const int32_t cacheRc = cleanCache(nativeWindow);
     LOGI("XComponentRender: DrainNativeWindowQueue: CleanCache window=%{public}p rc=%{public}d", window, cacheRc);
 }
 } // namespace
