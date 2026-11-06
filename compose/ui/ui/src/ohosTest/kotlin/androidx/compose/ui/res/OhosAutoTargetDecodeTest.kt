@@ -47,8 +47,8 @@ class OhosAutoTargetDecodeTest {
     fun bucketHonoursCustomStep() {
         assertEquals(100, bucketDecodeTargetPx(100, step = 100))
         assertEquals(200, bucketDecodeTargetPx(101, step = 100))
-        // Invalid step falls back to 16.
-        assertEquals(16, bucketDecodeTargetPx(17, step = 0))
+        // Invalid step falls back to 16; ceil(17/16)*16 = 32.
+        assertEquals(32, bucketDecodeTargetPx(17, step = 0))
         assertEquals(32, bucketDecodeTargetPx(17, step = -4))
     }
 
