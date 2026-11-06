@@ -393,18 +393,24 @@ internal class SkiaRendererMediatorDelegate(
      * Must run on the GL owner while the XComponent still has display/context (before
      * InvalidateEglSurface). Uses the container bind — not the controller registry
      * (Unregister may already have raced on dispose paths).
+     *
+     * Unlocked GPU purge is opt-in reclaim ([OhosImageMemoryPolicy.trimGpuUnlockedOnHide]) and
+     * must also honor the master / hide gates. EGL unbind always runs so native surface destroy
+     * does not leave a current context.
      */
     private fun forcePurgeGpuUnlockedForSurfaceHide() {
-        if (!OhosImageMemoryPolicy.trimGpuUnlockedOnHide) {
-            if (container.isEglCurrent()) container.releaseEglCurrent()
-            return
-        }
-        val bound =
-            container.prepareDrawForGpuTeardown() || container.prepareDraw()
-        if (bound) {
-            render.purgeUnlockedAndDrainOnOwnerThread()
-        } else {
-            kLog.w("SkiaRendererStrategy($controllerId) surfaceHide bindForGpuTeardown failed")
+        val allowUnlockedPurge =
+            OhosImageMemoryPolicy.proactiveReclaimActive() &&
+                OhosImageMemoryPolicy.trimOnHideEnabled &&
+                OhosImageMemoryPolicy.trimGpuUnlockedOnHide
+        if (allowUnlockedPurge) {
+            val bound =
+                container.prepareDrawForGpuTeardown() || container.prepareDraw()
+            if (bound) {
+                render.purgeUnlockedAndDrainOnOwnerThread()
+            } else {
+                kLog.w("SkiaRendererStrategy($controllerId) surfaceHide bindForGpuTeardown failed")
+            }
         }
         if (container.isEglCurrent()) {
             container.releaseEglCurrent()
