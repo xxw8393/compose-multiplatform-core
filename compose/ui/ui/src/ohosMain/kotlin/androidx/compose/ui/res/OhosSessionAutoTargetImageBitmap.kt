@@ -118,6 +118,7 @@ internal class OhosSessionAutoTargetImageBitmap(
  */
 internal class OhosSessionHostAutoTargetPainter(
     private val host: OhosSessionAutoTargetImageBitmap,
+    private val filterQuality: FilterQuality = FilterQuality.Low,
 ) : Painter() {
     private var localAlpha = 1f
     private var localColorFilter: ColorFilter? = null
@@ -164,6 +165,7 @@ internal class OhosSessionHostAutoTargetPainter(
             ),
             alpha = localAlpha,
             colorFilter = localColorFilter,
+            filterQuality = filterQuality,
         )
     }
 }
@@ -192,5 +194,5 @@ private fun createOhosAwareImageBitmapPainter(
 ): Painter {
     val host = bitmap as? OhosSessionAutoTargetImageBitmap
         ?: return BitmapPainter(bitmap, filterQuality = filterQuality)
-    return OhosSessionHostAutoTargetPainter(host)
+    return OhosSessionHostAutoTargetPainter(host, filterQuality)
 }
