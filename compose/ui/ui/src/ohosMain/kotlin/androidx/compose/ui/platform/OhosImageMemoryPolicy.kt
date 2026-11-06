@@ -623,9 +623,16 @@ object OhosImageMemoryPolicy {
         OhosGcCoordinator.requestCollect(reason)
     }
 
+    /**
+     * After heavy hide [closeRender]: drain deferred DMA releases. Explicit K/N GC only when
+     * [requestGcAfterHideTrim] is on — same gate as [trimControllerOnHide] (default off to avoid
+     * Main-thread `GC.collect` stalls on visible peers).
+     */
     fun runPostCloseCpuRelease() {
         if (!proactiveReclaimActive() || !trimOnHideEnabled) return
         drainOhosSurfaceBufferReleasesIfSkia()
-        OhosGcCoordinator.requestCollect("runPostCloseCpuRelease")
+        if (requestGcAfterHideTrim) {
+            requestNativeGc("runPostCloseCpuRelease")
+        }
     }
 }
