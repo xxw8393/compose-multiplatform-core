@@ -232,16 +232,19 @@ static void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window) {
     if (render == nullptr) {
         return;
     }
-    // Unlink before delete. Leaving renderMap and the Kotlin pointer live makes the next
-    // registerFrameCallback read a freed XComponent (SIGSEGV in RegisterOnFrameCallback).
-    holder->RemoveXComponentRender(render->id);
-    holder->MarkRenderDestroyed(render);
+    // Claim waits out UseIfLive bodies, drops renderMap, marks destroyed — then delete is safe.
+    std::string idCopy;
+    if (!holder->ClaimRenderForDestroy(render, &idCopy)) {
+        LOGW("XComponentRender: OnSurfaceDestroyedCB skip already claimed/stale render=%{public}p",
+             static_cast<void *>(render));
+        return;
+    }
     if (controller != nullptr) {
         ArkUIViewController_setXComponentRender(controller, nullptr);
     }
     render->controller = nullptr;
     LOGI("XComponentRender: OnSurfaceDestroyedCB destroy render id=%{public}s render=%{public}p",
-         render->id.c_str(), static_cast<void *>(render));
+         idCopy.c_str(), static_cast<void *>(render));
     delete render;
 }
 
