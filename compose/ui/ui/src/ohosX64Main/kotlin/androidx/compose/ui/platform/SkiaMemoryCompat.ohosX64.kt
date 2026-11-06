@@ -14,6 +14,7 @@
 package androidx.compose.ui.platform
 
 import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.Graphics
 
 // Leaf actuals for Skiko entry points declared in `ohosMain/.../SkiaMemoryCompat.kt`.
 // In official Skiko `0.150.1-0.1.0-06`, fork-only entry points are not published on DirectContext.
@@ -29,3 +30,7 @@ internal actual fun directPurgeUnlockedResources(context: DirectContext) {
  * Return null explicitly so callers know per-context bytes are unmeasurable and ignore probe thresholds.
  */
 internal actual fun directResourceBytesOrNull(context: DirectContext): Long? = null
+
+internal actual fun graphicsPurgeFontFaceCache() {
+    Graphics.purgeFontFaceCache()
+}

@@ -411,8 +411,18 @@ object OhosSkiaMemoryTrim {
 
     private fun applyMemoryPressure(level: String) {
         composeMemoryReclaimLog { "applyMemoryPressure level=$level executing" }
-        purgeProcessWideFontAndResourceCaches()
+        // GPU unlock on every pressure tier. Process font FaceRec only on Critical, and always
+        // paired with TextSkiaReload — Moderate/Low must not purge faces without a rebuild mark
+        // (production Critical path is OhosLowMemoryDefaults.fontCacheCallback).
         trimAllDirectContexts()
+        if (level == "critical") {
+            if (tryHardFontReclaim(reason = "pressure_critical")) {
+                OhosTextSkiaReloadScheduler.markAfterCacheReclaim(
+                    reason = "pressure_critical",
+                    severity = OhosTextSkiaReloadScheduler.Severity.Critical,
+                )
+            }
+        }
     }
 
     /**
@@ -483,7 +493,6 @@ object OhosSkiaMemoryTrim {
                 try {
                     Graphics.purgeFontCache()
                     // Drop FreeType FaceRec / FILE streams after the strike purge (OHOS RSS reclaim).
-                    // Degrades to the strike purge only until Skiko publishes purgeFontFaceCache().
                     SkiaMemoryCompat.safePurgeFontFaceCache()
                     Graphics.purgeResourceCache()
                 } finally {
@@ -500,7 +509,7 @@ object OhosSkiaMemoryTrim {
 
     /**
      * Scheme B: purge glyph strikes, then release FreeType FaceRec / file streams without touching
-     * the GPU resource budget. Safe for Hide when [OhosImageMemoryPolicy.trimSkiaCachesOnHide].
+     * the GPU resource budget. Safe for Hide when [OhosImageMemoryPolicy.reclaimTextSkiaOnHide].
      */
     internal fun releaseFontFacesForRss(reason: String) {
         kLog.i("MEMPROBE:", "releaseFontFacesForRss reason=$reason") // MEMPROBE(remove)

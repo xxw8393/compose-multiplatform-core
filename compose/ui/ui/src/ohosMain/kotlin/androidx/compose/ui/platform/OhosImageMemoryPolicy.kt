@@ -25,8 +25,8 @@ import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
 import androidx.compose.ui.res.OhosDeferredNoCopySkiaImageRelease
 import androidx.compose.ui.res.OhosImageCache
 import androidx.compose.ui.res.OhosNoCopyImageBitmapPins
-import androidx.compose.ui.window.ComposeArkUIViewContainer
 import androidx.compose.ui.text.platform.TextPlatformLayoutCache
+import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -111,36 +111,30 @@ object OhosImageMemoryPolicy {
 
     /**
      * Clears [TextPlatformLayoutCache] on proactive **route dispose** trim. Default on when
-     * proactive is used. Hide uses [trimTextCachesOnHide] instead (default off).
+     * proactive is used. Hide uses [reclaimTextSkiaOnHide] instead (default off).
      */
     var trimTextCachesOnRouteDispose: Boolean = true
 
     /**
      * Flushes this controller's Skia [org.jetbrains.skia.DirectContext] on proactive **route
      * dispose**. Does **not** purge process-wide font/resource caches (see
-     * [purgeSkiaProcessCachesOnRouteDispose]). Hide uses [trimSkiaCachesOnHide] instead (default
-     * off).
+     * [reclaimProcessFontOnRouteDispose]). Hide uses [reclaimTextSkiaOnHide] instead (default off).
      */
     var trimSkiaCachesOnRouteDispose: Boolean = true
 
     /**
-     * When true with [trimSkiaCachesOnRouteDispose], also runs a process-wide Skia font/resource
-     * purge on route dispose. Default **false** — process-wide refill caused resume lifecycle
-     * timeouts.
+     * Route dispose: also purge **process-wide** Skia font strikes / FaceRec / resource cache and
+     * schedule a Critical [OhosTextSkiaReloadScheduler] rebuild. Default **false** — refill cost
+     * can stress Ability foreground.
      */
-    var purgeSkiaProcessCachesOnRouteDispose: Boolean = false
+    var reclaimProcessFontOnRouteDispose: Boolean = false
 
     /**
-     * Clears text layout caches on Hide. Default **false**: Hide + text clear caused
-     * LIFECYCLE_TIMEOUT on Ability foreground (sync reshape avalanche). Prefer L2/@gen only.
+     * Hide: **paired** text layout clear + Skia strike/FaceRec release + Critical
+     * [OhosTextSkiaReloadScheduler] reshape on resume. Default **false** (LIFECYCLE_TIMEOUT risk if
+     * rebuild is sync/stormy). Prefer L2/@gen + [trimGpuUnlockedOnHide] unless measuring font RSS.
      */
-    var trimTextCachesOnHide: Boolean = false
-
-    /**
-     * Skia DirectContext flush on Hide. Default **false** (same resume-cost reason as text). A
-     * process-wide purge is never done on Hide.
-     */
-    var trimSkiaCachesOnHide: Boolean = false
+    var reclaimTextSkiaOnHide: Boolean = false
 
     /**
      * Hide deep Graph reclaim: per-controller GPU unlocked purge **before** closeRender/abandon,
@@ -148,10 +142,25 @@ object OhosImageMemoryPolicy {
      * purge).
      *
      * Default **true** — a peer-alive background instance keeps `2 renders` but should drop Graph
-     * PrivateDirty; resume pays remount/warm. Independent of [trimSkiaCachesOnHide] (which also
-     * runs FaceRec / TextSkiaReload and stays opt-in).
+     * PrivateDirty; resume pays remount/warm. Independent of [reclaimTextSkiaOnHide] (opt-in
+     * FaceRec / TextSkiaReload).
      */
     var trimGpuUnlockedOnHide: Boolean = true
+
+    /**
+     * When **more than one** Compose controller is still **active** (same-Ability MultiInstance, or
+     * a second Ability in foreground), skip `closeRender` / `releaseEGL` on the hidden controller
+     * and mark deferred heavy cleanup instead.
+     *
+     * Gate is `getActiveControllerCount() > 1` (not `> 0`): a normal back-stack cover has exactly
+     * one active top page — that path must still heavy-clean after 2s or Graph/GL soaks. `> 0` made
+     * every covered page defer, and [triggerDeferredCleanupForInactivePeers] re-hit the same gate
+     * so closeRender never ran while anything was foreground.
+     *
+     * Default **true**: MultiInstance return avoids `full_text_image` Alloc ladder. Set **false**
+     * for 2-Ability Graph soak that prefers always-heavy hide.
+     */
+    var deferHideCloseRenderWhilePeersActive: Boolean = true
 
     /** Best-effort native GC after a route trim (helps RSS drop for large Compose trees). */
     var requestGcAfterRouteTrim: Boolean = true
@@ -208,23 +217,29 @@ object OhosImageMemoryPolicy {
     /**
      * Called after the hide debounce when the controller is still inactive.
      *
-     * Default: L2 / `@gen` / DMA only. Text / Skia heavy trim is opt-in via [trimTextCachesOnHide]
-     * / [trimSkiaCachesOnHide] and goes through [OhosTextSkiaReloadScheduler] so resume does not
-     * block Ability foreground.
+     * Default: L2 / `@gen` / DMA only. Text+Skia FaceRec trim is opt-in via [reclaimTextSkiaOnHide]
+     * and goes through Critical [OhosTextSkiaReloadScheduler] so resume does not block Ability
+     * foreground.
      */
-    fun trimControllerOnHide(controllerId: String) {
+    /**
+     * @param allowTextSkia when false, skip process-wide FaceRec / text layout clear even if
+     *   [reclaimTextSkiaOnHide] is on (used while peers are active so a back-stack hide does not
+     *   wipe fonts for the visible instance or force a full rebuild on return).
+     */
+    fun trimControllerOnHide(controllerId: String, allowTextSkia: Boolean = true) {
+        val textSkia = allowTextSkia && reclaimTextSkiaOnHide
         kLog.i(
             "MEMPROBE:",
             "trimControllerOnHide controllerId=$controllerId proactive=${proactiveReclaimActive()} " +
                 "trimOnHide=$trimOnHideEnabled active=" +
                 "${BasicArkUIViewController.getController(controllerId)?.isActive()} " +
-                "text=$trimTextCachesOnHide skia=$trimSkiaCachesOnHide",
+                "textSkia=$textSkia allowTextSkia=$allowTextSkia",
         ) // MEMPROBE(remove)
         if (!proactiveReclaimActive() || !trimOnHideEnabled) return
         if (BasicArkUIViewController.getController(controllerId)?.isActive() == true) return
         composeMemoryReclaimLog {
             "trimControllerOnHide controllerId=$controllerId delayMs=$HIDE_TRIM_DELAY_MS " +
-                "text=$trimTextCachesOnHide skia=$trimSkiaCachesOnHide " +
+                "textSkia=$textSkia " +
                 OhosImageCache.diagnosticSummary() +
                 " " +
                 OhosNoCopyImageBitmapPins.diagnosticSummary()
@@ -235,18 +250,20 @@ object OhosImageMemoryPolicy {
         trimImageCacheAndDrainDma(controllerId)
         drainOffscreenAndGraphicsLayerPools(reason = "hide")
         OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
-        if (trimTextCachesOnHide) {
-            trimTextAndLayoutCaches("hide", controllerId)
-        }
-        if (trimSkiaCachesOnHide) {
+        if (textSkia) {
+            // Paired reclaim: paragraph cache + strike/FaceRec, then one Critical reload mark.
             // Never a process-wide GPU purge on Hide — refill cost regresses foreground lifecycle.
-            // Still release font strikes so a large font RSS can drop.
+            TextPlatformLayoutCache.clear()
             OhosSkiaMemoryTrim.trimGpuAndGlobalCaches(
                 controllerId = controllerId,
                 purgeProcessWideCaches = false,
             )
-            OhosSkiaMemoryTrim.releaseFontFacesForRss(reason = "hide_skia")
-            OhosTextSkiaReloadScheduler.markAfterCacheReclaim("hide_skia", controllerId)
+            OhosSkiaMemoryTrim.releaseFontFacesForRss(reason = "hide_text_skia")
+            OhosTextSkiaReloadScheduler.markAfterCacheReclaim(
+                reason = "hide_text_skia",
+                controllerId = controllerId,
+                severity = OhosTextSkiaReloadScheduler.Severity.Critical,
+            )
         }
         if (requestGcAfterHideTrim) {
             requestNativeGc("hide")
@@ -255,7 +272,10 @@ object OhosImageMemoryPolicy {
 
     /** Immediate trim when a route scope leaves composition. */
     fun trimOnRouteDisposed(controllerId: String, routeKey: String? = null) {
-        kLog.i("MEMPROBE:", "trimOnRouteDisposed controllerId=$controllerId routeKey=$routeKey") // MEMPROBE(remove)
+        kLog.i(
+            "MEMPROBE:",
+            "trimOnRouteDisposed controllerId=$controllerId routeKey=$routeKey",
+        ) // MEMPROBE(remove)
         if (!proactiveReclaimActive()) return
         composeMemoryReclaimLog {
             "trimOnRouteDisposed controllerId=$controllerId routeKey=${routeKey ?: "unknown"} " +
@@ -274,7 +294,10 @@ object OhosImageMemoryPolicy {
      * disposed.
      */
     fun trimOnNavTransitionSettled(controllerId: String, fromRoute: String, toRoute: String) {
-        kLog.i("MEMPROBE:", "trimOnNavTransitionSettled controllerId=$controllerId from=$fromRoute to=$toRoute") // MEMPROBE(remove)
+        kLog.i(
+            "MEMPROBE:",
+            "trimOnNavTransitionSettled controllerId=$controllerId from=$fromRoute to=$toRoute",
+        ) // MEMPROBE(remove)
         if (!proactiveReclaimActive()) return
         composeMemoryReclaimLog {
             "trimOnNavTransitionSettled controllerId=$controllerId from=$fromRoute to=$toRoute " +
@@ -318,7 +341,7 @@ object OhosImageMemoryPolicy {
             "MEMPROBE:",
             "runRouteTrimHeavy controllerId=$controllerId reason=$gcReason " +
                 "text=$trimTextCachesOnRouteDispose skia=$trimSkiaCachesOnRouteDispose " +
-                "purgeProcess=$purgeSkiaProcessCachesOnRouteDispose",
+                "processFont=$reclaimProcessFontOnRouteDispose",
         ) // MEMPROBE(remove)
         if (trimTextCachesOnRouteDispose) {
             trimTextAndLayoutCaches(gcReason, controllerId)
@@ -326,7 +349,7 @@ object OhosImageMemoryPolicy {
         if (trimSkiaCachesOnRouteDispose) {
             OhosSkiaMemoryTrim.trimGpuAndGlobalCaches(
                 controllerId = controllerId,
-                purgeProcessWideCaches = purgeSkiaProcessCachesOnRouteDispose,
+                purgeProcessWideCaches = reclaimProcessFontOnRouteDispose,
             )
         }
         if (requestGcAfterRouteTrim) {
@@ -345,9 +368,9 @@ object OhosImageMemoryPolicy {
     /**
      * `drainOhosSurfaceBufferReleases()` lives in skiko's **skia-only** source set
      * (`ohosMain/skia/.../ImageOhos.kt`). A `both` build registers the skia strategy, but the
-     * runtime may be fusion-renderer, where that external symbol has no implementation: calling
-     * it SIGSEGVs (SEGV_ACCERR). SIGSEGV is not a throwable, so outer `runCatching` cannot catch
-     * it. Host hide / foreground low-memory / DMA release all reach here, so gate in one place.
+     * runtime may be fusion-renderer, where that external symbol has no implementation: calling it
+     * SIGSEGVs (SEGV_ACCERR). SIGSEGV is not a throwable, so outer `runCatching` cannot catch it.
+     * Host hide / foreground low-memory / DMA release all reach here, so gate in one place.
      */
     /** True when the active runtime backend is skia (safe to call skiko skia-only externals). */
     private val skikoCallsAllowed: Boolean
@@ -372,13 +395,14 @@ object OhosImageMemoryPolicy {
      * Drain deferred OhosSurfaceBuffer / EGLImage releases on the DMA GL-owner thread.
      *
      * An [Image.close] alone does **not** trigger `OhosTextureReleaseProc` while the
-     * `BorrowTextureFrom` wrapper is still in the [org.jetbrains.skia.DirectContext] resource cache,
-     * so the owner first runs `submit(syncCpu = true)` + an unlocked purge, and only then drains the
-     * queue — the inline destroy needs the creator EGL context to be current
+     * `BorrowTextureFrom` wrapper is still in the [org.jetbrains.skia.DirectContext] resource
+     * cache, so the owner first runs `submit(syncCpu = true)` + an unlocked purge, and only then
+     * drains the queue — the inline destroy needs the creator EGL context to be current
      * (`DrainOhosReleaseQueueOnCurrentGLThread` returns early without one).
      *
      * The hop goes through [OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport]: the parallel
-     * render dispatcher while it is alive, Main for the serial path. Never blocks Main on the owner.
+     * render dispatcher while it is alive, Main for the serial path. Never blocks Main on the
+     * owner.
      */
     suspend fun drainDmaReleasesOnGlOwner(controllerId: String, reason: String = "explicit") {
         if (controllerId.isBlank()) {
@@ -386,20 +410,21 @@ object OhosImageMemoryPolicy {
             return
         }
         OhosSkiaDirectContextRegistry.peekSession(controllerId)?.scheduleGpuPurge()
-        val drained = OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport(controllerId) { dc ->
-            val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
-            runCatching { dc.submit(syncCpu = true) }
-            runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
-            SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
-                ?: runCatching { drainOhosSurfaceBufferReleases() }
-            val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
-            kLog.d(
-                "OhosComposeMemory:",
-                "dmaDrainOnGlOwner purge+drain reason=$reason controllerId=$controllerId " +
-                    "resourceBytes before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)} after=${SkiaMemoryCompat.formatResourceBytes(afterBytes)}",
-            )
-            true
-        }
+        val drained =
+            OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport(controllerId) { dc ->
+                val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
+                runCatching { dc.submit(syncCpu = true) }
+                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
+                    ?: runCatching { drainOhosSurfaceBufferReleases() }
+                val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
+                kLog.d(
+                    "OhosComposeMemory:",
+                    "dmaDrainOnGlOwner purge+drain reason=$reason controllerId=$controllerId " +
+                        "resourceBytes before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)} after=${SkiaMemoryCompat.formatResourceBytes(afterBytes)}",
+                )
+                true
+            }
         // No GL owner available (serial, or the parallel owner was already released): the
         // in-pipeline purge scheduled above still drains on the next flush. This Main drain only
         // frees anything when EGL happens to be current on the caller.
@@ -421,7 +446,8 @@ object OhosImageMemoryPolicy {
      * EGL context to be current; `releaseSkiaBackingIfHeld` on another thread only enqueues. Use
      * after an **open** imperative decode batch when Graphic PSS must drop.
      *
-     * When no owner is available the close falls back to the calling thread plus a best-effort drain.
+     * When no owner is available the close falls back to the calling thread plus a best-effort
+     * drain.
      */
     suspend fun releaseAndDrainDmaBitmapsOnGlOwner(
         controllerId: String,
@@ -436,42 +462,45 @@ object OhosImageMemoryPolicy {
         OhosSkiaDirectContextRegistry.peekSession(controllerId)?.scheduleGpuPurge()
         var closed = 0
         var refCountSum = 0
-        val ok = OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport(controllerId) { dc ->
-            val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
-            bitmaps.forEach { bmp ->
-                val img = bmp.asSkiaImageOrNull()
-                if (img != null) {
-                    closed++
-                    // `.toInt()` keeps this robust across skiko forks where the refcount width differs.
-                    refCountSum += runCatching { img.refCount.toInt() }.getOrDefault(0)
+        val ok =
+            OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport(controllerId) { dc ->
+                val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
+                bitmaps.forEach { bmp ->
+                    val img = bmp.asSkiaImageOrNull()
+                    if (img != null) {
+                        closed++
+                        // `.toInt()` keeps this robust across skiko forks where the refcount width
+                        // differs.
+                        refCountSum += runCatching { img.refCount.toInt() }.getOrDefault(0)
+                    }
+                    bmp.releaseSkiaBackingIfHeld()
                 }
-                bmp.releaseSkiaBackingIfHeld()
+                runCatching { dc.submit(syncCpu = true) }
+                // Squeeze the cache budget so unlocked BorrowTextureFrom entries leave the cache
+                // and
+                // reach OhosTextureReleaseProc, then drain twice (the first purge only enqueues).
+                val prevLimit = runCatching { dc.resourceCacheLimit }.getOrNull()
+                if (prevLimit != null) {
+                    runCatching { dc.resourceCacheLimit = 0 }
+                }
+                runCatching { SkiaMemoryCompat.performDeferredCleanupOrPurge(dc, msNotUsed = 0L) }
+                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
+                    ?: runCatching { drainOhosSurfaceBufferReleases() }
+                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
+                    ?: runCatching { drainOhosSurfaceBufferReleases() }
+                if (prevLimit != null) {
+                    runCatching { dc.resourceCacheLimit = prevLimit }
+                }
+                val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
+                kLog.d(
+                    "OhosComposeMemory:",
+                    "releaseAndDrainDmaOnGlOwner purge+drain reason=$reason controllerId=$controllerId " +
+                        "resourceBytes before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)} after=${SkiaMemoryCompat.formatResourceBytes(afterBytes)}",
+                )
+                true
             }
-            runCatching { dc.submit(syncCpu = true) }
-            // Squeeze the cache budget so unlocked BorrowTextureFrom entries leave the cache and
-            // reach OhosTextureReleaseProc, then drain twice (the first purge only enqueues).
-            val prevLimit = runCatching { dc.resourceCacheLimit }.getOrNull()
-            if (prevLimit != null) {
-                runCatching { dc.resourceCacheLimit = 0 }
-            }
-            runCatching { SkiaMemoryCompat.performDeferredCleanupOrPurge(dc, msNotUsed = 0L) }
-            runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
-            SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
-                ?: runCatching { drainOhosSurfaceBufferReleases() }
-            runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
-            SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
-                ?: runCatching { drainOhosSurfaceBufferReleases() }
-            if (prevLimit != null) {
-                runCatching { dc.resourceCacheLimit = prevLimit }
-            }
-            val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
-            kLog.d(
-                "OhosComposeMemory:",
-                "releaseAndDrainDmaOnGlOwner purge+drain reason=$reason controllerId=$controllerId " +
-                    "resourceBytes before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)} after=${SkiaMemoryCompat.formatResourceBytes(afterBytes)}",
-            )
-            true
-        }
         if (ok != true) {
             bitmaps.forEach { bmp ->
                 val img = bmp.asSkiaImageOrNull()
@@ -505,25 +534,27 @@ object OhosImageMemoryPolicy {
      */
     private fun scheduleDmaDrainAfterImageClose(controllerId: String) {
         val id = controllerId.takeIf { it.isNotBlank() } ?: return
-        val launchNow = synchronized(closeDrainLock) {
-            pendingCloseDrainIds.add(id)
-            if (closeDrainScheduled) {
-                false
-            } else {
-                closeDrainScheduled = true
-                true
+        val launchNow =
+            synchronized(closeDrainLock) {
+                pendingCloseDrainIds.add(id)
+                if (closeDrainScheduled) {
+                    false
+                } else {
+                    closeDrainScheduled = true
+                    true
+                }
             }
-        }
         if (!launchNow) return
         reclaimScope.launch {
             while (true) {
-                val ids = synchronized(closeDrainLock) {
-                    if (pendingCloseDrainIds.isEmpty()) {
-                        closeDrainScheduled = false
-                        return@launch
+                val ids =
+                    synchronized(closeDrainLock) {
+                        if (pendingCloseDrainIds.isEmpty()) {
+                            closeDrainScheduled = false
+                            return@launch
+                        }
+                        pendingCloseDrainIds.toList().also { pendingCloseDrainIds.clear() }
                     }
-                    pendingCloseDrainIds.toList().also { pendingCloseDrainIds.clear() }
-                }
                 for (controller in ids) {
                     drainDmaReleasesOnGlOwner(controller, reason = "image_close")
                 }
@@ -552,31 +583,37 @@ object OhosImageMemoryPolicy {
 
     /**
      * Hide cleanup: drop this controller's L2 images plus a native DMA drain when the surface is
-     * going away. Deliberately does NOT bump `@gen`: on hide (status-bar pull-down, focus loss)
-     * the DirectContext and its textures stay alive — logs show
-     * `nativeSurfaceHasBeenDestroyed=false` throughout — so bumping invalidated every on-screen
-     * bitmap and left the list blank until the async re-decode caught up. A real DirectContext
-     * recreation still bumps via `recordDirectContextCreated`.
+     * going away. Deliberately does NOT bump `@gen`: on hide (status-bar pull-down, focus loss) the
+     * DirectContext and its textures stay alive — logs show `nativeSurfaceHasBeenDestroyed=false`
+     * throughout — so bumping invalidated every on-screen bitmap and left the list blank until the
+     * async re-decode caught up. A real DirectContext recreation still bumps via
+     * `recordDirectContextCreated`.
      */
     private fun trimImageCacheAndDrainDma(controllerId: String) {
         val controller = BasicArkUIViewController.getController(controllerId)
-        val surfaceDestroyed = (controller as? ComposeArkUIViewContainer)?.nativeSurfaceHasBeenDestroyed == true
+        val surfaceDestroyed =
+            (controller as? ComposeArkUIViewContainer)?.nativeSurfaceHasBeenDestroyed == true
         val inactive = controller == null || !controller.isActive()
         if (surfaceDestroyed || inactive) {
-            // Surface is genuinely gone or controller stayed hidden for >=HIDE_TRIM_DELAY_MS (including pooled slots):
+            // Surface is genuinely gone or controller stayed hidden for >=HIDE_TRIM_DELAY_MS
+            // (including pooled slots):
             // bump @gen, force-unpin display bitmaps, and immediately drain pending DMA releases.
             OhosSkiaDirectContextRegistry.invalidateImageCacheSession(controllerId)
             OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
             OhosDeferredNoCopySkiaImageRelease.drainPendingImmediately(controllerId)
         } else {
-            // Transient hide / focus loss: drop L2 entries only, keeping textures valid for immediate resume.
+            // Transient hide / focus loss: drop L2 entries only, keeping textures valid for
+            // immediate resume.
             OhosImageCache.clearForController(controllerId)
         }
         drainOhosSurfaceBufferReleasesIfSkia()
     }
 
     private fun trimTextAndLayoutCaches(reason: String, controllerId: String? = null) {
-        kLog.i("MEMPROBE:", "trimTextAndLayoutCaches reason=$reason controllerId=$controllerId") // MEMPROBE(remove)
+        kLog.i(
+            "MEMPROBE:",
+            "trimTextAndLayoutCaches reason=$reason controllerId=$controllerId",
+        ) // MEMPROBE(remove)
         composeMemoryReclaimLog { "trimTextAndLayoutCaches reason=$reason" }
         TextPlatformLayoutCache.clear()
         OhosTextSkiaReloadScheduler.markAfterCacheReclaim("text:$reason", controllerId)

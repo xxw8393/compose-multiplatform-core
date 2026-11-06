@@ -17,7 +17,6 @@ package androidx.compose.ui.platform
 import androidx.compose.ui.graphics.kLog
 import kotlin.concurrent.Volatile
 import org.jetbrains.skia.DirectContext
-import org.jetbrains.skia.Graphics
 
 /**
  * Skiko / Skia memory-API compatibility shim.
@@ -32,8 +31,8 @@ import org.jetbrains.skia.Graphics
  * DirectContext : flush() / flush(surface) / submit(syncCpu) / flushAndSubmit(surface, syncCpu) /
  *                 abandon / resetAll / resetGLAll / resourceCacheLimit / useContext /
  *                 purgeUnlockedResources / performDeferredCleanup(ms)
- * Graphics      : purgeFontCache / purgeResourceCache / purgeAllCaches / resourceCacheTotalLimit /
- *                 resourceCacheTotalUsed / fontCacheLimit / fontCacheUsed / …
+ * Graphics      : purgeFontCache / purgeFontFaceCache / purgeResourceCache / purgeAllCaches /
+ *                 resourceCacheTotalLimit / resourceCacheTotalUsed / fontCacheLimit / …
  * ```
  *
  * Remaining gaps and their shim strategy:
@@ -43,17 +42,16 @@ import org.jetbrains.skia.Graphics
  * | `DirectContext.performDeferredCleanup(ms)` | ✅ | direct call in [performDeferredCleanupOrPurge] |
  * | `DirectContext.purgeUnlockedResources()` | ✅ | direct call in [purgeUnlockedOrSqueeze] |
  * | `DirectContext.getResourceBytes()` | ✅ | direct call via [resourceBytesOrNull] |
- * | `Graphics.purgeFontFaceCache()` | ❌ | [safePurgeFontFaceCache] → `Graphics.purgeFontCache()` |
+ * | `Graphics.purgeFontFaceCache()` | ✅ | [safePurgeFontFaceCache] → `Graphics.purgeFontFaceCache()` |
  *
  * `getResourceBytes` used to be a **process-wide** proxy, because this Skiko line had no per-context
  * byte query. That gap is now closed on the Skiko side (`DirectContext.getResourceBytes()` binding +
  * `1nGetResourceBytes` export, mirroring the GitHub line verbatim), so [resourceBytesOrNull] returns
  * the bytes of **that** context — budgeted and unbudgeted — exactly like the GitHub line.
  *
- * The gap that remains is a real Skia-side omission: the OHOS FreeType hooks behind
- * `SkGraphics::purgeFontFaceCache()` (`SkOhos_ReleaseAllFreeTypeFaces` / `SkOhos_ClearFontFileCache`)
- * do not exist in the Skia this repository links against, so `safePurgeFontFaceCache` additionally
- * needs a Skia-side port plus a Skia rebuild. Keep that shim degraded until it lands.
+ * `purgeFontFaceCache` requires an OHOS Skia build that exports `SkOhos_ReleaseAllFreeTypeFaces`
+ * (local `github-skia` out or a mirror zip that includes those commits). Older zips: the skiko
+ * native side weak-links and no-ops — strike purge at the call site still runs.
  *
  * Every call site in this repository goes through this object, so closing the remaining gaps stays a
  * **change inside this file** — no call site has to be touched.
@@ -103,24 +101,15 @@ internal object SkiaMemoryCompat {
         purgeUnlockedOrSqueeze(context)
 
     /**
-     * Safe release of FreeType `FaceRec` / `FILE` stream RSS, mirroring
-     * `Graphics.purgeFontFaceCache()`.
+     * Safe release of FreeType `FaceRec` / `FILE` stream RSS via `Graphics.purgeFontFaceCache()`.
      *
-     * Only the glyph-strike cache can be purged today, so the `FaceRec` half of the reclaim is
-     * **not** achieved yet. Closing this gap is a two-repository job, not a Skiko version bump:
-     * - Skiko must expose `Graphics.purgeFontFaceCache()`. Its implementation does **not** call
-     *   `SkGraphics::PurgeFontFaceCache` (absent from the Skia used here); it calls the OHOS hooks
-     *   `SkOhos_ReleaseAllFreeTypeFaces` / `SkOhos_ClearFontFileCache` through **weak symbols with
-     *   null checks**, so it links (and silently no-ops) even when they are missing.
-     * - Skia must therefore define those two hooks (`src/ports/skia_ohos/FontConfig_ohos.cpp` and
-     *   `OhosFontFileCache.*`), and be rebuilt — otherwise the Skiko call is inert.
-     *
-     * When both land, replace `Graphics.purgeFontCache()` below with `Graphics.purgeFontFaceCache()`
-     * (keeping the strike purge alongside it).
+     * Call sites must still run `Graphics.purgeFontCache()` (strike) first. This entry only runs the
+     * OHOS FaceRec / `OhosFontFileCache` half. Missing skiko/Skia symbols degrade to a caught
+     * failure or a native no-op — never throws into Hide / lowmem.
      */
     fun safePurgeFontFaceCache() {
         runCatching {
-            Graphics.purgeFontCache()
+            graphicsPurgeFontFaceCache()
         }.onFailure {
             kLog.w("OhosComposeMemory:", "safePurgeFontFaceCache failed: ${it.message}")
         }
@@ -225,8 +214,9 @@ internal object SkiaMemoryCompat {
 }
 
 /**
- * `DirectContext.purgeUnlockedResources()` and `DirectContext.getResourceBytes()` are fork-only
- * Skiko members, so they are reached through `expect`/`actual` rather than being called in this file.
+ * `DirectContext.purgeUnlockedResources()`, `DirectContext.getResourceBytes()`, and
+ * `Graphics.purgeFontFaceCache()` are fork-only (or newly published) Skiko members, so they are
+ * reached through `expect`/`actual` rather than being called in this file.
  *
  * **Why the indirection is required.** This source set is also compiled as metadata
  * (`compileOhosMainKotlinMetadata`). For that compilation KGP matches the dependency to Skiko's
@@ -239,3 +229,6 @@ internal expect fun directPurgeUnlockedResources(context: DirectContext)
 
 /** Returns `null` when the native call fails or is not published. */
 internal expect fun directResourceBytesOrNull(context: DirectContext): Long?
+
+/** OHOS FaceRec / OhosFontFileCache release; no-op when the deployed skiko lacks the export. */
+internal expect fun graphicsPurgeFontFaceCache()
