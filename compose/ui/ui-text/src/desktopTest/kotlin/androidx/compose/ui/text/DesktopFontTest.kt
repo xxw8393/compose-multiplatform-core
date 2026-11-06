@@ -21,12 +21,14 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.SkiaFontLoader
 import androidx.compose.ui.text.platform.Font
+import androidx.compose.ui.text.platform.FontCache
 import androidx.compose.ui.text.platform.Typeface
 import androidx.compose.ui.text.platform.aliases
 import androidx.compose.ui.text.platform.loadedFontRegistrationAlias
 import com.google.common.truth.Truth
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.FontMgr
+import org.jetbrains.skia.Typeface as SkTypeface
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -89,5 +91,35 @@ class DesktopFontTest {
         Truth.assertThat(firstAlias).startsWith("__compose_font_")
         Truth.assertThat(firstAlias.encodeToByteArray().size).isAtMost(64)
         Truth.assertThat(firstAlias).doesNotContain("composeResources")
+    }
+
+    @Test
+    fun loadedFontFamily_sameAlias_independentFontCaches_keepDistinctTypefaces() {
+        val typefaceA = loadResourceTypeface("font_desktop/sample_font.ttf")
+        val typefaceB = loadResourceTypeface("font/test_400_italic.ttf")
+        Truth.assertThat(typefaceA.familyName).isNotEqualTo(typefaceB.familyName)
+
+        val sharedAlias = "SharedLoadedFontAlias"
+        val familyA = FontFamily(Typeface(typefaceA, sharedAlias))
+        val familyB = FontFamily(Typeface(typefaceB, sharedAlias))
+
+        val loaderA = SkiaFontLoader(FontCache())
+        val loaderB = SkiaFontLoader(FontCache())
+
+        val resultA = loaderA.loadPlatformTypes(familyA)
+        val resultB = loaderB.loadPlatformTypes(familyB)
+
+        Truth.assertThat(resultA.aliases).isEqualTo(listOf(sharedAlias))
+        Truth.assertThat(resultB.aliases).isEqualTo(listOf(sharedAlias))
+        Truth.assertThat(resultA.typeface).isNotEqualTo(resultB.typeface)
+        Truth.assertThat(resultA.typeface!!.familyName).isEqualTo(typefaceA.familyName)
+        Truth.assertThat(resultB.typeface!!.familyName).isEqualTo(typefaceB.familyName)
+    }
+
+    private fun loadResourceTypeface(path: String): SkTypeface {
+        val bytes =
+            Thread.currentThread().contextClassLoader.getResourceAsStream(path)!!.readAllBytes()
+        return FontMgr.default.makeFromData(Data.makeFromBytes(bytes))
+            ?: error("makeFromData returned null for $path")
     }
 }
