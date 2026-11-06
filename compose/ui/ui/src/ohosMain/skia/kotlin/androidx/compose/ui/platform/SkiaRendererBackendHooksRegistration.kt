@@ -53,15 +53,11 @@ internal fun registerSkiaRendererBackendHooks() {
     }
     SkiaNativeCompatProbe.installIfNeeded()
     SkiaNativeGpuImageBitmapDrawGate.installIfNeeded()
-    // Skia font strike cache budget. Reference 1.12 used the ui-arkui C++ export
-    // `androidx_compose_ui_arkui_utils_setSkiaFontCacheLimit` (missing in this fork's ui-arkui);
-    // that still ends in `SkGraphics::SetFontCacheLimit`. Use this repo's public skiko binding
-    // `Graphics.fontCacheLimit` instead (see SkiaMemoryCompat's skiko symbol list). Placed after
-    // the backend gate so fusion never touches that skia symbol.
-    applyFontGlobalCacheBudget(OhosFontCacheConfig.maxFontGlobalCacheBudgetBytes)
-    OhosFontCacheConfig.onBudgetChanged = { budgetBytes ->
-        applyFontGlobalCacheBudget(budgetBytes)
-    }
+    // Skia font strike cache budget via Graphics.fontCacheLimit. Only applied when
+    // OhosFontCacheConfig.enableFontGlobalCacheLimit is true; disable restores the captured
+    // pre-policy limit (never writes -1). Placed after the backend gate so fusion never touches
+    // that skia symbol.
+    installFontGlobalCacheBudgetFromConfig()
     // ui-text SkiaTypefaceCache (L3 system typefaces) has no skikoMain clear-hook field, so
     // attach a LowMemory callback here, aligned with OhosLowMemoryDefaults.fontCacheCallback
     // Low/Critical levels.
@@ -290,16 +286,6 @@ private fun clearTextAndImageCachesForCompositionRefresh(controllerId: String) {
 }
 
 /**
- * Applies the Skia font strike-cache byte budget through the public skiko binding
- * (`Graphics.fontCacheLimit` ⇒ `SkGraphics::SetFontCacheLimit`), the same native call the reference
- * 1.12 implementation reaches via the ui-arkui C++ export. `-1` means "no explicit limit".
- */
-private fun applyFontGlobalCacheBudget(budgetBytes: Long) {
-    kLog.d("SkiaFontCache: applying maxFontGlobalCacheBudgetBytes=$budgetBytes")
-    runCatching { Graphics.fontCacheLimit = budgetBytes.toInt() }
-}
-
-/**
  * OHOS LowMemory trim of ui-text's `SkiaTypefaceCache` (L3 system-font typefaces).
  *
  * Mirrors `OhosLowMemoryDefaults.fontCacheCallback`'s use of
@@ -314,4 +300,41 @@ private val ohosSkiaTypefaceCacheTrimCallback = OnLowMemoryCallback { level, _ -
         clearOhosSkiaTypefaceCache()
         kLog.i("LowMemory: OhosSkiaTypefaceCache trim level=${level.name}")
     }
+}
+
+/** Captured once so disable restores Skia's prior limit instead of writing -1 (SIZE_MAX). */
+private var fontCacheLimitBeforePolicy: Int? = null
+
+private fun captureFontCacheLimitBeforePolicy() {
+    if (fontCacheLimitBeforePolicy != null) return
+    fontCacheLimitBeforePolicy = runCatching { Graphics.fontCacheLimit }.getOrNull()
+}
+
+@OptIn(InternalTextApi::class)
+private fun installFontGlobalCacheBudgetFromConfig() {
+    captureFontCacheLimitBeforePolicy()
+    OhosFontCacheConfig.onBudgetChanged = { budgetBytes -> applyFontGlobalCacheBudget(budgetBytes) }
+    if (OhosFontCacheConfig.enableFontGlobalCacheLimit) {
+        applyFontGlobalCacheBudget(OhosFontCacheConfig.maxFontGlobalCacheBudgetBytes)
+    }
+}
+
+/**
+ * Applies the Skia font strike-cache byte budget (`Graphics.fontCacheLimit`).
+ * Negative [budgetBytes] restores [fontCacheLimitBeforePolicy] (never writes -1 into Skia).
+ */
+private fun applyFontGlobalCacheBudget(budgetBytes: Long) {
+    captureFontCacheLimitBeforePolicy()
+    if (budgetBytes < 0L) {
+        val restore = fontCacheLimitBeforePolicy
+        if (restore == null) {
+            kLog.d("SkiaFontCache: restore requested but original limit unknown; skip")
+            return
+        }
+        kLog.d("SkiaFontCache: restoring fontCacheLimit=$restore")
+        runCatching { Graphics.fontCacheLimit = restore }
+        return
+    }
+    kLog.d("SkiaFontCache: applying maxFontGlobalCacheBudgetBytes=$budgetBytes")
+    runCatching { Graphics.fontCacheLimit = budgetBytes.toInt() }
 }

@@ -232,15 +232,22 @@ internal fun FontCache.ohosResolvePlatformTypefaces(
 /**
  * Global configuration for the OHOS Skia font strike cache.
  *
- * Sets an explicit memory budget ceiling [maxFontGlobalCacheBudgetBytes] (default 4MB = 4 * 1024 *
- * 1024) to constrain FreeType glyph alpha-mask expansion in Native Heap during high-density text
- * rendering (e.g. the 1500-text benchmark scenes).
+ * When [enableFontGlobalCacheLimit] is true, applies [maxFontGlobalCacheBudgetBytes] (default
+ * **1MiB**, below Skia's stock 2MiB `SK_DEFAULT_FONT_CACHE_LIMIT`) to constrain FreeType glyph
+ * alpha-mask expansion in Native Heap during high-density text rendering. Default is **opt-in**
+ * ([enableFontGlobalCacheLimit] = false): platform hooks must **not** push any ceiling until
+ * enabled.
  *
- * The budget is applied by the OHOS platform hooks (`SkiaRendererBackendHooksRegistration`) through
- * the public skiko binding `Graphics.fontCacheLimit` (`SkGraphics::SetFontCacheLimit`).
+ * Applied by skia platform hooks through `Graphics.fontCacheLimit`
+ * (`SkGraphics::SetFontCacheLimit`). Disabling notifies [onBudgetChanged] with `-1`, which means
+ * **restore the pre-policy native limit** (not "unlimited" / not write `-1` into Skia — that would
+ * become `size_t` SIZE_MAX).
  */
 @InternalTextApi
 public object OhosFontCacheConfig {
+    /** Default budget: 1MiB (stricter than Skia's 2MiB default). */
+    public const val DEFAULT_MAX_FONT_GLOBAL_CACHE_BUDGET_BYTES: Long = 1L * 1024L * 1024L
+
     /**
      * Whether the font strike cache budget limit is enabled.
      * Default **false** (opt-in for applications / benchmarks).
@@ -253,9 +260,10 @@ public object OhosFontCacheConfig {
 
     /**
      * Maximum byte budget allocated for the Skia font global strike cache.
-     * Default **4MB** (4 * 1024 * 1024).
+     * Default [DEFAULT_MAX_FONT_GLOBAL_CACHE_BUDGET_BYTES] (1MiB). Only pushed to native when
+     * [enableFontGlobalCacheLimit] is true.
      */
-    public var maxFontGlobalCacheBudgetBytes: Long = 4 * 1024 * 1024L
+    public var maxFontGlobalCacheBudgetBytes: Long = DEFAULT_MAX_FONT_GLOBAL_CACHE_BUDGET_BYTES
         set(value) {
             field = value
             if (enableFontGlobalCacheLimit) {
@@ -263,5 +271,9 @@ public object OhosFontCacheConfig {
             }
         }
 
+    /**
+     * Notified with the budget to apply, or `-1` to restore the captured pre-policy limit.
+     * Set by platform hooks; applications normally only toggle [enableFontGlobalCacheLimit].
+     */
     public var onBudgetChanged: ((Long) -> Unit)? = null
 }
