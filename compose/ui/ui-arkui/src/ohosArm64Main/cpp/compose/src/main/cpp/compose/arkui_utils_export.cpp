@@ -1595,24 +1595,34 @@ Boolean androidx_compose_ui_arkui_utils_xcomponent_isEglCurrent(void *render) {
     if (render == nullptr) {
         return false;
     }
-    auto *xComponentRender = reinterpret_cast<androidx::compose::ui::arkui::utils::XComponentRender *>(render);
-    if (XComponentHolder::GetInstance()->IsRenderDestroyed(xComponentRender)) {
+    using androidx::compose::ui::arkui::utils::XComponentHolder;
+    using androidx::compose::ui::arkui::utils::XComponentRender;
+    auto *xComponentRender = reinterpret_cast<XComponentRender *>(render);
+    Boolean ready = false;
+    if (!XComponentHolder::GetInstance()->UseIfLive(xComponentRender, [&](XComponentRender *live) {
+            ready = live->EglIsContextCurrent();
+        })) {
         LOGW("androidx_compose_ui_arkui_utils_xcomponent_isEglCurrent: destroyed render(%{public}p), skip", render);
         return false;
     }
-    return xComponentRender->EglIsContextCurrent();
+    return ready;
 }
 
 Boolean androidx_compose_ui_arkui_utils_xcomponent_isEglReady(void *render) {
     if (render == nullptr) {
         return false;
     }
-    auto *xComponentRender = reinterpret_cast<androidx::compose::ui::arkui::utils::XComponentRender *>(render);
-    if (XComponentHolder::GetInstance()->IsRenderDestroyed(xComponentRender)) {
+    using androidx::compose::ui::arkui::utils::XComponentHolder;
+    using androidx::compose::ui::arkui::utils::XComponentRender;
+    auto *xComponentRender = reinterpret_cast<XComponentRender *>(render);
+    Boolean ready = false;
+    if (!XComponentHolder::GetInstance()->UseIfLive(xComponentRender, [&](XComponentRender *live) {
+            ready = live->IsEglReady();
+        })) {
         LOGW("androidx_compose_ui_arkui_utils_xcomponent_isEglReady: destroyed render(%{public}p), skip", render);
         return false;
     }
-    return xComponentRender->IsEglReady();
+    return ready;
 }
 
 Boolean androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(void *render) {
@@ -1628,12 +1638,17 @@ Boolean androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(void *render) {
     if (render == nullptr) {
         return false;
     }
-    auto *xComponentRender = reinterpret_cast<androidx::compose::ui::arkui::utils::XComponentRender *>(render);
-    if (XComponentHolder::GetInstance()->IsRenderDestroyed(xComponentRender)) {
+    using androidx::compose::ui::arkui::utils::XComponentHolder;
+    using androidx::compose::ui::arkui::utils::XComponentRender;
+    auto *xComponentRender = reinterpret_cast<XComponentRender *>(render);
+    Boolean released = false;
+    if (!XComponentHolder::GetInstance()->UseIfLive(xComponentRender, [&](XComponentRender *live) {
+            released = live->ReleaseEGL();
+        })) {
         LOGW("androidx_compose_ui_arkui_utils_xcomponent_releaseEGL: destroyed render(%{public}p), skip", render);
         return false;
     }
-    return xComponentRender->ReleaseEGL();
+    return released;
 }
 
 void androidx_compose_ui_arkui_utils_xcomponent_destroyRender(void *render) {
@@ -1644,25 +1659,17 @@ void androidx_compose_ui_arkui_utils_xcomponent_destroyRender(void *render) {
     using androidx::compose::ui::arkui::utils::XComponentRender;
     auto *owned = reinterpret_cast<XComponentRender *>(render);
     auto *holder = XComponentHolder::GetInstance();
-    if (holder->IsRenderDestroyed(owned)) {
-        LOGW("androidx_compose_ui_arkui_utils_xcomponent_destroyRender: skip already destroyed ptr=%{public}p",
+    std::string idCopy;
+    if (!holder->ClaimRenderForDestroy(owned, &idCopy)) {
+        LOGW("androidx_compose_ui_arkui_utils_xcomponent_destroyRender: skip already destroyed or stale "
+             "ptr=%{public}p",
              render);
         return;
     }
-    auto *current = holder->GetXComponentRender(owned->id);
-    if (current != owned) {
-        // Already deleted via OnSurfaceDestroyedCB, or the id was overwritten.
-        LOGW("androidx_compose_ui_arkui_utils_xcomponent_destroyRender: skip stale "
-             "id=%{public}s ptr=%{public}p current=%{public}p",
-             owned->id.c_str(), render, static_cast<void *>(current));
-        return;
-    }
-    const std::string idCopy = owned->id;
-    holder->RemoveXComponentRender(idCopy);
-    holder->MarkRenderDestroyed(owned);
     LOGI("androidx_compose_ui_arkui_utils_xcomponent_destroyRender: id=%{public}s ptr=%{public}p "
          "(drop renderMap; remaining=%{public}zu)",
          idCopy.c_str(), render, holder->GetRenderCount());
+    // Claim waited out UseIfLive bodies and marked destroyed; peer queries skip this ptr.
     owned->UnregisterFrameCallback();
     // Hide cleanup may already have released EGL; ReleaseEGL is safe to call again.
     owned->ReleaseEGL();
@@ -1685,13 +1692,15 @@ void androidx_compose_ui_arkui_utils_xcomponent_registerFrameCallback(void *rend
     if (render == nullptr) {
         return;
     }
-    auto *xComponentRender = reinterpret_cast<androidx::compose::ui::arkui::utils::XComponentRender *>(render);
-    if (XComponentHolder::GetInstance()->IsRenderDestroyed(xComponentRender)) {
+    using androidx::compose::ui::arkui::utils::XComponentHolder;
+    using androidx::compose::ui::arkui::utils::XComponentRender;
+    auto *xComponentRender = reinterpret_cast<XComponentRender *>(render);
+    if (!XComponentHolder::GetInstance()->UseIfLive(xComponentRender, [](XComponentRender *live) {
+            live->RegisterFrameCallback();
+        })) {
         LOGW("androidx_compose_ui_arkui_utils_xcomponent_registerFrameCallback: destroyed render(%{public}p), skip",
              render);
-        return;
     }
-    xComponentRender->RegisterFrameCallback();
 }
 
 void androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback(void *render) {
@@ -1699,13 +1708,15 @@ void androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback(void *re
     if (render == nullptr) {
         return;
     }
-    auto *xComponentRender = reinterpret_cast<androidx::compose::ui::arkui::utils::XComponentRender *>(render);
-    if (XComponentHolder::GetInstance()->IsRenderDestroyed(xComponentRender)) {
+    using androidx::compose::ui::arkui::utils::XComponentHolder;
+    using androidx::compose::ui::arkui::utils::XComponentRender;
+    auto *xComponentRender = reinterpret_cast<XComponentRender *>(render);
+    if (!XComponentHolder::GetInstance()->UseIfLive(xComponentRender, [](XComponentRender *live) {
+            live->UnregisterFrameCallback();
+        })) {
         LOGW("androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback: destroyed render(%{public}p), skip",
              render);
-        return;
     }
-    xComponentRender->UnregisterFrameCallback();
 }
 
 void androidx_compose_ui_arkui_utils_native_dvsync_set_enabled(void *render, int enable) {
