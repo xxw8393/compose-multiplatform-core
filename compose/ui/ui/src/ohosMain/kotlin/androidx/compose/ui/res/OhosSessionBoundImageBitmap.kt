@@ -559,43 +559,48 @@ internal class OhosSessionBoundImageBitmap(
     override val underlyingImageBitmap: ImageBitmap
         get() = state.delegate
 
+    /**
+     * True once no composition holders remain (or [abandonUnconsumed] ran while unused).
+     * Shared flight results must not flip this until the last [adoptForComposition] is balanced.
+     */
     @Volatile
     private var releasedFromComposition = false
 
-    @Volatile
-    private var adoptedForComposition = false
+    /**
+     * Number of composition users that have [adoptForComposition] without a matching
+     * [releaseFromComposition]. Concurrent painters that share one flight result each take a hold.
+     */
+    private var compositionHoldCount = 0
 
     private val releaseLock = platformLockObject()
 
     /**
-     * Composition accepted this wrapper as the displayed bitmap. Takes the SessionBound pin.
-     * Reversible when retrieved from L2 cache across scroll/recomposition.
+     * Composition accepted this wrapper as the displayed bitmap. Takes / retains the SessionBound
+     * pin. Concurrent adopters of the same flight-shared wrapper each increment the hold count.
      */
     internal fun adoptForComposition() {
         synchronized(releaseLock) {
-            if (adoptedForComposition && !releasedFromComposition) return
-            releasedFromComposition = false
-            adoptedForComposition = true
-            OhosNoCopyImageBitmapPins.pinDisplayBitmap(state.delegate, state.binding.controllerId)
+            compositionHoldCount++
+            if (compositionHoldCount == 1) {
+                releasedFromComposition = false
+                OhosNoCopyImageBitmapPins.pinDisplayBitmap(state.delegate, state.binding.controllerId)
+            }
         }
     }
 
     /**
-     * Composition left this wrapper (or the decode result was abandoned before adopt). Balances
-     * [adoptForComposition] and cancels a pending `@gen` reload.
+     * One composition user left this wrapper. Balances a prior [adoptForComposition]. Resources
+     * and `@gen` reload cancel only when the last holder releases — so one painter leaving a
+     * shared flight result cannot blank another still-visible painter.
      */
     internal fun releaseFromComposition() {
         synchronized(releaseLock) {
-            if (releasedFromComposition) return
+            if (compositionHoldCount <= 0) return
+            compositionHoldCount--
+            if (compositionHoldCount > 0) return
             releasedFromComposition = true
             OhosSessionBoundImageReloadScheduler.cancel(this)
-            if (adoptedForComposition) {
-                adoptedForComposition = false
-                OhosNoCopyImageBitmapPins.unpinDisplayBitmap(state.delegate)
-            } else {
-                // Never adopted (decode discarded / bench hold): close no-copy / soft backing now.
-                state.delegate.releaseSkiaBackingIfHeld()
-            }
+            OhosNoCopyImageBitmapPins.unpinDisplayBitmap(state.delegate)
             if (OHOS_GPU_PROBE_API_ENABLED) {
                 kLog.d(
                     "OhosComposeMemory:",
@@ -606,7 +611,25 @@ internal class OhosSessionBoundImageBitmap(
         }
     }
 
+    /**
+     * Drop a decode result that this caller will not adopt. If another composition user already
+     * holds the shared wrapper, this is a no-op (does not steal their pin / blank their draw).
+     */
+    internal fun abandonUnconsumed() {
+        synchronized(releaseLock) {
+            if (compositionHoldCount > 0) return
+            if (releasedFromComposition) return
+            releasedFromComposition = true
+            OhosSessionBoundImageReloadScheduler.cancel(this)
+            // Never adopted by anyone: close no-copy / soft backing now.
+            state.delegate.releaseSkiaBackingIfHeld()
+        }
+    }
+
     internal fun isReleasedFromComposition(): Boolean = releasedFromComposition
+
+    /** Test / diagnostics: live [adoptForComposition] holders. */
+    internal fun compositionHoldCountForTest(): Int = synchronized(releaseLock) { compositionHoldCount }
 
     internal fun controllerIdForReload(): String? = state.binding.controllerId
 
@@ -628,13 +651,13 @@ internal class OhosSessionBoundImageBitmap(
             val controller = controllerId?.let { BasicArkUIViewController.getController(it) }
             val isControllerActive = controller != null && controller.isActive()
 
-            if ((releasedFromComposition || !adoptedForComposition) && !isControllerActive) {
+            if (compositionHoldCount == 0 && !isControllerActive) {
                 abandonUnconsumedDecodedImageBitmap(reloaded)
                 return@synchronized false
             }
 
             while (true) {
-                if ((releasedFromComposition || !adoptedForComposition) && !isControllerActive) {
+                if (compositionHoldCount == 0 && !isControllerActive) {
                     abandonUnconsumedDecodedImageBitmap(reloaded)
                     return@synchronized false
                 }
@@ -647,13 +670,14 @@ internal class OhosSessionBoundImageBitmap(
                 if (!stateRef.compareAndSet(current, newState)) continue
 
                 // Note: isReleasedFromComposition() is filtered upstream by the reload scheduler.
-                // A false adoptedForComposition here indicates an edge-case reload arriving while unadopted;
-                // if active, we accept and mark adopted, skipping previous unpin since it was never composition-pinned.
-                val wasRevivedFromRelease = releasedFromComposition || !adoptedForComposition
+                // holdCount==0 here is an edge-case reload while unadopted; if the controller is
+                // still active, accept and take a composition hold, skipping previous unpin
+                // (never composition-pinned).
+                val wasRevivedFromRelease = compositionHoldCount == 0
                 if (wasRevivedFromRelease) {
                     if (isControllerActive) {
                         releasedFromComposition = false
-                        adoptedForComposition = true
+                        compositionHoldCount = 1
                     } else {
                         stateRef.value = current
                         abandonUnconsumedDecodedImageBitmap(reloaded)
@@ -809,11 +833,14 @@ internal fun releaseDecodedImageBitmapFromComposition(bitmap: ImageBitmap?) {
     }
 }
 
-/** Drop a decode result that composition will not adopt. */
+/**
+ * Drop a decode result that this caller will not adopt. For a flight-shared
+ * [OhosSessionBoundImageBitmap], does not release another painter's composition hold.
+ */
 internal fun abandonUnconsumedDecodedImageBitmap(bitmap: ImageBitmap?) {
     when (bitmap) {
         null -> Unit
-        is OhosSessionBoundImageBitmap -> bitmap.releaseFromComposition()
+        is OhosSessionBoundImageBitmap -> bitmap.abandonUnconsumed()
         else -> {
             if (OhosNoCopyImageBitmapPins.isPinned(bitmap)) {
                 OhosNoCopyImageBitmapPins.unpinDisplayBitmap(bitmap)
