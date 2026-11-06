@@ -277,17 +277,23 @@ internal class FontCache {
         PlatformFontLoadHook.resolvePlatformTypefaces
             ?.invoke(this, aliases, style, fontWeight)
             ?.let { return@synchronized it }
-        // Process-wide hit: FontCollection.findTypefaces + SkTypeface creation are expensive and
-        // identical for the same (aliases, weight, slant) across FontCache instances.
-        GlobalTypefaceCache.get(aliases, fontWeight.weight, style.slant.ordinal)?.let {
-            return@synchronized it
+        // Process-wide cache is safe for system / generic aliases. LoadedFontFamily defaults
+        // alias to familyName (or a caller-chosen string) and is registered per FontCache, so
+        // sharing (aliases, weight, slant) across instances can return another cache's typeface.
+        val shareProcessWide = fontFamily !is LoadedFontFamily
+        if (shareProcessWide) {
+            GlobalTypefaceCache.get(aliases, fontWeight.weight, style.slant.ordinal)?.let {
+                return@synchronized it
+            }
         }
         val typeface = fonts.findTypefaces(aliases.toTypedArray(), style).firstOrNull()
             ?: error(
                 "loadPlatformTypes: no typeface for aliases=$aliases weight=${fontWeight.weight}"
             )
         val result = FontLoadResult(typeface, aliases)
-        GlobalTypefaceCache.put(aliases, fontWeight.weight, style.slant.ordinal, result)
+        if (shareProcessWide) {
+            GlobalTypefaceCache.put(aliases, fontWeight.weight, style.slant.ordinal, result)
+        }
         return@synchronized result
     }
 
@@ -426,7 +432,9 @@ internal data class PlatformTypefaceKey(
 )
 
 /**
- * Process-wide typeface result cache for [FontCache.loadPlatformTypes].
+ * Process-wide typeface result cache for [FontCache.loadPlatformTypes] of system / generic
+ * families only. [LoadedFontFamily] is excluded at the call site: its alias is not instance-
+ * unique, so a shared (aliases, weight, slant) key would mix typefaces across [FontCache]s.
  *
  * Upstream skiko 1.9/1.12 implementation that was dropped during the first 1.12 port of this
  * fork; restored here. It is a different level than the per-[FontCache] `typefacesCache`: this
