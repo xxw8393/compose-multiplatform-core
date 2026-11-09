@@ -174,6 +174,8 @@ export class ComposeMessengerServices {
     this.hapticFeedbackProxy = null;
     this.backHandler = null;
     this.windowStateManager = null;
+    // Both init() failure and destroy flow through dispose: ensure aboutToDisappear runs before dropping reference to release hub listener.
+    this.accessibilityStateManager?.aboutToDisappear();
     this.accessibilityStateManager = null;
     this.dragAndDropProxy = null;
     this.appIconProxy = null;

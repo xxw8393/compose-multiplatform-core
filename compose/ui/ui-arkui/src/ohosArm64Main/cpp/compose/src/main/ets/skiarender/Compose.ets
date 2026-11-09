@@ -9,7 +9,6 @@ import { RectShape, FrameNode } from '@kit.ArkUI';
 import { TextToolbarOverlay, TextToolbarParams } from '../compose/texttoolbar/TextToolbar';
 import { common } from '@kit.AbilityKit';
 import { ComposeSizeProxy } from '../compose/ComposeSizeProxy';
-import { AccessibilityStateManager } from '../compose/accessibility/AccessibilityStateManager';
 import { MediaQueryProxy } from '../compose/mediaquery/MediaQueryProxy';
 import { ComposeComponentHost, ComposeLifecycleMode } from '../compose/ComposeComponentHost';
 import { RenderFrameManager } from '../compose/ComposeNode';
@@ -148,7 +147,6 @@ export struct SkiaRenderCompose {
   // Shared infrastructure: node slots, lifecycle, keyboard, drag, screen-change, etc.
   private host = new ComposeComponentHost();
   private foldDisplayHandler: FoldDisplayHandler | null = null;
-  private accessibilityStateManager: AccessibilityStateManager | null = null;
   private mediaQueryProxy: MediaQueryProxy | null = null;
   private lastHandoffTime: number = 0;
   private a11yHitDebugLogRemaining: number = 0;
@@ -240,7 +238,8 @@ export struct SkiaRenderCompose {
     this.onRotationParticipantChanged();
     this.host.startKeyboard(abilityCtx, ctrl);
 
-    this.accessibilityStateManager = new AccessibilityStateManager(this.host.msgService.messenger, this.host.lifecycle, abilityCtx.abilityInfo.bundleName);
+    // AccessibilityStateManager is exclusively instantiated in ComposeMessengerServices.init (process hub listener).
+    // Re-creating it here would duplicate accessibility.on napi_ref under MultiInstance.
     this.mediaQueryProxy = new MediaQueryProxy(this.host.msgService.messenger);
     this.hostInitialized = true;
   }
@@ -281,11 +280,10 @@ export struct SkiaRenderCompose {
     this.composeSizeProxy?.unregisterSizeChange();
     this.foldDisplayHandler?.destroy();
     this.host.unregisterScreenChange(this);
-    this.accessibilityStateManager?.aboutToDisappear();
+    // ASM is released via host.onDisappear -> lifecycle / msgService.dispose
     this.host.onDisappear();
     this.composeSizeProxy = null;
     this.foldDisplayHandler = null;
-    this.accessibilityStateManager = null;
     this.mediaQueryProxy = null;
     this.knownNativeIds.clear();
     ctrl.disposeOnDetach();
