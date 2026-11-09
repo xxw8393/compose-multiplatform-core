@@ -75,8 +75,8 @@ void ReleaseNativeWindow(void **slot) {
         return;
     }
     *slot = nullptr;
-    LOGI("XComponentRender: ReleaseNativeWindow: destroy nativeWindow=%{public}p", window);
-    OH_NativeWindow_DestroyNativeWindow(reinterpret_cast<OHNativeWindow *>(window));
+    LOGI("XComponentRender: ReleaseNativeWindow: unreference nativeWindow=%{public}p", window);
+    OH_NativeWindow_NativeObjectUnreference(window);
 }
 
 /**
@@ -157,6 +157,8 @@ static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
         DrainNativeWindowQueue(&render->nativeWindow);
         ReleaseNativeWindow(&render->nativeWindow);
     }
+    // Take own reference for async nativeWindow lifetime paired with ReleaseNativeWindow.
+    OH_NativeWindow_NativeObjectReference(window);
     render->nativeWindow = window;
     if (!render->EglInit(window)) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: EglInit failed");
