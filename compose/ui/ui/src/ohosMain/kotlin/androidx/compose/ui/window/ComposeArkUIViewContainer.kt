@@ -520,7 +520,7 @@ internal class ComposeArkUIViewContainer(
             return
         }
         insetsHolder.refreshAfterDensityChange()
-        windowDecorManager.refreshAfterDensityChange()
+        windowDecorManager.refreshCurrentWindowState()
     }
 
     private fun clearLayerSnapshotCacheForDensityChange() {
@@ -544,7 +544,10 @@ internal class ComposeArkUIViewContainer(
 
         clearLayerSnapshotCacheForDensityChange()
         syncComposeDensityState()
-        refreshWindowInsetsAfterDensityChange()
+        // VP-based window values need a new pixel conversion only when physical density changes.
+        if (prevDensity.density != newDensity.density) {
+            refreshWindowInsetsAfterDensityChange()
+        }
         surfaceHandler.applyPendingSurfaceChangeIfNeeded()
 
         // Per-field independent detection: density, font-weight, locale, theme are each judged on

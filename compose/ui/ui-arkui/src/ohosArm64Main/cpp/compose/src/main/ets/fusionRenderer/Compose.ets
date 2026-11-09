@@ -318,7 +318,6 @@ export struct FusionRendererCompose {
               Math.round(vp2px(heightVp)));
             this.applySurfaceSizeFromArea(widthVp, heightVp);
             this.host.reportCoordinateOffsets(this.componentId);
-            this.host.msgService.messenger.send("compose.ui:WindowInsets.refreshAll", "");
             // Fallback: some SDKs resolve FrameNode only after first layout.
             if (!this.accessibilityOwnerFrameNodeRegistered) {
               this.registerAccessibilityOwnerFrameNode('onAreaChange');

@@ -320,7 +320,6 @@ export struct SkiaRenderCompose {
             this.componentGlobalY = newArea.globalPosition.y as number;
             this.host.reportCoordinateOffsets(this.componentId);
 
-            this.host.msgService.messenger.send("compose.ui:WindowInsets.refreshAll", "");
             // Fallback: some SDKs resolve FrameNode only after first layout.
             if (!this.accessibilityOwnerFrameNodeRegistered) {
               this.registerAccessibilityOwnerFrameNode('onAreaChange');

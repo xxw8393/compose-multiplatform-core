@@ -61,8 +61,8 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import androidx.compose.ui.window.WindowDecorApiSupport
 import androidx.compose.ui.window.clearNapiException
-import androidx.compose.ui.window.getWindowDecorHeight
-import androidx.compose.ui.window.getTitleButtonRect
+import androidx.compose.ui.window.queryWindowDecorHeightOrNull
+import androidx.compose.ui.window.queryTitleButtonRectOrNull
 
 /**
  * Composition local for SafeArea of ComposeUIViewController
@@ -454,9 +454,12 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
                 override fun onCreate(owner: LifecycleOwner) {
                     if (owner is ArkUIViewController) {
                         bindListener(owner.context)
-                        registerMessengerListeners()
                         bindTitleButtonRectListener(owner.context)
                     }
+                }
+
+                override fun onResume(owner: LifecycleOwner) {
+                    refreshCurrentWindowInsets()
                 }
 
                 override fun onDestroy(owner: LifecycleOwner) {
@@ -469,27 +472,24 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
         )
     }
 
-    private fun registerMessengerListeners() {
-        val internalOwner = owner as? InternalArkUIViewController
-        if (internalOwner == null) {
-            kLog.e("PlatformInsetsHolder: owner is not InternalArkUIViewController, cannot register messenger listeners")
-            return
-        }
-
-        internalOwner.messenger.onReceive("compose.ui:WindowInsets.refreshAll") {
+    /** One bounded snapshot on foreground entry or first window readiness, never per area change. */
+    internal fun refreshCurrentWindowInsets() {
+        val context = owner.context
+        fun refresh(label: String, update: () -> Unit) {
             try {
-                windowDecor = initWindowDecorInsets(owner.context)
-                windowTitleButton = initWindowTitleButtonInsets(owner.context)
-                statusBarArea = initAvoidAreaValue(owner.context, TYPE_SYSTEM)
-                navigationBarArea = initAvoidAreaValue(owner.context, TYPE_NAVIGATION_INDICATOR)
-                displayCutoutArea = initAvoidAreaValue(owner.context, TYPE_CUTOUT)
-                keyboardArea = initAvoidAreaValue(owner.context, TYPE_KEYBOARD)
-                systemGestureArea = initAvoidAreaValue(owner.context, TYPE_SYSTEM_GESTURE)
+                update()
             } catch (e: Throwable) {
-                kLog.w("PlatformInsetsHolder: refreshAll failed: ${e.message}")
+                kLog.w("PlatformInsetsHolder: $label refresh failed: ${e.message}")
             }
-            ""
         }
+        refresh("system") { statusBarArea = initAvoidAreaValue(context, TYPE_SYSTEM) }
+        refresh("navigation") {
+            navigationBarArea = initAvoidAreaValue(context, TYPE_NAVIGATION_INDICATOR)
+        }
+        refresh("cutout") { displayCutoutArea = initAvoidAreaValue(context, TYPE_CUTOUT) }
+        refresh("keyboard") { keyboardArea = initAvoidAreaValue(context, TYPE_KEYBOARD) }
+        refresh("gesture") { systemGestureArea = initAvoidAreaValue(context, TYPE_SYSTEM_GESTURE) }
+        refreshWindowChrome()
     }
 
     private fun bindListener(context: Context) {
@@ -644,8 +644,8 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
         val callback = jsFunction(this) { rectData: JsObject? ->
             if (rectData == null) return@jsFunction
             try {
-                val widthVp = rectData["width"].asInt() ?: 0
-                val heightVp = rectData["height"].asInt() ?: 0
+                val widthVp = rectData["width"].asInt() ?: return@jsFunction
+                val heightVp = rectData["height"].asInt() ?: return@jsFunction
                 val density = currentDensity()
                 windowTitleButton = PlatformInsetsValues(
                     0,
@@ -726,13 +726,20 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
         if (!WindowDecorApiSupport.isSupported(context)) {
             return PlatformInsetsValues.Zero
         }
-        val decorHeightVp = getWindowDecorHeight(context)
-        val decorHeightPx = (decorHeightVp * currentDensity()).toInt()
-        return PlatformInsetsValues(left = 0, top = decorHeightPx, right = 0, bottom = 0)
+        return queryWindowDecorInsetsOrNull(context) ?: PlatformInsetsValues.Zero
+    }
+
+    private fun queryWindowDecorInsetsOrNull(context: Context): PlatformInsetsValues? {
+        val decorHeightVp = queryWindowDecorHeightOrNull(context) ?: return null
+        return PlatformInsetsValues(left = 0, top = (decorHeightVp * currentDensity()).toInt(), right = 0, bottom = 0)
     }
 
     private fun initWindowTitleButtonInsets(context: Context): PlatformInsetsValues {
-        val rect = getTitleButtonRect(context)
+        return queryWindowTitleButtonInsetsOrNull(context) ?: PlatformInsetsValues.Zero
+    }
+
+    private fun queryWindowTitleButtonInsetsOrNull(context: Context): PlatformInsetsValues? {
+        val rect = queryTitleButtonRectOrNull(context) ?: return null
         val density = currentDensity()
         val heightPx = (rect.height * density).toInt()
         val widthPx = (rect.width * density).toInt()
@@ -750,14 +757,23 @@ class PlatformInsetsHolder internal constructor(internal val owner: ArkUIViewCon
 
     }
 
-    internal fun refreshAfterDensityChange() {
+    /** Only title-bar geometry is queried; avoid areas retain their own event-driven updates. */
+    internal fun refreshWindowChrome() {
         try {
-            windowDecor = initWindowDecorInsets(owner.context)
-            windowTitleButton = initWindowTitleButtonInsets(owner.context)
+            if (WindowDecorApiSupport.isSupported(owner.context)) {
+                queryWindowDecorInsetsOrNull(owner.context)?.let { windowDecor = it }
+            }
         } catch (e: Throwable) {
-            kLog.w("PlatformInsetsHolder: refreshAfterDensityChange failed: ${e.message}")
+            kLog.w("PlatformInsetsHolder: windowDecor refresh failed: ${e.message}")
+        }
+        try {
+            queryWindowTitleButtonInsetsOrNull(owner.context)?.let { windowTitleButton = it }
+        } catch (e: Throwable) {
+            kLog.w("PlatformInsetsHolder: titleButtons refresh failed: ${e.message}")
         }
     }
+
+    internal fun refreshAfterDensityChange() = refreshWindowChrome()
 }
 
 @InternalComposeApi

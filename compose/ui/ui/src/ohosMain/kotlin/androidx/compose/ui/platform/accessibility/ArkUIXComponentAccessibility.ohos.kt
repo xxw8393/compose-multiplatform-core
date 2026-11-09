@@ -27,6 +27,8 @@ import androidx.compose.ui.arkui.OhosComposeControllerIdContracts
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_accessibilityProviderFromComposeId
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.geometry.isSpecified
+import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
@@ -285,6 +287,10 @@ internal class SemanticsOwnerListenerImpl(
         // reconcileNavigationWinnerFlags 已废弃，现由 shouldEmitPageNavigationAccessibilitySignalsToHost 动态判定。
         
         mediator.onSemanticsOwnerAppended(semanticsOwner)
+        val offset = (controller as? ComposeArkUIViewContainer)?.windowContext?.positionInWindow
+        if (offset != null && offset.isSpecified) {
+            mediator.updateWindowOffset(IntOffset(offset.x.toInt(), offset.y.toInt()))
+        }
         if (COMPOSE_A11Y_PLATFORM_TRACE) {
             kLog.d("ComposeA11y:", "onSemanticsOwnerAppended", "rootId=", semanticsOwner.rootSemanticsNode.id)
         }

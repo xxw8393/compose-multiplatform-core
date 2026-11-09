@@ -163,6 +163,24 @@ export class WindowStageManagerFixture {
       .map((message) => message.value);
   }
 
+  messages(topic: string): string[] {
+    return this.messenger.messages.filter((message) => message.topic === topic)
+      .map((message) => message.value);
+  }
+
+  resize(size: window.Size): void {
+    this.windowDouble.listeners.get('windowSizeChange')?.forEach(listener => {
+      (listener as Callback<window.Size>)(size);
+    });
+  }
+
+  rotate(orientation: number, type: window.RotationChangeType): void {
+    const info = { orientation: orientation, type: type } as window.RotationChangeInfo;
+    this.windowDouble.listeners.get('rotationChange')?.forEach(listener => {
+      (listener as (event: window.RotationChangeInfo) => window.RotationChangeResult | void)(info);
+    });
+  }
+
   id(): string { return this.invoke('getWindowId'); }
   preferred(): string { return this.invoke('getPreferredOrientation'); }
   request(value: number): void { this.invoke('setPreferredOrientation', String(value)); }
