@@ -376,12 +376,15 @@ internal class SkiaRendererMediatorDelegate(
                 } == true
             if (!purged) {
                 // Fallback: shorter pause path (same timeout) or log miss.
-                dispatcher?.pauseForSurfaceHide {
+                val paused = dispatcher?.runOnOwnerTimedOrSkip(500L) {
                     forcePurgeGpuUnlockedForSurfaceHide()
+                } == true
+                if (!paused) {
+                    dispatcher?.invalidatePendingOwnerTasks()
                 }
                 kLog.w(
                     "SkiaRendererStrategy($controllerId) surfaceHide GPU purge hop missed — " +
-                        "InvalidateEglSurface may race; Graph/Ion may stick",
+                        "stale owner tasks invalidated before native InvalidateEglSurface",
                 )
             }
         } else {

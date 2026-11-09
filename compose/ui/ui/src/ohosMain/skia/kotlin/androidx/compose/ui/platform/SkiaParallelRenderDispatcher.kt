@@ -113,6 +113,7 @@ internal class SkiaParallelRenderDispatcher(
     private val lifecycleLock = platformLockObject()
     private val interopLock = platformLockObject()
     private val fallbackInterop = mutableListOf<ArkUIInteropTransaction>()
+    private val ownerTaskEpoch = AtomicInt(0)
     private var renderFrameId = 0L
     private var enqueueFailureActive = false
     private var renderDispatcher: kotlinx.coroutines.CloseableCoroutineDispatcher? = null
@@ -248,17 +249,22 @@ internal class SkiaParallelRenderDispatcher(
      * Run [block] on the owner, waiting at most [timeoutMs]. Returns false on timeout / closed /
      * schedule failure. Used when Main must observe completion (hide unbind, teardown) but must
      * not block unboundedly on `glGetError` (APP_INPUT_BLOCK ~8s).
+     *
+     * Protected by [ownerTaskEpoch]: on timeout or abandonment, the scheduled job is cancelled and
+     * subsequent or delayed executions detect epoch mismatch, immediately skipping stale work
+     * before touching native Surface / EGL.
      */
     fun runOnOwnerTimedOrSkip(timeoutMs: Long, block: () -> Unit): Boolean {
         if (!ensureRenderScopeIfNeeded()) return false
         val scope = synchronized(lifecycleLock) {
             if (lifecycleState.value != STATE_ACTIVE) null else renderScope
         } ?: return false
+        val epoch = ownerTaskEpoch.value
         val done = CompletableDeferred<Boolean>()
-        try {
+        val job = try {
             scope.launch {
                 try {
-                    if (lifecycleState.value != STATE_ACTIVE) {
+                    if (lifecycleState.value != STATE_ACTIVE || ownerTaskEpoch.value != epoch) {
                         done.complete(false)
                         return@launch
                     }
@@ -283,12 +289,19 @@ internal class SkiaParallelRenderDispatcher(
             withTimeoutOrNull(timeoutMs) { done.await() } == true
         }
         if (!ok) {
+            job.cancel()
+            invalidatePendingOwnerTasks()
             kLog.w(
                 "CMP.SkiaParallel.OwnerHop.TimeoutOrFail owner=$ownerTag timeoutMs=$timeoutMs " +
                     "waitedMs=${(currentNanoTime() - t0) / 1_000_000L}"
             )
         }
         return ok
+    }
+
+    /** Invalidate any pending or delayed tasks queued on the owner scope. */
+    fun invalidatePendingOwnerTasks() {
+        ownerTaskEpoch.addAndGet(1)
     }
 
     /** Bounded hop for dispose / closeRender GPU release before [close]. */
