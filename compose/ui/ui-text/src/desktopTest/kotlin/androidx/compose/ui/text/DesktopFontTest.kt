@@ -97,7 +97,8 @@ class DesktopFontTest {
     fun loadedFontFamily_sameAlias_independentFontCaches_keepDistinctTypefaces() {
         val typefaceA = loadResourceTypeface("font_desktop/sample_font.ttf")
         val typefaceB = loadResourceTypeface("font/test_400_italic.ttf")
-        Truth.assertThat(typefaceA.familyName).isNotEqualTo(typefaceB.familyName)
+        Truth.assertThat(typefaceA.uniqueId).isNotEqualTo(typefaceB.uniqueId)
+        Truth.assertThat(typefaceA.fontStyle).isNotEqualTo(typefaceB.fontStyle)
 
         val sharedAlias = "SharedLoadedFontAlias"
         val familyA = FontFamily(Typeface(typefaceA, sharedAlias))
@@ -112,8 +113,8 @@ class DesktopFontTest {
         Truth.assertThat(resultA.aliases).isEqualTo(listOf(sharedAlias))
         Truth.assertThat(resultB.aliases).isEqualTo(listOf(sharedAlias))
         Truth.assertThat(resultA.typeface).isNotEqualTo(resultB.typeface)
-        Truth.assertThat(resultA.typeface!!.familyName).isEqualTo(typefaceA.familyName)
-        Truth.assertThat(resultB.typeface!!.familyName).isEqualTo(typefaceB.familyName)
+        Truth.assertThat(resultA.typeface!!.uniqueId).isEqualTo(typefaceA.uniqueId)
+        Truth.assertThat(resultB.typeface!!.uniqueId).isEqualTo(typefaceB.uniqueId)
     }
 
     private fun loadResourceTypeface(path: String): SkTypeface {
