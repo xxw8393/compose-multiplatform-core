@@ -342,4 +342,55 @@ class WindowInsetsTest {
         assertThat(insets.getRight(density, layoutDirection)).isEqualTo(3)
         assertThat(insets.getBottom(density)).isEqualTo(4)
     }
+
+    // ── F01: safeDrawing should preserve side cutout insets ───────────────────
+
+    @Test
+    fun safeDrawing_unionWithDisplayCutout_preservesSideInsets() {
+        val systemBars = WindowInsets(0, 117, 0, 84)
+        val displayCutout = WindowInsets(112, 0, 0, 0)
+
+        val safeDrawing = systemBars.union(displayCutout)
+
+        assertThat(safeDrawing.getLeft(density, LayoutDirection.Ltr)).isEqualTo(112)
+        assertThat(safeDrawing.getTop(density)).isEqualTo(117)
+        assertThat(safeDrawing.getRight(density, LayoutDirection.Ltr)).isEqualTo(0)
+        assertThat(safeDrawing.getBottom(density)).isEqualTo(84)
+    }
+
+    @Test
+    fun safeDrawing_unionWithOnlyTop_losesSideInsets() {
+        val systemBars = WindowInsets(0, 117, 0, 84)
+        val displayCutout = WindowInsets(112, 0, 0, 0)
+
+        val safeDrawing = systemBars.union(displayCutout.only(WindowInsetsSides.Top))
+
+        assertThat(safeDrawing.getLeft(density, LayoutDirection.Ltr)).isEqualTo(0)
+        assertThat(safeDrawing.getTop(density)).isEqualTo(117)
+        assertThat(safeDrawing.getRight(density, LayoutDirection.Ltr)).isEqualTo(0)
+        assertThat(safeDrawing.getBottom(density)).isEqualTo(84)
+    }
+
+    @Test
+    fun union_takesMaxNotAdditive() {
+        val systemBars = WindowInsets(0, 117, 0, 84)
+        val displayCutout = WindowInsets(0, 112, 0, 0)
+
+        val safeDrawing = systemBars.union(displayCutout)
+
+        assertThat(safeDrawing.getTop(density)).isEqualTo(117)
+    }
+
+    @Test
+    // Boundary value documentation: confirms max(112, 112) = 112, not 224.
+    // Not a safeDrawing regression guard — union semantics already covered by
+    // union_takesMaxNotAdditive with differentiated values (117 vs 112).
+    fun union_withEqualTopValues_returnsMaxNotSum() {
+        val systemBars = WindowInsets(0, 112, 0, 0)
+        val displayCutout = WindowInsets(0, 112, 0, 0)
+
+        val safeDrawing = systemBars.union(displayCutout)
+
+        assertThat(safeDrawing.getTop(density)).isEqualTo(112)
+    }
 }
