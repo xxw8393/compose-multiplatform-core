@@ -988,6 +988,10 @@ internal class ComposeArkUIViewContainer(
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
         mediator?.prepareGpuForNativeSurfaceHide()
+        // MultiInstance / router.back whole-page destroy never hits OhosRouteMemoryObserver.
+        // Mirror route-dispose heavy trim while DirectContext session is still alive (jemalloc
+        // SkData/Picture/text sticky; Graph already handled by GPU hide + destroyRender).
+        OhosImageMemoryPolicy.trimOnControllerDisposed(id)
         super.aboutToDisappear()
         // Only reset global font/accessibility state when this is the last instance (multi-instance
         // isolation)
@@ -1004,6 +1008,8 @@ internal class ComposeArkUIViewContainer(
         disposeMediator()
         SelfRenderBackendHooks.disposeControllerSession?.invoke(id)
         unregisterController()
+        // GC only after composition is unreachable — see OhosImageMemoryPolicy KDoc.
+        OhosImageMemoryPolicy.requestGcAfterMediatorDisposed(id)
     }
 
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {

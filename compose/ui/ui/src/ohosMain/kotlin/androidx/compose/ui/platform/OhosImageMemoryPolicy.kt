@@ -228,13 +228,6 @@ object OhosImageMemoryPolicy {
      */
     fun trimControllerOnHide(controllerId: String, allowTextSkia: Boolean = true) {
         val textSkia = allowTextSkia && reclaimTextSkiaOnHide
-        kLog.i(
-            "MEMPROBE:",
-            "trimControllerOnHide controllerId=$controllerId proactive=${proactiveReclaimActive()} " +
-                "trimOnHide=$trimOnHideEnabled active=" +
-                "${BasicArkUIViewController.getController(controllerId)?.isActive()} " +
-                "textSkia=$textSkia allowTextSkia=$allowTextSkia",
-        ) // MEMPROBE(remove)
         if (!proactiveReclaimActive() || !trimOnHideEnabled) return
         if (BasicArkUIViewController.getController(controllerId)?.isActive() == true) return
         composeMemoryReclaimLog {
@@ -247,7 +240,10 @@ object OhosImageMemoryPolicy {
         if (OHOS_GPU_PROBE_API_ENABLED) {
             OhosSkiaMemoryTrim.logSnapshot(controllerId)
         }
-        trimImageCacheAndDrainDma(controllerId)
+        // Peer-DEFER hide passes allowTextSkia=false: keep @gen even if XComponent already
+        // flipped nativeSurfaceHasBeenDestroyed (home under MultiInstance). Invalidating there
+        // forces home image re-decode into jemalloc on return while DirectContext was kept.
+        trimImageCacheAndDrainDma(controllerId, invalidateSession = allowTextSkia)
         drainOffscreenAndGraphicsLayerPools(reason = "hide")
         OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
         if (textSkia) {
@@ -272,10 +268,6 @@ object OhosImageMemoryPolicy {
 
     /** Immediate trim when a route scope leaves composition. */
     fun trimOnRouteDisposed(controllerId: String, routeKey: String? = null) {
-        kLog.i(
-            "MEMPROBE:",
-            "trimOnRouteDisposed controllerId=$controllerId routeKey=$routeKey",
-        ) // MEMPROBE(remove)
         if (!proactiveReclaimActive()) return
         composeMemoryReclaimLog {
             "trimOnRouteDisposed controllerId=$controllerId routeKey=${routeKey ?: "unknown"} " +
@@ -290,14 +282,85 @@ object OhosImageMemoryPolicy {
     }
 
     /**
+     * ArkUI page / MultiInstance controller teardown ([aboutToDisappear]).
+     *
+     * In-Compose nav already hits [trimOnRouteDisposed] via route signatures; whole-page destroy
+     * (e.g. `router.back` from MultiInstance) does not. MI-only nativehook (2026-11-09): window net
+     * is Text/Paragraph + Konan (SafeAlloc←strings/LayoutNode) + SkData — not Graph.
+     *
+     * Call **before** `disposeMediator` so per-controller Skia trim still sees a live session.
+     * - Image path is **hard** (`@gen`
+     *   bump + [OhosNoCopyImageBitmapPins.forceReleaseBackingsForController]): keep_gen left
+     *   SkData/no-copy pins alive across destroy.
+     * - **Never** process-wide font purge (home stays alive; demo often forces
+     *   [reclaimProcessFontOnRouteDispose]=true).
+     * - Process-wide [TextPlatformLayoutCache.clear] only when
+     *   [BasicArkUIViewController.getControllerCount] is 1 (this controller alone still registered)
+     *   — otherwise home/siblings would reshape every MultiInstance peer dispose and refill
+     *   jemalloc.
+     */
+    fun trimOnControllerDisposed(controllerId: String) {
+        if (!proactiveReclaimActive()) return
+        if (controllerId.isBlank()) return
+        val peerControllers = BasicArkUIViewController.getControllerCount()
+        // Hard image reclaim: destroy will not remount this session; unpin before mediator drop.
+        OhosSkiaDirectContextRegistry.invalidateImageCacheSession(controllerId)
+        val forceClosed = OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
+        OhosDeferredNoCopySkiaImageRelease.drainPendingImmediately(controllerId)
+        drainDmaSurfaceBufferReleases(reason = "controller_dispose", controllerId = controllerId)
+        drainOffscreenAndGraphicsLayerPools(reason = "controller_dispose")
+        // Full text wipe+reload only when we are the last registered controller. With peers
+        // (home + MultiInstance A/B), still drop GlobalMultiParagraphCache — each MI embed runs
+        // full MainPage() and would otherwise pin ~256 MultiParagraph entries across rounds.
+        val clearTextFull = trimTextCachesOnRouteDispose && peerControllers <= 1
+        val clearMultiParagraphOnly = trimTextCachesOnRouteDispose && !clearTextFull
+        composeMemoryReclaimLog {
+            "trimOnControllerDisposed controllerId=$controllerId peers=$peerControllers " +
+                "forceClosedPins=$forceClosed clearTextFull=$clearTextFull " +
+                "clearMpOnly=$clearMultiParagraphOnly"
+        }
+        if (clearTextFull) {
+            trimTextAndLayoutCaches("controller_dispose", controllerId)
+        } else if (clearMultiParagraphOnly) {
+            TextPlatformLayoutCache.clearGlobalMultiParagraphCacheOnly()
+        }
+        if (trimSkiaCachesOnRouteDispose) {
+            OhosSkiaMemoryTrim.trimGpuAndGlobalCaches(
+                controllerId = controllerId,
+                purgeProcessWideCaches = false,
+            )
+        }
+        // Intentionally no GC here: [aboutToDisappear] still holds the composition until
+        // disposeMediator(). Collecting first keeps LayoutNode/String/SkData reachable and the
+        // jemalloc Heap Alloc ladder (SafeAlloc) never drops. Call [requestGcAfterMediatorDisposed]
+        // after disposeMediator.
+    }
+
+    /**
+     * Kotlin/Native GC after the Compose mediator/composition is gone.
+     *
+     * Must run **after** [androidx.compose.ui.window.ComposeArkUIViewContainer.disposeMediator]:
+     * Konan CustomAllocator pages (strings, LayoutNode, …) only become unreachable then. A collect
+     * before dispose is a no-op for that graph and leaves Heap Alloc sticky across MultiInstance
+     * rounds (MI-only nativehook SafeAlloc≈36MB).
+     */
+    fun requestGcAfterMediatorDisposed(controllerId: String) {
+        if (!proactiveReclaimActive() || !requestGcAfterRouteTrim) return
+        // Immediate collect for newly unreachable composition. A deferred second pass lets
+        // K/N finalizers / Skia Managed close() finish so jemalloc Heap Alloc can drop (one
+        // collect often leaves SafeAlloc/SkData slabs until finalizers run).
+        requestNativeGc("controller_dispose_post_mediator")
+        reclaimScope.launch {
+            kotlinx.coroutines.delay(50)
+            requestNativeGc("controller_dispose_finalizer_sweep")
+        }
+    }
+
+    /**
      * Trim after the nav transition animation window; the outgoing route should already be
      * disposed.
      */
     fun trimOnNavTransitionSettled(controllerId: String, fromRoute: String, toRoute: String) {
-        kLog.i(
-            "MEMPROBE:",
-            "trimOnNavTransitionSettled controllerId=$controllerId from=$fromRoute to=$toRoute",
-        ) // MEMPROBE(remove)
         if (!proactiveReclaimActive()) return
         composeMemoryReclaimLog {
             "trimOnNavTransitionSettled controllerId=$controllerId from=$fromRoute to=$toRoute " +
@@ -337,12 +400,6 @@ object OhosImageMemoryPolicy {
     }
 
     private fun runRouteTrimHeavy(controllerId: String, gcReason: String) {
-        kLog.i(
-            "MEMPROBE:",
-            "runRouteTrimHeavy controllerId=$controllerId reason=$gcReason " +
-                "text=$trimTextCachesOnRouteDispose skia=$trimSkiaCachesOnRouteDispose " +
-                "processFont=$reclaimProcessFontOnRouteDispose",
-        ) // MEMPROBE(remove)
         if (trimTextCachesOnRouteDispose) {
             trimTextAndLayoutCaches(gcReason, controllerId)
         }
@@ -569,7 +626,6 @@ object OhosImageMemoryPolicy {
 
     /** Drop process-wide offscreen snapshots + GraphicsLayer pools after hide / route leave. */
     private fun drainOffscreenAndGraphicsLayerPools(reason: String) {
-        kLog.i("MEMPROBE:", "layerPoolDrain reason=$reason") // MEMPROBE(remove)
         if (!trimOffscreenLayersOnReclaim) return
         runCatching {
                 OhosOffscreenGlobalCache.clearSnapshotEntriesIfInstalled()
@@ -582,38 +638,29 @@ object OhosImageMemoryPolicy {
     }
 
     /**
-     * Hide cleanup: drop this controller's L2 images plus a native DMA drain when the surface is
-     * going away. Deliberately does NOT bump `@gen`: on hide (status-bar pull-down, focus loss) the
-     * DirectContext and its textures stay alive — logs show `nativeSurfaceHasBeenDestroyed=false`
-     * throughout — so bumping invalidated every on-screen bitmap and left the list blank until the
-     * async re-decode caught up. A real DirectContext recreation still bumps via
-     * `recordDirectContextCreated`.
+     * Hide cleanup: drop this controller's L2 images. Bump `@gen` only when [invalidateSession] is
+     * true **and** the native surface is destroyed (HEAVY hide / single-instance long hide).
+     * Peer-DEFER ([trimControllerOnHide] with `allowTextSkia=false`) always keeps `@gen`:
+     * XComponent may already have set `nativeSurfaceHasBeenDestroyed=true` while DirectContext
+     * stays alive for return — bumping forced home `Compose_0` re-decode into jemalloc each
+     * MultiInstance round. Dispose still invalidates via [trimOnControllerDisposed]; real DC
+     * recreate bumps via `recordDirectContextCreated`.
      */
-    private fun trimImageCacheAndDrainDma(controllerId: String) {
+    private fun trimImageCacheAndDrainDma(controllerId: String, invalidateSession: Boolean = true) {
         val controller = BasicArkUIViewController.getController(controllerId)
         val surfaceDestroyed =
             (controller as? ComposeArkUIViewContainer)?.nativeSurfaceHasBeenDestroyed == true
-        val inactive = controller == null || !controller.isActive()
-        if (surfaceDestroyed || inactive) {
-            // Surface is genuinely gone or controller stayed hidden for >=HIDE_TRIM_DELAY_MS
-            // (including pooled slots):
-            // bump @gen, force-unpin display bitmaps, and immediately drain pending DMA releases.
+        if (invalidateSession && surfaceDestroyed) {
             OhosSkiaDirectContextRegistry.invalidateImageCacheSession(controllerId)
             OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
             OhosDeferredNoCopySkiaImageRelease.drainPendingImmediately(controllerId)
         } else {
-            // Transient hide / focus loss: drop L2 entries only, keeping textures valid for
-            // immediate resume.
-            OhosImageCache.clearForController(controllerId)
+            clearImageCacheKeepGeneration(controllerId)
         }
         drainOhosSurfaceBufferReleasesIfSkia()
     }
 
     private fun trimTextAndLayoutCaches(reason: String, controllerId: String? = null) {
-        kLog.i(
-            "MEMPROBE:",
-            "trimTextAndLayoutCaches reason=$reason controllerId=$controllerId",
-        ) // MEMPROBE(remove)
         composeMemoryReclaimLog { "trimTextAndLayoutCaches reason=$reason" }
         TextPlatformLayoutCache.clear()
         OhosTextSkiaReloadScheduler.markAfterCacheReclaim("text:$reason", controllerId)
