@@ -834,17 +834,20 @@ internal fun releaseDecodedImageBitmapFromComposition(bitmap: ImageBitmap?) {
 }
 
 /**
- * Drop a decode result that this caller will not adopt. For a flight-shared
- * [OhosSessionBoundImageBitmap], does not release another painter's composition hold.
+ * Drop a decode result that this caller will not adopt.
+ *
+ * For a flight-shared [OhosSessionBoundImageBitmap], does not release another painter's composition hold.
+ * For raw / unadopted bitmaps, closes backing only if the bitmap is not pinned by L2 or active visible users.
+ * Calling unpin here was invalid because this caller never pinned the raw bitmap (pins are only taken
+ * by L2 cache insertion or composition adoption). Unpinning an unowned pin decremented other users'
+ * refcount (e.g. L2 + visible painter: 2 -> 1), causing premature closure (2 -> 1 -> 0) on L2 eviction.
  */
 internal fun abandonUnconsumedDecodedImageBitmap(bitmap: ImageBitmap?) {
     when (bitmap) {
         null -> Unit
         is OhosSessionBoundImageBitmap -> bitmap.abandonUnconsumed()
         else -> {
-            if (OhosNoCopyImageBitmapPins.isPinned(bitmap)) {
-                OhosNoCopyImageBitmapPins.unpinDisplayBitmap(bitmap)
-            } else {
+            if (!OhosNoCopyImageBitmapPins.isPinned(bitmap)) {
                 bitmap.releaseSkiaBackingIfHeld()
             }
         }
