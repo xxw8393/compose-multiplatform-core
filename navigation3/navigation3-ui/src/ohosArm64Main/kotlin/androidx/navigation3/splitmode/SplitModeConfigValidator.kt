@@ -373,28 +373,5 @@ internal object SplitModeConfigValidator {
             }
         }
     }
-
-
-    internal data class ValidationResult(
-        val config: SplitModeConfig?,
-        val warnings: List<String>,
-        val errors: List<String>,
-    )
 }
 
-internal fun clampSplitRatio(ratio: Float): Float =
-    ratio.coerceIn(SplitModeConfig.MIN_SPLIT_RATIO, SplitModeConfig.MAX_SPLIT_RATIO)
-
-internal fun snapSplitRatio(ratio: Float): Float {
-    val candidates =
-        listOf(
-            SplitModeConfig.MIN_SPLIT_RATIO,
-            SplitModeConfig.SPLIT_RATIO,
-            SplitModeConfig.MAX_SPLIT_RATIO,
-        )
-    // Iteration order deliberately makes an exact tie prefer the center 1:1 ratio.
-    return candidates.minWithOrNull(
-        compareBy<Float> { kotlin.math.abs(it - ratio) }
-            .thenBy { kotlin.math.abs(it - SplitModeConfig.SPLIT_RATIO) }
-    ) ?: SplitModeConfig.SPLIT_RATIO
-}
