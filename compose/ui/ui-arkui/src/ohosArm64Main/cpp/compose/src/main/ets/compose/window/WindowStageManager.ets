@@ -24,7 +24,9 @@ const TAG = "WindowStageManager"
 const WINDOW_READY_RETRY_INITIAL_MS = 250
 const WINDOW_READY_RETRY_MAX_MS = 2000
 
-/** Scheduling boundary for deterministic readiness/retry tests. */
+const WINDOW_CHROME_REFRESH_INTERVAL_MS = 100
+
+/** Schedules window readiness retries and coalesced geometry updates. */
 export interface WindowReadyRetryScheduler {
   schedule(callback: () => void, delayMs: number): number
   cancel(timerId: number): void
@@ -76,6 +78,9 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private attachingWindow: boolean = false
   private windowReadyRetryId: number | undefined = undefined
   private windowReadyRetryDelayMs: number = WINDOW_READY_RETRY_INITIAL_MS
+  private windowChromeRefreshId: number | undefined = undefined
+  private lastWindowWidth: number | null = null
+  private lastWindowHeight: number | null = null
   private disposed: boolean = false
   /** Last rotation sent by the display-change fallback; -1 = nothing sent yet. */
   private lastFallbackRotation: number = -1
@@ -89,6 +94,22 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private windowSizeChangeCallback: Callback<window.Size> = (size: window.Size) => {
     this.reportWindowSize(size.width, size.height)
     this.updateRefreshRate()
+    if (Number.isFinite(size.width) && Number.isFinite(size.height) && size.width > 0 && size.height > 0 &&
+      (size.width !== this.lastWindowWidth || size.height !== this.lastWindowHeight)) {
+      this.lastWindowWidth = size.width
+      this.lastWindowHeight = size.height
+      this.scheduleWindowChromeRefresh()
+    }
+  }
+
+  private scheduleWindowChromeRefresh(): void {
+    if (this.disposed || !this.windowReady || this.windowChromeRefreshId !== undefined) { return }
+    this.windowChromeRefreshId = this.retryScheduler.schedule(() => {
+      this.windowChromeRefreshId = undefined
+      if (!this.disposed && this.windowReady) {
+        this.messenger.send('compose.ui:WindowChrome.refresh', '')
+      }
+    }, WINDOW_CHROME_REFRESH_INTERVAL_MS)
   }
 
   private reportWindowSize(width: number, height: number): void {
@@ -106,6 +127,9 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     const orientation = info.orientation
     if (!this.disposed && typeof orientation === 'number' && orientation >= 0 && orientation <= 3) {
       this.messenger.send("compose.ui:WindowStage.onRotationChanged", String(orientation))
+      if (info.type === window.RotationChangeType.WINDOW_DID_ROTATE) {
+        this.scheduleWindowChromeRefresh()
+      }
     }
     if (info.type === window.RotationChangeType.WINDOW_WILL_ROTATE) {
       return {
@@ -138,6 +162,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
         this.lastFallbackRotation = orientation
         ComposeLogger.d(TAG, `WindowStageManager: display rotation fallback send orientation=${orientation}`)
         this.messenger.send('compose.ui:WindowStage.onRotationChanged', String(orientation))
+        this.scheduleWindowChromeRefresh()
       }
     } catch (err) {
       ComposeLogger.w(TAG, `WindowStageManager: display rotation fallback read failed - ${err}`)
@@ -258,8 +283,11 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       this.cancelWindowReadyRetry()
       this.windowReadyRetryDelayMs = WINDOW_READY_RETRY_INITIAL_MS
       this.sendRotationRegistration()
-      // Send initial refresh-rate snapshot.
+      // Resume can precede the first successful window attachment.
       this.updateRefreshRate()
+      if (!this.disposed) {
+        this.messenger.send('compose.ui:WindowInsets.refreshAll', '')
+      }
     } finally {
       this.attachingWindow = false
     }
@@ -293,6 +321,10 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     this.disposed = true
     this.windowReady = false
     this.cancelWindowReadyRetry()
+    if (this.windowChromeRefreshId !== undefined) {
+      this.retryScheduler.cancel(this.windowChromeRefreshId)
+      this.windowChromeRefreshId = undefined
+    }
     if (this.cachedWindowId !== null) {
       this.messenger.send("compose.ui:WindowStage.rotationRegistration", `${this.cachedWindowId},-1`)
     }

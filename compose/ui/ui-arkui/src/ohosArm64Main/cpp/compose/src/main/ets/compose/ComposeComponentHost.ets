@@ -295,12 +295,17 @@ export class ComposeComponentHost {
     }
     try {
       const info = uiCtx.getComponentUtils().getRectangleById(componentId);
+      if (!Number.isFinite(info.windowOffset.x) || !Number.isFinite(info.windowOffset.y) ||
+        !Number.isFinite(info.screenOffset.x) || !Number.isFinite(info.screenOffset.y)) {
+        return;
+      }
       const payload = `${info.windowOffset.x},${info.windowOffset.y},${info.screenOffset.x},${info.screenOffset.y}`;
       if (payload === this.lastCoordinatePayload) {
         return;
       }
-      this.lastCoordinatePayload = payload;
-      this.msgService.messenger.send('compose.ui:CoordinateOffsets.update', payload);
+      if (this.msgService.messenger.send('compose.ui:CoordinateOffsets.update', payload) === '') {
+        this.lastCoordinatePayload = payload;
+      }
     } catch (e) {
       ComposeLogger.w(
         'ComposeCoordinates',

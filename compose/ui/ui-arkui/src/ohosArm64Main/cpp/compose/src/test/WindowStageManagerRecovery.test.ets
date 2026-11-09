@@ -258,6 +258,49 @@ export default function windowStageManagerRecoveryTest() {
       expect(h.timers.size).assertEqual(0);
     });
 
+    it('coalesces window resizes into one chrome-only refresh', 0, async () => {
+      const h = fixture();
+      h.manager.aboutToAppear();
+      await flush();
+      const fullRefreshes = h.messages('compose.ui:WindowInsets.refreshAll').length;
+      expect(fullRefreshes).assertEqual(1);
+
+      h.resize({ width: 0, height: 0 });
+      expect(h.timers.size).assertEqual(0);
+      h.resize({ width: 200, height: 100 });
+      h.resize({ width: 210, height: 100 });
+      h.resize({ width: 210, height: 100 });
+      expect(h.timers.size).assertEqual(1);
+      expect(h.delays[h.delays.length - 1]).assertEqual(100);
+      expect(h.messages('compose.ui:WindowSize.update')).assertDeepEquals(['1080,1920', '200,100', '210,100', '210,100']);
+      await h.retry();
+      expect(h.messages('compose.ui:WindowChrome.refresh').length).assertEqual(1);
+      expect(h.messages('compose.ui:WindowInsets.refreshAll').length).assertEqual(fullRefreshes);
+
+      h.resize({ width: 210, height: 100 });
+      expect(h.timers.size).assertEqual(0);
+      h.resize({ width: 220, height: 100 });
+      expect(h.timers.size).assertEqual(1);
+      const pending = Array.from(h.timers.values())[0];
+      h.manager.aboutToDisappear();
+      expect(h.timers.size).assertEqual(0);
+      pending();
+      expect(h.messages('compose.ui:WindowChrome.refresh').length).assertEqual(1);
+    });
+
+    it('refreshes chrome after a same-size rotation settles', 0, async () => {
+      const h = fixture();
+      h.manager.aboutToAppear();
+      await flush();
+      h.rotate(2, window.RotationChangeType.WINDOW_WILL_ROTATE);
+      expect(h.timers.size).assertEqual(0);
+      h.rotate(2, window.RotationChangeType.WINDOW_DID_ROTATE);
+      expect(h.timers.size).assertEqual(1);
+      await h.retry();
+      expect(h.messages('compose.ui:WindowChrome.refresh').length).assertEqual(1);
+      expect(h.messages('compose.ui:WindowInsets.refreshAll').length).assertEqual(1);
+    });
+
     it('reentrant request after recovered registration occurs once with listeners installed', 0, async () => {
       let h: WindowStageManagerFixture;
       h = fixture({
