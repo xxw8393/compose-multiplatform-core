@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.Scene
+import kotlin.concurrent.AtomicReference
 
 /**
  * HarmonyOS implementation of the [SplitModeSceneBackend] seam.
@@ -23,7 +24,26 @@ internal object OhosSplitModeSceneBackend : SplitModeSceneBackend<Any> {
 
     // FullScreenPageResolver is cached per config so the lazy-computed fullScreenPageSet
     // is not discarded on every calculateScene call.
-    private val fullScreenResolvers = mutableMapOf<SplitModeConfig, FullScreenPageResolver>()
+    //
+    // Multi-window (App Multiplier) runs scene calculation on per-window composition
+    // threads, so this singleton cache must be thread-safe: an immutable map swapped
+    // via CAS. Losing a race only duplicates resolver creation — the resolver is a
+    // deterministic function of config, so duplicate instances are equivalent.
+    private val fullScreenResolvers =
+        AtomicReference<Map<SplitModeConfig, FullScreenPageResolver>>(emptyMap())
+
+    private fun resolverFor(config: SplitModeConfig): FullScreenPageResolver {
+        fullScreenResolvers.value[config]?.let { return it }
+        val created = FullScreenPageResolver(config)
+        while (true) {
+            val current = fullScreenResolvers.value
+            val existing = current[config]
+            if (existing != null) return existing
+            if (fullScreenResolvers.compareAndSet(current, current + (config to created))) {
+                return created
+            }
+        }
+    }
 
     override fun calculateScene(
         strategy: TwoPaneSceneStrategy<Any>,
@@ -37,7 +57,7 @@ internal object OhosSplitModeSceneBackend : SplitModeSceneBackend<Any> {
         val currentEntry = entries.last()
         val paneState = resolveTwoPaneState(entries, config)
         val homeEntry = paneState.leftEntry
-        val fullScreenResolver = fullScreenResolvers.getOrPut(config) { FullScreenPageResolver(config) }
+        val fullScreenResolver = resolverFor(config)
         val isCurrentFullScreen = fullScreenResolver.isFullScreenEntry(currentEntry)
         // Shopping mode stays in TwoPane even when the right pane is null (placeholder),
         // to avoid SinglePane <-> TwoPane toggling causing nested AnimatedContent white screens.
