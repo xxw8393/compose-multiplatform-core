@@ -31,6 +31,8 @@ internal actual fun directPurgeUnlockedResources(context: DirectContext) {
  */
 internal actual fun directResourceBytesOrNull(context: DirectContext): Long? = null
 
-internal actual fun graphicsPurgeFontFaceCache() {
-    Graphics.purgeFontFaceCache()
-}
+/**
+ * Soft no-op: official Skiko releases do not publish `Graphics.purgeFontFaceCache()`.
+ * Degrades gracefully without compilation errors when building against public Skiko.
+ */
+internal actual fun graphicsPurgeFontFaceCache() {}
