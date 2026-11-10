@@ -58,9 +58,7 @@ internal class SkiaParallelRenderDispatcher(
         const val STATE_CLOSING = 1
         const val STATE_FAILED = 2
         const val STATE_CLOSED = 3
-        /** Hide GPU unlock + DMA drain on owner **before** native InvalidateEglSurface. */
-        const val SURFACE_HIDE_HOP_TIMEOUT_MS = 500L
-        /** closeRender / dispose: prepareDrawForGpuTeardown + purgeUnlocked. */
+        /** closeRender / dispose / surfaceHide: prepareDrawForGpuTeardown + purgeUnlocked. */
         const val TEARDOWN_HOP_TIMEOUT_MS = 500L
         // These names are an external trace-analysis contract. Keep them stable.
         const val TRACE_RENDER = "Compose:parallel:render"
@@ -304,22 +302,9 @@ internal class SkiaParallelRenderDispatcher(
         ownerTaskEpoch.addAndGet(1)
     }
 
-    /** Bounded hop for dispose / closeRender GPU release before [close]. */
+    /** Bounded hop for dispose / closeRender / surfaceHide GPU release before [close]. */
     fun runOnOwnerForTeardownOrSkip(block: () -> Unit): Boolean =
         runOnOwnerTimedOrSkip(TEARDOWN_HOP_TIMEOUT_MS, block)
-
-    /**
-     * Surface hide: cancel the vsync gate and run [releaseEglOnOwner] (GPU unlock + EGL unbind)
-     * on the owner thread. Does **not** stop the dispatcher (show must keep drawing). Call before
-     * Main destroys EGLSurface.
-     *
-     * Main waits at most [SURFACE_HIDE_HOP_TIMEOUT_MS] — never unbounded runBlocking.
-     */
-    fun pauseForSurfaceHide(releaseEglOnOwner: () -> Unit) {
-        cancelPendingGate("surface_hide")
-        val hopped = runOnOwnerTimedOrSkip(SURFACE_HIDE_HOP_TIMEOUT_MS, releaseEglOnOwner)
-        kLog.d("CMP.SkiaParallel.SurfaceHide.Pause owner=$ownerTag hopped=$hopped")
-    }
 
     fun onVsync(): Boolean {
         drainFallbackInterop()
