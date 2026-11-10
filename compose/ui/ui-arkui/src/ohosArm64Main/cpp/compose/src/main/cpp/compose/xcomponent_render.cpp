@@ -156,10 +156,10 @@ static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
         render->InvalidateEglSurface();
         DrainNativeWindowQueue(&render->nativeWindow);
         ReleaseNativeWindow(&render->nativeWindow);
+        // Take own reference for async nativeWindow lifetime paired with ReleaseNativeWindow.
+        OH_NativeWindow_NativeObjectReference(window);
+        render->nativeWindow = window;
     }
-    // Take own reference for async nativeWindow lifetime paired with ReleaseNativeWindow.
-    OH_NativeWindow_NativeObjectReference(window);
-    render->nativeWindow = window;
     if (!render->EglInit(window)) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: EglInit failed");
     }
