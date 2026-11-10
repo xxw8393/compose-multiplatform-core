@@ -20,10 +20,10 @@ import androidx.navigation3.runtime.pageName
  */
 internal object SplitModePageFlow {
     /** Shopping mode: left = previous page, right = latest; forward = right-push-left. */
-    internal const val MODE_SHOPPING: Int = 0
+    internal const val MODE_SHOPPING: Int = SplitModeConfig.MODE_SHOPPING
 
     /** Navigation mode (default): uses [SplitModeConfig.pagePairs] for paired split. */
-    internal const val MODE_NAVIGATION: Int = 1
+    internal const val MODE_NAVIGATION: Int = SplitModeConfig.MODE_NAVIGATION
 }
 
 /** True when [SplitModeConfig.mode] is shopping (0). */

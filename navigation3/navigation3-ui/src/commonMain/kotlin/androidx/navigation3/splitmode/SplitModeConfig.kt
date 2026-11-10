@@ -113,9 +113,9 @@ public data class SplitModeConfig(
 
     /**
      * Page flow routing mode: [SplitModePageFlow.MODE_SHOPPING] (0) or
-     * [SplitModePageFlow.MODE_NAVIGATION] (1, default).
+     * [MODE_NAVIGATION] (1, default).
      */
-    val mode: Int = SplitModePageFlow.MODE_NAVIGATION,
+    val mode: Int = MODE_NAVIGATION,
 
     /** Optional related page name. Requires a non-null [homePage] and no params. */
     val relatedPage: String? = null,
@@ -127,6 +127,12 @@ public data class SplitModeConfig(
     val pagePairs: List<SplitModePagePair> = emptyList(),
 ) {
     public companion object {
+        /** Page-flow routing mode: shopping (left = second-newest, right = newest). */
+        public const val MODE_SHOPPING: Int = 0
+
+        /** Page-flow routing mode: navigation (pagePairs matching; default). */
+        public const val MODE_NAVIGATION: Int = 1
+
         /** Minimum width required for split mode. */
         public val WIDTH_THRESHOLD: Dp = 600.dp
 
