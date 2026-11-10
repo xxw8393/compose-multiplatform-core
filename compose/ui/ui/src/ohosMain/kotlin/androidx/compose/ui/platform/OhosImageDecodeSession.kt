@@ -77,6 +77,13 @@ internal fun isOhosImageDecodeSessionCacheable(
     val session = OhosSkiaDirectContextRegistry.peekSession(sessionControllerId) ?: return false
     if (!session.isEglReady || !session.isDirectContextValid) return false
     if (session.currentGeneration() != decodeSession.generation) return false
+    // Parallel: Main CompositionLocal DC is null; session still owns render-thread DC + glOwner.
+    // Allow L2 when the session is EGL-ready/valid so DMA no-copy bitmaps can be cached.
+    if (directContext == null) {
+        return session.renderDirectContext != null ||
+            session.glOwnerDispatcher != null ||
+            session.directContextState.value != null
+    }
     val registryContext = session.directContextState.value
     if (directContext != null && registryContext != null && registryContext !== directContext) {
         return false

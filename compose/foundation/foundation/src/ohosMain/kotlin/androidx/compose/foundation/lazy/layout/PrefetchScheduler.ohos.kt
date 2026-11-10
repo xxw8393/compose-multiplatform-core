@@ -24,6 +24,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.platform.LocalPlatformPrefetchScheduler
+import androidx.compose.ui.platform.OhosMemoryBudget
 import androidx.compose.ui.platform.OhosPlatformPrefetchRequest
 import androidx.compose.ui.platform.PlatformPrefetchRequestScope
 import androidx.compose.ui.platform.PlatformPrefetchScheduler
@@ -44,7 +45,11 @@ internal actual fun rememberDefaultPrefetchScheduler(): PrefetchScheduler {
     val platformScheduler = LocalPlatformPrefetchScheduler.current
     val scheduler =
         remember(platformScheduler, openPrefetch) {
-            if (openPrefetch) OhosPrefetchScheduler(platformScheduler) else NoOpPrefetchScheduler
+            if (openPrefetch && OhosMemoryBudget.isHealthy()) {
+                OhosPrefetchScheduler(platformScheduler)
+            } else {
+                NoOpPrefetchScheduler
+            }
         }
     DisposableEffect(scheduler) { onDispose { (scheduler as? OhosPrefetchScheduler)?.dispose() } }
     return scheduler
@@ -79,6 +84,9 @@ internal class OhosPrefetchScheduler(private val platformScheduler: PlatformPref
             prefetchRequest.cancelIfSupported()
             return
         }
+        // Memory pressure: drop new prefetch work instead of queueing it. Dropped rather than
+        // cancelled, matching the ui-side gate which also returns early on an unhealthy budget.
+        if (!OhosMemoryBudget.isHealthy()) return
         val request = RequestAdapter(prefetchRequest)
         pendingRequests.add(request)
         if (highPriority) {
@@ -100,7 +108,12 @@ internal class OhosPrefetchScheduler(private val platformScheduler: PlatformPref
         private var isFinished = false
 
         override val isValid: Boolean
-            get() = !isFinished && !isDisposed && ComposeFoundationFlags.isLazyLayoutPrefetchEnabled
+            get() =
+                !isFinished &&
+                    !isDisposed &&
+                    ComposeFoundationFlags.isLazyLayoutPrefetchEnabled &&
+                    // Pressure arriving mid-flight invalidates queued work, so execute() cancels it.
+                    OhosMemoryBudget.isHealthy()
 
         override fun onFrame(frameId: Long) {
             OhosPrefetchFrameState.onFrame(frameId)

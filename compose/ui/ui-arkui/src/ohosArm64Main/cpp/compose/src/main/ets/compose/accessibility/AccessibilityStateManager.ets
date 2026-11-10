@@ -137,92 +137,156 @@ export function syncAccessibilityEnabledToKotlin(
 }
 
 /**
- * 无障碍状态管理：进入页（aboutToAppear）同步一次；从后台/设置返回时的重查由 Kotlin onPageShow 发
- * compose.ui:Accessibility.requestSync 触发（见 ComposeMessengerServices）。
+ * Process-wide system accessibility listener hub: multiple Compose instances share a single set
+ * of accessibility.on callbacks, avoiding duplicate napi_ref under MultiInstance (NotifyJS UAF / SIGSEGV@0x1).
+ * retain/release reference counting; stable callback references for accurate off() matching.
+ */
+class AccessibilitySystemListenerHub {
+  private clients: AccessibilityStateManager[] = []
+  private attached: boolean = false
+  private advancedAttached: boolean = false
+
+  private readonly onA11yStateChange = (_enabled: boolean) => {
+    ComposeLogger.i(TAG, `Hub event: accessibilityStateChange clients=${this.clients.length}`)
+    this.broadcast('a11yStateEvent')
+  }
+
+  private readonly onTouchGuideStateChange = (_enabled: boolean) => {
+    ComposeLogger.i(TAG, `Hub event: touchGuideStateChange clients=${this.clients.length}`)
+    this.broadcast('touchGuideEvent')
+  }
+
+  private readonly onScreenReaderStateChange = (_enabled: boolean) => {
+    ComposeLogger.i(TAG, `Hub event: screenReaderStateChange clients=${this.clients.length}`)
+    this.broadcast('screenReaderEvent')
+  }
+
+  private readonly onTouchModeChange = (_mode: string) => {
+    ComposeLogger.i(TAG, `Hub event: touchModeChange clients=${this.clients.length}`)
+    this.broadcast('touchModeEvent')
+  }
+
+  private broadcast(source: string): void {
+    // Snapshot copy: safe against clients disappearing during callback iteration
+    const snapshot = this.clients.slice()
+    for (let i = 0; i < snapshot.length; i++) {
+      snapshot[i].onSystemAccessibilityEvent(source)
+    }
+  }
+
+  retain(client: AccessibilityStateManager): void {
+    if (this.clients.indexOf(client) < 0) {
+      this.clients.push(client)
+    }
+    this.ensureAttached()
+  }
+
+  release(client: AccessibilityStateManager): void {
+    const next: AccessibilityStateManager[] = []
+    for (let i = 0; i < this.clients.length; i++) {
+      if (this.clients[i] !== client) {
+        next.push(this.clients[i])
+      }
+    }
+    this.clients = next
+    if (this.clients.length === 0) {
+      this.ensureDetached()
+    }
+  }
+
+  private ensureAttached(): void {
+    if (this.attached) {
+      return
+    }
+    try {
+      accessibility.on('accessibilityStateChange', this.onA11yStateChange)
+      accessibility.on('touchGuideStateChange', this.onTouchGuideStateChange)
+      this.attached = true
+      ComposeLogger.i(TAG, `Hub registered base accessibility listeners`)
+    } catch (e) {
+      ComposeLogger.w(TAG, `Hub failed to register base accessibility listeners: ${e}`)
+      return
+    }
+    try {
+      accessibility.on('screenReaderStateChange', this.onScreenReaderStateChange)
+      accessibility.on('touchModeChange', this.onTouchModeChange)
+      this.advancedAttached = true
+    } catch (e) {
+      ComposeLogger.w(TAG, `Hub advanced accessibility listeners failed: ${e}`)
+      this.advancedAttached = false
+    }
+  }
+
+  private ensureDetached(): void {
+    if (!this.attached) {
+      return
+    }
+    try {
+      accessibility.off('accessibilityStateChange', this.onA11yStateChange)
+      accessibility.off('touchGuideStateChange', this.onTouchGuideStateChange)
+      if (this.advancedAttached) {
+        try {
+          accessibility.off('screenReaderStateChange', this.onScreenReaderStateChange)
+          accessibility.off('touchModeChange', this.onTouchModeChange)
+        } catch (_e) {
+        }
+      }
+      ComposeLogger.i(TAG, `Hub unregistered accessibility listeners`)
+    } catch (e) {
+      ComposeLogger.w(TAG, `Hub failed to unregister accessibility listeners: ${e}`)
+    }
+    this.attached = false
+    this.advancedAttached = false
+  }
+}
+
+const a11ySystemListenerHub: AccessibilitySystemListenerHub = new AccessibilitySystemListenerHub()
+
+/**
+ * Accessibility state management: sync once on page entrance (aboutToAppear);
+ * returning from background/settings is triggered by Kotlin onPageShow via
+ * compose.ui:Accessibility.requestSync (see ComposeMessengerServices).
+ * System accessibility.on is registered via process singleton [a11ySystemListenerHub];
+ * instances only retain/release.
  */
 export class AccessibilityStateManager implements ComponentLifecycleObserver {
   private messenger: Messenger
   private componentLifecycle: ComponentLifecycle
   private bundleName: string = ""
   private lastDispatchTime: number = 0
-  /** 与上一轮完全相同的原始载荷且在 300ms 内则跳过，避免双击/重复导航连发 */
+  /** Skip exact duplicate payload within 300ms to avoid double-tap/duplicate navigation bursts */
   private lastDispatchPayload: string | undefined = undefined
   private pageUpdateDebounceTimer: number | undefined = undefined
   private pendingPageUpdatePayload: string | undefined = undefined
-  /** 最近一次 immediate requestFocus 的目标 id，用于抑制 flushPageUpdateEvent 对同一节点的重复对焦 */
+  /** Target id of the most recent immediate requestFocus, suppressing duplicate focus in flushPageUpdateEvent */
   private lastImmediateRequestFocusId: number = -1
-  /** 最近一次 immediate requestFocus 的时间戳（ms） */
+  /** Timestamp (ms) of the most recent immediate requestFocus */
   private lastImmediateRequestFocusTime: number = 0
+  /** Guard against duplicate release across aboutToDisappear and dispose */
+  private hubRetained: boolean = false
+
   /**
-   * 系统 a11y 事件是否注册成功。注册失败（系统服务未绑定/旧 SDK）时保持 false，
-   * 由下一次 [aboutToAppear] 重试；否则该页面生命周期内将收不到任何状态变化事件。
+   * Hub fanout entry point: re-check aggregated switches across instance messenger on system a11y state change.
    */
-  private systemListenerAttached: boolean = false
-
-  private readonly onA11yStateChange = (enabled: boolean) => {
-    ComposeLogger.i(TAG, `Event: accessibilityStateChange -> ${enabled}`)
-    // 不做单事件强制：必须重查 global|touchGuide|screenReader 的综合结果，否则「只切其中一个子项」
-    // 时会把仍开启的无障碍同步成 false，触发 Kotlin 侧全局软关（读屏在 CMP 区域失效）。
-    syncAccessibilityEnabledToKotlin(this.messenger, 'a11yStateEvent')
-  }
-
-  private readonly onTouchGuideStateChange = (enabled: boolean) => {
-    ComposeLogger.i(TAG, `Event: touchGuideStateChange -> ${enabled}`)
-    syncAccessibilityEnabledToKotlin(this.messenger, 'touchGuideEvent')
-  }
-
-  private readonly onScreenReaderStateChange = (enabled: boolean) => {
-    ComposeLogger.i(TAG, `Event: screenReaderStateChange -> ${enabled}`)
-    syncAccessibilityEnabledToKotlin(this.messenger, 'screenReaderEvent')
-  }
-
-  private readonly onTouchModeChange = (mode: string) => {
-    ComposeLogger.i(TAG, `Event: touchModeChange -> ${mode}`)
-    // touchModeChange triggers status sync with latest values
-    syncAccessibilityEnabledToKotlin(this.messenger, 'touchModeEvent')
+  onSystemAccessibilityEvent(source: string): void {
+    // Avoid single event override: must re-evaluate global|touchGuide|screenReader aggregated state
+    syncAccessibilityEnabledToKotlin(this.messenger, source)
   }
 
   /**
-   * 注册系统 a11y 状态监听。幂等：已注册直接返回；注册失败不置标志，留给下次 aboutToAppear 重试。
+   * Retain from process hub; leaves attached flag unchanged on failure for retry in next aboutToAppear.
    */
   private attachSystemListeners(): void {
-    if (this.systemListenerAttached) {
-      return
-    }
-    try {
-      accessibility.on('accessibilityStateChange', this.onA11yStateChange)
-      accessibility.on('touchGuideStateChange', this.onTouchGuideStateChange)
-
-      // 尝试注册高级状态监听（部分 SDK 可能不存在，不影响基础监听）
-      try {
-        accessibility.on('screenReaderStateChange', this.onScreenReaderStateChange)
-        accessibility.on('touchModeChange', this.onTouchModeChange)
-      } catch (e) {
-        ComposeLogger.w(TAG, `Advanced accessibility listeners failed: ${e}`)
-      }
-      this.systemListenerAttached = true
-      ComposeLogger.i(TAG, `Registered accessibility listeners`)
-    } catch (e) {
-      ComposeLogger.w(TAG, `Failed to register accessibility listeners: ${e}`)
-    }
+    a11ySystemListenerHub.retain(this)
+    this.hubRetained = true
   }
 
   private detachSystemListeners(): void {
-    if (!this.systemListenerAttached) {
+    if (!this.hubRetained) {
       return
     }
-    this.systemListenerAttached = false
-    try {
-      accessibility.off('accessibilityStateChange', this.onA11yStateChange)
-      accessibility.off('touchGuideStateChange', this.onTouchGuideStateChange)
-      try {
-        accessibility.off('screenReaderStateChange', this.onScreenReaderStateChange)
-        accessibility.off('touchModeChange', this.onTouchModeChange)
-      } catch (e) {}
-      ComposeLogger.i(TAG, `Unregistered accessibility listeners`)
-    } catch (e) {
-      ComposeLogger.w(TAG, `Failed to unregister accessibility listeners: ${e}`)
-    }
+    this.hubRetained = false
+    a11ySystemListenerHub.release(this)
   }
 
   constructor(messenger: Messenger, componentLifecycle: ComponentLifecycle, bundleName: string) {

@@ -55,6 +55,7 @@ import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_initHiApp
 import androidx.compose.ui.platform.OhosNativeDvsync
 import androidx.compose.ui.platform.OhosPerformanceTraceHooks
 import androidx.compose.ui.platform.OhosPlatformPrefetchScheduler
+import androidx.compose.ui.platform.OhosRouteMemoryObserver
 import androidx.compose.ui.platform.OhosScrollJankSession
 import androidx.compose.ui.platform.OhosScrollTraceReporter
 import androidx.compose.ui.platform.OhosLtpoSyncReportingScope
@@ -404,6 +405,10 @@ internal class ComposeSceneMediator(
         //endRegion
     }
 
+    fun prepareGpuForNativeSurfaceHide() {
+        renderDelegate.prepareGpuForNativeSurfaceHide()
+    }
+
     fun ensureSurface() {
         renderDelegate.ensureSurface()
     }
@@ -497,6 +502,9 @@ internal class ComposeSceneMediator(
                 if (!interopHandledByRenderDelegate) {
                     processInteropActions()
                 }
+                // Always-on route observer: at most once per drawn frame, debounced inside, and not
+                // wired from per-node semantics callbacks (those fire O(n) times on large trees).
+                OhosRouteMemoryObserver.onFrameTick(controller.id, currentSemanticsOwner())
                 // Multiple Fusion containers share the raw VSync ID even when drawing timestamps
                 // are normalized separately. Keep the shared prefetch queue at one run per frame.
                 val frameTimeNanos = when {

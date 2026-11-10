@@ -77,6 +77,17 @@ public object TextPlatformLayoutCache {
         SkiaParagraphIntrinsicsCache.clear()
         onHarmonyLowMemoryTrimExtra?.invoke()
     }
+
+    /**
+     * Drop foundation [GlobalMultiParagraphCache] entries only (via [onHarmonyLowMemoryTrimExtra]).
+     *
+     * Used on MultiInstance / controller destroy while home peers stay alive: avoids
+     * [SkiaParagraphIntrinsicsCache] wipe + TextSkiaReload that reshapes visible peers, but still
+     * releases held MultiParagraph / Skia paragraph nets that dominate MI Heap Alloc growth.
+     */
+    public fun clearGlobalMultiParagraphCacheOnly() {
+        onHarmonyLowMemoryTrimExtra?.invoke()
+    }
 }
 
 internal fun createSkiaParagraphIntrinsics(

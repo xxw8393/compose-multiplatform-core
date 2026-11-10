@@ -37,21 +37,13 @@ internal class FontFamilyResolverImpl(
     }
 
     override suspend fun preload(fontFamily: FontFamily) {
-        // all other types of FontFamily are already preloaded.
-        if (fontFamily !is FontListFontFamily) return
-
+        // FontListFontFamily async fonts are cached permanently by the adapter.
+        // Other families (system / default) used to return early, so their typefaces were only
+        // resolved on first layout; route them through preWarmCache so system typefaces are
+        // registered during preload as well.
         fontListFontFamilyTypefaceAdapter.preload(fontFamily, platformFontLoader)
 
-        val typeRequests =
-            fontFamily.fonts.fastMap {
-                TypefaceRequest(
-                    platformResolveInterceptor.interceptFontFamily(fontFamily),
-                    platformResolveInterceptor.interceptFontWeight(it.weight),
-                    platformResolveInterceptor.interceptFontStyle(it.style),
-                    FontSynthesis.All,
-                    platformFontLoader.cacheKey,
-                )
-            }
+        val typeRequests = typeRequestsFor(fontFamily)
 
         typefaceRequestCache.preWarmCache(typeRequests) { typeRequest ->
             @Suppress("MoveLambdaOutsideParentheses")
@@ -68,6 +60,53 @@ internal class FontFamilyResolverImpl(
                     createDefaultTypeface = createDefaultTypeface,
                 )
                 ?: throw IllegalStateException("Could not load font")
+        }
+    }
+
+    /**
+     * Preloads the character→glyph mapping of [text] for every weight/style reachable in
+     * [fontFamily].
+     *
+     * Cheap compared to the first layout pass it replaces: one lookup per style instead of a
+     * blocking wait inside `onCharsToGlyphs` (see [prewarmTypefaceGlyphs]). Callers should invoke
+     * this from a background dispatcher before the first frame that lays out [text].
+     */
+    internal fun prewarmGlyphs(fontFamily: FontFamily, text: String) {
+        if (text.isEmpty()) return
+        for (typeRequest in typeRequestsFor(fontFamily)) {
+            val typeface =
+                try {
+                    resolve(typeRequest).value
+                } catch (ignored: Exception) {
+                    // Do not block preload when a font is unavailable; let layout report the error.
+                    continue
+                }
+            prewarmTypefaceGlyphs(typeface, text)
+        }
+    }
+
+    private fun typeRequestsFor(fontFamily: FontFamily): List<TypefaceRequest> {
+        val family = platformResolveInterceptor.interceptFontFamily(fontFamily)
+        if (fontFamily !is FontListFontFamily) {
+            // Non-list families (system / default) have no weight/style list; prewarm Regular only.
+            return listOf(
+                TypefaceRequest(
+                    family,
+                    platformResolveInterceptor.interceptFontWeight(FontWeight.Normal),
+                    platformResolveInterceptor.interceptFontStyle(FontStyle.Normal),
+                    FontSynthesis.All,
+                    platformFontLoader.cacheKey,
+                )
+            )
+        }
+        return fontFamily.fonts.fastMap {
+            TypefaceRequest(
+                family,
+                platformResolveInterceptor.interceptFontWeight(it.weight),
+                platformResolveInterceptor.interceptFontStyle(it.style),
+                FontSynthesis.All,
+                platformFontLoader.cacheKey,
+            )
         }
     }
 
@@ -133,6 +172,20 @@ internal interface PlatformResolveInterceptor {
 
 internal val GlobalTypefaceRequestCache = TypefaceRequestCache()
 internal val GlobalAsyncTypefaceCache = AsyncTypefaceCache()
+
+/**
+ * Warms up the character→glyph cache of a resolved [typeface] for [text].
+ *
+ * skia's `SkTypeface_FreeType` keeps a per-typeface character→glyph cache guarded by a shared lock
+ * implemented on a semaphore (`SkSharedMutex`). The first lookup of a character enters the
+ * exclusive section, which may have to create the FreeType face / ask the platform font manager and
+ * can take seconds; other threads doing layout then block on the semaphore and surface as
+ * `THREAD_BLOCK_6S`. Warming the cache up front keeps layout on the shared fast path.
+ *
+ * @param typeface platform typeface object produced by [FontFamily.Resolver.resolve] / preload
+ * @param text characters whose glyph mapping should be materialized
+ */
+internal expect fun prewarmTypefaceGlyphs(typeface: Any, text: String)
 
 internal expect class PlatformFontFamilyTypefaceAdapter() : FontFamilyTypefaceAdapter {
     override fun resolve(

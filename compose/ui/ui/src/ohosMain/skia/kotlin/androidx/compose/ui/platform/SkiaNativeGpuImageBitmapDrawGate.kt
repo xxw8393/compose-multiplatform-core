@@ -18,6 +18,7 @@ import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.graphics.GpuImageBitmapDrawGate
 import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.gpuSessionBinding
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.res.OhosImageLoadConfig
@@ -76,7 +77,8 @@ internal object SkiaNativeGpuImageBitmapDrawGate {
             return false
         }
         val binding = image.gpuSessionBinding() ?: return true
-        if (isBindingValid(binding)) return true
+        // A force-closed backing (hide teardown) has _ptr=0; drawing it SIGSEGVs in Skia.
+        if (isBindingValid(binding) && image.asSkiaImageOrNull()?.isClosed != true) return true
         scheduleStaleRecovery(binding)
         return false
     }

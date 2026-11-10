@@ -5,6 +5,7 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.res.installOhosImageBitmapComposeBridge
 import androidx.compose.ui.res.installOhosSessionBoundImageBitmapDrawResolver
 import androidx.compose.ui.scene.SceneDrawStrategyRegistry
 
@@ -13,6 +14,7 @@ internal const val FUSION_RENDERER_BACKEND_ID: Int = 1
 
 private object StrategyRegistrationBootstrap {
     init {
+        installOhosImageBitmapComposeBridge()
         installOhosSessionBoundImageBitmapDrawResolver()
         registerConfiguredRendererStrategies()
         registerSceneDrawStrategyFactory()

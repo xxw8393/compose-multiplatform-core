@@ -51,7 +51,26 @@ fun Image.toComposeImageBitmapNoCopy(
 
 /** Returns the backing Skia [Image] when [this] was created with [toComposeImageBitmapNoCopy], else null. */
 fun ImageBitmap.asSkiaImageOrNull(): Image? =
-    (this as? SkiaBackedImageBitmapFromImage)?.image
+    (unwrapImageBitmap() as? SkiaBackedImageBitmapFromImage)?.image
+
+/** Returns the backing Skia CPU [Bitmap] when [this] was created via [Bitmap.asComposeImageBitmap], else null. */
+fun ImageBitmap.asSkiaBitmapOrNull(): Bitmap? =
+    (unwrapImageBitmap() as? SkiaBackedImageBitmap)?.bitmap
+
+/**
+ * Best-effort close of the Skia backing ([Image] no-copy or CPU [Bitmap]). Safe to call repeatedly.
+ *
+ * **Ownership:** required when the caller obtained the bitmap from an **open** / imperative decode
+ * API (e.g. the OHOS non-Composable `loadImageBitmap` / `loadImageBitmapAsync`) and composition will
+ * not adopt/release it.
+ *
+ * Does **not** run a GL-owner DMA drain by itself; for batch no-copy reclaim on OHOS use
+ * `androidx.compose.ui.platform.OhosImageMemoryPolicy.releaseAndDrainDmaBitmapsOnGlOwner`.
+ */
+fun ImageBitmap.releaseSkiaBackingIfHeld() {
+    runCatching { asSkiaImageOrNull()?.close() }
+    runCatching { asSkiaBitmapOrNull()?.close() }
+}
 
 // Split into expect/actual to use a faster implementation for web
 // See web implementation for details and the reason.

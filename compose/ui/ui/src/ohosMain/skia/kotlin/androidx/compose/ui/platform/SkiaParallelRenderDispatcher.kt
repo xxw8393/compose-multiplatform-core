@@ -30,6 +30,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.newSingleThreadContext
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.cinterop.toLong
 import org.jetbrains.skia.Picture
 import org.jetbrains.skiko.currentNanoTime
@@ -42,7 +43,14 @@ internal class SkiaParallelRenderDispatcher(
     private val controllerId: String,
     controllerIdentity: Int,
     private val prepareDraw: () -> Boolean,
+    /**
+     * Hide/teardown-only EGL bind (ignores teardownPending). Never used for normal frames —
+     * only owner exit / GPU unlock when [prepareDraw] returns false.
+     */
+    private val prepareDrawForGpuTeardown: () -> Boolean = { false },
     private val finishDraw: () -> Boolean,
+    /** Unbind EGL if current on this thread (render-thread exit / owner handoff). */
+    private val releaseEglCurrent: () -> Unit,
     private val render: ComposeSceneRender,
 ) {
     private companion object {
@@ -50,6 +58,8 @@ internal class SkiaParallelRenderDispatcher(
         const val STATE_CLOSING = 1
         const val STATE_FAILED = 2
         const val STATE_CLOSED = 3
+        /** closeRender / dispose / surfaceHide: prepareDrawForGpuTeardown + purgeUnlocked. */
+        const val TEARDOWN_HOP_TIMEOUT_MS = 500L
         // These names are an external trace-analysis contract. Keep them stable.
         const val TRACE_RENDER = "Compose:parallel:render"
         const val TRACE_PREPARE_DRAW = "Compose:parallel:prepareDraw"
@@ -101,6 +111,7 @@ internal class SkiaParallelRenderDispatcher(
     private val lifecycleLock = platformLockObject()
     private val interopLock = platformLockObject()
     private val fallbackInterop = mutableListOf<ArkUIInteropTransaction>()
+    private val ownerTaskEpoch = AtomicInt(0)
     private var renderFrameId = 0L
     private var enqueueFailureActive = false
     private var renderDispatcher: kotlinx.coroutines.CloseableCoroutineDispatcher? = null
@@ -112,7 +123,18 @@ internal class SkiaParallelRenderDispatcher(
     init {
         // Parallel mode requires the render thread to be the only owner of Skia GL resources.
         // Old serial drawing may have created DirectContext/Surface on the main thread.
-        render.resetSurface()
+        //
+        // Must NOT call render.resetSurface() here: it runs on Main during onFrame
+        // (ensureSkiaParallelDispatcher), and resetSurface → disposeDirectContext →
+        // DirectContext.submit → GrGLGpu::onSubmitToGpu → glGetError APP_INPUT_BLOCK
+        // (crash.log Build-ID 602306c4…, ArkUIViewController_onFrame). Abandon without GL submit;
+        // the parallel owner will makeGL after prepareDraw on its thread.
+        //
+        // SafeArea/IME → onSurfaceChanged → setSize remounts this on Main while a prior owner may
+        // already have closed the same DirectContext (_ptr=0); abandonGpuResourcesLostContext must
+        // no-op on isClosed (crash.log Build-ID 22e0be2a…, _nAbandon SIGSEGV @0).
+        render.abandonGpuResourcesLostContext(bumpGeneration = false)
+        render.clearRecordingAfterGpuTeardown()
     }
 
     fun draw(
@@ -186,6 +208,104 @@ internal class SkiaParallelRenderDispatcher(
         return true
     }
 
+    /**
+     * After Main [releaseEglCurrent], bind EGL once on the render thread before the next frame.
+     * Fire-and-forget: Main must not block on owner GL (ohos-parallel-gl-owner §6).
+     * Caller should [invalidate] so a cold prepareDraw still paints on a later beat.
+     *
+     * Closed-safe: never schedule on a Closing/Closed owner (K/N MultiWorker abort).
+     */
+    fun warmEglOnRenderThread() {
+        if (!ensureRenderScopeIfNeeded()) return
+        val scope = synchronized(lifecycleLock) {
+            if (lifecycleState.value != STATE_ACTIVE) null else renderScope
+        } ?: return
+        val t0 = currentNanoTime()
+        val scheduled = runCatching {
+            scope.launch {
+                if (lifecycleState.value != STATE_ACTIVE) return@launch
+                val prepared = prepareDraw()
+                if (prepared) {
+                    OhosSkiaDirectContextRegistry.sessionFor(controllerId)
+                        .markEglReadyFromParallelRenderThread()
+                }
+                kLog.d(
+                    "CMP.SkiaParallel.WarmEgl owner=$ownerTag ok=$prepared " +
+                        "dtMs=${(currentNanoTime() - t0) / 1_000_000L}"
+                )
+            }
+        }.isSuccess
+        if (!scheduled) {
+            kLog.w("CMP.SkiaParallel.WarmEgl.ScheduleFailed owner=$ownerTag")
+        }
+    }
+
+    /** @deprecated Use [warmEglOnRenderThread] — Main must not block on owner GL. */
+    fun warmEglOnRenderThreadBlocking() = warmEglOnRenderThread()
+
+    /**
+     * Run [block] on the owner, waiting at most [timeoutMs]. Returns false on timeout / closed /
+     * schedule failure. Used when Main must observe completion (hide unbind, teardown) but must
+     * not block unboundedly on `glGetError` (APP_INPUT_BLOCK ~8s).
+     *
+     * Protected by [ownerTaskEpoch]: on timeout or abandonment, the scheduled job is cancelled and
+     * subsequent or delayed executions detect epoch mismatch, immediately skipping stale work
+     * before touching native Surface / EGL.
+     */
+    fun runOnOwnerTimedOrSkip(timeoutMs: Long, block: () -> Unit): Boolean {
+        if (!ensureRenderScopeIfNeeded()) return false
+        val scope = synchronized(lifecycleLock) {
+            if (lifecycleState.value != STATE_ACTIVE) null else renderScope
+        } ?: return false
+        val epoch = ownerTaskEpoch.value
+        val done = CompletableDeferred<Boolean>()
+        val job = try {
+            scope.launch {
+                try {
+                    if (lifecycleState.value != STATE_ACTIVE || ownerTaskEpoch.value != epoch) {
+                        done.complete(false)
+                        return@launch
+                    }
+                    block()
+                    done.complete(true)
+                } catch (t: Throwable) {
+                    if (!done.isCompleted) done.complete(false)
+                    if (t is CancellationException) throw t
+                    kLog.e(
+                        "CMP.SkiaParallel.OwnerHopFailed owner=$ownerTag " +
+                            "error=${t.message ?: t::class.simpleName}",
+                    )
+                }
+            }
+        } catch (e: IllegalStateException) {
+            // Closed owner: dispatch must never escalate to a process-level abort.
+            kLog.w("CMP.SkiaParallel.OwnerHop.SkippedClosed owner=$ownerTag msg=${e.message}")
+            return false
+        }
+        val t0 = currentNanoTime()
+        val ok = runBlocking {
+            withTimeoutOrNull(timeoutMs) { done.await() } == true
+        }
+        if (!ok) {
+            job.cancel()
+            invalidatePendingOwnerTasks()
+            kLog.w(
+                "CMP.SkiaParallel.OwnerHop.TimeoutOrFail owner=$ownerTag timeoutMs=$timeoutMs " +
+                    "waitedMs=${(currentNanoTime() - t0) / 1_000_000L}"
+            )
+        }
+        return ok
+    }
+
+    /** Invalidate any pending or delayed tasks queued on the owner scope. */
+    fun invalidatePendingOwnerTasks() {
+        ownerTaskEpoch.addAndGet(1)
+    }
+
+    /** Bounded hop for dispose / closeRender / surfaceHide GPU release before [close]. */
+    fun runOnOwnerForTeardownOrSkip(block: () -> Unit): Boolean =
+        runOnOwnerTimedOrSkip(TEARDOWN_HOP_TIMEOUT_MS, block)
+
     fun onVsync(): Boolean {
         drainFallbackInterop()
         val pending = pendingGate.get() ?: return true
@@ -227,6 +347,7 @@ internal class SkiaParallelRenderDispatcher(
             renderThreadJob = null
             renderScope = null
             renderDispatcher = null
+            OhosSkiaDirectContextRegistry.sessionFor(controllerId).glOwnerDispatcher = null
         }
         cancelPendingGate("dispatcher_close")
         channel?.close()
@@ -343,6 +464,12 @@ internal class SkiaParallelRenderDispatcher(
         var prepared = false
         var gateAcquired = false
         try {
+            // Teardown race: close() flips CLOSING before channel drain; never prepareDraw /
+            // flush/submit against a dying owner (CMPRender_* SIGSEGV @0x8).
+            if (lifecycleState.value != STATE_ACTIVE) {
+                frame.markGateReady()
+                return
+            }
             Trace.traceSync(TRACE_RENDER) {
                 prepared = Trace.traceSync(TRACE_PREPARE_DRAW) {
                     prepareDraw()
@@ -358,6 +485,12 @@ internal class SkiaParallelRenderDispatcher(
                 }
             }
             if (!prepared) return
+
+            // Closing after draw: do not await vsync / finishDraw (surface may already be gone).
+            if (lifecycleState.value != STATE_ACTIVE) {
+                frame.markGateReady()
+                return
+            }
 
             // Replay into the EGL back buffer first; the next VSync only gates property updates and swap.
             frame.markGateReady()
@@ -421,6 +554,7 @@ internal class SkiaParallelRenderDispatcher(
             renderThreadJob = null
             renderScope = null
             renderDispatcher = null
+            OhosSkiaDirectContextRegistry.sessionFor(controllerId).glOwnerDispatcher = null
         }
         if (job == null && scope == null && dispatcher == null) return
         CoroutineScope(MainDispatcherFactory.getDispatcher() + SupervisorJob()).launch {
@@ -438,6 +572,13 @@ internal class SkiaParallelRenderDispatcher(
         }
         val dispatcher = newSingleThreadContext(renderThreadName)
         renderDispatcher = dispatcher
+        // Publish the parallel owner so DMA release hops land on the thread whose EGL context is the
+        // creator one (see OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport). Wrapped so a hop
+        // racing owner shutdown can never abort the process on a closed MultiWorker schedule.
+        OhosSkiaDirectContextRegistry.sessionFor(controllerId).apply {
+            glOwnerDispatcher = OhosSoftCloseRenderDispatcher(renderThreadName, dispatcher)
+            dedicatedGlOwnerPublished = true
+        }
         val scope = CoroutineScope(dispatcher)
         renderScope = scope
         val channel = Channel<RenderFrame>(capacity = 1)
@@ -476,7 +617,14 @@ internal class SkiaParallelRenderDispatcher(
                 drainQueuedFrames(channel)
                 val failed = lifecycleState.value == STATE_FAILED
                 val bumpGeneration = bumpGenerationOnClose.value != 0 || failed
+                // Owner exit after hide: EGL surface may already be gone. releaseGpu →
+                // disposeDirectContext.submit then hits GrGLGpu::onSubmitToGpu null @0x8.
+                // Normal prepareDraw is skipped while teardownPending; the GpuTeardown bind
+                // (or a plain bind) must succeed before touching GL on this thread.
                 runCatching {
+                    if (!(prepareDraw() || prepareDrawForGpuTeardown())) {
+                        kLog.w("CMP.SkiaParallel.GpuCleanupNoEglBind owner=$ownerTag")
+                    }
                     render.releaseGpuResourcesOnOwnerThread(bumpGeneration)
                 }.onFailure {
                     kLog.e(
@@ -484,6 +632,8 @@ internal class SkiaParallelRenderDispatcher(
                             "error=${it.message ?: it::class.simpleName}"
                     )
                 }
+                // Leave EGL unbound so Main serial prepareDraw is not EGL_BAD_ACCESS.
+                runCatching { releaseEglCurrent() }
                 if (failed) scheduleFailedResourceCleanup()
                 lifecycleState.value = STATE_CLOSED
                 kLog.d("CMP.SkiaParallel.RenderThread.Exit owner=$ownerTag")

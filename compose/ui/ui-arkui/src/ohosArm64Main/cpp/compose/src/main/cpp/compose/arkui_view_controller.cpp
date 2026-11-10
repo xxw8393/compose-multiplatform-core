@@ -193,6 +193,14 @@ bool ArkUIViewController_onBackPress(ArkUIViewController *controller) {
     return androidx_compose_ui_arkui_ArkUIViewController_onBackPress(controller);
 }
 
+void ArkUIViewController_disposeOnDetach(ArkUIViewController *controller) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_disposeOnDetach: controller is null");
+        return;
+    }
+    androidx_compose_ui_arkui_ArkUIViewController_disposeOnDetach(controller);
+}
+
 void ArkUIViewController_onSurfaceCreated(ArkUIViewController *controller, OH_NativeXComponent *component,
                                           uint64_t width, uint64_t height) {
     if (controller == nullptr) {

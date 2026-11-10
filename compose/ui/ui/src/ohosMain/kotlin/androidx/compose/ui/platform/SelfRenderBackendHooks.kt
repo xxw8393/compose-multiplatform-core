@@ -46,6 +46,12 @@ internal object SelfRenderBackendHooks {
     )? = null
     /** Drop Skia surface/DirectContext after another instance released shared EGL. */
     var resetSkiaGpuSessionForPeerTeardown: ((controllerId: String) -> Unit)? = null
+    /**
+     * True when this controller's EGL context is current on the calling thread.
+     * Used to refuse [org.jetbrains.skia.DirectContext.makeGL] when eglReady is stale
+     * (unbind / skipped prepareDraw) — otherwise glGetString null → strlen SIGSEGV.
+     */
+    var isEglCurrentOnCallingThread: ((controllerId: String) -> Boolean)? = null
     /** Recreate DirectContext before pre-draw refresh when peer teardown left session pending. */
     var ensureSkiaDirectContextBeforeRefresh: ((controllerId: String) -> Unit)? = null
     /**

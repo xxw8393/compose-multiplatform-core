@@ -1,0 +1,134 @@
+/*
+ * Copyright 2026 The Android Open Source Project
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+package androidx.compose.ui.res
+
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.painter.Painter
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+/**
+ * Covers the auto layout-target primitives behind `feat(ohos): auto layout target for image bitmap
+ * decode`.
+ */
+class OhosAutoTargetDecodeTest {
+    @Test
+    fun bucketRoundsUpToStep() {
+        assertEquals(0, bucketDecodeTargetPx(0))
+        assertEquals(0, bucketDecodeTargetPx(-8))
+        assertEquals(16, bucketDecodeTargetPx(1))
+        assertEquals(16, bucketDecodeTargetPx(16))
+        assertEquals(32, bucketDecodeTargetPx(17))
+        assertEquals(304, bucketDecodeTargetPx(300))
+        assertEquals(320, bucketDecodeTargetPx(305))
+    }
+
+    @Test
+    fun bucketHonoursCustomStep() {
+        assertEquals(100, bucketDecodeTargetPx(100, step = 100))
+        assertEquals(200, bucketDecodeTargetPx(101, step = 100))
+        // Invalid step falls back to 16; ceil(17/16)*16 = 32.
+        assertEquals(32, bucketDecodeTargetPx(17, step = 0))
+        assertEquals(32, bucketDecodeTargetPx(17, step = -4))
+    }
+
+    @Test
+    fun bucketSizeBucketsEachAxis() {
+        assertEquals(304 to 480, bucketDecodeTargetSize(300, 480))
+        assertEquals(0 to 0, bucketDecodeTargetSize(0, 0))
+    }
+
+    @Test
+    fun capKeepsSmallImageUntouched() {
+        assertEquals(Size(200f, 100f), capEncodedIntrinsicHint(200, 100, capPx = 256))
+        assertEquals(Size(256f, 256f), capEncodedIntrinsicHint(256, 256, capPx = 256))
+    }
+
+    @Test
+    fun capScalesLongEdgeDown() {
+        assertEquals(Size(256f, 128f), capEncodedIntrinsicHint(400, 200, capPx = 256))
+        assertEquals(Size(128f, 256f), capEncodedIntrinsicHint(200, 400, capPx = 256))
+    }
+
+    @Test
+    fun capHandlesDegenerateInput() {
+        assertEquals(Size.Unspecified, capEncodedIntrinsicHint(0, 100, capPx = 256))
+        assertEquals(Size.Unspecified, capEncodedIntrinsicHint(100, 0, capPx = 256))
+        assertEquals(Size(400f, 200f), capEncodedIntrinsicHint(400, 200, capPx = 0))
+    }
+
+    @Test
+    fun layoutReportBucketsAndFlagsTarget() {
+        val target = OhosImageDecodeTarget()
+        assertNull(target.widthPx)
+        assertNull(target.heightPx)
+        assertFalse(target.layoutReported)
+
+        target.updateDecodeTargetSize(300, 480, fromLayout = true)
+        assertEquals(304, target.widthPx)
+        assertEquals(480, target.heightPx)
+        assertTrue(target.layoutReported)
+
+        // Draw-time (non-layout) updates must not raise the layout flag again.
+        target.updateDecodeTargetSize(100, 100, fromLayout = false)
+        assertEquals(112, target.widthPx)
+        assertTrue(target.layoutReported)
+    }
+
+    @Test
+    fun targetIgnoresNonPositiveSize() {
+        val target = OhosImageDecodeTarget()
+        target.updateDecodeTargetSize(0, 480, fromLayout = true)
+        assertNull(target.widthPx)
+        target.updateDecodeTargetSize(300, -1, fromLayout = true)
+        assertNull(target.widthPx)
+        assertFalse(target.layoutReported)
+    }
+
+    @Test
+    fun shouldStartDecodeHonoursReadinessAndVisibility() {
+        val eager = OhosImageDecodeTarget()
+        assertFalse(eager.shouldStartDecode(targetReady = false))
+        assertTrue(eager.shouldStartDecode(targetReady = true))
+
+        val lazyTarget = OhosImageDecodeTarget(requireVisibleForDecode = true)
+        assertFalse(lazyTarget.visibleForDecode, "visible-gated target starts hidden")
+        assertFalse(lazyTarget.shouldStartDecode(targetReady = true))
+        lazyTarget.visibleForDecode = true
+        assertFalse(lazyTarget.shouldStartDecode(targetReady = false))
+        assertTrue(lazyTarget.shouldStartDecode(targetReady = true))
+    }
+
+    @Test
+    fun autoDecodeModifierForNonAutoPainterIsIdentity() {
+        val plain =
+            object : Painter() {
+                override val intrinsicSize: Size
+                    get() = Size(1f, 1f)
+
+                override fun DrawScope.onDraw() = Unit
+            }
+        assertSame(Modifier, buildOhosAutoDecodeModifier(plain, decodeOnlyWhenVisible = false))
+        assertSame(Modifier, buildOhosAutoDecodeModifier(plain, decodeOnlyWhenVisible = true))
+    }
+}

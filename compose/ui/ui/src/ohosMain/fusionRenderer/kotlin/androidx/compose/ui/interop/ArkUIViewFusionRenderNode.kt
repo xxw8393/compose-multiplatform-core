@@ -173,7 +173,11 @@ internal fun InternalArkUIViewRenderNode(
                     // Need more work. JsObject will be invalid when recomposing.
                     update(it)
                 }
-            )
+            ),
+            composeId = composeId,
+            extNodeId = extNodeId,
+            parameter = parameter,
+            tag = tag,
         )
     }
     // Delegates to NestedScrollSupport strategy: fusion impl calls installFusionNestedScroll
@@ -372,9 +376,25 @@ internal fun InternalArkUIViewRenderNode(
 internal class EmbeddedArkUIViewRenderNode(
     val frameMgr: FrameManager,
     val onRelease: (ArkUIView) -> Unit,
-    val component: ArkUIView
+    val component: ArkUIView,
+    private val composeId: String = "",
+    private val extNodeId: Int = -1,
+    parameter: JsObject = js(),
+    tag: String? = null,
 ) {
     lateinit var updater: Updater<ArkUIView>
+
+    init {
+        // Opportunistic: parameter.id / tag names the nested Compose controller the ETS Builder
+        // creates for this hole (stressTest / nestedScrollOuterScroll). Released on teardown and
+        // again by the parent disposeAnything sweep.
+        InteropEmbeddedComposeRegistry.bindIfPresent(
+            parentId = composeId,
+            holeKey = "f:$extNodeId",
+            parameter = parameter,
+            tag = tag,
+        )
+    }
 
     fun hasUpdater(): Boolean = this::updater.isInitialized
 
@@ -383,6 +403,10 @@ internal class EmbeddedArkUIViewRenderNode(
             updater.dispose()
         }
         component.dispose()
+        // Eager child Compose teardown: drop the hole binding and aboutToDisappear the nested
+        // controller before onRelease, in case the ETS Builder never drives the release callback.
+        // Idempotent with the parent disposeAnything sweep (binding already gone -> no-op).
+        InteropEmbeddedComposeRegistry.releaseHole(composeId, "f:$extNodeId")
         onRelease(component)
     }
 }

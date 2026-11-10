@@ -28,6 +28,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.yield
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
 import org.jetbrains.skia.DirectContext
 
 /**
@@ -37,6 +40,14 @@ import org.jetbrains.skia.DirectContext
 internal object OhosSessionBoundImageReloadScheduler {
     private const val MAX_RELOADS_PER_FLUSH: Int = 4
 
+    /**
+     * Cooldown before a reload that already failed for the current session `@gen` may be retried.
+     * Without it a single transient failure (GPU busy, buffer refused, EGL not ready yet) blanked
+     * that node until the next `@gen` bump — and hide no longer bumps, so it stayed blank for
+     * good. Scope is one retry per cooldown, driven by draw (no busy loop).
+     */
+    private const val RELOAD_ABANDONED_RETRY_COOLDOWN_MS: Long = 1000L
+
     private val lock = platformLockObject()
     private val pending = LinkedHashSet<OhosSessionBoundImageBitmap>()
     /**
@@ -45,6 +56,11 @@ internal object OhosSessionBoundImageReloadScheduler {
      */
     private val reloadAbandonedAtSessionGen =
         mutableMapOf<String, MutableMap<OhosSessionBoundImageBitmap, Int>>()
+    /** Wall-clock mark of the abandonment above, used to allow a cooled-down retry. */
+    private val reloadAbandonedAtMark = mutableMapOf<OhosSessionBoundImageBitmap, TimeMark>()
+    /** Session `@gen` in which a bitmap already consumed its single retry (see `schedule`). */
+    private val reloadRetryGrantedAtSessionGen =
+        mutableMapOf<OhosSessionBoundImageBitmap, Int>()
     /** One-time CPU soft-decode fallback per wrapper per session `@gen` after [reloadAbandonedAtSessionGen]. */
     private val reloadAbandonedCpuFallbackAttempted =
         mutableMapOf<String, MutableMap<OhosSessionBoundImageBitmap, Int>>()
@@ -56,12 +72,16 @@ internal object OhosSessionBoundImageReloadScheduler {
         val id = controllerId.takeIf { it.isNotBlank() } ?: return
         synchronized(lock) {
             pending.removeAll { it.controllerIdForReload() == id }
-            reloadAbandonedAtSessionGen.remove(id)
+            reloadAbandonedAtSessionGen.remove(id)?.keys?.forEach {
+                reloadAbandonedAtMark.remove(it)
+                reloadRetryGrantedAtSessionGen.remove(it)
+            }
             reloadAbandonedCpuFallbackAttempted.remove(id)
         }
     }
 
     fun schedule(bitmap: OhosSessionBoundImageBitmap) {
+        if (bitmap.isReleasedFromComposition()) return
         if (bitmap.isBindingValid()) {
             synchronized(lock) {
                 clearReloadAbandonedLocked(bitmap)
@@ -76,10 +96,38 @@ internal object OhosSessionBoundImageReloadScheduler {
             evictStaleAbandonedForControllerLocked(controllerId, sessionGen)
             evictStaleCpuFallbackForControllerLocked(controllerId, sessionGen)
             val bucket = reloadAbandonedAtSessionGen[controllerId]
-            if (bucket != null && bucket[bitmap] == sessionGen) return
+            if (bucket != null && bucket[bitmap] == sessionGen) {
+                // Exactly one retry per session @gen: a second failure means the bitmap very
+                // likely cannot be restored at this generation, so keep it abandoned instead of
+                // retrying forever on every frame.
+                if (reloadRetryGrantedAtSessionGen[bitmap] == sessionGen) return
+                val abandonedAt = reloadAbandonedAtMark[bitmap]
+                val cooling = abandonedAt != null &&
+                    abandonedAt.elapsedNow() < RELOAD_ABANDONED_RETRY_COOLDOWN_MS.milliseconds
+                if (cooling) return
+                bucket.remove(bitmap)
+                if (bucket.isEmpty()) reloadAbandonedAtSessionGen.remove(controllerId)
+                reloadAbandonedCpuFallbackAttempted[controllerId]?.remove(bitmap)
+                reloadAbandonedAtMark.remove(bitmap)
+                reloadRetryGrantedAtSessionGen[bitmap] = sessionGen
+                kLog.d(
+                    "ImageDecode:",
+                    "sessionBoundReloadRetry controllerId=$controllerId " +
+                        "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen (one-shot)",
+                )
+            }
             pending.add(bitmap)
         }
         scheduleFlush()
+    }
+
+    /** Drop pending / abandoned state when composition releases the wrapper. */
+    fun cancel(bitmap: OhosSessionBoundImageBitmap) {
+        synchronized(lock) {
+            pending.remove(bitmap)
+            clearReloadAbandonedLocked(bitmap)
+            clearCpuFallbackAttemptedLocked(bitmap)
+        }
     }
 
     private fun scheduleFlush() {
@@ -87,6 +135,7 @@ internal object OhosSessionBoundImageReloadScheduler {
             if (flushJob?.isActive == true) return
             flushJob = scope.launch {
                 yield()
+                var stoppedWaitingForEgl = false
                 while (true) {
                     val batch = synchronized(lock) {
                         pending.take(MAX_RELOADS_PER_FLUSH).also { chunk ->
@@ -94,66 +143,97 @@ internal object OhosSessionBoundImageReloadScheduler {
                         }
                     }
                     if (batch.isEmpty()) break
-                    processBatch(batch)
+                    val deferredForEgl = processBatch(batch)
+                    if (deferredForEgl) {
+                        // The whole batch went back to pending waiting for DC/EGL — do not tight-loop
+                        // yield. onEglBecameReady / the next schedule / a `@gen` bump wakes us again.
+                        stoppedWaitingForEgl = true
+                        break
+                    }
                     yield()
                 }
                 synchronized(lock) {
                     flushJob = null
-                    if (pending.isNotEmpty()) scheduleFlush()
+                    if (pending.isNotEmpty() && !stoppedWaitingForEgl) scheduleFlush()
                 }
             }
         }
     }
 
-    private suspend fun processBatch(batch: List<OhosSessionBoundImageBitmap>) {
+    /**
+     * @return true when every item in [batch] was deferred waiting for DC/EGL, so the caller must
+     * stop chaining flushes instead of spinning while the surface stays hidden.
+     */
+    private suspend fun processBatch(batch: List<OhosSessionBoundImageBitmap>): Boolean {
         val controllersToInvalidate = mutableSetOf<String>()
+        var attemptedWork = false
+        var deferredForEgl = 0
         for (bitmap in batch) {
+            if (bitmap.isReleasedFromComposition()) continue
             if (bitmap.isBindingValid()) continue
             val controllerId = bitmap.controllerIdForReload()?.takeIf { it.isNotBlank() } ?: continue
             val session = OhosSkiaDirectContextRegistry.peekSession(controllerId) ?: continue
-            val ctx = session.directContextState.value
-            if (ctx == null || !session.isEglReady || !session.isDirectContextValid) {
+            // Parallel: Main Local DC is null — use render-owned DC for reload decode/import hop.
+            val ctx = session.directContextState.value ?: session.renderDirectContext
+            if (ctx == null || ctx.isClosed || !session.isEglReady || !session.isDirectContextValid) {
                 synchronized(lock) {
-                    pending.add(bitmap)
+                    if (!bitmap.isReleasedFromComposition()) pending.add(bitmap)
                 }
+                deferredForEgl++
                 continue
             }
+            attemptedWork = true
             val sessionGen = session.currentGeneration()
-            val reloaded = bitmap.reloadAsync(ctx, controllerId)
-            if (reloaded == null || reloaded.asSkiaImageOrNull() == null) {
-                reloaded?.releaseNoCopySkiaImageIfHeld()
-                markReloadAbandoned(bitmap, controllerId, sessionGen)
-                if (!isCpuFallbackAttempted(bitmap, controllerId, sessionGen)) {
-                    markCpuFallbackAttempted(bitmap, controllerId, sessionGen)
-                    val cpuReloaded = bitmap.reloadAsyncCpuOnly(ctx, controllerId)
-                    if (cpuReloaded != null && cpuReloaded.asSkiaImageOrNull() != null) {
-                        clearReloadAbandoned(bitmap)
-                        applyReloadOnMain(bitmap, cpuReloaded)
-                        controllersToInvalidate.add(controllerId)
-                        kLog.d(
-                            "ImageDecode:",
-                            "sessionBoundCpuFallbackReload controllerId=$controllerId " +
-                                "source=${bitmap.sourceKeyForLog()}",
-                        )
-                    } else {
-                        cpuReloaded?.releaseNoCopySkiaImageIfHeld()
-                        kLog.w(
-                            "ImageDecode:",
-                            "sessionBoundCpuFallbackFailed controllerId=$controllerId " +
-                                "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen",
-                        )
+            try {
+                val reloaded = bitmap.reloadAsync(ctx, controllerId)
+                if (reloaded == null || reloaded.asSkiaImageOrNull() == null) {
+                    reloaded?.let { discardReloadedNoCopyBitmap(it) }
+                    markReloadAbandoned(bitmap, controllerId, sessionGen)
+                    if (!isCpuFallbackAttempted(bitmap, controllerId, sessionGen)) {
+                        markCpuFallbackAttempted(bitmap, controllerId, sessionGen)
+                        val cpuReloaded = try {
+                            bitmap.reloadAsyncCpuOnly(ctx, controllerId)
+                        } catch (t: Throwable) {
+                            kLog.e("OhosSessionBoundImageReloadScheduler: cpuReloadAsync failed", t)
+                            null
+                        }
+                        if (cpuReloaded != null && cpuReloaded.asSkiaImageOrNull() != null) {
+                            clearReloadAbandoned(bitmap)
+                            applyReloadOnMain(bitmap, cpuReloaded)
+                            controllersToInvalidate.add(controllerId)
+                            kLog.d(
+                                "ImageDecode:",
+                                "sessionBoundCpuFallbackReload controllerId=$controllerId " +
+                                    "source=${bitmap.sourceKeyForLog()}",
+                            )
+                        } else {
+                            cpuReloaded?.let { discardReloadedNoCopyBitmap(it) }
+                            kLog.w(
+                                "ImageDecode:",
+                                "sessionBoundCpuFallbackFailed controllerId=$controllerId " +
+                                    "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen",
+                            )
+                        }
                     }
+                    continue
                 }
-                continue
+                clearReloadAbandoned(bitmap)
+                clearCpuFallbackAttempted(bitmap)
+                applyReloadOnMain(bitmap, reloaded)
+                controllersToInvalidate.add(controllerId)
+                kLog.d(
+                    "ImageDecode:",
+                    "sessionBoundAsyncReload controllerId=$controllerId source=${bitmap.sourceKeyForLog()}",
+                )
+            } catch (t: Throwable) {
+                // An escaping throwable used to kill the flush job after these items had already
+                // been removed from pending, so they were never reloaded or released again.
+                kLog.e(
+                    "OhosSessionBoundImageReloadScheduler: reloadAsync failed for controllerId=$controllerId",
+                    t,
+                )
+                markReloadAbandoned(bitmap, controllerId, sessionGen)
             }
-            clearReloadAbandoned(bitmap)
-            clearCpuFallbackAttempted(bitmap)
-            applyReloadOnMain(bitmap, reloaded)
-            controllersToInvalidate.add(controllerId)
-            kLog.d(
-                "ImageDecode:",
-                "sessionBoundAsyncReload controllerId=$controllerId source=${bitmap.sourceKeyForLog()}",
-            )
         }
         if (controllersToInvalidate.isNotEmpty()) {
             withContext(MainDispatcherFactory.getDispatcher()) {
@@ -164,6 +244,8 @@ internal object OhosSessionBoundImageReloadScheduler {
                 }
             }
         }
+        // Only "waiting for EGL" when at least one item deferred and none made progress.
+        return deferredForEgl > 0 && !attemptedWork
     }
 
     private suspend fun applyReloadOnMain(
@@ -171,7 +253,9 @@ internal object OhosSessionBoundImageReloadScheduler {
         reloaded: androidx.compose.ui.graphics.ImageBitmap,
     ) {
         withContext(MainDispatcherFactory.getDispatcher()) {
-            if (!bitmap.isBindingValid()) {
+            if (bitmap.isReleasedFromComposition()) {
+                discardReloadedNoCopyBitmap(reloaded)
+            } else if (!bitmap.isBindingValid()) {
                 bitmap.applyReloadResult(reloaded)
             } else {
                 reloaded.releaseNoCopySkiaImageIfHeld()
@@ -188,6 +272,7 @@ internal object OhosSessionBoundImageReloadScheduler {
             val bucket = reloadAbandonedAtSessionGen.getOrPut(controllerId) { mutableMapOf() }
             val alreadyAbandoned = bucket[bitmap] == sessionGen
             bucket[bitmap] = sessionGen
+            reloadAbandonedAtMark[bitmap] = TimeSource.Monotonic.markNow()
             if (!alreadyAbandoned) {
                 kLog.w(
                     "ImageDecode:",
@@ -232,6 +317,8 @@ internal object OhosSessionBoundImageReloadScheduler {
 
     /** Must be called under [lock]. Removes [bitmap] from every controllerId bucket. */
     private fun clearReloadAbandonedLocked(bitmap: OhosSessionBoundImageBitmap) {
+        reloadAbandonedAtMark.remove(bitmap)
+        reloadRetryGrantedAtSessionGen.remove(bitmap)
         val iter = reloadAbandonedAtSessionGen.values.iterator()
         while (iter.hasNext()) {
             val bucket = iter.next()
@@ -267,6 +354,27 @@ internal object OhosSessionBoundImageReloadScheduler {
         }
         if (bucket.isEmpty()) reloadAbandonedCpuFallbackAttempted.remove(controllerId)
     }
+
+    /**
+     * Called when Skia `@gen` advances so abandoned-reload entries from prior generations are
+     * purged without waiting for the next draw-time [schedule].
+     */
+    fun onSessionGenerationChanged(controllerId: String, newGeneration: Int) {
+        if (controllerId.isBlank()) return
+        synchronized(lock) {
+            evictStaleAbandonedForControllerLocked(controllerId, newGeneration)
+            evictStaleCpuFallbackForControllerLocked(controllerId, newGeneration)
+        }
+    }
+
+    /**
+     * EGL became ready: flush SessionBound reloads that were waiting for a DC/EGL window. Pair with
+     * controller.invalidate() at the call site so a static frame redraws without a scroll.
+     */
+    fun onEglBecameReady(controllerId: String) {
+        if (controllerId.isBlank()) return
+        scheduleFlush()
+    }
 }
 
 private suspend fun OhosSessionBoundImageBitmap.reloadAsync(
@@ -284,3 +392,11 @@ private suspend fun OhosSessionBoundImageBitmap.reloadAsyncCpuOnly(
     reloadContextForAsync()
         .reloadAsyncCpuOnly(directContext, controllerId)
         .takeIf { it != null && (it.width > 1 || it.height > 1) }
+
+/**
+ * Drops a reload result that composition will not adopt. Reload results are never
+ * composition-pinned, so an unpin-only release would leave the soft / no-copy slab until GC.
+ */
+private fun discardReloadedNoCopyBitmap(bitmap: androidx.compose.ui.graphics.ImageBitmap) {
+    abandonUnconsumedDecodedImageBitmap(bitmap)
+}

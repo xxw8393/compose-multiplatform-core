@@ -27,8 +27,10 @@
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
 #include <native_vsync/native_vsync.h>
+#include <native_window/external_window.h>
 #include <cstdlib>
 #include <cstring>
+#include <dlfcn.h>
 #include <mutex>
 
 using namespace androidx::compose::ui::arkui::utils::XComponentUtils;
@@ -37,6 +39,64 @@ namespace androidx::compose::ui::arkui::utils {
 
 namespace {
 std::recursive_mutex gEglDisplayMutex;
+
+/** OH_NativeWindow_CleanCache — public ABI from API 19. Never strong-link it (composeApp min is API 12). */
+constexpr int kNativeWindowCleanCacheApiMin = 19;
+using NativeWindowCleanCacheFn = int32_t (*)(OHNativeWindow *);
+
+NativeWindowCleanCacheFn ResolveNativeWindowCleanCache() {
+    static NativeWindowCleanCacheFn fn = []() -> NativeWindowCleanCacheFn {
+        const int api = OH_GetSdkApiVersion();
+        if (api < kNativeWindowCleanCacheApiMin) {
+            LOGI("XComponentRender: CleanCache skipped (api=%{public}d < %{public}d)", api,
+                 kNativeWindowCleanCacheApiMin);
+            return nullptr;
+        }
+        // Prefer already-mapped native_window; fall back to explicit dlopen for cold paths.
+        void *sym = dlsym(RTLD_DEFAULT, "OH_NativeWindow_CleanCache");
+        if (sym == nullptr) {
+            void *handle = dlopen("libnative_window.so", RTLD_LAZY);
+            if (handle != nullptr) {
+                sym = dlsym(handle, "OH_NativeWindow_CleanCache");
+            }
+        }
+        if (sym == nullptr) {
+            LOGW("XComponentRender: OH_NativeWindow_CleanCache unresolved (api=%{public}d)", api);
+            return nullptr;
+        }
+        return reinterpret_cast<NativeWindowCleanCacheFn>(sym);
+    }();
+    return fn;
+}
+
+void ReleaseNativeWindow(void **slot) {
+    void *window = *slot;
+    if (window == nullptr) {
+        return;
+    }
+    *slot = nullptr;
+    LOGI("XComponentRender: ReleaseNativeWindow: unreference nativeWindow=%{public}p", window);
+    OH_NativeWindow_NativeObjectUnreference(window);
+}
+
+/**
+ * Drop producer-side queued buffers before DestroyNativeWindow.
+ * Uses documented OH_NativeWindow_CleanCache (API 19+) via dlsym so API 12–18
+ * still load this .so. Do not invent undocumented AbortBufferQueue symbols.
+ */
+void DrainNativeWindowQueue(void **slot) {
+    void *window = *slot;
+    if (window == nullptr) {
+        return;
+    }
+    auto *nativeWindow = reinterpret_cast<OHNativeWindow *>(window);
+    auto cleanCache = ResolveNativeWindowCleanCache();
+    if (cleanCache == nullptr) {
+        return;
+    }
+    const int32_t cacheRc = cleanCache(nativeWindow);
+    LOGI("XComponentRender: DrainNativeWindowQueue: CleanCache window=%{public}p rc=%{public}d", window, cacheRc);
+}
 } // namespace
 
 EGLDisplay XComponentRender::eglDisplay = EGL_NO_DISPLAY;
@@ -65,14 +125,20 @@ static void OnFrameCallbackCB(OH_NativeXComponent *component, uint64_t timestamp
     auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
     if (controller == nullptr) {
         LOGE("XComponentRender: OnFrameCallbackCB: controller is null for component %{public}p", component);
+        OH_NativeXComponent_UnregisterOnFrameCallback(component);
         return;
     }
     ArkUIViewController_onFrame(controller, timestamp, targetTimestamp);
 }
 
+/** When false, only register create/changed/destroy (no frame / show-hide / focus callbacks). */
+constexpr bool kRegisterExtendedXComponentCallbacks = true;
+
 static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
     LOGI("XComponentRender: OnSurfaceCreatedCB, component=%{public}p, window=%{public}p", component, window);
-    OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCallbackCB);
+    if (kRegisterExtendedXComponentCallbacks) {
+        OH_NativeXComponent_RegisterOnFrameCallback(component, OnFrameCallbackCB);
+    }
 
     if (component == nullptr || window == nullptr) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: component or window is null");
@@ -83,6 +149,16 @@ static void OnSurfaceCreatedCB(OH_NativeXComponent *component, void *window) {
     if (render == nullptr) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: render is null");
         return;
+    }
+    if (render->nativeWindow != window) {
+        // A new window without an intervening destroy. Drop the surface bound to the old window
+        // before EglInit reuses a live EGLSurface, then release that window's swapchain buffer.
+        render->InvalidateEglSurface();
+        DrainNativeWindowQueue(&render->nativeWindow);
+        ReleaseNativeWindow(&render->nativeWindow);
+        // Take own reference for async nativeWindow lifetime paired with ReleaseNativeWindow.
+        OH_NativeWindow_NativeObjectReference(window);
+        render->nativeWindow = window;
     }
     if (!render->EglInit(window)) {
         LOGE("XComponentRender: OnSurfaceCreatedCB: EglInit failed");
@@ -111,8 +187,10 @@ static void OnSurfaceChangedCB(OH_NativeXComponent *component, void *window) {
         return;
     }
 
-    uint64_t width;
-    uint64_t height;
+    // Initialized: GetXComponentSize may bail out on a dying component and leave them untouched,
+    // which previously surfaced as Compose Size(1232 x 2147483647).
+    uint64_t width = 0;
+    uint64_t height = 0;
     int32_t result = OH_NativeXComponent_GetXComponentSize(component, window, &width, &height);
     if (result != OH_NATIVEXCOMPONENT_RESULT_SUCCESS) {
         LOGE("XComponentRender: OnSurfaceChangedCB: unable to get component size");
@@ -181,11 +259,28 @@ static void OnSurfaceDestroyedCB(OH_NativeXComponent *component, void *window) {
     LOGI("XComponentRender: OnSurfaceDestroyedCB");
     OH_NativeXComponent_UnregisterOnFrameCallback(component);
 
-    auto controller = XComponentHolder::GetInstance()->GetArkUIViewController(component);
-    ArkUIViewController_onSurfaceDestroyed(controller);
-
-    auto render = XComponentHolder::GetInstance()->GetXComponentRender(component);
-    // render is nullable, but it has no effect to delete a nullptr.
+    auto *holder = XComponentHolder::GetInstance();
+    auto *render = holder->GetXComponentRender(component);
+    auto *controller = holder->GetArkUIViewController(component);
+    if (controller != nullptr) {
+        ArkUIViewController_onSurfaceDestroyed(controller);
+    }
+    if (render == nullptr) {
+        return;
+    }
+    // Claim waits out UseIfLive bodies, drops renderMap, marks destroyed — then delete is safe.
+    std::string idCopy;
+    if (!holder->ClaimRenderForDestroy(render, &idCopy)) {
+        LOGW("XComponentRender: OnSurfaceDestroyedCB skip already claimed/stale render=%{public}p",
+             static_cast<void *>(render));
+        return;
+    }
+    if (controller != nullptr) {
+        ArkUIViewController_setXComponentRender(controller, nullptr);
+    }
+    render->controller = nullptr;
+    LOGI("XComponentRender: OnSurfaceDestroyedCB destroy render id=%{public}s render=%{public}p",
+         idCopy.c_str(), static_cast<void *>(render));
     delete render;
 }
 
@@ -238,18 +333,32 @@ static void DispatchHoverEventCB(OH_NativeXComponent *component, bool isHover) {
     ArkUIViewController_dispatchHoverEvent(controller);
 }
 
-XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
-    : id(XComponentUtils::GetXComponentId(nativeXComponent)), component(nativeXComponent),
-      callback{.OnSurfaceCreated = OnSurfaceCreatedCB,
-               .OnSurfaceChanged = OnSurfaceChangedCB,
-               .OnSurfaceDestroyed = OnSurfaceDestroyedCB,
-               .DispatchTouchEvent = DispatchTouchEventCB},
-      mouseCallback{.DispatchMouseEvent = DispatchMouseEventCB, .DispatchHoverEvent = DispatchHoverEventCB} {
+namespace {
+// Lifetime must be process-wide. OH_NativeXComponent retains this pointer, so storing the structs
+// on the heap (as XComponentRender members) means ArkUI FrameNode::~FrameNode() firing
+// OnSurfaceDestroyed reaches freed memory → UAF / SIGBUS.
+static OH_NativeXComponent_Callback g_xcomponentCallback = {
+    .OnSurfaceCreated = OnSurfaceCreatedCB,
+    .OnSurfaceChanged = OnSurfaceChangedCB,
+    .OnSurfaceDestroyed = OnSurfaceDestroyedCB,
+    .DispatchTouchEvent = DispatchTouchEventCB,
+};
 
-    OH_NativeXComponent_RegisterCallback(this->component, &callback);
-    OH_NativeXComponent_RegisterSurfaceShowCallback(this->component, OnSurfaceShowCB);
-    OH_NativeXComponent_RegisterSurfaceHideCallback(this->component, OnSurfaceHideCB);
-    OH_NativeXComponent_RegisterFocusEventCallback(this->component, OnFocusEventCB);
+static OH_NativeXComponent_MouseEvent_Callback g_mouseCallback = {
+    .DispatchMouseEvent = DispatchMouseEventCB,
+    .DispatchHoverEvent = DispatchHoverEventCB,
+};
+} // namespace
+
+XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
+    : id(XComponentUtils::GetXComponentId(nativeXComponent)), component(nativeXComponent) {
+
+    OH_NativeXComponent_RegisterCallback(this->component, &g_xcomponentCallback);
+    if (kRegisterExtendedXComponentCallbacks) {
+        OH_NativeXComponent_RegisterSurfaceShowCallback(this->component, OnSurfaceShowCB);
+        OH_NativeXComponent_RegisterSurfaceHideCallback(this->component, OnSurfaceHideCB);
+        OH_NativeXComponent_RegisterFocusEventCallback(this->component, OnFocusEventCB);
+    }
     // API < 20: OH_NativeXComponent_GetKeyEventModifierKeyStates is absent (SIGSEGV if called).
     // Keys on low API Skia are dispatched from ArkTS onKeyEvent instead.
     if (OH_GetSdkApiVersion() >= OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN) {
@@ -258,7 +367,7 @@ XComponentRender::XComponentRender(OH_NativeXComponent *nativeXComponent)
         LOGI("XComponentRender: skip RegisterKeyEventCallback (api=%{public}d < %{public}d), keys via ArkTS",
              OH_GetSdkApiVersion(), OHOS_KEY_EVENT_MODIFIER_KEY_STATES_API_MIN);
     }
-    OH_NativeXComponent_RegisterMouseEventCallback(this->component, &mouseCallback);
+    OH_NativeXComponent_RegisterMouseEventCallback(this->component, &g_mouseCallback);
 }
 
 // OH_NativeXComponent is managed by js engine, should be destroyed by js gc.
@@ -273,6 +382,10 @@ XComponentRender::~XComponentRender() {
     }
     XComponentHolder::GetInstance()->RemoveXComponentRender(this->id);
     terminateEGL();
+    // EGLSurface is already unbound. Drain the queued buffer before dropping the window handle,
+    // otherwise that buffer stays in the kernel with no consumer left.
+    DrainNativeWindowQueue(&nativeWindow);
+    ReleaseNativeWindow(&nativeWindow);
 };
 
 void XComponentRender::terminateEGL() {
@@ -382,8 +495,46 @@ bool XComponentRender::EglInit(void *window) {
     return true;
 }
 
+bool XComponentRender::EglBindForGpuTeardown() const {
+    // Teardown-only: MarkTeardownPendingForHide already set before Kotlin onSurfaceHide, so
+    // EglPrepareDraw always returns false and closeRender abandoned without purgeUnlocked —
+    // Graph PrivateDirty stuck (~240MB). Bind GL once for purge+DMA drain; never EglInit.
+    EGLDisplay display;
+    EGLSurface surface;
+    EGLContext context;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        display = eglDisplay;
+        surface = eglSurface;
+        context = eglContext;
+    }
+    if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) {
+        LOGW("XComponentRender: EglBindForGpuTeardown: no display/context");
+        return false;
+    }
+    if (surface != EGL_NO_SURFACE) {
+        if (!eglMakeCurrent(display, surface, surface, context)) {
+            const EGLint err = eglGetError();
+            LOGW("XComponentRender: EglBindForGpuTeardown: makeCurrent(surface) err=0x%{public}x, "
+                 "try surfaceless",
+                 err);
+        } else {
+            LOGI("XComponentRender: EglBindForGpuTeardown: bound with window surface");
+            return true;
+        }
+    }
+    if (eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context)) {
+        LOGI("XComponentRender: EglBindForGpuTeardown: bound surfaceless");
+        return true;
+    }
+    LOGW("XComponentRender: EglBindForGpuTeardown: surfaceless makeCurrent failed err=0x%{public}x",
+         eglGetError());
+    return false;
+}
+
 bool XComponentRender::EglPrepareDraw() const {
     // Fast check without the mutex: if a teardown is in flight, skip this frame.
+    // GPU unlock during hide uses EglBindForGpuTeardown instead.
     if (teardownPending_.load(std::memory_order_acquire)) {
         if (IsEglReady() || eglWindow == 0) {
             LOGI("XComponentRender: EglPrepareDraw: teardown pending, skipping frame");
@@ -451,6 +602,38 @@ bool XComponentRender::EglPrepareDraw() const {
         glClear(GL_COLOR_BUFFER_BIT);
     }
     return true;
+}
+
+void XComponentRender::EglReleaseCurrentIfBound() const {
+    EGLDisplay display;
+    EGLContext context;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        display = eglDisplay;
+        context = eglContext;
+    }
+    if (display == EGL_NO_DISPLAY || context == EGL_NO_CONTEXT) {
+        return;
+    }
+    if (eglGetCurrentContext() != context) {
+        LOGI("XComponentRender: EglReleaseCurrentIfBound skip (not current on this thread)");
+        return;
+    }
+    if (!eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT)) {
+        const EGLint err = eglGetError();
+        LOGE("XComponentRender: EglReleaseCurrentIfBound failed err=0x%{public}x", err);
+        return;
+    }
+    LOGI("XComponentRender: EglReleaseCurrentIfBound unbound");
+}
+
+bool XComponentRender::EglIsContextCurrent() const {
+    EGLContext context;
+    {
+        std::lock_guard<std::recursive_mutex> lock(gEglDisplayMutex);
+        context = eglContext;
+    }
+    return context != EGL_NO_CONTEXT && eglGetCurrentContext() == context;
 }
 
 bool XComponentRender::EglFinishDraw() const {
