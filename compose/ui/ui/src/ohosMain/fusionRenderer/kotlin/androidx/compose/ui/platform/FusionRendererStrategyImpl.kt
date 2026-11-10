@@ -394,9 +394,6 @@ internal class FusionRendererInteropContentWrappingDelegate(
         InputMethodManager.invalidateExternalSession()
         focusManager.clearFocus(force = true)
     }
-
-    // Fusion / unified rendering animates the inset to follow the keyboard slide; skia snaps.
-    override fun shouldAnimateKeyboardInset(): Boolean = true
 }
 
 internal class FusionRendererContentBindingStrategy : ContentBindingStrategy {

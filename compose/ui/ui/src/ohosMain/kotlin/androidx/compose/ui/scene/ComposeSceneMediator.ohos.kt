@@ -126,7 +126,8 @@ internal class ComposeSceneMediator(
     private val renderDelegateFactory: (() -> ComposeScene) -> MediatorRenderDelegate
     //endRegion
 ) {
-    private val keyboardOverlapHeightState: MutableState<Dp> = mutableStateOf(0.dp)
+    private val keyboardOverlapHeightPx: Float
+        get() = (controller as ComposeArkUIViewContainer).insetsHolder.keyboardOverlapHeightPx
     private val keyboardAvoidFocusOffsetState: MutableState<Dp> = mutableStateOf(0.dp)
     private val accessibilityManager: AccessibilityManager = OHOSAccessibilityManager()
     private var bringFocusedIntoViewJob: Job? = null
@@ -297,7 +298,7 @@ internal class ComposeSceneMediator(
                 if (node == null || !node.isAttached) return@launch
                 val rect = focusOwner.getFocusRect()
                 val viewH = getViewHeight().toFloat()
-                val kbPx = with(scene.density) { keyboardOverlapHeightState.value.toPx() }
+                val kbPx = keyboardOverlapHeightPx
                 val visibleBottom = (viewH - kbPx).coerceAtLeast(0f)
                 val needs = rect == null ||
                     rect.bottom <= 0f ||
@@ -327,14 +328,10 @@ internal class ComposeSceneMediator(
     private val keyboardVisibilityListenerDelegate = lazy {
         KeyboardVisibilityListenerImpl(
             density = { scene.density },
-            keyboardOverlapHeightState = keyboardOverlapHeightState,
             keyboardAvoidFocusOffsetState = keyboardAvoidFocusOffsetState,
             sceneMediatorProvider = { this },
             focusManagerProvider = { scene.focusManager },
             interopWrapping = (controller as ComposeArkUIViewContainer).interopWrapping,
-            // Reuse the mediator's coroutineContext (which carries the Compose frame
-            // clock) to drive the keyboard inset animation.
-            coroutineScope = CoroutineScope(coroutineContext),
         ).also { OhosImeVisibilityCoordinator.install(it) }
     }
     private val keyboardVisibilityListener by keyboardVisibilityListenerDelegate
@@ -875,7 +872,9 @@ internal class ComposeSceneMediator(
     @Composable
     private fun ProvideComposeSceneMediatorCompositionLocals(content: @Composable () -> Unit) {
         CompositionLocalProvider(
-            LocalKeyboardOverlapHeight provides keyboardOverlapHeightState.value,
+            LocalKeyboardOverlapHeight providesComputed {
+                with(scene.density) { keyboardOverlapHeightPx.toDp() }
+            },
             LocalKeyboardAvoidFocusOffset provides keyboardAvoidFocusOffsetState.value,
             content = content
         )
