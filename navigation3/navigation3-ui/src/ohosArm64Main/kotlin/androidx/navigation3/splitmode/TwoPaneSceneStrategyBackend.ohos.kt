@@ -104,10 +104,9 @@ internal object OhosSplitModeSceneBackend : SplitModeSceneBackend<Any> {
         val paneOptions =
             if (paneConfigurationKey == SplitModeWindowType.Square) config.squareSplit else config.wideSplit
 
-        @Suppress("UNCHECKED_CAST")
         return TwoPaneScene(
-            homeEntry = homeEntry as NavEntry<Any>,
-            detailEntry = paneState.rightEntry as NavEntry<Any>?,
+            homeEntry = homeEntry,
+            detailEntry = paneState.rightEntry,
             currentEntry = currentEntry,
             layoutMode = layoutMode,
             allEntries = entries,
@@ -137,16 +136,16 @@ internal enum class DetailNavigationMode {
 
 private val DEFAULT_HOME_PAGE_WHITELIST = listOf("main", "home", "index", "root")
 private val DEFAULT_HOME_PAGE_BLACKLIST = listOf("guide", "load", "splash", "login", "privacy")
-private val DEFAULT_HOME_PAGE_WHITELIST_NORMALIZED = DEFAULT_HOME_PAGE_WHITELIST.map(::normalizePageName)
-private val DEFAULT_HOME_PAGE_BLACKLIST_NORMALIZED = DEFAULT_HOME_PAGE_BLACKLIST.map(::normalizePageName)
+private val DEFAULT_HOME_PAGE_WHITELIST_NORMALIZED = DEFAULT_HOME_PAGE_WHITELIST.map(::normalizeSplitPageName)
+private val DEFAULT_HOME_PAGE_BLACKLIST_NORMALIZED = DEFAULT_HOME_PAGE_BLACKLIST.map(::normalizeSplitPageName)
 
 internal fun <T : Any> isHomePage(entry: NavEntry<T>, config: SplitModeConfig): Boolean {
     val pageName = getPageName(entry)
-    val normalizedPageName = normalizePageName(pageName)
+    val normalizedPageName = normalizeSplitPageName(pageName)
     val pageId = splitModePageId(entry)
 
     val configuredHomePage = config.homePage
-    if (configuredHomePage != null && normalizedPageName == normalizePageName(configuredHomePage)) {
+    if (configuredHomePage != null && normalizedPageName == normalizeSplitPageName(configuredHomePage)) {
         return true
     }
 
@@ -182,7 +181,7 @@ internal fun <T : Any> isEligibleSplitHomePage(
 ): Boolean {
     val configuredHomePage = config.homePage
     if (configuredHomePage != null) {
-        if (normalizePageName(getPageName(entry)) == normalizePageName(configuredHomePage)) {
+        if (normalizeSplitPageName(getPageName(entry)) == normalizeSplitPageName(configuredHomePage)) {
             return true
         }
     }
@@ -196,71 +195,9 @@ internal fun <T : Any> findSplitHomeEntry(
     val configuredHomePage = config.homePage
     if (configuredHomePage != null) {
         val configMatchIndex = entries.indexOfFirst {
-            normalizePageName(getPageName(it)) == normalizePageName(configuredHomePage)
+            normalizeSplitPageName(getPageName(it)) == normalizeSplitPageName(configuredHomePage)
         }
         if (configMatchIndex >= 0) return configMatchIndex
     }
     return entries.indexOfFirst { isHomePage(it, config) }
-}
-
-internal fun <T : Any> isExplicitDetailEntry(
-    entry: NavEntry<T>,
-    config: SplitModeConfig
-): Boolean {
-    if (entry.metadata[SplitModeMetadata.DETAIL_NAVIGATION_MODE] is String) {
-        return true
-    }
-
-    when (entry.metadata[SplitModeMetadata.NODE_ROLE] as? String) {
-        SplitModeMetadata.NODE_ROLE_DETAIL_CHILD,
-        SplitModeMetadata.NODE_ROLE_DETAIL_ROOT -> return true
-    }
-
-    return false
-}
-
-internal fun <T : Any> isDetailEntry(
-    entry: NavEntry<T>,
-    config: SplitModeConfig
-): Boolean {
-    if (isEligibleSplitHomePage(entry, config)) {
-        return false
-    }
-    if (isExplicitDetailEntry(entry, config)) {
-        return true
-    }
-    return true
-}
-
-
-internal fun <T : Any> findFirstHomeEntry(
-    entries: List<NavEntry<T>>,
-    config: SplitModeConfig
-): NavEntry<T> {
-    val index = findSplitHomeEntry(entries, config)
-    return if (index >= 0) entries[index] else entries.last()
-}
-
-internal fun <T : Any> resolveDetailNavigationMode(
-    entry: NavEntry<T>,
-    config: SplitModeConfig
-): DetailNavigationMode {
-    when (entry.metadata[SplitModeMetadata.DETAIL_NAVIGATION_MODE] as? String) {
-        SplitModeMetadata.DETAIL_MODE_STACK -> return DetailNavigationMode.Stack
-        SplitModeMetadata.DETAIL_MODE_REPLACE -> return DetailNavigationMode.Replace
-    }
-
-    when (entry.metadata[SplitModeMetadata.NODE_ROLE] as? String) {
-        SplitModeMetadata.NODE_ROLE_DETAIL_CHILD -> return DetailNavigationMode.Stack
-        SplitModeMetadata.NODE_ROLE_DETAIL_ROOT -> return DetailNavigationMode.Replace
-    }
-
-    // Default to Replace: in split mode, navigating from the home panel replaces the
-    // right panel content rather than stacking, matching HarmonyOS native behavior.
-    // Stack mode is reserved for detail-chain drill-down from the right panel.
-    return DetailNavigationMode.Replace
-}
-
-private fun normalizePageName(value: String): String {
-    return value.trim().lowercase()
 }
