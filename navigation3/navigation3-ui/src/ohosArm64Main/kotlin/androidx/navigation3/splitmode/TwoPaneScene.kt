@@ -149,8 +149,8 @@ internal class TwoPaneScene<T : Any>(
 
     /** Scene-level transitions are disabled only when pane animation is handled inside [TwoPaneLayout]. */
     override val metadata: Map<String, Any> = buildMap {
-        put(SplitPaneRootInsetsKey, true)
-        put(SplitPaneVisibleKey, showsTwoPanes)
+        put(SPLIT_PANE_ROOT_INSETS_KEY, true)
+        put(SPLIT_PANES_VISIBLE_KEY, showsTwoPanes)
         if (disableSceneTransitions) {
             val noAnimationSpec: AnimatedContentTransitionScope<Scene<*>>.() -> ContentTransform = {
                 ContentTransform(
@@ -209,13 +209,3 @@ internal enum class SplitModeLayoutMode {
     TwoPane,
     DetailFullScreen,
 }
-
-// Metadata survives scene decorators that delegate the wrapped scene's metadata.
-private const val SplitPaneRootInsetsKey = "androidx.navigation3.splitmode.RootInsets"
-private const val SplitPaneVisibleKey = "androidx.navigation3.splitmode.TwoPaneVisible"
-
-internal val Scene<*>.usesSplitPaneRootInsets: Boolean
-    get() = metadata[SplitPaneRootInsetsKey] == true
-
-internal val Scene<*>.showsSplitPanes: Boolean
-    get() = metadata[SplitPaneVisibleKey] == true
