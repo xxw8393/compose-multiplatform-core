@@ -253,9 +253,21 @@ internal fun <T : Any> TwoPaneLayout(
                 )
                 if (strip != null) {
                     heldStrip = strip
-                    stripAnimatable.snapTo(0f)
-                    stripAnimatable.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
+                    try {
+                        stripAnimatable.snapTo(0f)
+                        stripAnimatable.animateTo(1f, tween(500, easing = FastOutSlowInEasing))
+                    } finally {
+                        // animateTo is cancellable: when the keys change mid-animation the
+                        // LaunchedEffect is cancelled and this line is the only place that
+                        // clears heldStrip. Without it the stale strip would keep
+                        // stripActive permanently true and freeze the transition content.
+                        heldStrip = null
+                    }
+                } else if (heldStrip != null) {
+                    // Defensive: a cancelled animation that never entered try (snapTo was
+                    // cancelled at its first suspension point) can leave a stale strip.
                     heldStrip = null
+                    stripAnimatable.snapTo(1f)
                 }
             }
             savedHomeEntry = homeEntry

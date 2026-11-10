@@ -83,14 +83,26 @@ internal object SplitModeRelatedPage {
         }
 
         val nextKey = currentSource.last()
+        val relatedKey = resolveRelatedKey<T>(related, homeKey, relatedKeyResolver)
+            ?: return currentSource
+
+        // Guard: the "next" page is the related page itself. This covers two cases:
+        // 1. The user navigated directly to the related page — materializing would
+        //    produce [home, related, related], composing the same contentKey in both
+        //    panes and crashing SaveableStateProvider ("Key ... was used multiple times").
+        // 2. A stable landing pair re-run (previousSource == currentSource == [home,
+        //    related]) — the pipeline recomposes without navigation; appending another
+        //    related instance duplicates the key the same way.
+        if (nextKey == relatedKey) {
+            return currentSource
+        }
+
         // Only skip materialization when left pane is confirmed.
         // null (unknown/expired) still materializes — needed when tracker
         // doesn't capture input on certain platforms.
         if (SplitModePaneNavigationTracker.peekRecentInteractionPane() == SplitPane.Left) {
             return currentSource
         }
-        val relatedKey = resolveRelatedKey<T>(related, homeKey, relatedKeyResolver)
-            ?: return currentSource
         return listOf(homeKey, relatedKey, nextKey)
     }
 

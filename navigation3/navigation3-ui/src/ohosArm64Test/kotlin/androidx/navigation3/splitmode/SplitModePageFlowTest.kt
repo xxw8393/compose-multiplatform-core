@@ -211,6 +211,53 @@ class SplitModePageFlowTest {
         assertNull(config.effectiveRelatedPage)
     }
 
+    // ── Related page materialize guards (regression: duplicate contentKey crash) ──
+
+    /**
+     * Regression for "Key <related> was used multiple times": when the pipeline
+     * recomposes over the stable landing pair [home, related] (previousSource ==
+     * currentSource), materialize must NOT append another related instance —
+     * [home, related, related] composes the same contentKey in both panes and
+     * crashes SaveableStateProvider.
+     */
+    @Test
+    fun materialize_stableLandingPair_isNoOp() {
+        val config = shoppingConfig(homePage = "HomePage", relatedPage = "ShoppingPage")
+        val result = SplitModeRelatedPage.maybeMaterializeRelatedPage(
+            previousSource = listOf("HomePage", "ShoppingPage"),
+            currentSource = listOf("HomePage", "ShoppingPage"),
+            config = config,
+        )
+        assertEquals(listOf("HomePage", "ShoppingPage"), result)
+    }
+
+    /**
+     * Regression: navigating directly to the related page from [home] must not
+     * materialize — [home, related(resolved), related(real)] duplicates the key.
+     */
+    @Test
+    fun materialize_navigateDirectlyToRelatedPage_isNoOp() {
+        val config = shoppingConfig(homePage = "HomePage", relatedPage = "ShoppingPage")
+        val result = SplitModeRelatedPage.maybeMaterializeRelatedPage(
+            previousSource = listOf("HomePage"),
+            currentSource = listOf("HomePage", "ShoppingPage"),
+            config = config,
+        )
+        assertEquals(listOf("HomePage", "ShoppingPage"), result)
+    }
+
+    /** Normal materialization (user advances from home to a non-related page) still works. */
+    @Test
+    fun materialize_advanceFromHome_insertsRelated() {
+        val config = shoppingConfig(homePage = "HomePage", relatedPage = "ShoppingPage")
+        val result = SplitModeRelatedPage.maybeMaterializeRelatedPage(
+            previousSource = listOf("HomePage"),
+            currentSource = listOf("HomePage", "DetailPage"),
+            config = config,
+        )
+        assertEquals(listOf("HomePage", "ShoppingPage", "DetailPage"), result)
+    }
+
     // ── Page name normalization ───────────────────────────────────────────────
 
     @Test
