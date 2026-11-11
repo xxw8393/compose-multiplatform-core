@@ -15,6 +15,24 @@
  * limitations under the License.
  */
 
+/*
+ * REFERENCE ONLY — not compiled into compose_arkui_utils (see CMakeLists.txt).
+ *
+ * DevEco NAPI scaffold: registers a demo `add(a, b)` on module "compose_arkui_utils"
+ * via napi_module_register + constructor. ovCompose does not use this path.
+ *
+ * Production ArkTS ↔ native exports:
+ *   - androidx_compose_ui_arkui_utils_init() in compose/arkui_utils_export.cpp
+ *   - Kotlin export (ArkUIViewInitializer → libkn NAPI init).
+ *   - skikobridge jsenv: libskikobridge.so / RegisterSkikobridgeModule (separate modname).
+ *
+ * To try the minimal NAPI pattern locally, wrap the #if 0 block below back into the build
+ * (add napi_init.cpp to add_library(compose_arkui_utils ...)) and resolve any duplicate
+ * module registration with libkn.
+ */
+
+#if 0
+
 #include "compose/xcomponent_holder.h"
 #include "napi/native_api.h"
 
@@ -63,3 +81,5 @@ static napi_module demoModule = {
 extern "C" __attribute__((constructor)) void RegisterComposeArkUIUtilsModule(void) {
     napi_module_register(&demoModule);
 }
+
+#endif

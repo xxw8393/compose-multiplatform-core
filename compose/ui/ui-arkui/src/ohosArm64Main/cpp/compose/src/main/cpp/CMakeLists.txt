@@ -90,7 +90,7 @@ add_library(ohos_icu_shim OBJECT ${OHOS_ICU_SHIM_CPP})
 target_include_directories(ohos_icu_shim PRIVATE ${OHOS_ICU_CINTEROP_INCLUDE})
 
 add_library(compose_arkui_utils STATIC
-    napi_init.cpp
+    # napi_init.cpp — DevEco demo; #if 0 reference only, not listed here.
     ${SOURCES}
     $<TARGET_OBJECTS:ohos_icu_shim>
 )
