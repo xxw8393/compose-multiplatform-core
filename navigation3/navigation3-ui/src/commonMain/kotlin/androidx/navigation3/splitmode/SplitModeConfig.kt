@@ -110,8 +110,29 @@ public data class SplitModeConfig(
      * Mirrors the native easy_go.json `navigationSplitOptions.splitDividerColor`.
      */
     val splitDividerColor: SplitDividerColor? = null,
+
+    /**
+     * Page flow routing mode: [SplitModePageFlow.MODE_SHOPPING] (0) or
+     * [MODE_NAVIGATION] (1, default).
+     */
+    val mode: Int = MODE_NAVIGATION,
+
+    /** Optional related page name. Requires a non-null [homePage] and no params. */
+    val relatedPage: String? = null,
+
+    /** Transition pages (shopping mode only). */
+    val transPages: List<String> = emptyList(),
+
+    /** Directed page pairs (navigation mode only). */
+    val pagePairs: List<SplitModePagePair> = emptyList(),
 ) {
     public companion object {
+        /** Page-flow routing mode: shopping (left = second-newest, right = newest). */
+        public const val MODE_SHOPPING: Int = 0
+
+        /** Page-flow routing mode: navigation (pagePairs matching; default). */
+        public const val MODE_NAVIGATION: Int = 1
+
         /** Minimum width required for split mode. */
         public val WIDTH_THRESHOLD: Dp = 600.dp
 
@@ -139,5 +160,22 @@ public data class SplitModeConfig(
 
         /** Disabled split mode configuration. */
         public val Disabled: SplitModeConfig = SplitModeConfig()
+    }
+}
+
+/**
+ * A directed page pair for navigation mode split.
+ *
+ * `from` is the source page, `to` is the destination. `to` may be `"*"` to match
+ * any direct target of `from`.
+ */
+@Immutable
+public data class SplitModePagePair(
+    val from: String,
+    val to: String,
+) {
+    public companion object {
+        /** Wildcard matching any direct target page for the given `from`. */
+        public const val WILDCARD: String = "*"
     }
 }

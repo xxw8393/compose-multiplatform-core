@@ -978,7 +978,7 @@ public fun <T : Any> NavDisplay(
                 LocalNavAnimatedContentScope provides animatedContentScope,
                 LocalCurrentScene provides targetScene,
                 LocalEntriesToExcludeFromCurrentScene provides
-                    sceneToExcludedEntryMap.getValue(AnimatedSceneKey(targetScene)),
+                    (sceneToExcludedEntryMap[AnimatedSceneKey(targetScene)] ?: emptySet()) as Set<Any>,
             ) {
                 targetScene.content()
             }
@@ -1016,15 +1016,13 @@ public fun <T : Any> NavDisplay(
             CompositionLocalProvider(
                 LocalLifecycleOwner provides overlaySceneLifecycleOwner,
                 LocalEntriesToExcludeFromCurrentScene provides
-                    sceneToExcludedEntryMap.getValue(AnimatedSceneKey(overlayScene)),
+                    (sceneToExcludedEntryMap[AnimatedSceneKey(overlayScene)] ?: emptySet()) as Set<Any>,
                 LocalCurrentScene provides overlayScene,
                 LocalNavAnimatedContentScope provides animatedContentScope,
             ) {
                 overlayScene.content()
             }
         }
-        // if the overlay scene is popped, let onRemoved finish before
-        // removing from composition to ensure animations can complete
         if (overlayScene.key !in overlayScenes.fastMap { it.key }) {
             LaunchedEffect(overlayScene.key) {
                 overlayScene.onRemove()

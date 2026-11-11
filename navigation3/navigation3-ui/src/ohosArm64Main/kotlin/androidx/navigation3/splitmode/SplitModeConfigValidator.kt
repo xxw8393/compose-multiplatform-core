@@ -23,6 +23,11 @@ internal object SplitModeConfigValidator {
             "disablePlaceholder",
             "disableDivider",
             "splitDividerColor",
+            // Page-flow fields:
+            "mode",
+            "relatedPage",
+            "transPages",
+            "pagePairs",
         )
 
     fun validate(fieldValues: Map<String, String>): ValidationResult {
@@ -117,6 +122,13 @@ internal object SplitModeConfigValidator {
             warnings = warnings
         )
 
+        // Parse the page-flow fields with field-level silent degradation.
+        val pageFlow = SplitModePageFlowFields.parse(
+            fieldValues = fieldValues,
+            homePage = homePage,
+            warnings = warnings,
+        )
+
         if (errors.isNotEmpty()) {
             return ValidationResult(config = null, warnings = warnings, errors = errors)
         }
@@ -135,6 +147,10 @@ internal object SplitModeConfigValidator {
                 disablePlaceholder = disablePlaceholder,
                 disableDivider = disableDivider,
                 splitDividerColor = splitDividerColor,
+                mode = pageFlow.mode,
+                relatedPage = pageFlow.relatedPage,
+                transPages = pageFlow.transPages,
+                pagePairs = pageFlow.pagePairs,
             )
 
 
@@ -185,61 +201,11 @@ internal object SplitModeConfigValidator {
         warnings: MutableList<String>,
     ): List<String> {
         val rawValue = fieldValues[fieldName] ?: return emptyList()
-        if (!rawValue.startsWith("[") || !rawValue.endsWith("]")) {
-            errors += "Field '$fieldName' must be an array of strings, but was: $rawValue"
-            return emptyList()
+        val items = SplitModeJsonObjects.parseStringArray(rawValue, warnings, fieldName)
+        if (items == null) {
+            errors += "Field '$fieldName' was invalid and has been ignored."
         }
-
-        val arrayContent = rawValue.substring(1, rawValue.length - 1).trim()
-        if (arrayContent.isEmpty()) return emptyList()
-
-        val items = mutableListOf<String>()
-        var index = 0
-        while (index < arrayContent.length) {
-            while (
-                index < arrayContent.length &&
-                    (arrayContent[index].isWhitespace() || arrayContent[index] == ',')
-            ) {
-                index++
-            }
-            if (index >= arrayContent.length) break
-            if (arrayContent[index] != '"') {
-                errors +=
-                    "Field '$fieldName' must contain only strings, but found: ${arrayContent.substring(index)}"
-                return emptyList()
-            }
-
-            val start = index + 1
-            var end = start
-            var escaping = false
-            while (end < arrayContent.length) {
-                val ch = arrayContent[end]
-                when {
-                    escaping -> escaping = false
-                    ch == '\\' -> escaping = true
-                    ch == '"' -> break
-                }
-                end++
-            }
-            if (end >= arrayContent.length) {
-                errors += "Field '$fieldName' contains an unterminated string value."
-                return emptyList()
-            }
-
-            val value = arrayContent.substring(start, end).trim()
-            if (value.isEmpty()) {
-                warnings += "Field '$fieldName' contains a blank page name that will be ignored."
-            } else {
-                items += value
-            }
-            index = end + 1
-        }
-
-        val deduplicated = LinkedHashSet(items).toList()
-        if (deduplicated.size != items.size) {
-            warnings += "Field '$fieldName' contains duplicate page names; duplicates were removed."
-        }
-        return deduplicated
+        return items ?: emptyList()
     }
 
     private fun parseSplitPaneOptions(
@@ -407,28 +373,5 @@ internal object SplitModeConfigValidator {
             }
         }
     }
-
-
-    internal data class ValidationResult(
-        val config: SplitModeConfig?,
-        val warnings: List<String>,
-        val errors: List<String>,
-    )
 }
 
-internal fun clampSplitRatio(ratio: Float): Float =
-    ratio.coerceIn(SplitModeConfig.MIN_SPLIT_RATIO, SplitModeConfig.MAX_SPLIT_RATIO)
-
-internal fun snapSplitRatio(ratio: Float): Float {
-    val candidates =
-        listOf(
-            SplitModeConfig.MIN_SPLIT_RATIO,
-            SplitModeConfig.SPLIT_RATIO,
-            SplitModeConfig.MAX_SPLIT_RATIO,
-        )
-    // Iteration order deliberately makes an exact tie prefer the center 1:1 ratio.
-    return candidates.minWithOrNull(
-        compareBy<Float> { kotlin.math.abs(it - ratio) }
-            .thenBy { kotlin.math.abs(it - SplitModeConfig.SPLIT_RATIO) }
-    ) ?: SplitModeConfig.SPLIT_RATIO
-}

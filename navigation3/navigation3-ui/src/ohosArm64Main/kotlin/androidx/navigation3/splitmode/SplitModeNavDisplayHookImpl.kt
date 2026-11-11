@@ -168,7 +168,9 @@ internal object SplitModeNavDisplayHookImpl : NavDisplaySplitModeHook {
                         popBackStackForSplitMode(
                             sourceBackStack = backStack,
                             effectiveBackStack = effectiveBackStack,
+                            config = splitModeConfig,
                             isSplitModeEnabled = true,
+                            entryProvider = entryProvider,
                             fallbackOnBack = onBack,
                         )
                     }
@@ -196,8 +198,10 @@ internal object SplitModeNavDisplayHookImpl : NavDisplaySplitModeHook {
         }
         if (!SplitMode.isEnabled) return
         val currentEntry = entries.last()
+        val config = SplitMode.config
+        val modeLabel = if (config.isShoppingMode) "shopping" else "navigation"
         LaunchedEffect(currentEntry.contentKey) {
-            kLog.d("[NavDisplay] currentPageName=${currentEntry.pageName()}")
+            kLog.d("[NavDisplay] currentPageName=${currentEntry.pageName()} mode=$modeLabel")
         }
     }
 }

@@ -7,7 +7,15 @@ package androidx.navigation3.splitmode
 
 import androidx.compose.ui.graphics.kLog
 
-/** Loads split mode configuration from a platform-specific asset file. */
+/**
+ * Loads split mode configuration from a platform-specific asset file.
+ *
+ * The public declaration stays in commonMain; the parsing and validation of the raw
+ * JSON content is delegated to [parseAndValidateSplitModeConfig], whose real
+ * implementation lives in the HarmonyOS source set. On other platforms
+ * [readConfigFileContent] returns null, so loading yields null without invoking
+ * the parser.
+ */
 public object SplitModeConfigLoader {
     private const val TAG = "SplitModeConfigLoader"
     private const val DEFAULT_CONFIG_FILE = "cmp_assets/multi_device_config.json"
@@ -16,7 +24,7 @@ public object SplitModeConfigLoader {
         return try {
             val jsonContent = readConfigFileContent(fileName)
             if (jsonContent != null) {
-                parseJsonConfig(jsonContent)
+                parseAndValidateSplitModeConfig(jsonContent)
             } else {
                 null
             }
@@ -24,42 +32,6 @@ public object SplitModeConfigLoader {
             kLog.e("$TAG: Failed to load config: ${e.message}")
             null
         }
-    }
-
-    private fun parseJsonConfig(jsonContent: String): SplitModeConfig? {
-        val splitOptionsJson =
-            extractObjectByPath(json = jsonContent, fieldPath = listOf("common", "splitOptions"))
-        if (splitOptionsJson == null) {
-            kLog.w("$TAG: Missing 'common.splitOptions' config object")
-            return null
-        }
-
-        val fieldValues = extractTopLevelFieldValues(splitOptionsJson)
-        val validationResult = SplitModeConfigValidator.validate(fieldValues)
-        validationResult.warnings.forEach { kLog.w("$TAG: Warning: $it") }
-        if (validationResult.errors.isNotEmpty()) {
-            validationResult.errors.forEach { kLog.e("$TAG: Error: $it") }
-            return null
-        }
-
-        return validationResult.config
-    }
-
-    private fun extractObjectByPath(json: String, fieldPath: List<String>): String? {
-        var current = json.trim()
-        for (fieldName in fieldPath) {
-            val fields = SplitModeJsonParser.parseJsonObjectFields(current) ?: return null
-            val rawValue = fields[fieldName] ?: return null
-            if (!rawValue.trim().startsWith("{")) {
-                return null
-            }
-            current = rawValue
-        }
-        return current
-    }
-
-    private fun extractTopLevelFieldValues(jsonObject: String): Map<String, String> {
-        return SplitModeJsonParser.parseJsonObjectFields(jsonObject) ?: emptyMap()
     }
 }
 

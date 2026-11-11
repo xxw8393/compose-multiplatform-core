@@ -19,13 +19,18 @@ import androidx.navigation3.scene.SinglePaneSceneStrategy
 /**
  * Two-pane scene strategy for split mode.
  *
- * Returns [TwoPaneScene] when split mode is enabled, the window is wide enough,
+ * Returns the split-mode scene when split mode is enabled, the window is wide enough,
  * the current form factor allows split rendering, and the navigation stack is
  * not empty. Otherwise returns null and lets the next strategy handle the scene.
  *
- * Home pages are resolved from [NavEntry.pageName], optional explicit config,
+ * Home pages are resolved from NavEntry page names, optional explicit config,
  * built-in whitelist/blacklist rules, and semantics complexity heuristics.
  * If multiple entries match, the first recognized home entry in stack order wins.
+ *
+ * The scene calculation itself is delegated to the platform backend
+ * ([SplitModeSceneBackend]): the full two-pane implementation is provided by the
+ * HarmonyOS source set; other platforms fall back to single-pane rendering, matching
+ * the product scope that split mode only takes effect on HarmonyOS.
  *
  * @param T navigation key type
  * @param config split mode config
@@ -34,12 +39,12 @@ import androidx.navigation3.scene.SinglePaneSceneStrategy
  */
 @Immutable
 public class TwoPaneSceneStrategy<T : Any> internal constructor(
-    private val config: SplitModeConfig,
-    private val screenWidth: Dp,
-    private val screenHeight: Dp,
-    private val treatAsSquareDevice: Boolean = false,
-    private val forceSinglePane: Boolean = false,
-    private val singlePaneBridgeState: SplitModeSinglePaneBridgeState? = null,
+    internal val config: SplitModeConfig,
+    internal val screenWidth: Dp,
+    internal val screenHeight: Dp,
+    internal val treatAsSquareDevice: Boolean = false,
+    internal val forceSinglePane: Boolean = false,
+    internal val singlePaneBridgeState: SplitModeSinglePaneBridgeState? = null,
 ) : SceneStrategy<T> {
     public constructor(
         config: SplitModeConfig,
@@ -56,67 +61,13 @@ public class TwoPaneSceneStrategy<T : Any> internal constructor(
         singlePaneBridgeState = null,
     )
 
-    // Created once per TwoPaneSceneStrategy instance so the lazy-computed fullScreenPageSet
-    // is not discarded on every calculateScene call.
-    private val fullScreenResolver = FullScreenPageResolver(config)
-
     override fun SceneStrategyScope<T>.calculateScene(
         entries: List<NavEntry<T>>
-    ): Scene<T>? {
-        if (entries.isEmpty()) {
-            return null
-        }
-
-        val currentEntry = entries.last()
-        val paneState = resolveTwoPaneState(entries, config)
-        val homeEntry = paneState.leftEntry
-        val isCurrentFullScreen = fullScreenResolver.isFullScreenEntry(currentEntry)
-        val canUseTwoPane = canNormalizeBackStack
-
-        val layoutMode =
-            when {
-                isCurrentFullScreen && canUseTwoPane -> SplitModeLayoutMode.DetailFullScreen
-                canUseTwoPane -> SplitModeLayoutMode.TwoPane
-                else -> SplitModeLayoutMode.SinglePane
-            }
-
-        val useSplitSceneForSinglePane =
-            layoutMode == SplitModeLayoutMode.SinglePane &&
-                singlePaneBridgeState?.shouldRenderBridge(entries) == true
-
-        if (layoutMode == SplitModeLayoutMode.SinglePane && !useSplitSceneForSinglePane) {
-            return null
-        }
-
-        val paneConfigurationKey =
-            if (treatAsSquareDevice || evaluateSplitModeDecision(
-                    config = config,
-                    screenWidth = screenWidth,
-                    screenHeight = screenHeight,
-                    treatAsSquareDevice = treatAsSquareDevice,
-                    forceSinglePane = forceSinglePane,
-                ).windowType == SplitModeWindowType.Square
-            ) {
-                SplitModeWindowType.Square
-            } else {
-                SplitModeWindowType.Wide
-            }
-        val paneOptions =
-            if (paneConfigurationKey == SplitModeWindowType.Square) config.squareSplit else config.wideSplit
-
-        return TwoPaneScene(
-            homeEntry = homeEntry,
-            detailEntry = paneState.rightEntry,
-            currentEntry = currentEntry,
-            layoutMode = layoutMode,
-            allEntries = entries,
-            config = config,
-            paneOptions = paneOptions,
-            paneConfigurationKey = paneConfigurationKey,
-            useStableSceneKey = canUseTwoPane || useSplitSceneForSinglePane,
-            disableSceneTransitions = canUseTwoPane || useSplitSceneForSinglePane,
+    ): Scene<T>? =
+        splitModeSceneBackend<T>().calculateScene(
+            strategy = this@TwoPaneSceneStrategy,
+            entries = entries,
         )
-    }
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
@@ -288,11 +239,6 @@ public expect fun <T : Any> rememberSplitModeSceneStrategy(
     config: SplitModeConfig = SplitMode.config
 ): SceneStrategy<T>
 
-internal enum class DetailNavigationMode {
-    Replace,
-    Stack,
-}
-
 @Immutable
 internal data class SplitModeDecision(
     val canUseTwoPane: Boolean,
@@ -389,158 +335,4 @@ internal fun canUseSplitModeTwoPane(
         treatAsSquareDevice = treatAsSquareDevice,
         forceSinglePane = forceSinglePane
     ).canUseTwoPane
-}
-
-private val DEFAULT_HOME_PAGE_WHITELIST = listOf("main", "home", "index", "root")
-private val DEFAULT_HOME_PAGE_BLACKLIST = listOf("guide", "load", "splash", "login", "privacy")
-private val DEFAULT_HOME_PAGE_WHITELIST_NORMALIZED = DEFAULT_HOME_PAGE_WHITELIST.map(::normalizePageName)
-private val DEFAULT_HOME_PAGE_BLACKLIST_NORMALIZED = DEFAULT_HOME_PAGE_BLACKLIST.map(::normalizePageName)
-
-internal fun <T : Any> getPageName(entry: NavEntry<T>): String {
-    return entry.pageName()
-}
-
-internal fun <T : Any> isHomePage(entry: NavEntry<T>, config: SplitModeConfig): Boolean {
-    val pageName = getPageName(entry)
-    val normalizedPageName = normalizePageName(pageName)
-    val pageId = splitModePageId(entry)
-
-    val configuredHomePage = config.homePage
-    if (configuredHomePage != null && normalizedPageName == normalizePageName(configuredHomePage)) {
-        return true
-    }
-
-    val whitelistHit = DEFAULT_HOME_PAGE_WHITELIST_NORMALIZED.firstOrNull { keyword ->
-        keyword.isNotEmpty() && normalizedPageName.contains(keyword)
-    }
-    if (whitelistHit != null) {
-        return true
-    }
-
-    val blacklistHit = DEFAULT_HOME_PAGE_BLACKLIST_NORMALIZED.firstOrNull { keyword ->
-        keyword.isNotEmpty() && normalizedPageName.contains(keyword)
-    }
-    if (blacklistHit != null) {
-        return false
-    }
-
-    val pageComplexity = SplitModePageComplexityRegistry.get(pageId)
-    if (
-        pageComplexity != null &&
-            pageComplexity.nodeCount > HOME_PAGE_NODE_COUNT_THRESHOLD &&
-            pageComplexity.depth > HOME_PAGE_DEPTH_THRESHOLD
-    ) {
-        return true
-    }
-
-    return false
-}
-
-internal fun <T : Any> isEligibleSplitHomePage(
-    entry: NavEntry<T>,
-    config: SplitModeConfig
-): Boolean {
-    val configuredHomePage = config.homePage
-    if (configuredHomePage != null) {
-        if (normalizePageName(getPageName(entry)) == normalizePageName(configuredHomePage)) {
-            return true
-        }
-    }
-    return isHomePage(entry, config)
-}
-
-internal fun <T : Any> findSplitHomeEntry(
-    entries: List<NavEntry<T>>,
-    config: SplitModeConfig
-): Int {
-    val configuredHomePage = config.homePage
-    if (configuredHomePage != null) {
-        val configMatchIndex = entries.indexOfFirst {
-            normalizePageName(getPageName(it)) == normalizePageName(configuredHomePage)
-        }
-        if (configMatchIndex >= 0) return configMatchIndex
-    }
-    return entries.indexOfFirst { isHomePage(it, config) }
-}
-
-internal fun <T : Any> isExplicitDetailEntry(
-    entry: NavEntry<T>,
-    config: SplitModeConfig
-): Boolean {
-    if (entry.metadata[SplitModeMetadata.DETAIL_NAVIGATION_MODE] is String) {
-        return true
-    }
-
-    when (entry.metadata[SplitModeMetadata.NODE_ROLE] as? String) {
-        SplitModeMetadata.NODE_ROLE_DETAIL_CHILD,
-        SplitModeMetadata.NODE_ROLE_DETAIL_ROOT -> return true
-    }
-
-    return false
-}
-
-internal fun <T : Any> isDetailEntry(
-    entry: NavEntry<T>,
-    config: SplitModeConfig
-): Boolean {
-    if (isEligibleSplitHomePage(entry, config)) {
-        return false
-    }
-    if (isExplicitDetailEntry(entry, config)) {
-        return true
-    }
-    return true
-}
-
-internal data class TwoPaneState<T : Any>(
-    val leftEntry: NavEntry<T>,
-    val rightEntry: NavEntry<T>?,
-)
-
-internal fun <T : Any> resolveTwoPaneState(
-    entries: List<NavEntry<T>>,
-    config: SplitModeConfig
-): TwoPaneState<T> {
-    val currentEntry = entries.last()
-    val anchorIndex = findSplitHomeEntry(entries, config)
-    if (anchorIndex >= 0) {
-        if (anchorIndex == entries.lastIndex) {
-            return TwoPaneState(leftEntry = entries[anchorIndex], rightEntry = null)
-        }
-        return TwoPaneState(leftEntry = entries[anchorIndex], rightEntry = currentEntry)
-    }
-
-    return TwoPaneState(leftEntry = currentEntry, rightEntry = null)
-}
-
-internal fun <T : Any> findFirstHomeEntry(
-    entries: List<NavEntry<T>>,
-    config: SplitModeConfig
-): NavEntry<T> {
-    val index = findSplitHomeEntry(entries, config)
-    return if (index >= 0) entries[index] else entries.last()
-}
-
-internal fun <T : Any> resolveDetailNavigationMode(
-    entry: NavEntry<T>,
-    config: SplitModeConfig
-): DetailNavigationMode {
-    when (entry.metadata[SplitModeMetadata.DETAIL_NAVIGATION_MODE] as? String) {
-        SplitModeMetadata.DETAIL_MODE_STACK -> return DetailNavigationMode.Stack
-        SplitModeMetadata.DETAIL_MODE_REPLACE -> return DetailNavigationMode.Replace
-    }
-
-    when (entry.metadata[SplitModeMetadata.NODE_ROLE] as? String) {
-        SplitModeMetadata.NODE_ROLE_DETAIL_CHILD -> return DetailNavigationMode.Stack
-        SplitModeMetadata.NODE_ROLE_DETAIL_ROOT -> return DetailNavigationMode.Replace
-    }
-
-    // Default to Replace: in split mode, navigating from the home panel replaces the
-    // right panel content rather than stacking, matching HarmonyOS native behavior.
-    // Stack mode is reserved for detail-chain drill-down from the right panel.
-    return DetailNavigationMode.Replace
-}
-
-private fun normalizePageName(value: String): String {
-    return value.trim().lowercase()
 }
