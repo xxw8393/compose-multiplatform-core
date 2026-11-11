@@ -70,8 +70,38 @@ void XComponentHolder::InitXComponent(napi_env env, napi_value exports) {
     }
 
     LOGI("XComponentHolder: InitXComponent: success for id=%{public}s", id.c_str());
-    XComponentRender *render = new XComponentRender(nativeXComponent);
-    renderMap[id] = render;
+    auto existing = renderMap.find(id);
+    XComponentRender *previous = existing == renderMap.end() ? nullptr : existing->second;
+    XComponentRender *render = nullptr;
+    if (previous != nullptr && previous->component == nativeXComponent) {
+        LOGI("XComponentHolder: InitXComponent: reuse id=%{public}s render=%{public}p", id.c_str(),
+             static_cast<void *>(previous));
+        render = previous;
+    } else {
+        if (previous != nullptr) {
+            // Same id, new component. ArkUI does not deliver OnSurfaceDestroyed for the old node
+            // on this path, so leaving it in the map leaks its NativeWindow (one dmabuf per remount).
+            LOGW("XComponentHolder: InitXComponent: release displaced id=%{public}s old=%{public}p "
+                 "component=%{public}p",
+                 id.c_str(), static_cast<void *>(previous), static_cast<void *>(previous->component));
+            // Release EGL while still "live" for UseIfLive; then claim+delete under the protocol.
+            previous->ReleaseEGL();
+            if (previous->controller != nullptr) {
+                ArkUIViewController_setXComponentRender(previous->controller, nullptr);
+                previous->controller = nullptr;
+            }
+            std::string displacedId;
+            if (ClaimRenderForDestroy(previous, &displacedId)) {
+                delete previous;
+            } else {
+                LOGW("XComponentHolder: InitXComponent: displaced already claimed id=%{public}s old=%{public}p",
+                     id.c_str(), static_cast<void *>(previous));
+            }
+        }
+        render = new XComponentRender(nativeXComponent);
+        ClearRenderDestroyed(render);
+        renderMap[id] = render;
+    }
 
     auto controller = GetArkUIViewController(id);
     if (controller != nullptr) {
@@ -97,6 +127,55 @@ void XComponentHolder::InitArkViewController(napi_env env, const std::string &id
 }
 
 void XComponentHolder::RemoveXComponentRender(const std::string &id) { renderMap.erase(id); }
+
+void XComponentHolder::MarkRenderDestroyed(XComponentRender *render) {
+    if (render == nullptr) {
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lock(destroyedRendersMutex_);
+    destroyedRenders.insert(render);
+    LOGI("XComponentHolder: MarkRenderDestroyed ptr=%{public}p destroyed=%{public}zu",
+         static_cast<void *>(render), destroyedRenders.size());
+}
+
+bool XComponentHolder::IsRenderDestroyed(const XComponentRender *render) const {
+    if (render == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(destroyedRendersMutex_);
+    return destroyedRenders.find(const_cast<XComponentRender *>(render)) != destroyedRenders.end();
+}
+
+void XComponentHolder::ClearRenderDestroyed(const XComponentRender *render) {
+    if (render == nullptr) {
+        return;
+    }
+    std::lock_guard<std::recursive_mutex> lock(destroyedRendersMutex_);
+    destroyedRenders.erase(const_cast<XComponentRender *>(render));
+}
+
+bool XComponentHolder::ClaimRenderForDestroy(XComponentRender *render, std::string *outId) {
+    if (render == nullptr) {
+        return false;
+    }
+    std::lock_guard<std::recursive_mutex> lock(destroyedRendersMutex_);
+    if (destroyedRenders.find(render) != destroyedRenders.end()) {
+        return false;
+    }
+    auto pair = renderMap.find(render->id);
+    if (pair == renderMap.end() || pair->second != render) {
+        return false;
+    }
+    if (outId != nullptr) {
+        *outId = render->id;
+    }
+    renderMap.erase(pair);
+    destroyedRenders.insert(render);
+    LOGI("XComponentHolder: ClaimRenderForDestroy ptr=%{public}p id=%{public}s destroyed=%{public}zu",
+         static_cast<void *>(render), render->id.c_str(), destroyedRenders.size());
+    return true;
+}
+
 void XComponentHolder::RemoveArkUIViewController(const std::string &id) { controllerMap.erase(id); }
 
 XComponentRender *XComponentHolder::GetXComponentRender(const std::string &id) const {

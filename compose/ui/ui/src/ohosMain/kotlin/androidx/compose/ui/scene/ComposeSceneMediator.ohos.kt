@@ -55,6 +55,7 @@ import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_initHiApp
 import androidx.compose.ui.platform.OhosNativeDvsync
 import androidx.compose.ui.platform.OhosPerformanceTraceHooks
 import androidx.compose.ui.platform.OhosPlatformPrefetchScheduler
+import androidx.compose.ui.platform.OhosRouteMemoryObserver
 import androidx.compose.ui.platform.OhosScrollJankSession
 import androidx.compose.ui.platform.OhosScrollTraceReporter
 import androidx.compose.ui.platform.OhosLtpoSyncReportingScope
@@ -125,7 +126,8 @@ internal class ComposeSceneMediator(
     private val renderDelegateFactory: (() -> ComposeScene) -> MediatorRenderDelegate
     //endRegion
 ) {
-    private val keyboardOverlapHeightState: MutableState<Dp> = mutableStateOf(0.dp)
+    private val keyboardOverlapHeightPx: Float
+        get() = (controller as ComposeArkUIViewContainer).insetsHolder.keyboardOverlapHeightPx
     private val keyboardAvoidFocusOffsetState: MutableState<Dp> = mutableStateOf(0.dp)
     private val accessibilityManager: AccessibilityManager = OHOSAccessibilityManager()
     private var bringFocusedIntoViewJob: Job? = null
@@ -296,7 +298,7 @@ internal class ComposeSceneMediator(
                 if (node == null || !node.isAttached) return@launch
                 val rect = focusOwner.getFocusRect()
                 val viewH = getViewHeight().toFloat()
-                val kbPx = with(scene.density) { keyboardOverlapHeightState.value.toPx() }
+                val kbPx = keyboardOverlapHeightPx
                 val visibleBottom = (viewH - kbPx).coerceAtLeast(0f)
                 val needs = rect == null ||
                     rect.bottom <= 0f ||
@@ -326,14 +328,10 @@ internal class ComposeSceneMediator(
     private val keyboardVisibilityListenerDelegate = lazy {
         KeyboardVisibilityListenerImpl(
             density = { scene.density },
-            keyboardOverlapHeightState = keyboardOverlapHeightState,
             keyboardAvoidFocusOffsetState = keyboardAvoidFocusOffsetState,
             sceneMediatorProvider = { this },
             focusManagerProvider = { scene.focusManager },
             interopWrapping = (controller as ComposeArkUIViewContainer).interopWrapping,
-            // Reuse the mediator's coroutineContext (which carries the Compose frame
-            // clock) to drive the keyboard inset animation.
-            coroutineScope = CoroutineScope(coroutineContext),
         ).also { OhosImeVisibilityCoordinator.install(it) }
     }
     private val keyboardVisibilityListener by keyboardVisibilityListenerDelegate
@@ -402,6 +400,10 @@ internal class ComposeSceneMediator(
         //region Ohos Render Delegate
         renderDelegate.resetSurface()
         //endRegion
+    }
+
+    fun prepareGpuForNativeSurfaceHide() {
+        renderDelegate.prepareGpuForNativeSurfaceHide()
     }
 
     fun ensureSurface() {
@@ -497,6 +499,9 @@ internal class ComposeSceneMediator(
                 if (!interopHandledByRenderDelegate) {
                     processInteropActions()
                 }
+                // Always-on route observer: at most once per drawn frame, debounced inside, and not
+                // wired from per-node semantics callbacks (those fire O(n) times on large trees).
+                OhosRouteMemoryObserver.onFrameTick(controller.id, currentSemanticsOwner())
                 // Multiple Fusion containers share the raw VSync ID even when drawing timestamps
                 // are normalized separately. Keep the shared prefetch queue at one run per frame.
                 val frameTimeNanos = when {
@@ -867,7 +872,9 @@ internal class ComposeSceneMediator(
     @Composable
     private fun ProvideComposeSceneMediatorCompositionLocals(content: @Composable () -> Unit) {
         CompositionLocalProvider(
-            LocalKeyboardOverlapHeight provides keyboardOverlapHeightState.value,
+            LocalKeyboardOverlapHeight providesComputed {
+                with(scene.density) { keyboardOverlapHeightPx.toDp() }
+            },
             LocalKeyboardAvoidFocusOffset provides keyboardAvoidFocusOffsetState.value,
             content = content
         )

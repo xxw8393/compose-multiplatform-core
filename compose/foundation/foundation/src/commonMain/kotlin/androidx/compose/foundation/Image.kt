@@ -27,6 +27,8 @@ import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.DefaultAlpha
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapAutoDecodeModifierBridge
+import androidx.compose.ui.graphics.ImageBitmapComposeBridge
 import androidx.compose.ui.graphics.drawscope.DrawScope.Companion.DefaultFilterQuality
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.ColorPainter
@@ -155,11 +157,18 @@ fun Image(
     colorFilter: ColorFilter? = null,
     filterQuality: FilterQuality = DefaultFilterQuality,
 ) {
-    val bitmapPainter = remember(bitmap) { BitmapPainter(bitmap, filterQuality = filterQuality) }
+    // Platform may install [ImageBitmapComposeBridge] so session bitmaps get layout auto-target
+    // without callers switching to Painter / Resource APIs.
+    val contentKey = ImageBitmapComposeBridge.contentKey(bitmap)
+    val bitmapPainter =
+        remember(bitmap, contentKey, filterQuality) {
+            ImageBitmapComposeBridge.createPainter(bitmap, filterQuality)
+        }
+    val autoDecodeModifier = ImageBitmapAutoDecodeModifierBridge.resolve(bitmap)
     Image(
         painter = bitmapPainter,
         contentDescription = contentDescription,
-        modifier = modifier,
+        modifier = modifier.then(autoDecodeModifier),
         alignment = alignment,
         contentScale = contentScale,
         alpha = alpha,

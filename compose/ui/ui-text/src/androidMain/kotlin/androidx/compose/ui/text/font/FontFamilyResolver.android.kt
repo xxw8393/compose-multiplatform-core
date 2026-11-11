@@ -117,3 +117,11 @@ fun FontFamily.Resolver.resolveAsTypeface(
     @Suppress("UNCHECKED_CAST")
     return resolve(fontFamily, fontWeight, fontStyle, fontSynthesis) as State<Typeface>
 }
+
+/**
+ * No-op on Android: `android.graphics.Typeface` glyph lookups are backed by the framework's own
+ * caches and don't take skia's cross-thread glyph cache lock, so there is nothing to warm up.
+ */
+internal actual fun prewarmTypefaceGlyphs(typeface: Any, text: String) {
+    // no-op
+}

@@ -657,6 +657,11 @@ internal class ParagraphBuilder(
     }
 
     private fun makeSkTextStyle(style: ComputedStyle.Immutable): SkTextStyle {
+        PlatformFontLoadHook.paragraphStyleCacheForResolver?.let { cacheForResolver ->
+            return cacheForResolver(fontFamilyResolver as FontFamilyResolverImpl).getOrPut(style) {
+                style.toSkTextStyle(fontFamilyResolver)
+            }
+        }
         return skTextStylesCache.getOrPut(style) {
             it.toSkTextStyle(fontFamilyResolver)
         }

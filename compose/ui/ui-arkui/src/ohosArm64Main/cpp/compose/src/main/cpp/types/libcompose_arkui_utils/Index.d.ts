@@ -82,6 +82,9 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
 
   aboutToDisappear(): void
 
+  /** Classic pop: release this controller without waiting for the napi finalizer. */
+  disposeOnDetach(): void
+
   onConfigurationUpdate(): void
 
   dispatchTouchEvent(touchEvent: any /*TouchEvent*/, ignoreInteropView: boolean): boolean;

@@ -118,7 +118,7 @@ internal class FrameController(
             return
         }
         if (shouldRetainVsyncForMultiSurface()) {
-            androidx.compose.ui.graphics.kLog.d("$TAG[id=$controllerId] reason=release_retained_for_multi_surface (activeInstanceCount=${BasicArkUIViewController.getActiveControllerCount()})")
+            //androidx.compose.ui.graphics.kLog.d("$TAG[id=$controllerId] reason=release_retained_for_multi_surface (activeInstanceCount=${BasicArkUIViewController.getActiveControllerCount()})")
             return
         }
         val multiInstance = isMultiInstance()

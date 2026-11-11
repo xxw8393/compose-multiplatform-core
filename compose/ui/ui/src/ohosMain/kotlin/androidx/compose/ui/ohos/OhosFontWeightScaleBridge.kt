@@ -17,6 +17,7 @@ package androidx.compose.ui.ohos
 
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.text.font.OHOSResolveInterceptor
+import androidx.compose.ui.text.platform.TextPlatformFontCache
 
 /**
  * Single write path for [Configuration.fontWeightScale] → Compose text stack. Do not assign
@@ -27,6 +28,7 @@ internal object OhosFontWeightScaleBridge {
         val previous = OHOSResolveInterceptor.fontWeightScale
         if (previous != scale) {
             androidx.compose.ui.graphics.kLog.d("FONT_DIAG scale previous=$previous next=$scale")
+            TextPlatformFontCache.clearFontLoadCaches()
         }
         OHOSResolveInterceptor.fontWeightScale = scale
     }

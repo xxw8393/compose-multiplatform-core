@@ -347,6 +347,7 @@ internal class SkiaBackedCanvas(
         val drawTarget = GpuImageBitmapDrawGate.resolveForNoCopyDrawOrNull(image) ?: return
         val directImage = drawTarget.asSkiaImageOrNull()
         if (directImage != null) {
+            if (directImage.isClosed) return
             DmaCompatProbeHook.recordNoCopyDraw()
             internalSkiaCanvas.drawImageRect(
                 image = directImage,
@@ -363,7 +364,8 @@ internal class SkiaBackedCanvas(
                 strict = true,
             )
         } else {
-            val bitmap = drawTarget.asSkiaBitmap()
+            val bitmap = drawTarget.asSkiaBitmapOrNull() ?: return
+            if (bitmap.isClosed) return
             Image.makeFromBitmap(bitmap).use { fallbackImage ->
                 internalSkiaCanvas.drawImageRect(
                     image = fallbackImage,

@@ -121,46 +121,58 @@ object LowMemoryMonitor {
     }
 
     /**
-     * Notify the current low-memory level. Called by the host when it receives system low-memory or
-     * lifecycle events; invokes all registered callbacks in turn. Should be called on the main thread.
+     * Notify reclaim at [level]. Prefer [ComposeMemoryReclaim.request] for new call sites.
+     * Routes through [ComposeMemoryReclaim] with [MemoryReclaimSource.System] so the
+     * [OhosImageMemoryPolicy.systemLowMemoryReclaimEnabled] gate stays consistent everywhere.
      */
     fun notifyLowMemory(level: LowMemoryLevel, appInForeground: Boolean = true) {
+        ComposeMemoryReclaim.request(
+            severity = level.toSeverity(),
+            source = MemoryReclaimSource.System,
+            appInForeground = appInForeground,
+        )
+    }
+
+    /**
+     * Maps [rawLevel] from the host: either HarmonyOS **MemoryLevel** (0/1/2, …) from ArkTS
+     * `onMemoryLevel`, or Android-style **TRIM_MEMORY_*** (≥ 5) from NAPI / tests.
+     * Adapter only — the real dispatch is [ComposeMemoryReclaim.requestFromHostRawLevel].
+     */
+    fun notifyLowMemoryFromHost(rawLevel: Int, appInForeground: Boolean = true) {
+        ComposeMemoryReclaim.requestFromHostRawLevel(rawLevel, appInForeground)
+    }
+
+    /**
+     * Internal sink used by [ComposeMemoryReclaim]. Invokes the registered [OnLowMemoryCallback]s
+     * in turn.
+     */
+    internal fun dispatchReclaim(
+        level: LowMemoryLevel,
+        appInForeground: Boolean,
+        source: MemoryReclaimSource,
+    ) {
         val list = synchronized(lock) { callbacks.toList() }
         kLog.i(
-            "LowMemory: Dispatch begin level=${level.name}(${level.value}) foreground=$appInForeground callbacks=${list.size}"
+            "LowMemory: Dispatch begin level=${level.name}(${level.value}) foreground=$appInForeground " +
+                "source=${source.name} callbacks=${list.size}"
         )
         list.forEach { callback ->
             try {
                 callback.onLowMemory(level, appInForeground)
                 kLog.d(
-                    "LowMemory: Callback success callback=${callback.identity()} level=${level.name} foreground=$appInForeground"
+                    "LowMemory: Callback success callback=${callback.identity()} level=${level.name} " +
+                        "source=${source.name} foreground=$appInForeground"
                 )
             } catch (t: Throwable) {
                 kLog.e(
-                    "LowMemory: Callback failed callback=${callback.identity()} level=${level.name} foreground=$appInForeground error=${t.message}"
+                    "LowMemory: Callback failed callback=${callback.identity()} level=${level.name} " +
+                        "source=${source.name} foreground=$appInForeground error=${t.message}"
                 )
             }
         }
-        kLog.i("LowMemory: Dispatch end level=${level.name} foreground=$appInForeground")
-    }
-
-    /**
-     * Maps [rawLevel] from the host: either HarmonyOS **MemoryLevel** (0/1/2, …) from ArkTS `onMemoryLevel`,
-     * or Android-style **TRIM_MEMORY_*** (≥ 5) from NAPI / tests.
-     */
-    fun notifyLowMemoryFromHost(rawLevel: Int, appInForeground: Boolean = true) {
-        val androidSpace = isLikelyAndroidTrimMemoryRaw(rawLevel)
-        val level =
-            if (androidSpace) {
-                mapAndroidTrimMemoryRawToLowMemoryLevel(rawLevel, appInForeground)
-            } else {
-                mapOhosMemoryLevelToLowMemoryLevel(rawLevel)
-            }
         kLog.i(
-            "LowMemory: Host notify raw=$rawLevel foreground=$appInForeground -> level=${level.name}(${level.value}) " +
-                "(source=${if (androidSpace) "android_trim" else "ohos_memory_level"})"
+            "LowMemory: Dispatch end level=${level.name} source=${source.name} foreground=$appInForeground"
         )
-        notifyLowMemory(level, appInForeground)
     }
 }
 

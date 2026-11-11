@@ -45,10 +45,31 @@ int androidx_compose_ui_arkui_utils_unwrapController(
     void **nativeController);
 
 Boolean androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(void *render);
+/** Hide/teardown-only EGL bind for purge+DMA drain; see XComponentRender::EglBindForGpuTeardown. */
+Boolean androidx_compose_ui_arkui_utils_xcomponent_bindForGpuTeardown(void *render);
 Boolean androidx_compose_ui_arkui_utils_xcomponent_finishDraw(void *render);
+/** Unbind this render's EGL context if it is current on the calling thread. */
+void androidx_compose_ui_arkui_utils_xcomponent_releaseCurrent(void *render);
+/** True when this render's EGL context is current on the calling thread. */
+Boolean androidx_compose_ui_arkui_utils_xcomponent_isEglCurrent(void *render);
 Boolean androidx_compose_ui_arkui_utils_xcomponent_isEglReady(void *render);
+/** Pointer compare only: true when this render handle has already been deleted. */
+Boolean androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(void *render);
 /** @return true when the shared EGL display was terminated (no renders remain). */
 Boolean androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(void *render);
+/**
+ * Drop [render] from XComponentHolder::renderMap and delete it.
+ * Router.back often skips OnSurfaceDestroyedCB; call from Kotlin aboutToDisappear otherwise
+ * MultiInstance A/B inflate "N renders still active" and SurfaceBuffers never come back.
+ * Idempotent vs OnSurfaceDestroyedCB (stale pointer / already-removed id is a no-op).
+ */
+void androidx_compose_ui_arkui_utils_xcomponent_destroyRender(void *render);
+/**
+ * Drop native XComponentHolder::controllerMap entry for [controllerId].
+ * Call from Kotlin aboutToDisappear / disposeAnything so router.back does not leave
+ * "linked" ids until the JS Finalizer (idempotent with FinalizeArkViewController).
+ */
+void androidx_compose_ui_arkui_utils_xcomponent_unbindController(const char *controllerId);
 void androidx_compose_ui_arkui_utils_xcomponent_registerFrameCallback(void *render);
 void androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback(void *render);
 

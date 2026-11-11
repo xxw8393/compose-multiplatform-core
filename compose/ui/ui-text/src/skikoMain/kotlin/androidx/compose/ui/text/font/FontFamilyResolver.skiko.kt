@@ -20,8 +20,10 @@ package androidx.compose.ui.text.font
 
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.platform.FontCache
+import androidx.compose.ui.text.platform.FontLoadResult
 import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmName
+import org.jetbrains.skia.Typeface
 
 /**
  * Create a new fontFamilyResolver for use outside of composition context
@@ -80,3 +82,35 @@ internal fun createFontFamilyResolver(fontCache: FontCache): FontFamily.Resolver
 }
 
 internal expect fun createPlatformResolveInterceptor(): PlatformResolveInterceptor
+
+/**
+ * Preloads the character→glyph mapping of [text] for [fontFamily] so that the first layout pass
+ * rendering [text] doesn't block on the per-typeface glyph cache lock.
+ *
+ * On skiko the first lookup of a character enters `SkTypeface_FreeType`'s exclusive section, which
+ * creates the FreeType face through the platform font manager. Concurrent layouts (for example a
+ * second Compose instance) then wait on the cache's semaphore and can trip `THREAD_BLOCK_6S`.
+ * Warming the cache here keeps later layouts on the shared fast path.
+ *
+ * Call this from a background dispatcher before composing the screen that renders [text]; the
+ * cost is one native glyph lookup per character and it is not safe to rely on it as a rendering
+ * optimization once the first frame has already been drawn.
+ *
+ * @param fontFamily family to warm up; every weight/style reachable in it is covered
+ * @param text characters to materialize
+ */
+fun FontFamily.Resolver.preloadGlyphs(fontFamily: FontFamily, text: String) {
+    (this as? FontFamilyResolverImpl)?.prewarmGlyphs(fontFamily, text)
+}
+
+internal actual fun prewarmTypefaceGlyphs(typeface: Any, text: String) {
+    // FontFamily.Resolver values are platform FontLoadResult (see ParagraphBuilder);
+    // a few implementations return Typeface directly. Accept both.
+    val skTypeface =
+        when (typeface) {
+            is Typeface -> typeface
+            is FontLoadResult -> typeface.typeface ?: return
+            else -> return
+        }
+    skTypeface.getStringGlyphs(text)
+}

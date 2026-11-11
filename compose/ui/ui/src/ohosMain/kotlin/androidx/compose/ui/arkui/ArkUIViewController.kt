@@ -26,8 +26,6 @@ import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.annotation.InternalComposeApi
-import kotlin.experimental.ExperimentalNativeApi
-import kotlin.native.CName
 import androidx.compose.ui.arkui.backhandler.OnBackPressedDispatcher
 import androidx.compose.ui.arkui.backhandler.OnBackPressedDispatcherOwner
 import androidx.compose.ui.arkui.backhandler.PlatformOnBackPressedDispatcher
@@ -35,27 +33,27 @@ import androidx.compose.ui.arkui.density.DensityManager
 import androidx.compose.ui.arkui.extra.DefaultExtraStorage
 import androidx.compose.ui.arkui.extra.ExtraStorage
 import androidx.compose.ui.arkui.extra.ExtraStorageOwner
-import androidx.compose.ui.arkui.extra.Key
 import androidx.compose.ui.arkui.extra.key
 import androidx.compose.ui.arkui.frame.FrameController
 import androidx.compose.ui.arkui.messenger.MessengerImpl
 import androidx.compose.ui.arkui.messenger.MessengerOwner
 import androidx.compose.ui.arkui.messenger.RemoteMessengerImpl
-import androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
-import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeBindingManager
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_wrapped
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_bindForGpuTeardown
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_destroyRender
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_finishDraw
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isEglCurrent
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isEglReady
-import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
-import androidx.compose.ui.platform.SelfRenderBackendHooks
-import androidx.compose.ui.platform.isFusionRenderer
-import androidx.compose.ui.res.internal.OhosAssetReader
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_prepareDraw
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_releaseCurrent
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_releaseEGL
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_unbindController
 import androidx.compose.ui.arkui.window.WindowStageEvent
 import androidx.compose.ui.arkui.window.WindowStageManager
-import androidx.compose.ui.arkui.window.isForeground
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.interop.OhosComposeRuntimeTracerInstaller
 import androidx.compose.ui.interop.OhosTrace
 import androidx.compose.ui.interop.TraceChainToken
@@ -64,51 +62,58 @@ import androidx.compose.ui.napi.DisposableRef
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.platform.AppIconProvider
 import androidx.compose.ui.platform.ChoreographerManager
-import androidx.compose.ui.platform.FramePipelineMetrics
-import androidx.compose.ui.platform.FrameCallback
-import androidx.compose.ui.platform.FrameDrawSource
-import androidx.compose.ui.platform.LowMemoryMonitor
-import androidx.compose.ui.platform.MainDispatcherFactory
-import androidx.compose.ui.platform.textinput.PhysicalKeyboardState
-import androidx.compose.ui.text.platform.OhosNapiTextPlatformProvider
-import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
+import androidx.compose.ui.platform.ComposeMemoryReclaim
 import androidx.compose.ui.platform.Context
 import androidx.compose.ui.platform.ContextImpl
 import androidx.compose.ui.platform.DefaultArchitectureComponentsOwner
+import androidx.compose.ui.platform.FrameDrawSource
+import androidx.compose.ui.platform.FramePipelineMetrics
+import androidx.compose.ui.platform.FusionRendererNapiBridge
 import androidx.compose.ui.platform.IVsyncProxy
+import androidx.compose.ui.platform.JsRenderNodeBridge
+import androidx.compose.ui.platform.LowMemoryMonitor
+import androidx.compose.ui.platform.MainDispatcherFactory
+import androidx.compose.ui.platform.MemoryReclaimSeverity
+import androidx.compose.ui.platform.MemoryReclaimSource
 import androidx.compose.ui.platform.OhosNativeDvsync
 import androidx.compose.ui.platform.OhosPageLifecycleTrace
+import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.PlatformArchitectureComponentsOwner
+import androidx.compose.ui.platform.SelfRenderBackendHooks
 import androidx.compose.ui.platform.UIContext
-import androidx.compose.ui.platform.FusionRendererNapiBridge
-import androidx.compose.ui.platform.JsRenderNodeBridge
 import androidx.compose.ui.platform.UIContextImpl
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeBindingManager
 import androidx.compose.ui.platform.accessibility.OHNativeXComponent
+import androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
 import androidx.compose.ui.platform.accessibility.isFocusableForAccessibility
+import androidx.compose.ui.platform.isFusionRenderer
+import androidx.compose.ui.platform.textinput.PhysicalKeyboardState
+import androidx.compose.ui.res.internal.OhosAssetReader
 import androidx.compose.ui.semantics.SemanticsOwner
+import androidx.compose.ui.text.platform.OhosNapiTextPlatformProvider
+import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import androidx.compose.ui.window.clearNapiException
-import org.jetbrains.skiko.currentNanoTime
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
-import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.navigationevent.DirectNavigationEventInput
 import androidx.navigationevent.NavigationEventHandler
 import androidx.navigationevent.NavigationEventInfo
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.EmptyCoroutineContext
+import kotlin.experimental.ExperimentalNativeApi
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.cstr
-import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.StableRef
 import kotlinx.cinterop.asStableRef
+import kotlinx.cinterop.cstr
+import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.reinterpret
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -116,15 +121,16 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import org.jetbrains.skia.Canvas
+import org.jetbrains.skiko.currentNanoTime
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ref
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.kLog
 
-/** Upper bound for trusting (vsync timestamp → frame work start) delta; larger treated as different clock domain. */
+/**
+ * Upper bound for trusting (vsync timestamp → frame work start) delta; larger treated as different
+ * clock domain.
+ */
 private const val FRAME_PIPE_DISPATCH_MAX_NS = 1_000_000_000L
 private const val COMPOSE_RECORD_TRACE = "ArkUIViewController:composeRecord"
 
@@ -144,26 +150,19 @@ public interface LifecycleLimitHandle {
     public fun dispose()
 }
 
-sealed interface ArkUIViewController :ViewModelStoreOwner,LifecycleOwner, OnBackPressedDispatcherOwner, ExtraStorageOwner {
+sealed interface ArkUIViewController :
+    ViewModelStoreOwner, LifecycleOwner, OnBackPressedDispatcherOwner, ExtraStorageOwner {
 
-    /**
-     * Return harmony ArkUI Context
-     */
+    /** Return harmony ArkUI Context */
     val context: Context
 
-    /**
-     * Return harmony arkUI UIContext
-     */
+    /** Return harmony arkUI UIContext */
     val uiContext: UIContext
 
-    /**
-     * Return the nano time at which the drawing of the view hierarchy started.
-     */
+    /** Return the nano time at which the drawing of the view hierarchy started. */
     val drawingTime: Long
 
-    /**
-     * Return the layout direction.
-     */
+    /** Return the layout direction. */
     val layoutDirection: LayoutDirection
 
     fun setSplitModeEnabled(enabled: Boolean)
@@ -174,61 +173,108 @@ sealed interface ArkUIViewController :ViewModelStoreOwner,LifecycleOwner, OnBack
      * Multiple limits can coexist. The most restrictive active limit wins until its handle is
      * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
      */
-    @MainThread
-    fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
+    @MainThread fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
 }
 
-// ParentScrollBridgeBinderKey + nested-scroll @CName entries live in ArkUIViewControllerNestedScrollBridge.kt.
+// ParentScrollBridgeBinderKey + nested-scroll @CName entries live in
+// ArkUIViewControllerNestedScrollBridge.kt.
 
 /**
- * InternalArkUIViewController bridges interaction logic between Compose and HarmonyOS ArkUI. These APIs are internal.
+ * InternalArkUIViewController bridges interaction logic between Compose and HarmonyOS ArkUI. These
+ * APIs are internal.
  */
-internal sealed interface InternalArkUIViewController : ArkUIViewController, MessengerOwner, IVsyncProxy {
+internal sealed interface InternalArkUIViewController :
+    ArkUIViewController, MessengerOwner, IVsyncProxy {
     val id: String
     val density: Float
     val rawDensity: Float
         get() = density
+
     val fontScale: Float
     val fontWeightScale: Float
     val colorMode: Int
     val architectureComponentsOwner: PlatformArchitectureComponentsOwner
+
     fun onWindowStageEvent(block: () -> Unit): () -> Unit
+
     fun isEglReady(): Boolean
+
     fun aboutToAppear() {}
+
     fun aboutToDisappear() {}
+
     fun onPageShow()
+
     fun onPageHide()
+
     fun onBackPress(): Boolean = false
+
     fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {}
+
     fun onSurfaceChanged(width: Int, height: Int) {}
+
     fun onSurfaceShow() {}
+
     fun onSurfaceHide() {}
+
     fun onSurfaceDestroyed() {}
+
     fun onFrame(timestamp: Long, targetTimestamp: Long) {}
+
     fun onIdle(timeLeft: Long) {}
+
     fun onFocusEvent() {}
+
     fun onKeyEvent() {}
-    /** XComponent key fields mapped in Kotlin; [modifierKeyStates] is OH bitmask as signed bits (use [toULong]). */
-    fun dispatchComposeKeyEvent(keyCode: Long, nativeAction: Int, modifierKeyStates: Long): Boolean = false
+
+    /**
+     * XComponent key fields mapped in Kotlin; [modifierKeyStates] is OH bitmask as signed bits (use
+     * [toULong]).
+     */
+    fun dispatchComposeKeyEvent(
+        keyCode: Long,
+        nativeAction: Int,
+        modifierKeyStates: Long,
+    ): Boolean = false
+
     fun onConfigurationUpdate() {}
+
     fun onCoordinateOffsetsChanged(positionInWindow: Offset, positionOnScreen: Offset) {}
+
     fun onCoordinateOffsetsCleared() {}
+
     fun dispatchTouchEvent(nativeTouchEvent: napi_value, ignoreInteropView: Boolean) = false
+
     fun dispatchComposeMouseEvent(nativeMouseEvent: napi_value): Boolean = false
+
     fun dispatchComposePinchEvent(nativePinchEvent: napi_value): Boolean = false
+
     fun dispatchMouseEvent() {}
+
     fun dispatchHoverEvent() {}
+
     fun keyboardWillShow(keyboardHeight: Float) {}
+
     fun keyboardWillHide() {}
+
     fun keyboardInsetWillAnimateToZero() {}
+
     fun invalidate() {}
+
     fun requestSyncRefresh(): Int
+
     fun cancelSyncRefresh(refreshId: Int)
+
     fun acquireLifecycleLimitToken(maxState: Lifecycle.State): Long
+
     fun releaseLifecycleLimitToken(token: Long)
+
     fun findNodeIdAt(x: Float, y: Float): Int = -1
+
     fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {}
+
     fun onFinalize() {}
+
     var semanticsOwner: SemanticsOwner?
 }
 
@@ -240,7 +286,8 @@ private val activeControllerLock = platformLockObject()
 private val activeControllerRefs = mutableSetOf<COpaquePointer>()
 private val controllerMapLock = platformLockObject()
 
-private fun syncRefreshTraceKey(controllerId: String, refreshId: Int): String = "$controllerId#$refreshId"
+private fun syncRefreshTraceKey(controllerId: String, refreshId: Int): String =
+    "$controllerId#$refreshId"
 
 private fun clearTraceChainsForController(controllerId: String) {
     synchronized(syncRefreshTraceLock) {
@@ -253,16 +300,14 @@ private fun clearTraceChainsForController(controllerId: String) {
     }
 }
 
-abstract class BasicArkUIViewController(
-    coroutineContext: CoroutineContext
-) : InternalArkUIViewController {
+abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
+    InternalArkUIViewController {
 
     companion object {
         private val controllerMap: MutableMap<String, BasicArkUIViewController> = mutableMapOf()
         // Render backend id (set once from native wrapper during controller init):
         // 0 -> skia (self-render), 1 -> fusion-renderer (unified render)
-        @Volatile
-        private var rendererBackendId: Int = 1
+        @Volatile private var rendererBackendId: Int = 1
 
         // True once setRendererBackendIdFromNative has been called at least once.
         // Prevents premature frameDispatcher lazy-init with the wrong default backend id
@@ -282,6 +327,7 @@ abstract class BasicArkUIViewController(
             OhosComposeRuntimeTracerInstaller.ensureInstalled()
             kLog.d("InternalArkUIViewController companion object initialized")
         }
+
         private fun rebindControllerId(
             oldId: String,
             newId: String,
@@ -289,28 +335,31 @@ abstract class BasicArkUIViewController(
         ): String {
             return synchronized(controllerMapLock) {
                 val existing = controllerMap[newId]
-                val fallbackReason = when {
-                    !OhosComposeControllerIdContracts.isValidControllerId(newId) -> "invalid"
-                    existing != null && existing !== controller -> "duplicate"
-                    else -> null
-                }
-                val resolvedId = if (fallbackReason == null) {
-                    newId
-                } else if (oldId.isNotEmpty()) {
-                    kLog.w(
-                        "CMP.ControllerRegistry.IdRejected reason=$fallbackReason " +
-                            "requestedId=$newId retainedId=$oldId"
-                    )
-                    oldId
-                } else {
-                    allocateAvailableAutoControllerId().also { fallbackId ->
-                        kLog.w(
-                            "CMP.ControllerRegistry.IdFallback reason=$fallbackReason " +
-                                "requestedId=${newId.ifEmpty { "empty" }} resolvedId=$fallbackId"
-                        )
+                val fallbackReason =
+                    when {
+                        !OhosComposeControllerIdContracts.isValidControllerId(newId) -> "invalid"
+                        existing != null && existing !== controller -> "duplicate"
+                        else -> null
                     }
-                }
-                if (resolvedId == oldId && controllerMap[oldId] === controller) return@synchronized oldId
+                val resolvedId =
+                    if (fallbackReason == null) {
+                        newId
+                    } else if (oldId.isNotEmpty()) {
+                        kLog.w(
+                            "CMP.ControllerRegistry.IdRejected reason=$fallbackReason " +
+                                "requestedId=$newId retainedId=$oldId"
+                        )
+                        oldId
+                    } else {
+                        allocateAvailableAutoControllerId().also { fallbackId ->
+                            kLog.w(
+                                "CMP.ControllerRegistry.IdFallback reason=$fallbackReason " +
+                                    "requestedId=${newId.ifEmpty { "empty" }} resolvedId=$fallbackId"
+                            )
+                        }
+                    }
+                if (resolvedId == oldId && controllerMap[oldId] === controller)
+                    return@synchronized oldId
                 if (oldId.isNotEmpty() && controllerMap[oldId] === controller) {
                     controllerMap.remove(oldId)
                 }
@@ -344,7 +393,10 @@ abstract class BasicArkUIViewController(
             }
         }
 
-        /** Number of registered controllers; used to reset global state only when last instance disappears. */
+        /**
+         * Number of registered controllers; used to reset global state only when last instance
+         * disappears.
+         */
         internal fun getControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.size }
 
@@ -356,7 +408,9 @@ abstract class BasicArkUIViewController(
                 }
             }
 
-        /** Active (onPageShow && !onPageHide) controllers; used for multi-surface Vsync retention. */
+        /**
+         * Active (onPageShow && !onPageHide) controllers; used for multi-surface Vsync retention.
+         */
         internal fun getActiveControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.values.count { it.isActive() } }
     }
@@ -364,25 +418,33 @@ abstract class BasicArkUIViewController(
     /**
      * Called after [onDraw] completes inside the frame loop.
      *
-     * The default implementation calls [finishDraw] to flush the EGL surface.
-     * Subclasses whose rendering pipeline does not use EGL (e.g. RenderNode-based
-     * backends) should override this to a no-op that returns true.
+     * The default implementation calls [finishDraw] to flush the EGL surface. Subclasses whose
+     * rendering pipeline does not use EGL (e.g. RenderNode-based backends) should override this to
+     * a no-op that returns true.
+     *
      * @return false when swap/flush failed (caller keeps invalid and retries after surface show).
-     *         no-op implementations must return true to prevent infinite retry loops.
+     *   no-op implementations must return true to prevent infinite retry loops.
      */
     protected open fun onFrameDrawFinished(): Boolean {
         val ok = finishDraw()
         if (ok) {
-            ChoreographerManager.onFrameDrawFinished(
-                FrameDrawSource.Skia,
-                id.hashCode().toLong()
-            )
+            ChoreographerManager.onFrameDrawFinished(FrameDrawSource.Skia, id.hashCode().toLong())
         }
         return ok
     }
 
-    /** Skia DirectContext generation changed; refresh text resolver after frame (see SelfRenderBackendHooks). */
+    /**
+     * Skia DirectContext generation changed; refresh text resolver after frame (see
+     * SelfRenderBackendHooks).
+     */
     internal open fun refreshTextLayoutAfterSkiaSessionChange() = Unit
+
+    /**
+     * Optional GC pause suppress around a Critical text/Skia soft rebuild (Skia Compose container).
+     */
+    internal open fun startSoftRebuildGcSuppress() = Unit
+
+    internal open fun stopSoftRebuildGcSuppress() = Unit
 
     private val coroutineScope = CoroutineScope(coroutineContext)
     private val lifecycleRegistry by lazy(LazyThreadSafetyMode.NONE) { LifecycleRegistry(this) }
@@ -398,19 +460,18 @@ abstract class BasicArkUIViewController(
         architectureComponentsOwner.setLifecycleState(lifecycle.currentState)
     }
     private val fallbackBackHandler =
-        object : NavigationEventHandler<NavigationEventInfo>(
-            initialInfo = NavigationEventInfo.None,
-            isBackEnabled = true,
-            isForwardEnabled = false,
-        ) {
+        object :
+            NavigationEventHandler<NavigationEventInfo>(
+                initialInfo = NavigationEventInfo.None,
+                isBackEnabled = true,
+                isForwardEnabled = false,
+            ) {
             override fun onBackCompleted() {
                 val consumed = onBackPressedDispatcher.onBackPressed()
                 if (runningOnBackPress) {
                     onBackPressHandled = consumed
                 }
-                kLog.d(
-                    "ComposeOHOS NavigationEvent fallback controller=$id consumed=$consumed"
-                )
+                kLog.d("ComposeOHOS NavigationEvent fallback controller=$id consumed=$consumed")
             }
         }
     private var navigationEventInputAttached = false
@@ -418,8 +479,7 @@ abstract class BasicArkUIViewController(
     private var onBackPressHandled = true
 
     // Whether the page is active. Recomposition is triggered only when active.
-    @Volatile
-    private var active = true
+    @Volatile private var active = true
     private var invalid = false
     private var syncInvalid = false
     private var syncRefreshId = 0
@@ -441,12 +501,24 @@ abstract class BasicArkUIViewController(
         }
     }
 
-    /** True only when onPageShow has been called and onPageHide has NOT been called. Controlled exclusively by onPageShow/onPageHide. */
+    /**
+     * True only when onPageShow has been called and onPageHide has NOT been called. Controlled
+     * exclusively by onPageShow/onPageHide.
+     */
     private var isPageVisible = false
-    /** True when the XComponent surface is active (onSurfaceShow fired and onSurfaceHide not yet fired). */
-    private var isSurfaceShown = false
-    /** Combined: the lifecycle should be foreground-eligible only if BOTH page is visible AND surface is ready. */
-    private val isPageShown get() = isPageVisible && isSurfaceShown
+    /**
+     * True when the XComponent surface is active (onSurfaceShow fired and onSurfaceHide not yet
+     * fired). Protected: [androidx.compose.ui.window.ComposeArkUIViewContainer.onPageHide] gates
+     * the hide-time GPU purge on it (read before `super.onPageHide()` clears it).
+     */
+    protected var isSurfaceShown = false
+    /**
+     * Combined: the lifecycle should be foreground-eligible only if BOTH page is visible AND
+     * surface is ready.
+     */
+    private val isPageShown
+        get() = isPageVisible && isSurfaceShown
+
     override var semanticsOwner: SemanticsOwner? = null
 
     private var lastWindowStageEvent: WindowStageEvent? = null
@@ -462,14 +534,16 @@ abstract class BasicArkUIViewController(
         return windowStageManager.onWindowStageEvent { block() }
     }
 
-    // Set frameController to null to disable dynamic frame rate, as current implementations will cause performance cracking
+    // Set frameController to null to disable dynamic frame rate, as current implementations will
+    // cause performance cracking
     private var frameController: FrameController? = FrameController { render }
 
     private var cleanupJob: Job? = null
 
     /**
-     * 通常来自 ArkTS `Compose_${n}` 或 [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]。
-     * 自动 id 首值契约见 [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]；勿随意改名以免与
+     * 通常来自 ArkTS `Compose_${n}` 或
+     * [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]。 自动 id 首值契约见
+     * [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]；勿随意改名以免与
      * [androidx.compose.ui.arkui.frame.FrameController]、多表面无障碍首焦启发式失配。
      */
     override var id: String = ""
@@ -491,10 +565,13 @@ abstract class BasicArkUIViewController(
             unregisterControllerId(id, this)
         }
     }
+
     internal var env: napi_env? = null
     internal var internalContext: ContextImpl? = null
     internal var internalUiContext: UIContextImpl? = null
     internal var render: COpaquePointer? = null
+    /** Last live native render. Used when [render] was cleared but teardown still needs a bind. */
+    internal var retainedRender: COpaquePointer? = null
     internal var backRootView: ArkUIRootView? = null
     internal var foreRootView: ArkUIRootView? = null
     internal var touchableRootView: ArkUIRootView? = null
@@ -510,7 +587,9 @@ abstract class BasicArkUIViewController(
         get() = foreRootView ?: throw IllegalStateException("fore root view is not initialized.")
 
     internal val requiredTouchableRootView: ArkUIRootView
-        get() = touchableRootView ?: throw IllegalStateException("touchable root view is not initialized.")
+        get() =
+            touchableRootView
+                ?: throw IllegalStateException("touchable root view is not initialized.")
 
     override val context: Context
         get() = internalContext ?: throw IllegalStateException("context is not initialized.")
@@ -524,7 +603,8 @@ abstract class BasicArkUIViewController(
     override var drawingTime: Long = 0
 
     private var _layoutDirection = LayoutDirection.Ltr
-    override val layoutDirection: LayoutDirection get() = _layoutDirection
+    override val layoutDirection: LayoutDirection
+        get() = _layoutDirection
 
     internal fun updateLayoutDirectionForLocale(locale: androidx.compose.ui.text.intl.Locale) {
         val next = if (locale.platformLocale.isRtl()) LayoutDirection.Rtl else LayoutDirection.Ltr
@@ -533,178 +613,232 @@ abstract class BasicArkUIViewController(
         }
     }
 
-    override val lifecycle: Lifecycle get() = lifecycleRegistry
+    override val lifecycle: Lifecycle
+        get() = lifecycleRegistry
 
-    override val onBackPressedDispatcher: OnBackPressedDispatcher by lazy { PlatformOnBackPressedDispatcher(this) }
+    override val onBackPressedDispatcher: OnBackPressedDispatcher by lazy {
+        PlatformOnBackPressedDispatcher(this)
+    }
 
-    override val messenger: MessengerImpl = MessengerImpl().apply {
-        onReceive("compose.ui:Density.onConfigurationUpdate") {
-            onConfigurationUpdate()
-            ""
-        }
-        onReceive("compose.ui:Accessibility.setEnabled") { message ->
-            val payload = parseAccessibilitySetEnabledMessage(message)
-            kLog.d(
-                "ComposeA11y:",
-                "Messenger Accessibility.setEnabled",
-                payload.enabled,
-                "extensionCount=",
-                payload.extensionCount,
-                "source=",
-                payload.source,
-                "screenReader=",
-                payload.screenReaderEnabled,
-                "animationReduce=",
-                payload.animationReduceEnabled,
-            )
-            if (payload.enabled) {
-                SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.setAccessibilityEnabledGlobally(
-                    enabled = true,
-                    screenReaderEnabled = payload.screenReaderEnabled,
-                    animationReduceEnabled = payload.animationReduceEnabled,
-                    touchMode = payload.touchMode,
-                    seniorModeEnabled = payload.seniorModeEnabled
+    override val messenger: MessengerImpl =
+        MessengerImpl().apply {
+            onReceive("compose.ui:Density.onConfigurationUpdate") {
+                onConfigurationUpdate()
+                ""
+            }
+            onReceive("compose.ui:Accessibility.setEnabled") { message ->
+                val payload = parseAccessibilitySetEnabledMessage(message)
+                kLog.d(
+                    "ComposeA11y:",
+                    "Messenger Accessibility.setEnabled",
+                    payload.enabled,
+                    "extensionCount=",
+                    payload.extensionCount,
+                    "source=",
+                    payload.source,
+                    "screenReader=",
+                    payload.screenReaderEnabled,
+                    "animationReduce=",
+                    payload.animationReduceEnabled,
                 )
-            } else {
-                if (payload.source == "disappearClosed") {
-                    // Prevent mis-disabling other active instances when a specific one is destroyed.
-                    semanticsOwner?.let { owner ->
-                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.findMediatorByInstanceId(this@BasicArkUIViewController.id, owner)?.setAccessibilityEnabled(
-                            enabled = false,
+                if (payload.enabled) {
+                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                        .setAccessibilityEnabledGlobally(
+                            enabled = true,
                             screenReaderEnabled = payload.screenReaderEnabled,
                             animationReduceEnabled = payload.animationReduceEnabled,
                             touchMode = payload.touchMode,
-                            seniorModeEnabled = payload.seniorModeEnabled
+                            seniorModeEnabled = payload.seniorModeEnabled,
+                        )
+                } else {
+                    if (payload.source == "disappearClosed") {
+                        // Prevent mis-disabling other active instances when a specific one is
+                        // destroyed.
+                        semanticsOwner?.let { owner ->
+                            SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                                .findMediatorByInstanceId(this@BasicArkUIViewController.id, owner)
+                                ?.setAccessibilityEnabled(
+                                    enabled = false,
+                                    screenReaderEnabled = payload.screenReaderEnabled,
+                                    animationReduceEnabled = payload.animationReduceEnabled,
+                                    touchMode = payload.touchMode,
+                                    seniorModeEnabled = payload.seniorModeEnabled,
+                                )
+                        }
+                    } else {
+                        // True global disable (e.g. settings turn off)
+                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                            .setAccessibilityEnabledGlobally(
+                                enabled = false,
+                                screenReaderEnabled = payload.screenReaderEnabled,
+                                animationReduceEnabled = payload.animationReduceEnabled,
+                                touchMode = payload.touchMode,
+                                seniorModeEnabled = payload.seniorModeEnabled,
+                            )
+                    }
+                }
+                ""
+            }
+            onReceive("onAccessibilityBoundaryExit") {
+                // Only clear focus for the mediator belonging to this specific controller instance.
+                semanticsOwner?.let {
+                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility
+                        .onAccessibilityBoundaryExit(it)
+                }
+                ""
+            }
+
+            onReceive("compose.ui:WindowOffset.update") { message ->
+                // Format: "x,y"
+                val parts = message.split(",")
+                if (parts.size == 2) {
+                    val x = parts[0].toIntOrNull() ?: 0
+                    val y = parts[1].toIntOrNull() ?: 0
+                    // Update only the mediator for this specific controller instance.
+                    // Critical for Multi-Instance scenarios to avoid coordinate interference
+                    // between XComponents.
+                    semanticsOwner?.let {
+                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(
+                            it,
+                            androidx.compose.ui.unit.IntOffset(x, y),
+                        )
+                    }
+                }
+                ""
+            }
+
+            onReceive("compose.ui:CoordinateOffsets.update") { message ->
+                // Format: "windowX,windowY,screenX,screenY" in physical pixels.
+                val parts = message.split(",")
+                val values = parts.mapNotNull { it.toFloatOrNull() }
+                if (parts.size == 4 && values.size == 4) {
+                    val positionInWindow = Offset(values[0], values[1])
+                    val positionOnScreen = Offset(values[2], values[3])
+                    onCoordinateOffsetsChanged(positionInWindow, positionOnScreen)
+                    semanticsOwner?.let {
+                        SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(
+                            it,
+                            IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt()),
                         )
                     }
                 } else {
-                    // True global disable (e.g. settings turn off)
-                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.setAccessibilityEnabledGlobally(
-                        enabled = false,
-                        screenReaderEnabled = payload.screenReaderEnabled,
-                        animationReduceEnabled = payload.animationReduceEnabled,
-                        touchMode = payload.touchMode,
-                        seniorModeEnabled = payload.seniorModeEnabled
+                    kLog.w("CoordinateOffsets invalid controller=$id payload=$message")
+                }
+                ""
+            }
+
+            onReceive("compose.ui:CoordinateOffsets.clear") {
+                onCoordinateOffsetsCleared()
+                ""
+            }
+
+            onReceive("compose.ui:Accessibility.nativeFocusShift") { message ->
+                val active = message == "true"
+                kLog.i("ComposeA11y:", "Messenger nativeFocusShift", active, "id=$id")
+                semanticsOwner?.let {
+                    SemanticsOwnerListenerImpl.findMediatorByInstanceId(id, it)
+                        ?.setNativeFocusActive(active)
+                }
+                ""
+            }
+            onReceive(COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY) { _ ->
+                // Owner NodeHandle entered g_nodeHandles; retry ExportTree binds and ensure
+                // provider registered.
+                if (id.isNotEmpty()) {
+                    AccessibilityExportTreeBindingManager.retryPendingBinds(id)
+                    SemanticsOwnerListenerImpl.notifyOwnerFrameNodeReady(id)
+                    kLog.d("ComposeA11y:", "ExportTree retry after ownerFrameNodeReady id=$id")
+                }
+                ""
+            }
+            onReceive("compose.ui:LowMemory.notify") { message ->
+                val parts = message.split(',')
+                val raw = parts[0].trim().toIntOrNull() ?: 0
+                val fg = if (parts.size >= 2) parts[1].trim() == "1" else true
+                if (parts[0].trim().toIntOrNull() == null) {
+                    kLog.w("LowMemory: Invalid raw level payload, fallback raw=0 message=$message")
+                }
+                if (parts.size < 2) {
+                    kLog.w(
+                        "LowMemory: Foreground flag missing, fallback foreground=true message=$message"
                     )
                 }
+                kLog.i(
+                    "LowMemory: Messenger compose.ui:LowMemory.notify received id=$id message=$message parsedRaw=$raw parsedForeground=$fg"
+                )
+                LowMemoryMonitor.notifyLowMemoryFromHost(raw, fg)
+                ""
             }
-            ""
-        }
-        onReceive("onAccessibilityBoundaryExit") {
-            // Only clear focus for the mediator belonging to this specific controller instance.
-            semanticsOwner?.let {
-                SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.onAccessibilityBoundaryExit(it)
-            }
-            ""
-        }
-
-        onReceive("compose.ui:WindowOffset.update") { message ->
-            // Format: "x,y"
-            val parts = message.split(",")
-            if (parts.size == 2) {
-                val x = parts[0].toIntOrNull() ?: 0
-                val y = parts[1].toIntOrNull() ?: 0
-                // Update only the mediator for this specific controller instance.
-                // Critical for Multi-Instance scenarios to avoid coordinate interference between XComponents.
-                semanticsOwner?.let {
-                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(it, androidx.compose.ui.unit.IntOffset(x, y))
-                }
-            }
-            ""
-        }
-        
-        onReceive("compose.ui:CoordinateOffsets.update") { message ->
-            // Format: "windowX,windowY,screenX,screenY" in physical pixels.
-            val parts = message.split(",")
-            val values = parts.mapNotNull { it.toFloatOrNull() }
-            if (parts.size == 4 && values.size == 4) {
-                val positionInWindow = Offset(values[0], values[1])
-                val positionOnScreen = Offset(values[2], values[3])
-                onCoordinateOffsetsChanged(positionInWindow, positionOnScreen)
-                semanticsOwner?.let {
-                    SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(
-                        it,
-                        IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt()),
+            onReceive("compose.ui:MemoryReclaim.request") { message ->
+                // Host-driven reclaim (aboutToDisappear / backgrounded). Payload
+                // `severity,source,fg`:
+                // severity 0=Soft 1=Normal 2=Hard; source 0=System 1=Lifecycle 2=Framework
+                // 3=Manual.
+                val parts = message.split(',')
+                val severity = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: 1
+                val source = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 1
+                val fg = parts.getOrNull(2)?.trim()?.let { it == "1" } ?: true
+                if (parts.size < 2) {
+                    kLog.w(
+                        "ComposeMemoryReclaim: source missing, fallback source=Lifecycle message=$message"
                     )
                 }
-            } else {
-                kLog.w("CoordinateOffsets invalid controller=$id payload=$message")
+                kLog.i(
+                    "ComposeMemoryReclaim: Messenger compose.ui:MemoryReclaim.request received " +
+                        "id=$id message=$message parsedSeverity=$severity parsedSource=$source parsedForeground=$fg"
+                )
+                ComposeMemoryReclaim.request(
+                    severity =
+                        when (severity) {
+                            0 -> MemoryReclaimSeverity.Soft
+                            1 -> MemoryReclaimSeverity.Normal
+                            else -> MemoryReclaimSeverity.Hard
+                        },
+                    source =
+                        when (source) {
+                            0 -> MemoryReclaimSource.System
+                            1 -> MemoryReclaimSource.Lifecycle
+                            2 -> MemoryReclaimSource.Framework
+                            else -> MemoryReclaimSource.Manual
+                        },
+                    appInForeground = fg,
+                )
+                ""
             }
-            ""
-        }
-
-        onReceive("compose.ui:CoordinateOffsets.clear") {
-            onCoordinateOffsetsCleared()
-            ""
-        }
-
-        onReceive("compose.ui:Accessibility.nativeFocusShift") { message ->
-            val active = message == "true"
-            kLog.i("ComposeA11y:", "Messenger nativeFocusShift", active, "id=$id")
-            semanticsOwner?.let {
-                SemanticsOwnerListenerImpl.findMediatorByInstanceId(id, it)?.setNativeFocusActive(active)
+            onReceive("compose.ui:PhysicalKeyboard.changed") { message ->
+                // Read-only sync for IME focus policy; do not force-hide soft keyboard or clear
+                // focus.
+                PhysicalKeyboardState.setConnected(message == "1")
+                ""
             }
-            ""
-        }
-        onReceive(COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY) { _ ->
-            // Owner NodeHandle entered g_nodeHandles; retry ExportTree binds and ensure provider registered.
-            if (id.isNotEmpty()) {
-                AccessibilityExportTreeBindingManager.retryPendingBinds(id)
-                SemanticsOwnerListenerImpl.notifyOwnerFrameNodeReady(id)
-                kLog.d("ComposeA11y:", "ExportTree retry after ownerFrameNodeReady id=$id")
+            onReceive("compose.ui:InputDevice.changed") {
+                // Unfocused HID add/remove may leave a stale IME client; end it.
+                PhysicalKeyboardState.onInputDeviceChanged()
+                ""
             }
-            ""
         }
-        onReceive("compose.ui:LowMemory.notify") { message ->
-            val parts = message.split(',')
-            val raw = parts[0].trim().toIntOrNull() ?: 0
-            val fg = if (parts.size >= 2) parts[1].trim() == "1" else true
-            if (parts[0].trim().toIntOrNull() == null) {
-                kLog.w("LowMemory: Invalid raw level payload, fallback raw=0 message=$message")
-            }
-            if (parts.size < 2) {
-                kLog.w("LowMemory: Foreground flag missing, fallback foreground=true message=$message")
-            }
-            kLog.i(
-                "LowMemory: Messenger compose.ui:LowMemory.notify received id=$id message=$message parsedRaw=$raw parsedForeground=$fg"
-            )
-            LowMemoryMonitor.notifyLowMemoryFromHost(raw, fg)
-            ""
-        }
-        onReceive("compose.ui:PhysicalKeyboard.changed") { message ->
-            // Read-only sync for IME focus policy; do not force-hide soft keyboard or clear focus.
-            PhysicalKeyboardState.setConnected(message == "1")
-            ""
-        }
-        onReceive("compose.ui:InputDevice.changed") {
-            // Unfocused HID add/remove may leave a stale IME client; end it.
-            PhysicalKeyboardState.onInputDeviceChanged()
-            ""
-        }
-    }
 
     override val extras: ExtraStorage by lazy { DefaultExtraStorage() }
 
-    @Volatile
-    internal var presetDensityValue: Float? = null
+    @Volatile internal var presetDensityValue: Float? = null
 
     override val density: Float
         get() = presetDensityValue ?: densityManager.getDensity()
 
     /**
-     * Clears [presetDensityValue] only when the messenger-backed [densityManager.getDensity]
-     * (now authoritative) actually differs from the preset. On a standard device where the
-     * preset equals the real density, this is a no-op (no LocalDensity change, no recompose).
-     * On a display change / split-screen where they differ, the stale preset is cleared so
-     * controller.density returns the real value and the density change is detected.
+     * Clears [presetDensityValue] only when the messenger-backed [densityManager.getDensity] (now
+     * authoritative) actually differs from the preset. On a standard device where the preset equals
+     * the real density, this is a no-op (no LocalDensity change, no recompose). On a display change
+     * / split-screen where they differ, the stale preset is cleared so controller.density returns
+     * the real value and the density change is detected.
      *
-     * Guard: skip the clear when [densityManager.getDensity] returns <= 1f — that is the
-     * default returned when the messenger is not yet wired (PreCompose does not call
-     * host.onAppear / msgService.init). Since the preset is only set when ArkTsContext.Ratio > 1f,
-     * a real density will also be > 1f once the messenger is ready. This prevents a false
-     * "stale" detection at the first deferred apply (where the messenger just became ready
-     * and may still return the 1f default), which would clear the preset, drop controller.density
-     * from the real preset to 1f, and trigger a spurious root recompose.
+     * Guard: skip the clear when [densityManager.getDensity] returns <= 1f — that is the default
+     * returned when the messenger is not yet wired (PreCompose does not call host.onAppear /
+     * msgService.init). Since the preset is only set when ArkTsContext.Ratio > 1f, a real density
+     * will also be > 1f once the messenger is ready. This prevents a false "stale" detection at the
+     * first deferred apply (where the messenger just became ready and may still return the 1f
+     * default), which would clear the preset, drop controller.density from the real preset to 1f,
+     * and trigger a spurious root recompose.
      */
     internal fun clearPresetDensityIfStale() {
         val preset = presetDensityValue
@@ -795,8 +929,8 @@ abstract class BasicArkUIViewController(
     }
 
     /**
-     * Skia: page/surface visibility → [FrameController] native registration.
-     * Invoked only from [androidx.compose.ui.platform.SkiaRendererFrameDispatcher] via lifecycle notify.
+     * Skia: page/surface visibility → [FrameController] native registration. Invoked only from
+     * [androidx.compose.ui.platform.SkiaRendererFrameDispatcher] via lifecycle notify.
      */
     internal fun applyNativeFramePumpPageActive(active: Boolean) {
         if (!active) {
@@ -812,14 +946,17 @@ abstract class BasicArkUIViewController(
         OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
     }
 
-    /** Re-read ArkTS density / font-weight after multitasking (Settings may skip config callback). */
+    /**
+     * Re-read ArkTS density / font-weight after multitasking (Settings may skip config callback).
+     */
     internal fun refreshDensityManagerCacheForForeground() {
         densityManager.resetCache()
     }
 
     /**
      * Runs [action] after ApplicationContext `environment` delivery (~50–100ms after [onPageShow]).
-     * Ability [UIAbilityContext.config] can lag global [Configuration.fontWeightScale] on task switch.
+     * Ability [UIAbilityContext.config] can lag global [Configuration.fontWeightScale] on task
+     * switch.
      */
     internal fun scheduleAfterApplicationConfigurationDelivery(action: () -> Unit) {
         coroutineScope.launch {
@@ -865,10 +1002,11 @@ abstract class BasicArkUIViewController(
         hostLifecycleState = Lifecycle.State.CREATED
         updateEffectiveLifecycleState()
         attachRootColumnOverflowReporter()
-        onWindowStageEventDisposable = windowStageManager.onWindowStageEvent {
-            lastWindowStageEvent = it
-            notifyLifecycleEvent()
-        }
+        onWindowStageEventDisposable =
+            windowStageManager.onWindowStageEvent {
+                lastWindowStageEvent = it
+                notifyLifecycleEvent()
+            }
     }
 
     @CallSuper
@@ -881,6 +1019,10 @@ abstract class BasicArkUIViewController(
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
         detachRootColumnOverflowReporter()
+        // Idempotent volatile write; the interop-hole / router-back teardown paths rely on it so a
+        // destroyed controller stops counting as an active peer. Reversible: onPageShow /
+        // onSurfaceShow set it back to true if the page returns.
+        active = false
         lifecycleDestroyed = true
         hostLifecycleState = Lifecycle.State.DESTROYED
         lifecycleLimits.clear()
@@ -906,10 +1048,11 @@ abstract class BasicArkUIViewController(
         isSurfaceShown = true
         // Resubscribe to window stage events when coming back to foreground
         if (onWindowStageEventDisposable == null) {
-            onWindowStageEventDisposable = windowStageManager.onWindowStageEvent {
-                lastWindowStageEvent = it
-                notifyLifecycleEvent()
-            }
+            onWindowStageEventDisposable =
+                windowStageManager.onWindowStageEvent {
+                    lastWindowStageEvent = it
+                    notifyLifecycleEvent()
+                }
         }
         notifyLifecycleEvent()
         frameController?.requireFrameCallback("page_show")
@@ -933,7 +1076,8 @@ abstract class BasicArkUIViewController(
         isPageVisible = false
         isSurfaceShown = false
         lastWindowStageEvent = null
-        // Unsubscribe during background to avoid stale window stage callbacks bouncing the lifecycle.
+        // Unsubscribe during background to avoid stale window stage callbacks bouncing the
+        // lifecycle.
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
         notifyLifecycleEvent()
@@ -954,45 +1098,47 @@ abstract class BasicArkUIViewController(
             return false
         }
         return dispatchSystemBack(
-            consumeImeBack = {
-                consumeSystemBackBeforeDispatch().also { consumed ->
-                    if (consumed) {
+                consumeImeBack = {
+                    consumeSystemBackBeforeDispatch().also { consumed ->
+                        if (consumed) {
+                            kLog.d(
+                                "ComposeOHOS NavigationEvent consumed controller=$id " +
+                                    "reason=software_keyboard_visible"
+                            )
+                        }
+                    }
+                },
+                navigationEventInputAttached = navigationEventInputAttached,
+                dispatchNavigationEvent = {
+                    runningOnBackPress = true
+                    onBackPressHandled = true
+                    try {
+                        navigationEventInput.backCompleted()
+                    } finally {
+                        runningOnBackPress = false
+                    }
+                    kLog.d(
+                        "ComposeOHOS NavigationEvent completed controller=$id " +
+                            "consumed=$onBackPressHandled"
+                    )
+                    onBackPressHandled
+                },
+                dispatchLegacyBack = {
+                    onBackPressedDispatcher.onBackPressed().also { consumed ->
                         kLog.d(
-                            "ComposeOHOS NavigationEvent consumed controller=$id " +
-                                "reason=software_keyboard_visible"
+                            "ComposeOHOS NavigationEvent legacy-only controller=$id " +
+                                "consumed=$consumed"
                         )
                     }
+                },
+            )
+            .also { consumed ->
+                if (consumed) {
+                    // This callback bypasses ComposeScene, so request a frame to apply state
+                    // writes.
+                    invalidate()
                 }
-            },
-            navigationEventInputAttached = navigationEventInputAttached,
-            dispatchNavigationEvent = {
-                runningOnBackPress = true
-                onBackPressHandled = true
-                try {
-                    navigationEventInput.backCompleted()
-                } finally {
-                    runningOnBackPress = false
-                }
-                kLog.d(
-                    "ComposeOHOS NavigationEvent completed controller=$id " +
-                        "consumed=$onBackPressHandled"
-                )
-                onBackPressHandled
-            },
-            dispatchLegacyBack = {
-                onBackPressedDispatcher.onBackPressed().also { consumed ->
-                    kLog.d(
-                        "ComposeOHOS NavigationEvent legacy-only controller=$id " +
-                            "consumed=$consumed"
-                    )
-                }
-            },
-        ).also { consumed ->
-            if (consumed) {
-                // This callback bypasses ComposeScene, so request a frame to apply state writes.
-                invalidate()
             }
-        }
     }
 
     /** Gives the active surface first chance to consume a system Back before Compose navigation. */
@@ -1013,31 +1159,36 @@ abstract class BasicArkUIViewController(
     }
 
     /**
-     * Hit-tests semantics at [x],[y] in **Compose root / boundsInRoot** space (physical px),
-     * i.e. same coordinates as [androidx.compose.ui.semantics.SemanticsNode.boundsInRoot].
-     * Callers must not pass window-space points; subtract the surface origin if needed (see Ohos hover path).
+     * Hit-tests semantics at [x],[y] in **Compose root / boundsInRoot** space (physical px), i.e.
+     * same coordinates as [androidx.compose.ui.semantics.SemanticsNode.boundsInRoot]. Callers must
+     * not pass window-space points; subtract the surface origin if needed (see Ohos hover path).
      *
-     * If the only resolved target is the composition [rootSemanticsNode] (typical for padding / empty
-     * chrome under a merge root), returns **-1** so exploration does not anchor on the whole-tree root
-     * or bounce to the native shell as a false positive “rootview”.
+     * If the only resolved target is the composition [rootSemanticsNode] (typical for padding /
+     * empty chrome under a merge root), returns **-1** so exploration does not anchor on the
+     * whole-tree root or bounce to the native shell as a false positive “rootview”.
      */
     override fun findNodeIdAt(x: Float, y: Float): Int {
         kLog.i("ComposeA11y findNodeIdAt starting at x=$x, y=$y")
-        val owner = semanticsOwner ?: run {
-            kLog.w("ComposeA11y findNodeIdAt: semanticsOwner is null")
-            return -1
-        }
-        val root = try {
-            owner.rootSemanticsNode
-        } catch (e: Throwable) {
-            kLog.e("ComposeA11y findNodeIdAt: failed to get rootSemanticsNode: ${e.message}")
-            return -1
-        }
+        val owner =
+            semanticsOwner
+                ?: run {
+                    kLog.w("ComposeA11y findNodeIdAt: semanticsOwner is null")
+                    return -1
+                }
+        val root =
+            try {
+                owner.rootSemanticsNode
+            } catch (e: Throwable) {
+                kLog.e("ComposeA11y findNodeIdAt: failed to get rootSemanticsNode: ${e.message}")
+                return -1
+            }
         val rootId = root.id
         val resolved = findHitSemanticsNode(root, x, y, 0)?.id ?: -1
         val hit =
             if (resolved == rootId) {
-                kLog.i("ComposeA11y findNodeIdAt: root-only hit suppressed id=$rootId (empty padding / chrome)")
+                kLog.i(
+                    "ComposeA11y findNodeIdAt: root-only hit suppressed id=$rootId (empty padding / chrome)"
+                )
                 -1
             } else {
                 resolved
@@ -1050,7 +1201,7 @@ abstract class BasicArkUIViewController(
         node: androidx.compose.ui.semantics.SemanticsNode,
         x: Float,
         y: Float,
-        depth: Int
+        depth: Int,
     ): androidx.compose.ui.semantics.SemanticsNode? {
         // 1. Depth guard
         if (depth > 50) {
@@ -1066,31 +1217,53 @@ abstract class BasicArkUIViewController(
         }
 
         // 3. Bounds check
-        val bounds = try { node.boundsInRoot } catch (e: Throwable) { null } ?: return null
+        val bounds =
+            try {
+                node.boundsInRoot
+            } catch (e: Throwable) {
+                null
+            } ?: return null
         if (!bounds.contains(androidx.compose.ui.geometry.Offset(x, y))) {
             return null
         }
-        
-        val nodeName = try {
-            node.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Role) { null }?.toString() ?: "Node"
-        } catch (e: Throwable) { "Node" }
-        
-        kLog.i("ComposeA11y findHitSemanticsNode testing child ${node.id} ($nodeName) bounds=$bounds")
+
+        val nodeName =
+            try {
+                node.config
+                    .getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Role) {
+                        null
+                    }
+                    ?.toString() ?: "Node"
+            } catch (e: Throwable) {
+                "Node"
+            }
+
+        kLog.i(
+            "ComposeA11y findHitSemanticsNode testing child ${node.id} ($nodeName) bounds=$bounds"
+        )
 
         // 4. Safe iteration over children.
-        // Copying children to a local list prevents ConcurrentModificationException/SIGSEGV 
+        // Copying children to a local list prevents ConcurrentModificationException/SIGSEGV
         // if the tree is being mutated on the main thread.
-        val children = try { node.children.toList() } catch (e: Throwable) { emptyList() }
+        val children =
+            try {
+                node.children.toList()
+            } catch (e: Throwable) {
+                emptyList()
+            }
         for (i in children.indices.reversed()) {
             val hit = findHitSemanticsNode(children[i], x, y, depth + 1)
             if (hit != null) return hit
         }
 
         // 5. Fallback to this node if it handles semantics for children or is interactive
-        val isValid = try {
-            node.config.isMergingSemanticsOfDescendants || node.isFocusableForAccessibility
-        } catch (e: Throwable) { false }
-        
+        val isValid =
+            try {
+                node.config.isMergingSemanticsOfDescendants || node.isFocusableForAccessibility
+            } catch (e: Throwable) {
+                false
+            }
+
         return if (isValid) node else null
     }
 
@@ -1111,7 +1284,8 @@ abstract class BasicArkUIViewController(
     private fun dispatchFrame(timestamp: Long, targetTimestamp: Long, recordOnly: Boolean) {
         if (active) {
             val pendingCallbacks = ChoreographerManager.hasPendingCallbacks()
-            // Keep Vsync registered while this frame still has compose/choreographer work; releasing
+            // Keep Vsync registered while this frame still has compose/choreographer work;
+            // releasing
             // early caused require→release ping-pong on multi-instance pages (invalid=true storms).
             if (!invalid && !pendingCallbacks) {
                 frameController?.releaseFrameCallback()
@@ -1124,9 +1298,7 @@ abstract class BasicArkUIViewController(
             if (syncInvalid) {
                 onFrameInner(timestamp, targetTimestamp, recordOnly)
             } else {
-                coroutineScope.launch {
-                    onFrameInner(timestamp, targetTimestamp, recordOnly)
-                }
+                coroutineScope.launch { onFrameInner(timestamp, targetTimestamp, recordOnly) }
             }
         }
     }
@@ -1139,7 +1311,9 @@ abstract class BasicArkUIViewController(
         }
     }
 
-    /** Advances Compose frame-clock callbacks without consuming invalidation or recording a frame. */
+    /**
+     * Advances Compose frame-clock callbacks without consuming invalidation or recording a frame.
+     */
     internal fun dispatchComposeVsyncOnly(timestamp: Long) {
         onComposeVsync(timestamp)
     }
@@ -1155,18 +1329,17 @@ abstract class BasicArkUIViewController(
         if (recordOnly) {
             invalid = false
             drawingTime = timestamp
-            OhosTrace.traceSync(COMPOSE_RECORD_TRACE) {
-                onDraw(null, timestamp, targetTimestamp)
-            }
+            OhosTrace.traceSync(COMPOSE_RECORD_TRACE) { onDraw(null, timestamp, targetTimestamp) }
             return
         }
-        val dispatchNs = when {
-            timestamp <= 0L -> -1L
-            else -> {
-                val d = frameStartNs - timestamp
-                if (d in 0L until FRAME_PIPE_DISPATCH_MAX_NS) d else -1L
+        val dispatchNs =
+            when {
+                timestamp <= 0L -> -1L
+                else -> {
+                    val d = frameStartNs - timestamp
+                    if (d in 0L until FRAME_PIPE_DISPATCH_MAX_NS) d else -1L
+                }
             }
-        }
         val beforePrepareNs = currentNanoTime()
         if (!prepareDraw()) {
             return
@@ -1227,9 +1400,11 @@ abstract class BasicArkUIViewController(
         kLog.d("ArkUIViewController($id) onSurfaceShow active=$active, render=$render")
 
         // Update surface visibility flag.
-        // Do NOT override isPageVisible here — that is controlled exclusively by onPageShow/onPageHide.
+        // Do NOT override isPageVisible here — that is controlled exclusively by
+        // onPageShow/onPageHide.
         // In Tab/Swiper scenarios where onPageShow may not fire, isPageVisible is already true;
-        // in a background scenario onPageHide already set isPageVisible=false so lifecycle stays stopped.
+        // in a background scenario onPageHide already set isPageVisible=false so lifecycle stays
+        // stopped.
         isSurfaceShown = true
         notifyLifecycleEvent()
 
@@ -1256,49 +1431,64 @@ abstract class BasicArkUIViewController(
         active = false
         kLog.d("VsyncOnDemand[id=$id] reason=surface_hide")
         kLog.d("ArkUIViewController($id) onSurfaceHide active=$active, render=$render")
-        // Tab/Swiper may hide surface without onPageHide; page-level hide already scheduled cleanup.
+        // Tab/Swiper may hide surface without onPageHide; page-level hide already scheduled
+        // cleanup.
         if (isPageVisible) {
             onHideCleanupOnce()
         }
     }
 
     private var hideCleanupDone = false
-    /** True when heavy cleanup (Skia+EGL) was deferred because a peer controller was alive at the time. */
-    private var deferredHeavyCleanupNeeded = false
-    /** Set by onPageShow when EGL was not ready; consumed by onSurfaceShow to re-issue invalidate. */
+    /**
+     * True when heavy cleanup (closeRender / releaseEGL) was deferred because a peer controller was
+     * still active ([OhosImageMemoryPolicy.deferHideCloseRenderWhilePeersActive]). Cleared on
+     * [onPageShow] / [onSurfaceShow], or consumed by [triggerDeferredCleanupForInactivePeers].
+     */
+    protected var deferredHeavyCleanupNeeded = false
+    /**
+     * Set by onPageShow when EGL was not ready; consumed by onSurfaceShow to re-issue invalidate.
+     */
     private var pendingInvalidateOnSurfaceShow = false
+
     protected fun onHideCleanupOnce() {
         if (hideCleanupDone || cleanupJob?.isActive == true) {
             return
         }
-        // Heavy tier (Skia DirectContext + releaseEGL) is deferred; light surface drop is native OnSurfaceHide.
+        // Heavy tier (Skia DirectContext + releaseEGL) is deferred; light surface drop is native
+        // OnSurfaceHide.
         kLog.d("ArkUIViewController($id) onHideCleanupOnce, starting 2s delay cleanup job")
         cleanupJob?.cancel()
-        cleanupJob = coroutineScope.launch {
-            delay(2000L)
-            if (!active) {
-                // Light hide already dropped the surface; defer context/DMA teardown while another
-                // Compose instance is alive to avoid tearing down the shared EGL display under a peer.
-                if (BasicArkUIViewController.getControllerCount() > 1) {
+        cleanupJob =
+            coroutineScope.launch {
+                delay(2000L)
+                if (!active) {
+                    // Per-instance heavy cleanup (Skia DirectContext + releaseEGL) is safe while
+                    // peers
+                    // are alive: releaseHideCleanup only resets peers when releaseEgl() reports the
+                    // shared display was actually terminated, otherwise it does a light cache
+                    // refresh
+                    // (see SkiaRendererBackendHooksRegistration: sharedDisplayTerminated).
+                    // Deferring on
+                    // getActiveControllerCount() > 0 blocked reclaim for the common 2-Ability case
+                    // (a
+                    // visible primary + a hidden secondary) and batched N hide cleanups into the
+                    // next
+                    // peer destroy, where they ran serially on Konan_main and blew the 6s deadline.
+                    kLog.d("ArkUIViewController($id) cleanup job triggered after 2s delay")
+                    onHideCleanup()
+                } else {
                     kLog.d(
-                        "ArkUIViewController($id) skip heavy cleanup: " +
-                            "${BasicArkUIViewController.getControllerCount()} controllers remain; will retry on peer destroy"
+                        "ArkUIViewController($id) cleanup job cancelled because page is active again (active=$active)"
                     )
-                    // Do NOT set hideCleanupDone here; mark deferred so peer's onSurfaceDestroyed can trigger us.
-                    deferredHeavyCleanupNeeded = true
-                    return@launch
                 }
-                kLog.d("ArkUIViewController($id) cleanup job triggered after 2s delay")
-                onHideCleanup()
-            } else {
-                kLog.d("ArkUIViewController($id) cleanup job cancelled because page is active again (active=$active)")
             }
-        }
     }
 
     open fun onHideCleanup() {
         if (active) {
-            kLog.d("ArkUIViewController($id) onHideCleanup: aborting cleanup because controller is active again")
+            kLog.d(
+                "ArkUIViewController($id) onHideCleanup: aborting cleanup because controller is active again"
+            )
             return
         }
         kLog.d("ArkUIViewController($id) onHideCleanupReleaseEGL")
@@ -1307,8 +1497,7 @@ abstract class BasicArkUIViewController(
         }
         // mode=both Core registers Skia hooks globally, but Fusion runtime has no Skia
         // DirectContext — drainOhosSurfaceBufferReleases during hide cleanup SIGSEGVs.
-        val hook =
-            if (isFusionRenderer()) null else SelfRenderBackendHooks.releaseHideCleanup
+        val hook = if (isFusionRenderer()) null else SelfRenderBackendHooks.releaseHideCleanup
         try {
             if (hook != null) {
                 hook.invoke(id, releaseEgl)
@@ -1321,37 +1510,75 @@ abstract class BasicArkUIViewController(
         }
     }
 
+    override fun onFinalize() {
+        // napi Finalizer without aboutToDisappear / SurfaceDestroyed: still drop renderMap.
+        disposeAnything()
+        super.onFinalize()
+    }
+
     override fun onSurfaceDestroyed() {
         super.onSurfaceDestroyed()
         // Before tearing this instance down, give any peer controllers that previously deferred
         // their heavy cleanup (due to multi-instance) a chance to run it now.
         triggerDeferredCleanupForInactivePeers()
-        disposeAnything()
+        // A destroyed surface does not mean the page is gone: dropping the XComponent node is how
+        // the app asks ArkUI to reclaim its dmabuf buffers on page hide, and the same controller is
+        // rebuilt afterwards. Tearing it down here wiped the ViewModel and composition, leaving the
+        // rebuilt node with nothing to draw (white screen on back navigation). Only drop the
+        // GPU-side targets; the real dispose still runs from aboutToDisappear / onFinalize.
+        releaseSurfaceTargetsOnly()
     }
 
     /**
-     * When a peer controller is destroyed, its departure may reduce getControllerCount() to 1.
-     * Any remaining inactive controller that set [deferredHeavyCleanupNeeded] can now safely
-     * run heavy cleanup (Skia + EGL release) without risking shared EGL display teardown.
-     *
-     * Heavy cleanup (Skia DirectContext + releaseEGL) is off-loaded to each peer's own coroutine
-     * scope so we never block the onSurfaceDestroyed callback thread.
+     * Releases the EGL surface and the Skia surface targets while keeping this controller, its
+     * ViewModel store and its composition alive, so a rebuilt XComponent can render again.
      */
-    private fun triggerDeferredCleanupForInactivePeers() {
+    private fun releaseSurfaceTargetsOnly() {
+        val releaseEgl: () -> Boolean = {
+            render?.let { androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(it) } ?: false
+        }
+        try {
+            // mode=both Core registers Skia hooks globally, but Fusion runtime has no Skia
+            // DirectContext — draining OhosSurfaceBuffer there SIGSEGVs (same as onHideCleanup).
+            val hook = if (isFusionRenderer()) null else SelfRenderBackendHooks.releaseHideCleanup
+            if (hook != null) {
+                hook.invoke(id, releaseEgl)
+            } else {
+                releaseEgl()
+            }
+            kLog.i(
+                "ArkUIViewController($id) onSurfaceDestroyed: surface targets released, controller kept alive"
+            )
+        } catch (t: Throwable) {
+            kLog.e("ArkUIViewController($id) releaseSurfaceTargetsOnly failed: ${t.message}", t)
+        }
+    }
+
+    /**
+     * When a peer is destroyed, retry heavy cleanup for inactive peers that deferred while
+     * `activeCount > 1` (MultiInstance). [ComposeArkUIViewContainer.onHideCleanup] only defers in
+     * that multi-active case; with a single active top page the retry proceeds to closeRender.
+     *
+     * Off-loaded to each peer's coroutine scope so we never block the destroy callback thread.
+     *
+     * `protected` so [androidx.compose.ui.window.ComposeArkUIViewContainer].aboutToDisappear can
+     * also retry peers that deferred while a sibling was alive.
+     */
+    protected fun triggerDeferredCleanupForInactivePeers() {
         // Snapshot the map values under lock to avoid ConcurrentModificationException.
-        val peers = synchronized(controllerMapLock) {
-            controllerMap.values.toList()
-        }.filter { it !== this && !it.active && it.deferredHeavyCleanupNeeded }
+        val peers =
+            synchronized(controllerMapLock) { controllerMap.values.toList() }
+                .filter { it !== this && !it.active && it.deferredHeavyCleanupNeeded }
         if (peers.isEmpty()) return
-        kLog.d("ArkUIViewController($id) onSurfaceDestroyed: triggering deferred cleanup for ${peers.size} inactive peer(s)")
+        kLog.d(
+            "ArkUIViewController($id) onSurfaceDestroyed: triggering deferred cleanup for ${peers.size} inactive peer(s)"
+        )
         for (peer in peers) {
             peer.deferredHeavyCleanupNeeded = false
             kLog.d("ArkUIViewController($id) triggering deferred onHideCleanup for peer ${peer.id}")
             // Launch in the peer's own scope to avoid blocking the onSurfaceDestroyed callback
             // thread with the heavy Skia+EGL teardown (which may call glFinish internally).
-            peer.coroutineScope.launch {
-                peer.onHideCleanup()
-            }
+            peer.coroutineScope.launch { peer.onHideCleanup() }
         }
     }
 
@@ -1361,8 +1588,53 @@ abstract class BasicArkUIViewController(
 
     override fun isActive(): Boolean = active
 
+    /** True after [disposeAnything] runs once; a repeated onSurfaceDestroyed is a no-op. */
+    private var anythingDisposed = false
+
+    /**
+     * Drop the owned native XComponentRender while disposing this controller. Run hide cleanup
+     * first so EGL/surface is quiet, then delete; reversing that order can leave ArkUI reading a
+     * dirty surface on a later frame.
+     */
     @OptIn(ExperimentalForeignApi::class)
-    private fun disposeAnything() {
+    protected fun destroyOwnedXComponentRenderOnDisappear() {
+        active = false
+        cleanupJob?.cancel()
+        cleanupJob = null
+        if (!hideCleanupDone) {
+            try {
+                onHideCleanup()
+            } catch (t: Throwable) {
+                kLog.e(
+                    "ArkUIViewController($id) destroyOwned sync onHideCleanup failed: ${t.message}",
+                    t,
+                )
+            }
+        }
+        frameController?.dispose()
+        frameController = null
+        val owned = render
+        render = null
+        if (owned != null) {
+            OhosNativeDvsync.releaseForRender(owned)
+            // destroyRender also removes the ArkUIViewController(id) entry.
+            androidx_compose_ui_arkui_utils_xcomponent_destroyRender(owned)
+            retainedRender = null
+        } else if (id.isNotEmpty()) {
+            // render is already gone; native controllerMap may still hold the id.
+            memScoped { androidx_compose_ui_arkui_utils_xcomponent_unbindController(id.cstr.ptr) }
+        }
+        kLog.d("ArkUIViewController($id) destroyOwnedXComponentRenderOnDisappear")
+    }
+
+    @OptIn(ExperimentalForeignApi::class)
+    protected fun disposeAnything() {
+        if (anythingDisposed) return
+        anythingDisposed = true
+        kLog.i("CMP.ControllerRegistry.Dispose id=$id begin")
+        // Lean A: parent teardown sweeps hole-bound nested Compose (stress / nested_scroll)
+        // if VIEW_REMOVED / onRelease was skipped (BuilderNode). Idempotent with hole release.
+        androidx.compose.ui.interop.InteropEmbeddedComposeRegistry.releaseChildrenOf(id)
         detachRootColumnOverflowReporter()
         active = false
         clearTraceChainsForController(this.id)
@@ -1390,18 +1662,58 @@ abstract class BasicArkUIViewController(
         foreRootView = null
         touchableRootView?.dispose()
         touchableRootView = null
-        render?.let { OhosNativeDvsync.releaseForRender(it) }
-        frameController?.dispose()
-        frameController = null
-        render = null
+        // Controller dispose must also drop the native render: controllerMap holds a strong
+        // ref, so the napi finalizer never runs. destroyOwned covers releaseForRender /
+        // frameController.dispose / null render / delete — do not repeat that here.
+        destroyOwnedXComponentRenderOnDisappear()
         env = null
         unregisterController()
         SelfRenderBackendHooks.disposeControllerSession?.invoke(this.id)
     }
 
+    /**
+     * Classic pop: release this controller and its composition without waiting for the napi
+     * finalizer. controllerMap keeps a strong reference, so the finalizer never runs and each page
+     * visit leaks one controller.
+     */
+    fun disposeOnDetach() {
+        kLog.i("CMP.ControllerRegistry.DisposeOnDetach id=$id")
+        disposeAnything()
+    }
 
     internal fun prepareDraw(): Boolean =
-        if (render == null) false else androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(render)
+        if (render == null) false
+        else androidx_compose_ui_arkui_utils_xcomponent_prepareDraw(render)
+
+    /**
+     * Hide/teardown-only EGL bind for GPU unlock purge + DMA drain. [prepareDraw] returns false
+     * after [MarkTeardownPendingForHide]; this still makeCurrents (window surface if alive, else
+     * surfaceless) without recreating EGL. Do **not** use for frames.
+     */
+    internal fun prepareDrawForGpuTeardown(): Boolean {
+        val handle = render ?: retainedRender
+        if (handle == null) {
+            return false
+        }
+        if (androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(handle)) {
+            return false
+        }
+        return androidx_compose_ui_arkui_utils_xcomponent_bindForGpuTeardown(handle)
+    }
+
+    /** True when this controller's EGL context is current on the calling thread. */
+    internal fun isEglCurrent(): Boolean =
+        render?.let { androidx_compose_ui_arkui_utils_xcomponent_isEglCurrent(it) } == true
+
+    /**
+     * Unbind this controller's EGL context if it is current on the calling thread. Serial→parallel
+     * resume must call this on Main before the render thread prepareDraw, otherwise eglMakeCurrent
+     * fails with EGL_BAD_ACCESS (context still current on Main).
+     */
+    internal fun releaseEglCurrent() {
+        val r = render ?: return
+        androidx_compose_ui_arkui_utils_xcomponent_releaseCurrent(r)
+    }
 
     /**
      * Mirrors native [isEglReady] into [OhosSkiaDirectContextRegistry] without waiting for the
@@ -1412,12 +1724,22 @@ abstract class BasicArkUIViewController(
     }
 
     /**
-     * Skia-only: ensures native EGL is current before Skia `makeFromOhosSurfaceBuffer` import.
-     * Used by [androidx.compose.ui.platform.SkiaGlImportSession] via [prepareGlForDmaImport].
+     * Skia-only: ensures native EGL is current before Skia `makeFromOhosSurfaceBuffer` import. Used
+     * by [androidx.compose.ui.platform.SkiaGlImportSession] via [prepareGlForDmaImport].
+     *
+     * Falls back to [prepareDrawForGpuTeardown] when [allowTeardownBind] and EGL is no longer
+     * drawable: the DMA release-queue drain and the deep GPU purge run on the GL owner *after* hide
+     * has released the surface, where [prepareDraw] is false by contract — returning false there
+     * made every hide-phase drain a no-op (`withGlOwnerForDmaImport ensureReady failed`, 84/84 in
+     * the 20261023 capture). The teardown bind makeCurrents without recreating EGL (surfaceless
+     * when the window surface is gone), which is what a drain needs. Import callers keep the strict
+     * path: this fallback is never valid for a frame.
      */
-    internal fun prepareGlForSkiaImport(): Boolean {
-        if (render == null || !isEglReady()) return false
-        return prepareDraw()
+    internal fun prepareGlForSkiaImport(allowTeardownBind: Boolean = false): Boolean {
+        if (render == null) return false
+        if (isEglReady() && prepareDraw()) return true
+        if (!allowTeardownBind) return false
+        return prepareDrawForGpuTeardown()
     }
 
     internal fun finishDraw(): Boolean =
@@ -1425,26 +1747,28 @@ abstract class BasicArkUIViewController(
 
     private fun notifyLifecycleEvent() {
         val windowStageEvent = lastWindowStageEvent
-        hostLifecycleState = when {
-            !isPageShown -> Lifecycle.State.CREATED
-            windowStageEvent == null -> Lifecycle.State.RESUMED
-            windowStageEvent == WindowStageEvent.SHOWN ||
-                windowStageEvent == WindowStageEvent.RESUMED ||
-                windowStageEvent == WindowStageEvent.ACTIVE -> Lifecycle.State.RESUMED
-            windowStageEvent == WindowStageEvent.INACTIVE ||
-                windowStageEvent == WindowStageEvent.PAUSED -> Lifecycle.State.STARTED
-            else -> Lifecycle.State.CREATED
-        }
+        hostLifecycleState =
+            when {
+                !isPageShown -> Lifecycle.State.CREATED
+                windowStageEvent == null -> Lifecycle.State.RESUMED
+                windowStageEvent == WindowStageEvent.SHOWN ||
+                    windowStageEvent == WindowStageEvent.RESUMED ||
+                    windowStageEvent == WindowStageEvent.ACTIVE -> Lifecycle.State.RESUMED
+                windowStageEvent == WindowStageEvent.INACTIVE ||
+                    windowStageEvent == WindowStageEvent.PAUSED -> Lifecycle.State.STARTED
+                else -> Lifecycle.State.CREATED
+            }
         updateEffectiveLifecycleState()
     }
 
     private fun updateEffectiveLifecycleState() {
         val limitState = lifecycleLimits.values.minOrNull() ?: Lifecycle.State.RESUMED
-        val effectiveState = if (lifecycleDestroyed) {
-            Lifecycle.State.DESTROYED
-        } else {
-            minOf(hostLifecycleState, limitState)
-        }
+        val effectiveState =
+            if (lifecycleDestroyed) {
+                Lifecycle.State.DESTROYED
+            } else {
+                minOf(hostLifecycleState, limitState)
+            }
         if (lifecycle.currentState != effectiveState) {
             lifecycleRegistry.currentState = effectiveState
         }
@@ -1462,9 +1786,8 @@ abstract class BasicArkUIViewController(
 
 private const val InvalidLifecycleLimitToken = 0L
 
-private class LifecycleLimitHandleImpl(
-    private var disposeAction: (() -> Unit)?,
-) : LifecycleLimitHandle {
+private class LifecycleLimitHandleImpl(private var disposeAction: (() -> Unit)?) :
+    LifecycleLimitHandle {
     override fun dispose() {
         val action = disposeAction ?: return
         disposeAction = null
@@ -1489,7 +1812,7 @@ fun _ArkUIViewController_setEnv(controllerRef: COpaquePointer, env: napi_env) {
     try {
         // LocaleProvider is not registered yet; refresh via invalidate after setLocale.
         OhosTextPlatformProviderRegistry.registerTextPlatformProvider(
-            OhosNapiTextPlatformProvider(),
+            OhosNapiTextPlatformProvider()
         )
     } catch (e: Exception) {
         // fallback in NativePlatformLocale and NativeStringDelegate
@@ -1528,23 +1851,39 @@ fun _ArkUIViewController_setMessenger(controllerRef: COpaquePointer, messenger: 
 }
 
 @InternalComposeApi
-fun _ArkUIViewController_setLocaleAndStringProvider(controllerRef: COpaquePointer, provider: napi_value) {
+fun _ArkUIViewController_setLocaleAndStringProvider(
+    controllerRef: COpaquePointer,
+    provider: napi_value,
+) {
     JsEnv.registerLocaleAndStringProvider(provider)
     OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
 }
 
 @InternalComposeApi
-fun _ArkUIViewController_sendMessage(controllerRef: COpaquePointer, type: String, message: String): String? =
+fun _ArkUIViewController_sendMessage(
+    controllerRef: COpaquePointer,
+    type: String,
+    message: String,
+): String? =
     try {
         controllerRef.getController()?.messenger?.handle(type, message)
     } finally {
-        // JS APIs like getWindowDecorVisible throw on phones; must not leak pending exceptions to ArkTS.
+        // JS APIs like getWindowDecorVisible throw on phones; must not leak pending exceptions to
+        // ArkTS.
         clearNapiException()
     }
 
 @InternalComposeApi
-fun _ArkUIViewController_setXComponentRender(controllerRef: COpaquePointer, render: COpaquePointer) {
-    controllerRef.getController()?.render = render
+fun _ArkUIViewController_setXComponentRender(
+    controllerRef: COpaquePointer,
+    render: COpaquePointer?,
+) {
+    controllerRef.getController()?.let {
+        it.render = render
+        if (render != null) {
+            it.retainedRender = render
+        }
+    }
 }
 
 @InternalComposeApi
@@ -1556,7 +1895,7 @@ fun _ArkUIViewController_setRootView(
     controllerRef: COpaquePointer,
     backRootView: napi_value,
     foreRootView: napi_value,
-    touchableRootView: napi_value
+    touchableRootView: napi_value,
 ) {
     controllerRef.getController()?.backRootView = ArkUIRootView(backRootView)
     controllerRef.getController()?.foreRootView = ArkUIRootView(foreRootView)
@@ -1588,20 +1927,18 @@ fun _ArkUIViewController_acquireLifecycleLimit(
     controllerRef: COpaquePointer,
     maxStateOrdinal: Int,
 ): Long {
-    val maxState = when (maxStateOrdinal) {
-        2 -> Lifecycle.State.CREATED
-        3 -> Lifecycle.State.STARTED
-        else -> return InvalidLifecycleLimitToken
-    }
+    val maxState =
+        when (maxStateOrdinal) {
+            2 -> Lifecycle.State.CREATED
+            3 -> Lifecycle.State.STARTED
+            else -> return InvalidLifecycleLimitToken
+        }
     return controllerRef.getController()?.acquireLifecycleLimitToken(maxState)
         ?: InvalidLifecycleLimitToken
 }
 
 @InternalComposeApi
-fun _ArkUIViewController_releaseLifecycleLimit(
-    controllerRef: COpaquePointer,
-    token: Long,
-) {
+fun _ArkUIViewController_releaseLifecycleLimit(controllerRef: COpaquePointer, token: Long) {
     controllerRef.getController()?.releaseLifecycleLimitToken(token)
 }
 
@@ -1615,13 +1952,19 @@ fun _ArkUIViewController_onBackPress(controllerRef: COpaquePointer): Boolean =
     controllerRef.getController()?.onBackPress() ?: false
 
 @InternalComposeApi
+fun _ArkUIViewController_disposeOnDetach(controllerRef: COpaquePointer) {
+    controllerRef.getController()?.disposeOnDetach()
+}
+
+@InternalComposeApi
 fun _ArkUIViewController_onSurfaceCreated(
     controllerRef: COpaquePointer,
     xcomponentPtr: COpaquePointer?,
     width: Int,
-    height: Int
+    height: Int,
 ) {
-    // Unified render path (RenderNode) invokes onSurfaceCreated from ArkTS without a real XComponent pointer (nullptr).
+    // Unified render path (RenderNode) invokes onSurfaceCreated from ArkTS without a real
+    // XComponent pointer (nullptr).
     // Self-render path (XComponent/GL) provides a valid native XComponent pointer.
     // Ace may invoke this from PostSyncTask (non-main thread). StableRef/Compose must run on main.
     // Post to main and return immediately to avoid SIGSEGV from cross-thread access.
@@ -1653,8 +1996,9 @@ fun _ArkUIViewController_onSurfaceChanged(
     val controller = controllerRef.getController() ?: return SurfaceChangeDisposed
     if (
         controller is ComposeArkUIViewContainer &&
-        (controller.surfaceCallbacksClosed || controller.nativeSurfaceHasBeenDestroyed)
-    ) return SurfaceChangeDisposed
+            (controller.surfaceCallbacksClosed || controller.nativeSurfaceHasBeenDestroyed)
+    )
+        return SurfaceChangeDisposed
     return try {
         controller.onSurfaceChanged(width, height)
         SurfaceChangeSuccess
@@ -1683,29 +2027,57 @@ fun _ArkUIViewController_onSurfaceHide(controllerRef: COpaquePointer) {
     controllerRef.getController()?.onSurfaceHide()
 }
 
+private val onSurfaceDestroyedProbeCount = kotlin.concurrent.AtomicInt(0)
+private val onFinalizeProbeCount = kotlin.concurrent.AtomicInt(0)
+
 @InternalComposeApi
 fun _ArkUIViewController_onSurfaceDestroyed(controllerRef: COpaquePointer) {
-    val disposableRef = controllerRef
-        .asStableRef<DisposableRef<BasicArkUIViewController>>()
-        .get()
-    val controller = disposableRef.get()
+    val seq = onSurfaceDestroyedProbeCount.addAndGet(1)
+    kLog.d("CMP.LifecycleProbe: _ArkUIViewController_onSurfaceDestroyed entry! seq=$seq")
+    // Do not bare-read asStableRef: after aboutToDisappear teardown, onFinalize may already
+    // have disposed it and a direct read SIGSEGVs (SEGV_ACCERR). getController() checks
+    // activeControllerRefs before touching StableRef.
+    val controller = controllerRef.getController()
     try {
         controller?.onSurfaceDestroyed()
     } catch (throwable: Throwable) {
-        println("ComposeOHOS ArkUIViewController surfaceDestroyed failed message=${throwable.message}")
+        println(
+            "ComposeOHOS ArkUIViewController surfaceDestroyed failed message=${throwable.message}"
+        )
         throwable.printStackTrace()
+    }
+    // Native deletes the XComponentRender after this returns. Null the Kotlin pointer first so a
+    // later hide-cleanup does not call releaseEGL on the freed address.
+    controller?.render = null
+    // Page-hide unmount keeps the Skia scene. Dropping the StableRef here made the remounted
+    // XComponent unable to find the composition (white screen on back). Real teardown still
+    // disposes the ref: aboutToDisappear sets surfaceCallbacksClosed, Fusion disposes the mediator.
+    val container = controller as? androidx.compose.ui.window.ComposeArkUIViewContainer
+    val keepForRemount =
+        container != null && !container.surfaceCallbacksClosed && container.mediator != null
+    if (keepForRemount) {
+        kLog.i(
+            "ArkUIViewController(${container.id}) onSurfaceDestroyed: controller kept for remount"
+        )
+        return
+    }
+    try {
+        controller?.unregisterController()
     } finally {
-        try {
-            controller?.unregisterController()
-        } finally {
-            // Release DisposableRef's reference even when native surface cleanup fails.
-            disposableRef.dispose()
+        val wasActive =
+            synchronized(activeControllerLock) { activeControllerRefs.remove(controllerRef) }
+        if (wasActive) {
+            controllerRef.asStableRef<DisposableRef<BasicArkUIViewController>>().dispose()
         }
     }
 }
 
 @InternalComposeApi
-fun _ArkUIViewController_onFrame(controllerRef: COpaquePointer, timestamp: Long, targetTimestamp: Long) {
+fun _ArkUIViewController_onFrame(
+    controllerRef: COpaquePointer,
+    timestamp: Long,
+    targetTimestamp: Long,
+) {
     OhosTrace.increaseVsyncId()
     val controller = controllerRef.getController()
     OhosTrace.traceSync("ArkUIViewController:onFrame") {
@@ -1753,31 +2125,31 @@ fun _ArkUIViewController_dispatchComposeKeyEvent(
     nativeAction: Int,
     modifierKeyStates: Long,
 ): Boolean =
-    controllerRef.getController()?.dispatchComposeKeyEvent(keyCode, nativeAction, modifierKeyStates) ?: false
+    controllerRef.getController()?.dispatchComposeKeyEvent(keyCode, nativeAction, modifierKeyStates)
+        ?: false
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchTouchEvent(
     controllerRef: COpaquePointer,
     nativeTouchEvent: napi_value,
-    ignoreInteropView: Boolean
+    ignoreInteropView: Boolean,
 ): Boolean =
     OhosTrace.traceSync("ArkUIViewController:dispatchTouchEvent") {
-        controllerRef.getController()?.dispatchTouchEvent(nativeTouchEvent, ignoreInteropView) ?: false
+        controllerRef.getController()?.dispatchTouchEvent(nativeTouchEvent, ignoreInteropView)
+            ?: false
     }
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchComposeMouseEvent(
     controllerRef: COpaquePointer,
     nativeMouseEvent: napi_value,
-): Boolean =
-    controllerRef.getController()?.dispatchComposeMouseEvent(nativeMouseEvent) ?: false
+): Boolean = controllerRef.getController()?.dispatchComposeMouseEvent(nativeMouseEvent) ?: false
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchComposePinchEvent(
     controllerRef: COpaquePointer,
     nativePinchEvent: napi_value,
-): Boolean =
-    controllerRef.getController()?.dispatchComposePinchEvent(nativePinchEvent) ?: false
+): Boolean = controllerRef.getController()?.dispatchComposePinchEvent(nativePinchEvent) ?: false
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchMouseEvent(controllerRef: COpaquePointer) {
@@ -1794,16 +2166,13 @@ fun _ArkUIViewController_keyboardWillShow(controllerRef: COpaquePointer, keyboar
     val controller = controllerRef.getController()
     val controllerId = controller?.id
     if (controllerId != null) {
-        val oldToken = synchronized(syncRefreshTraceLock) {
-            keyboardTraceChains.remove(controllerId)
-        }
+        val oldToken =
+            synchronized(syncRefreshTraceLock) { keyboardTraceChains.remove(controllerId) }
         if (oldToken != null) {
             OhosTrace.endChain(oldToken)
         }
         val token = OhosTrace.beginChain("compose:text_input:ime_visibility_lifecycle")
-        synchronized(syncRefreshTraceLock) {
-            keyboardTraceChains[controllerId] = token
-        }
+        synchronized(syncRefreshTraceLock) { keyboardTraceChains[controllerId] = token }
     }
     OhosTrace.traceValue("compose:text_input:ime_height", keyboardHeight.toLong())
     controller?.keyboardWillShow(keyboardHeight)
@@ -1814,9 +2183,7 @@ fun _ArkUIViewController_keyboardWillHide(controllerRef: COpaquePointer) {
     val controller = controllerRef.getController()
     val controllerId = controller?.id
     if (controllerId != null) {
-        val token = synchronized(syncRefreshTraceLock) {
-            keyboardTraceChains.remove(controllerId)
-        }
+        val token = synchronized(syncRefreshTraceLock) { keyboardTraceChains.remove(controllerId) }
         if (token != null) {
             OhosTrace.endChain(token)
         }
@@ -1848,9 +2215,8 @@ fun _ArkUIViewController_cancelSyncRefresh(controllerRef: COpaquePointer, refres
         val controllerId = controller?.id
         if (refreshId >= 0 && controllerId != null) {
             val traceKey = syncRefreshTraceKey(controllerId, refreshId)
-            val token = synchronized(syncRefreshTraceLock) {
-                syncRefreshTraceChains.remove(traceKey)
-            }
+            val token =
+                synchronized(syncRefreshTraceLock) { syncRefreshTraceChains.remove(traceKey) }
             if (token != null) {
                 OhosTrace.endChain(token)
             }
@@ -1885,13 +2251,14 @@ fun _ArkUIViewController_findNodeIdAt(controllerRef: COpaquePointer, x: Float, y
 
 @InternalComposeApi
 fun _ArkUIViewController_onFinalize(controllerRef: COpaquePointer) {
+    val seq = onFinalizeProbeCount.addAndGet(1)
+    kLog.d("CMP.LifecycleProbe: _ArkUIViewController_onFinalize entry! seq=$seq")
     val controller = controllerRef.getController()
     controller?.onFinalize()
     controller?.unregisterController()
     // Release StableRef's reference to DisposableRef.
-    val wasActive = synchronized(activeControllerLock) {
-        activeControllerRefs.remove(controllerRef)
-    }
+    val wasActive =
+        synchronized(activeControllerLock) { activeControllerRefs.remove(controllerRef) }
     if (wasActive) {
         controllerRef.asStableRef<DisposableRef<BasicArkUIViewController>>().dispose()
     }
@@ -1899,17 +2266,24 @@ fun _ArkUIViewController_onFinalize(controllerRef: COpaquePointer) {
 
 /**
  * Provider for the global ArkTS pixel ratio (vp2px(1.0)). Registered by the Fusion source set
- * (FusionRendererRegistration) via `ArkTsContext.Ratio`. Null in Skia-only builds where the
- * Fusion KLIB (which provides ArkTsContext) is not linked — the caller falls back to 1f.
+ * (FusionRendererRegistration) via `ArkTsContext.Ratio`. Null in Skia-only builds where the Fusion
+ * KLIB (which provides ArkTsContext) is not linked — the caller falls back to 1f.
  */
 var arkTsRatioProvider: (() -> Float)? = null
 
 /**
- * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer-specific resources.
- * Defers renderNode + frameMgr creation to the framework side so the developer doesn't need to pass them.
+ * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer-specific
+ * resources. Defers renderNode + frameMgr creation to the framework side so the developer doesn't
+ * need to pass them.
  */
 @InternalComposeApi
-fun _ArkUIViewController_initFusionRendererNodeImpl(controllerRef: COpaquePointer, enableCApi: Boolean, rootContent: napi_value?, frameMgr: napi_value?, isPreCompose: Boolean) {
+fun _ArkUIViewController_initFusionRendererNodeImpl(
+    controllerRef: COpaquePointer,
+    enableCApi: Boolean,
+    rootContent: napi_value?,
+    frameMgr: napi_value?,
+    isPreCompose: Boolean,
+) {
     val controller = controllerRef.getController() ?: return
     (controller as? ComposeArkUIViewContainer)?.let { container ->
         container.initLtpoFrameRateController(frameMgr)
@@ -1947,11 +2321,18 @@ fun _ArkUIViewController_setFusionRendererRootNode(
 }
 
 /**
- * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer context (global, idempotent).
- * Registers JS class constructors, vp2px ratio, and CAPIFixed flag for RenderNode creation.
+ * Called from ArkTS FusionRendererCompose.aboutToAppear() to initialize FusionRenderer context
+ * (global, idempotent). Registers JS class constructors, vp2px ratio, and CAPIFixed flag for
+ * RenderNode creation.
  */
 @InternalComposeApi
-fun _InitJsRenderNodeContext(env: napi_env, nodeConstructor: napi_value, statusModifyConstructor: napi_value, ratio: Double, fixed: Boolean) {
+fun _InitJsRenderNodeContext(
+    env: napi_env,
+    nodeConstructor: napi_value,
+    statusModifyConstructor: napi_value,
+    ratio: Double,
+    fixed: Boolean,
+) {
     JsRenderNodeBridge.tryInit(env, nodeConstructor, statusModifyConstructor, ratio, fixed)
 }
 
@@ -1961,15 +2342,14 @@ internal const val COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC = "compose.ui:Accessibi
 /** ArkTS → Kotlin：XComponent/Fusion root FrameNode 已登记为 ExportTree Bind owner，可重试 pending binds。 */
 internal const val COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY =
     "compose.ui:Accessibility.ownerFrameNodeReady"
-internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED = "compose.ui:Accessibility.notifyPageChanged"
+internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED =
+    "compose.ui:Accessibility.notifyPageChanged"
 
 /** ArkTS → Kotlin：剪贴板读权限弹窗前主动失焦，避免华为 IME 在权限窗后僵尸态。 */
 internal const val COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION =
     "compose.ui:Ime.proactiveClearFocusBeforePasteboardPermission"
 
-/**
- * ArkTS 载荷：旧版 `true`/`false`，或新版 `enabled;extensionCount;source`（source 如 appear、foreground）。
- */
+/** ArkTS 载荷：旧版 `true`/`false`，或新版 `enabled;extensionCount;source`（source 如 appear、foreground）。 */
 internal data class AccessibilityEnabledPayload(
     val enabled: Boolean,
     val extensionCount: Int,
@@ -1977,7 +2357,7 @@ internal data class AccessibilityEnabledPayload(
     val screenReaderEnabled: Boolean = false,
     val animationReduceEnabled: Boolean = false,
     val touchMode: Int = 0,
-    val seniorModeEnabled: Boolean = false
+    val seniorModeEnabled: Boolean = false,
 )
 
 private fun parseAccessibilitySetEnabledMessage(message: String): AccessibilityEnabledPayload {
@@ -1993,16 +2373,20 @@ private fun parseAccessibilitySetEnabledMessage(message: String): AccessibilityE
     val touchMode = parts.getOrNull(5)?.toIntOrNull() ?: 0
     val seniorMode = parts.getOrNull(6) == "true"
     return AccessibilityEnabledPayload(
-        enabled, extensionCount, source, screenReader, animationReduce, touchMode, seniorMode
+        enabled,
+        extensionCount,
+        source,
+        screenReader,
+        animationReduce,
+        touchMode,
+        seniorMode,
     )
 }
 
 // Create a StableRef<DisposableRef<BasicArkUIViewController>> opaque pointer.
 internal inline fun BasicArkUIViewController.createControllerRef(): COpaquePointer {
     val ref = StableRef.create(DisposableRef(this)).asCPointer()
-    synchronized(activeControllerLock) {
-        activeControllerRefs.add(ref)
-    }
+    synchronized(activeControllerLock) { activeControllerRefs.add(ref) }
     return ref
 }
 

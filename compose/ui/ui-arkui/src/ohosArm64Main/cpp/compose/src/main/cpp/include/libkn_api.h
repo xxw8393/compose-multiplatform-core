@@ -44,6 +44,7 @@ extern void* androidx_compose_ui_arkui_ArkUIViewController_getXComponentRender(v
 extern void androidx_compose_ui_arkui_ArkUIViewController_keyboardWillHide(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_keyboardWillShow(void* controllerRef, KFloat keyboardHeight);
 extern KBoolean androidx_compose_ui_arkui_ArkUIViewController_onBackPress(void* controllerRef);
+extern void androidx_compose_ui_arkui_ArkUIViewController_disposeOnDetach(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onFinalize(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onFocusEvent(void* controllerRef);
 extern void androidx_compose_ui_arkui_ArkUIViewController_onFrame(void* controllerRef, KLong timestamp, KLong targetTimestamp);

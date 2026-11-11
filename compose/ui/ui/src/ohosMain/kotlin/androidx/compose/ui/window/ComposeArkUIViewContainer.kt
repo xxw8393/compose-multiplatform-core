@@ -19,37 +19,52 @@
     androidx.compose.runtime.ExperimentalComposeApi::class,
     androidx.compose.runtime.InternalComposeApi::class,
     androidx.compose.ui.ExperimentalComposeUiApi::class,
-    androidx.compose.ui.InternalComposeUiApi::class
+    androidx.compose.ui.InternalComposeUiApi::class,
 )
+
 package androidx.compose.ui.window
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
+import androidx.compose.runtime.CompositionLocalContext
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.ExperimentalComposeApi
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.LocalSystemTheme
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION
-import androidx.compose.ui.arkui.mediaquery.LocalMediaQueryManager
-import androidx.compose.ui.arkui.mediaquery.MediaQueryManager
 import androidx.compose.ui.arkui.OhosComposeControllerIdAllocator
 import androidx.compose.ui.arkui.backhandler.OhosBackHandlerDispatcherProviderImpl
-import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
+import androidx.compose.ui.arkui.density.DensityManager
 import androidx.compose.ui.arkui.device.DeviceInfoManager
 import androidx.compose.ui.arkui.device.LocalDeviceInfoManager
-import androidx.compose.ui.arkui.messenger.send
+import androidx.compose.ui.arkui.mediaquery.LocalMediaQueryManager
+import androidx.compose.ui.arkui.mediaquery.MediaQueryManager
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
+import androidx.compose.ui.backhandler.PlatformBackHandlerDispatcherProviderRegistry
+import androidx.compose.ui.extention.DelicateComposeApi
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
+import androidx.compose.ui.graphics.layer.OhosLayerSnapshotCache
+import androidx.compose.ui.graphics.layer.OhosOffscreenGlobalCache
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HarmonyOSHapticFeedback
-import androidx.compose.ui.extention.DelicateComposeApi
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.ohosNativeKeyParamsToComposeKeyEvent
+import androidx.compose.ui.input.pointer.OhosInputCoexistence
+import androidx.compose.ui.input.pointer.PointerButton
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerInputCoexistenceFlags
 import androidx.compose.ui.interop.ArkUIInteropContext
 import androidx.compose.ui.interop.LocalArkUIInteropContext
 import androidx.compose.ui.interop.LocalBackInteropContainer
@@ -57,113 +72,100 @@ import androidx.compose.ui.interop.LocalForeInteropContainer
 import androidx.compose.ui.interop.LocalTouchableInteropContainer
 import androidx.compose.ui.interop.OhosTrace
 import androidx.compose.ui.node.TrackInteropContainer
+import androidx.compose.ui.ohos.OhosFontWeightScaleBridge
 import androidx.compose.ui.platform.ChoreographerManager
 import androidx.compose.ui.platform.ContentBindingStrategy
 import androidx.compose.ui.platform.DrawPipeline
 import androidx.compose.ui.platform.FrameDispatcher
-import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.FrameMetricsTraceEffect
 import androidx.compose.ui.platform.FramePipelineMetrics
-import androidx.compose.ui.platform.InterfaceOrientation
+import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.InputStrategy
+import androidx.compose.ui.platform.InterfaceOrientation
 import androidx.compose.ui.platform.InteropContentWrappingDelegate
-import androidx.compose.ui.platform.textinput.InputMethodManager
-import androidx.compose.ui.platform.textinput.SystemBackImeInterceptor
-import androidx.compose.ui.platform.createInteropContentWrappingDelegate
+import androidx.compose.ui.platform.LocalApiVersion
 import androidx.compose.ui.platform.LocalArkUIViewController
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.platform.LocalApiVersion
+import androidx.compose.ui.platform.LocalInterfaceOrientation
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLayoutMargins
-import androidx.compose.ui.platform.LocalSafeArea
-import androidx.compose.ui.platform.PlatformInsets
-import androidx.compose.ui.platform.ProvideRendererLocals
-import androidx.compose.ui.platform.LocalInterfaceOrientation
-import androidx.compose.ui.platform.LocalOhosSkiaDirectContext
-import androidx.compose.ui.platform.LocalOhosComposeControllerId
-import androidx.compose.ui.platform.LocalOhosSkiaDirectContextGeneration
 import androidx.compose.ui.platform.LocalNapiEnv
+import androidx.compose.ui.platform.LocalOhosComposeControllerId
+import androidx.compose.ui.platform.LocalOhosSkiaDirectContext
+import androidx.compose.ui.platform.LocalOhosSkiaDirectContextGeneration
 import androidx.compose.ui.platform.LocalPlatformInsetsHolder
+import androidx.compose.ui.platform.LocalSafeArea
 import androidx.compose.ui.platform.LocalSemanticsOwner
 import androidx.compose.ui.platform.LocalUIContext
-import androidx.compose.ui.backhandler.PlatformBackHandlerDispatcherProviderRegistry
 import androidx.compose.ui.platform.LocalViewModelStoreOwner
-import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
-import androidx.compose.ui.platform.SelfRenderBackendHooks
-import androidx.compose.ui.platform.ensureStrategiesInitialized
+import androidx.compose.ui.platform.LtpoControllerRegistry
 import androidx.compose.ui.platform.MainDispatcherFactory
 import androidx.compose.ui.platform.OhosFrameRateSink
+import androidx.compose.ui.platform.OhosImageMemoryPolicy
+import androidx.compose.ui.platform.OhosLtpoAnimationAggregator
 import androidx.compose.ui.platform.OhosLtpoDiagnostics
 import androidx.compose.ui.platform.OhosLtpoFrameRateController
 import androidx.compose.ui.platform.OhosLtpoReportingContext
-import androidx.compose.ui.platform.OhosLtpoAnimationAggregator
-import androidx.compose.ui.platform.LtpoControllerRegistry
-import androidx.compose.ui.platform.installOhosLtpoHybridRouting
-import androidx.compose.ui.res.internal.OhosAssetReader
-import androidx.compose.ui.res.OhosDeferredNoCopySkiaImageRelease
-import androidx.compose.runtime.CompositionLocalContext
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.KeyEvent
-import androidx.compose.ui.input.key.isShiftPressed
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.ohosNativeKeyParamsToComposeKeyEvent
-import androidx.compose.ui.input.key.type
-import androidx.compose.ui.input.pointer.OhosInputCoexistence
-import androidx.compose.ui.input.pointer.PointerButton
-import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.PointerInputCoexistenceFlags
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.platform.OhosMemoryBudget
+import androidx.compose.ui.platform.OhosRouteMemoryObserver
+import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
+import androidx.compose.ui.platform.OhosSkiaMemoryTrim
+import androidx.compose.ui.platform.OhosTextSkiaReloadScheduler
 import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.platform.PlatformInsetsHolder
 import androidx.compose.ui.platform.PlatformWindowContext
+import androidx.compose.ui.platform.ProvideRendererLocals
+import androidx.compose.ui.platform.SelfRenderBackendHooks
 import androidx.compose.ui.platform.SurfaceLifecycleHandler
+import androidx.compose.ui.platform.accessibility.AccessibilityExportTreeBindingManager
+import androidx.compose.ui.platform.accessibility.FrameNodeAccessibilityProviderHost
+import androidx.compose.ui.platform.accessibility.OHNativeXComponent
+import androidx.compose.ui.platform.accessibility.XComponentAccessibilityProviderHost
+import androidx.compose.ui.platform.asOhosLtpoFrameRateController
 import androidx.compose.ui.platform.createContentBindingStrategy
 import androidx.compose.ui.platform.createDrawPipeline
 import androidx.compose.ui.platform.createFrameDispatcher
 import androidx.compose.ui.platform.createInputStrategy
+import androidx.compose.ui.platform.createInteropContentWrappingDelegate
 import androidx.compose.ui.platform.createMediatorRenderDelegateFactory
 import androidx.compose.ui.platform.createSurfaceLifecycleHandler
-import androidx.compose.ui.platform.asOhosLtpoFrameRateController
-import androidx.compose.ui.platform.accessibility.FrameNodeAccessibilityProviderHost
-import androidx.compose.ui.platform.accessibility.OHNativeXComponent
-import androidx.compose.ui.platform.accessibility.XComponentAccessibilityProviderHost
+import androidx.compose.ui.platform.ensureStrategiesInitialized
+import androidx.compose.ui.platform.installOhosLtpoHybridRouting
+import androidx.compose.ui.platform.textinput.InputMethodManager
+import androidx.compose.ui.platform.textinput.SystemBackImeInterceptor
+import androidx.compose.ui.res.OhosDeferredNoCopySkiaImageRelease
+import androidx.compose.ui.res.internal.OhosAssetReader
 import androidx.compose.ui.scene.BaseComposeScene
+import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.ComposeSceneContext
 import androidx.compose.ui.scene.ComposeSceneLayer
 import androidx.compose.ui.scene.ComposeSceneMediator
-import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.scene.PlatformLayersComposeScene
-import androidx.compose.ui.graphics.layer.DefaultOffscreenSurfacePool
-import androidx.compose.ui.graphics.layer.LayerSnapshotCacheHolder
-import androidx.compose.ui.graphics.layer.OhosLayerSnapshotCache
-import androidx.compose.ui.graphics.layer.OhosOffscreenGlobalCache
-import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
-import androidx.compose.ui.text.font.createFontFamilyResolver
-import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.round
 import androidx.compose.ui.text.font.FontFamily
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlin.coroutines.CoroutineContext
-import kotlinx.coroutines.Dispatchers
-import androidx.compose.ui.ohos.OhosFontWeightScaleBridge
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.platform.OhosAppLocaleHolder
 import androidx.compose.ui.text.platform.OhosTextPlatformProviderRegistry
-import androidx.compose.ui.arkui.density.DensityManager
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.round
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import kotlin.coroutines.CoroutineContext
+import kotlinx.cinterop.*
+import kotlinx.coroutines.Dispatchers
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skiko.SystemTheme as SkikoSystemTheme
 import org.jetbrains.skiko.currentNanoTime
 import org.jetbrains.skiko.currentSystemTheme
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
-import kotlinx.cinterop.*
 import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_OK
 import platform.ArkUI.OH_DisplayManager.OH_NativeDisplayManager_GetDefaultDisplayOrientation
 
@@ -182,7 +184,8 @@ internal class ComposeArkUIViewContainer(
         // default via OhosInputCoexistence before creating the first view; not a runtime toggle.
         PointerInputCoexistenceFlags.isHoverTouchCoexistenceEnabled =
             OhosInputCoexistence.isHoverTouchCoexistenceEnabled
-        messenger.onReceive(COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION) { _ ->
+        messenger.onReceive(COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION) { _
+            ->
             val focusManager = mediator?.scene?.focusManager
             if (focusManager != null) {
                 focusManager.clearFocus(force = true)
@@ -206,10 +209,11 @@ internal class ComposeArkUIViewContainer(
         }
     }
 
-    private val systemBackImeInterceptor = SystemBackImeInterceptor(
-        hasActiveSession = InputMethodManager::hasActiveSession,
-        hideSoftKeyboard = InputMethodManager::hideSoftKeyboard,
-    )
+    private val systemBackImeInterceptor =
+        SystemBackImeInterceptor(
+            hasActiveSession = InputMethodManager::hasActiveSession,
+            hideSoftKeyboard = InputMethodManager::hideSoftKeyboard,
+        )
 
     internal val harmonyApiVersion: Int = androidx_compose_ui_arkui_utils_getHarmonyApiVersion()
 
@@ -235,71 +239,75 @@ internal class ComposeArkUIViewContainer(
     }
 
     private var ltpoFrameRateController: OhosLtpoFrameRateController? = null
-    private val frameRateSink = object : OhosFrameRateSink {
-        override fun onTouchActive(active: Boolean) {
-            val frameRateController = ltpoFrameRateController
-            if (!rendererBackendIdExplicitlySet || frameRateController == null) {
-                return
-            }
-            if (OhosLtpoDiagnostics.LOG_ENABLED) {
-                androidx.compose.ui.graphics.kLog.i(
-                    "CMP_LTPO frameRateSink.onTouchActive active=$active",
-                    "id=$id rendererBackendIdExplicitlySet=$rendererBackendIdExplicitlySet"
-                )
-            }
-            if (OhosLtpoDiagnostics.TRACE_ENABLED) {
-                OhosTrace.traceSync("compose:ltpo:touch_vote") {
-                    OhosTrace.traceValue("compose:ltpo:active", if (active) 1L else 0L)
+    private val frameRateSink =
+        object : OhosFrameRateSink {
+            override fun onTouchActive(active: Boolean) {
+                val frameRateController = ltpoFrameRateController
+                if (!rendererBackendIdExplicitlySet || frameRateController == null) {
+                    return
+                }
+                if (OhosLtpoDiagnostics.LOG_ENABLED) {
+                    androidx.compose.ui.graphics.kLog.i(
+                        "CMP_LTPO frameRateSink.onTouchActive active=$active",
+                        "id=$id rendererBackendIdExplicitlySet=$rendererBackendIdExplicitlySet",
+                    )
+                }
+                if (OhosLtpoDiagnostics.TRACE_ENABLED) {
+                    OhosTrace.traceSync("compose:ltpo:touch_vote") {
+                        OhosTrace.traceValue("compose:ltpo:active", if (active) 1L else 0L)
+                        frameRateController.voteTouchActive(active)
+                    }
+                } else {
                     frameRateController.voteTouchActive(active)
                 }
-            } else {
-                frameRateController.voteTouchActive(active)
             }
-        }
 
-        override fun onTranslateVelocity(pxPerSecond: Float, densityScale: Float) {
-            val frameRateController = ltpoFrameRateController
-            if (!rendererBackendIdExplicitlySet || frameRateController == null) {
-                return
-            }
-            if (OhosLtpoDiagnostics.LOG_ENABLED) {
-                androidx.compose.ui.graphics.kLog.i(
-                    "CMP_LTPO frameRateSink.onTranslateVelocity pxPerSecond=$pxPerSecond",
-                    "densityScale=$densityScale id=$id"
-                )
-            }
-            if (OhosLtpoDiagnostics.TRACE_ENABLED) {
-                OhosTrace.traceSync("compose:ltpo:translate_vote") {
-                    OhosTrace.traceValue("compose:ltpo:px_per_second", pxPerSecond.toLong())
-                    OhosTrace.traceValue("compose:ltpo:density_scale_permille", (densityScale * 1000f).toLong())
+            override fun onTranslateVelocity(pxPerSecond: Float, densityScale: Float) {
+                val frameRateController = ltpoFrameRateController
+                if (!rendererBackendIdExplicitlySet || frameRateController == null) {
+                    return
+                }
+                if (OhosLtpoDiagnostics.LOG_ENABLED) {
+                    androidx.compose.ui.graphics.kLog.i(
+                        "CMP_LTPO frameRateSink.onTranslateVelocity pxPerSecond=$pxPerSecond",
+                        "densityScale=$densityScale id=$id",
+                    )
+                }
+                if (OhosLtpoDiagnostics.TRACE_ENABLED) {
+                    OhosTrace.traceSync("compose:ltpo:translate_vote") {
+                        OhosTrace.traceValue("compose:ltpo:px_per_second", pxPerSecond.toLong())
+                        OhosTrace.traceValue(
+                            "compose:ltpo:density_scale_permille",
+                            (densityScale * 1000f).toLong(),
+                        )
+                        frameRateController.voteTranslateVelocity(pxPerSecond, densityScale)
+                    }
+                } else {
                     frameRateController.voteTranslateVelocity(pxPerSecond, densityScale)
                 }
-            } else {
-                frameRateController.voteTranslateVelocity(pxPerSecond, densityScale)
             }
-        }
 
-        override fun onAnimateFrameRate(frameRate: Int) {
-            val frameRateController = ltpoFrameRateController
-            if (!rendererBackendIdExplicitlySet || frameRateController == null) {
-                return
-            }
-            if (OhosLtpoDiagnostics.LOG_ENABLED) {
-                androidx.compose.ui.graphics.kLog.i(
-                    "CMP_LTPO_ANIM frameRateSink.onAnimateFrameRate fps=$frameRate",
-                    "id=$id"
-                )
-            }
-            if (OhosLtpoDiagnostics.TRACE_ENABLED) {
-                OhosTrace.traceSync("compose:ltpo:animate_vote") {
-                    OhosTrace.traceValue("compose:ltpo:frame_rate_fps", frameRate.toLong())
+            override fun onAnimateFrameRate(frameRate: Int) {
+                val frameRateController = ltpoFrameRateController
+                if (!rendererBackendIdExplicitlySet || frameRateController == null) {
+                    return
+                }
+                if (OhosLtpoDiagnostics.LOG_ENABLED) {
+                    androidx.compose.ui.graphics.kLog.i(
+                        "CMP_LTPO_ANIM frameRateSink.onAnimateFrameRate fps=$frameRate",
+                        "id=$id",
+                    )
+                }
+                if (OhosLtpoDiagnostics.TRACE_ENABLED) {
+                    OhosTrace.traceSync("compose:ltpo:animate_vote") {
+                        OhosTrace.traceValue("compose:ltpo:frame_rate_fps", frameRate.toLong())
+                        frameRateController.voteAnimateFrameRate(frameRate)
+                    }
+                } else {
                     frameRateController.voteAnimateFrameRate(frameRate)
                 }
-            } else {
-                frameRateController.voteAnimateFrameRate(frameRate)
             }
         }
-    }
 
     private var onRotationChangedDisposable: (() -> Unit)? = null
     private var onFoldDisplayModeChangedDisposable: (() -> Unit)? = null
@@ -309,59 +317,73 @@ internal class ComposeArkUIViewContainer(
         private set
 
     init {
-        val requestedControllerId = configuration.id.ifBlank {
-            OhosComposeControllerIdAllocator.allocateAutoControllerId().also { allocatedId ->
-                androidx.compose.ui.graphics.kLog.d(
-                    "ComposeArkUIViewContainer: auto-allocated controller id=$allocatedId"
-                )
+        val requestedControllerId =
+            configuration.id.ifBlank {
+                OhosComposeControllerIdAllocator.allocateAutoControllerId().also { allocatedId ->
+                    androidx.compose.ui.graphics.kLog.d(
+                        "ComposeArkUIViewContainer: auto-allocated controller id=$allocatedId"
+                    )
+                }
             }
-        }
         id = requestedControllerId
         configuration.id = id
-        ltpoReportingContext = OhosLtpoReportingContext(
-            controllerId = id,
-            onTranslateVelocity = frameRateSink::onTranslateVelocity,
-            densityScale = { density },
-            animationAggregator = OhosLtpoAnimationAggregator(
-                onAnimateFrameRate = frameRateSink::onAnimateFrameRate,
+        ltpoReportingContext =
+            OhosLtpoReportingContext(
+                controllerId = id,
+                onTranslateVelocity = frameRateSink::onTranslateVelocity,
                 densityScale = { density },
-            ),
-        )
+                animationAggregator =
+                    OhosLtpoAnimationAggregator(
+                        onAnimateFrameRate = frameRateSink::onAnimateFrameRate,
+                        densityScale = { density },
+                    ),
+            )
         registerLtpoHybridRouting()
-        onRotationChangedDisposable = windowStageManager.onRotationChanged { orientation ->
-            updateInterfaceOrientationState()
-            frameDispatcher.onInterfaceOrientationChanged()
-            // Lightweight: only refresh accessibility focus coordinates after rotation
-            // This avoids the heavy onConfigurationUpdate() flow which clears all caches
-            androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.onOrientationChangedGlobally(orientation)
-            androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
-                .onDisplayGeometryChanged("rotation:$orientation")
-        }
-        onFoldDisplayModeChangedDisposable = windowStageManager.onFoldDisplayModeChanged {
-            updateInterfaceOrientationState()
-            androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
-                .onDisplayGeometryChanged("foldDisplayMode")
-        }
-        // Lock-screen / background return: attach only after ACTIVE (onPageShow is too early → 12800003).
-        onWindowStageEventDisposable = windowStageManager.onWindowStageEvent { event ->
-            if (event == androidx.compose.ui.arkui.window.WindowStageEvent.ACTIVE) {
+        onRotationChangedDisposable =
+            windowStageManager.onRotationChanged { orientation ->
+                updateInterfaceOrientationState()
+                frameDispatcher.onInterfaceOrientationChanged()
+                // Lightweight: only refresh accessibility focus coordinates after rotation
+                // This avoids the heavy onConfigurationUpdate() flow which clears all caches
+                androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
+                    .ArkUIXComponentAccessibility
+                    .onOrientationChangedGlobally(orientation)
                 androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
-                    .onDisplayGeometryChanged("windowStage:ACTIVE")
+                    .onDisplayGeometryChanged("rotation:$orientation")
             }
-        }
+        onFoldDisplayModeChangedDisposable =
+            windowStageManager.onFoldDisplayModeChanged {
+                updateInterfaceOrientationState()
+                androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
+                    .onDisplayGeometryChanged("foldDisplayMode")
+            }
+        // Lock-screen / background return: attach only after ACTIVE (onPageShow is too early →
+        // 12800003).
+        onWindowStageEventDisposable =
+            windowStageManager.onWindowStageEvent { event ->
+                if (event == androidx.compose.ui.arkui.window.WindowStageEvent.ACTIVE) {
+                    androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
+                        .onDisplayGeometryChanged("windowStage:ACTIVE")
+                }
+            }
         ensureOffscreenLayerCacheInstalled()
     }
 
-    /** (Re)install after [aboutToDisappear] release or when skia hook was not ready at first init. */
+    /**
+     * (Re)install after [aboutToDisappear] release or when skia hook was not ready at first init.
+     */
     private fun ensureOffscreenLayerCacheInstalled() {
         ensureStrategiesInitialized()
         val hook = SelfRenderBackendHooks.installOffscreenLayerCacheIfNeeded
         if (hook != null) {
-            hook(configuration.offscreenCacheEnabled, configuration.resolvedOffscreenSnapshotBudgetBytes())
+            hook(
+                configuration.offscreenCacheEnabled,
+                configuration.resolvedOffscreenSnapshotBudgetBytes(),
+            )
         } else if (configuration.offscreenCacheEnabled) {
             androidx.compose.ui.graphics.kLog.w(
                 "LayerSnapshotCache:",
-                "install skipped (no skia backend hook; rebuild libkn with skia backend)"
+                "install skipped (no skia backend hook; rebuild libkn with skia backend)",
             )
         }
     }
@@ -371,23 +393,32 @@ internal class ComposeArkUIViewContainer(
 
     internal val frameMetricsAutoTraceEnabled: Boolean
         get() = configuration.enableFrameMetricsAutoTrace
+
     internal val skiaParallelRendering: Boolean
         get() = configuration.skiaParallelRendering
-    internal val frameMetricsUploader get() = configuration.frameMetricsUploader
-    internal val frameMetricsSampling get() = configuration.frameMetricsSampling
-    internal val frameMetricsSlowFrameThresholdMode get() = configuration.frameMetricsSlowFrameThresholdMode
+
+    internal val frameMetricsUploader
+        get() = configuration.frameMetricsUploader
+
+    internal val frameMetricsSampling
+        get() = configuration.frameMetricsSampling
+
+    internal val frameMetricsSlowFrameThresholdMode
+        get() = configuration.frameMetricsSlowFrameThresholdMode
+
     internal val frameMetricsTraceName: String
         get() = "${configuration.frameMetricsTraceNamePrefix}:${id.ifBlank { "unknown" }}"
+
     internal val frameMetricsCustomAttributes: Map<String, String>
         get() = configuration.frameMetricsCustomAttributesProvider()
+
     internal val frameMetricsPerformanceRadarOnDropped: Boolean
         get() = configuration.enableFrameMetricsPerformanceRadarOnDropped
+
     internal val frameMetricsComposePhaseWithAutoTrace: Boolean
         get() = configuration.enableComposePhaseMetricsWithAutoTrace
 
-    internal val windowContext = PlatformWindowContext().apply {
-        setWindowFocused(true)
-    }
+    internal val windowContext = PlatformWindowContext().apply { setWindowFocused(true) }
     internal val popupHostBoundsInWindow: IntRect?
         get() = if (configuration.platformLayers) null else windowContext.hostBoundsInWindow
 
@@ -415,12 +446,16 @@ internal class ComposeArkUIViewContainer(
     }
 
     internal var mediator: ComposeSceneMediator? = null
-    internal val surfaceHandler: SurfaceLifecycleHandler by lazy { createSurfaceLifecycleHandler(this) }
+    internal val surfaceHandler: SurfaceLifecycleHandler by lazy {
+        createSurfaceLifecycleHandler(this)
+    }
     internal val frameDispatcher: FrameDispatcher by lazy { createFrameDispatcher(this) }
     internal val drawPipeline: DrawPipeline by lazy { createDrawPipeline(this) }
     internal val inputStrategy: InputStrategy by lazy { createInputStrategy(this) }
     internal val contentBinding: ContentBindingStrategy by lazy { createContentBindingStrategy() }
-    internal val interopWrapping: InteropContentWrappingDelegate by lazy { createInteropContentWrappingDelegate(this) }
+    internal val interopWrapping: InteropContentWrappingDelegate by lazy {
+        createInteropContentWrappingDelegate(this)
+    }
 
     internal val interfaceOrientationState: MutableState<InterfaceOrientation> =
         mutableStateOf(currentInterfaceOrientation ?: InterfaceOrientation.Portrait)
@@ -441,24 +476,29 @@ internal class ComposeArkUIViewContainer(
         mediator?.scene?.density = newDensity
     }
 
-    internal val hapticFeedback: HapticFeedback by lazy {
-        HarmonyOSHapticFeedback(messenger)
-    }
+    internal val hapticFeedback: HapticFeedback by lazy { HarmonyOSHapticFeedback(messenger) }
 
     // Instance-based font settings for multi-window isolation
 
     internal fun currentSemanticsOwner() = mediator?.currentSemanticsOwner()
 
-    // Instance-based resolver wrapped in mutableStateOf to trigger recomposition when replaced upon configuration changes
-    internal var fontFamilyResolver: FontFamily.Resolver by mutableStateOf(createFontFamilyResolver())
+    // Instance-based resolver wrapped in mutableStateOf to trigger recomposition when replaced upon
+    // configuration changes
+    internal var fontFamilyResolver: FontFamily.Resolver by
+        mutableStateOf(createFontFamilyResolver())
         private set
 
-    /** Config arrived while page inactive; apply visuals on next [onPageShow] instead of invalidating in background. */
+    /**
+     * Config arrived while page inactive; apply visuals on next [onPageShow] instead of
+     * invalidating in background.
+     */
     private var configurationUpdateDeferred = false
 
     override fun onConfigurationUpdate() {
         super.onConfigurationUpdate()
-        androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onConfigurationUpdate")
+        androidx.compose.ui.graphics.kLog.d(
+            "ComposeA11y ComposeArkUIViewContainer onConfigurationUpdate"
+        )
         if (internalContext == null || internalUiContext == null) {
             configurationUpdateDeferred = true
             androidx.compose.ui.graphics.kLog.d(
@@ -496,10 +536,7 @@ internal class ComposeArkUIViewContainer(
         applyConfigurationUpdateVisuals()
     }
 
-    override fun onCoordinateOffsetsChanged(
-        positionInWindow: Offset,
-        positionOnScreen: Offset,
-    ) {
+    override fun onCoordinateOffsetsChanged(positionInWindow: Offset, positionOnScreen: Offset) {
         if (surfaceCallbacksClosed) return
         if (windowContext.setCoordinateOffsets(positionInWindow, positionOnScreen)) {
             mediator?.onCoordinateOffsetsChanged()
@@ -566,6 +603,14 @@ internal class ComposeArkUIViewContainer(
         // on all three). Theme does not affect the resolver.
         if (densityChanged || fontWeightScaleChanged || localeChanged) {
             fontFamilyResolver = createFontFamilyResolver()
+            // Stale paragraph metrics after a density/font/locale change — soft clear only (no @gen
+            // bump, no Critical reshape). Correctness-first: this is NOT gated on
+            // proactiveReclaimActive, because stale metrics would be wrong, not merely cached.
+            OhosImageMemoryPolicy.softClearOnConfigurationChanged(
+                controllerId = id,
+                densityOrFontChanged = densityChanged || fontWeightScaleChanged,
+                localeChanged = localeChanged,
+            )
         }
         if (fontWeightScaleChanged) {
             (mediator?.scene as? BaseComposeScene)?.invalidateLayoutAfterDensityChange()
@@ -573,7 +618,13 @@ internal class ComposeArkUIViewContainer(
 
         // Backend SurfaceLifecycleHandler owns native density sync (Fusion) or no-op (Skia).
         mediator?.onConfigurationUpdate()
-        if (densityChanged || fontWeightScaleChanged || localeChanged || themeChanged || directionChanged) {
+        if (
+            densityChanged ||
+                fontWeightScaleChanged ||
+                localeChanged ||
+                themeChanged ||
+                directionChanged
+        ) {
             requestSyncRefresh()
             when {
                 fontWeightScaleChanged && isActive() -> invalidate()
@@ -594,8 +645,8 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Task switcher path: user changes 辅助功能→字体粗细 in Settings while our page is inactive.
-     * ArkTS chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
+     * Task switcher path: user changes 辅助功能→字体粗细 in Settings while our page is inactive. ArkTS
+     * chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
      * [onConfigurationUpdate] so [DensityManager]'s cache and [fontWeightScaleState] stay stale.
      */
     private fun resyncFontWeightScaleAfterForegroundIfStale() {
@@ -634,8 +685,9 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Updates [OhosAppLocaleHolder.localeState] and [layoutDirection] from the refreshed platform locale.
-     * Returns true if the locale actually changed (caller may use this to gate resolver rebuild / refresh).
+     * Updates [OhosAppLocaleHolder.localeState] and [layoutDirection] from the refreshed platform
+     * locale. Returns true if the locale actually changed (caller may use this to gate resolver
+     * rebuild / refresh).
      *
      * Layout direction must be updated even when the locale changes: [setApplicationLanguageTag]
      * delivers [onConfigurationUpdate] synchronously before [OhosAppLocaleHolder] is rewritten, so
@@ -661,21 +713,22 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Resolves [LocalSystemTheme] from ArkTS [compose.ui:Density.getColorMode] (normalized 0=dark, 1=light)
-     * and falls back to Skiko [currentSystemTheme] when OHOS reports NOT_SET (-1) or host read fails.
-     * Call on configuration updates and on first surface (see Skia/Fusion surface handlers).
-     * Returns true if the theme actually changed (caller may use this to gate refresh).
+     * Resolves [LocalSystemTheme] from ArkTS [compose.ui:Density.getColorMode] (normalized 0=dark,
+     * 1=light) and falls back to Skiko [currentSystemTheme] when OHOS reports NOT_SET (-1) or host
+     * read fails. Call on configuration updates and on first surface (see Skia/Fusion surface
+     * handlers). Returns true if the theme actually changed (caller may use this to gate refresh).
      */
     internal fun syncSystemThemeState(): Boolean {
         try {
             invalidateColorModeCache()
             val ohosColorMode = this.colorMode
-            val fromOhos: SkikoSystemTheme? = when (ohosColorMode) {
-                0 -> SkikoSystemTheme.DARK
-                1 -> SkikoSystemTheme.LIGHT
-                DensityManager.OHOS_COLOR_MODE_UNRESOLVED -> null
-                else -> null
-            }
+            val fromOhos: SkikoSystemTheme? =
+                when (ohosColorMode) {
+                    0 -> SkikoSystemTheme.DARK
+                    1 -> SkikoSystemTheme.LIGHT
+                    DensityManager.OHOS_COLOR_MODE_UNRESOLVED -> null
+                    else -> null
+                }
             val fromSkiko: SkikoSystemTheme = currentSystemTheme
             val newTheme = fromOhos ?: fromSkiko
             androidx.compose.ui.graphics.kLog.d(
@@ -691,36 +744,41 @@ internal class ComposeArkUIViewContainer(
         return false
     }
 
-
     /**
-     * Get current interface orientation
-     * HarmonyOS implementation: Get direction field from NativeDisplayManager
+     * Get current interface orientation HarmonyOS implementation: Get direction field from
+     * NativeDisplayManager
      */
     internal val currentInterfaceOrientation: InterfaceOrientation?
-        get() = try {
-            getOrientationFromDisplayManagerCApi() ?: fallbackToContainerSize()
-        } catch (e: Exception) {
-            androidx.compose.ui.graphics.kLog.d("currentInterfaceOrientation: exception caught: ${e.message}")
-            fallbackToContainerSize()
-        }
+        get() =
+            try {
+                getOrientationFromDisplayManagerCApi() ?: fallbackToContainerSize()
+            } catch (e: Exception) {
+                androidx.compose.ui.graphics.kLog.d(
+                    "currentInterfaceOrientation: exception caught: ${e.message}"
+                )
+                fallbackToContainerSize()
+            }
 
     private fun getOrientationFromDisplayManagerCApi(): InterfaceOrientation? {
         return memScoped {
             val displayOrientation = alloc<UIntVar>()
-            val errorCode = OH_NativeDisplayManager_GetDefaultDisplayOrientation(displayOrientation.ptr)
+            val errorCode =
+                OH_NativeDisplayManager_GetDefaultDisplayOrientation(displayOrientation.ptr)
 
             if (errorCode != DISPLAY_MANAGER_OK) {
-                androidx.compose.ui.graphics.kLog.d("currentInterfaceOrientation: CAPI failed, errorCode=$errorCode")
+                androidx.compose.ui.graphics.kLog.d(
+                    "currentInterfaceOrientation: CAPI failed, errorCode=$errorCode"
+                )
                 return@memScoped null
             }
-            androidx.compose.ui.graphics.kLog.d("currentInterfaceOrientation: CAPI=${displayOrientation.value}")
+            androidx.compose.ui.graphics.kLog.d(
+                "currentInterfaceOrientation: CAPI=${displayOrientation.value}"
+            )
             return@memScoped InterfaceOrientation.getByRawValue(displayOrientation.value)
         }
     }
 
-    /**
-     * Fallback solution: Infer orientation from container size
-     */
+    /** Fallback solution: Infer orientation from container size */
     private fun fallbackToContainerSize(): InterfaceOrientation? {
         val containerSize = windowContext.windowInfo.containerSize
         return if (containerSize.width > 0 && containerSize.height > 0) {
@@ -734,9 +792,7 @@ internal class ComposeArkUIViewContainer(
         }
     }
 
-    /**
-     * Update interface orientation state from CAPI plus container fallback.
-     */
+    /** Update interface orientation state from CAPI plus container fallback. */
     internal fun updateInterfaceOrientationState() {
         currentInterfaceOrientation?.let { orientation ->
             if (interfaceOrientationState.value != orientation) {
@@ -745,27 +801,17 @@ internal class ComposeArkUIViewContainer(
         }
     }
 
-    internal val insetsHolder by lazy {
-        PlatformInsetsHolder(this)
-    }
-    internal val deviceInfoManager by lazy {
-        DeviceInfoManager(messenger)
-    }
-    internal val mediaQueryManager by lazy {
-        MediaQueryManager(messenger)
-    }
-    internal val windowDecorManager by lazy {
-        WindowDecorManager(this)
-    }
+    internal val insetsHolder by lazy { PlatformInsetsHolder(this) }
+    internal val deviceInfoManager by lazy { DeviceInfoManager(messenger) }
+    internal val mediaQueryManager by lazy { MediaQueryManager(messenger) }
+    internal val windowDecorManager by lazy { WindowDecorManager(this) }
 
     // Render Backend Isolation Lifecycle
     // The InteropContentWrappingDelegate decides how to wrap the content:
     // skia always uses stacked (three TrackInteropContainer layers);
     // fusion decides based on enableCApi and API level.
     internal val wrappedContent: @Composable () -> Unit = {
-        ProvideContainerCompositionLocals(this) {
-            interopWrapping.wrapContent { content() }
-        }
+        ProvideContainerCompositionLocals(this) { interopWrapping.wrapContent { content() } }
     }
 
     override fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
@@ -784,9 +830,15 @@ internal class ComposeArkUIViewContainer(
     override fun onSurfaceHide() {
         androidx.compose.ui.graphics.kLog.d("VsyncOnDemand[id=$id] reason=surface_hide")
         androidx.compose.ui.graphics.kLog.d("ArkUIViewController onSurfaceHide id=$id")
-        // Light tier: native OnSurfaceHide drops EGLSurface after active=false; Skia rebuild on show.
-        syncSkiaSessionEglReadyFromNative()
+        // Native calls Kotlin before InvalidateEglSurface: unbind the GL owner first so this
+        // thread never steals eglMakeCurrent. Mark eglReady false without flush.
+        // Do not syncSkiaSessionEglReadyFromNative here — native surface still exists until
+        // Invalidate returns after this call and would flip eglReady back to true.
+        mediator?.prepareGpuForNativeSurfaceHide()
         SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
+        // MEMPROBE(hide-drain): proves the hide-side DMA drain actually ran (the symbol is
+        // available again with skiko-ohos 0.150.1-0.1.0-99). Remove with the other probes.
+        androidx.compose.ui.graphics.kLog.d("OhosComposeMemory: drainOnSurfaceHide id=$id")
         resetFusionRendererFrameState("surface_hide")
         notifyFrameDispatcherPageActive(false)
         super.onSurfaceHide()
@@ -799,7 +851,9 @@ internal class ComposeArkUIViewContainer(
         fusionRendererInvalid = false
         fusionRendererPendingOnIdle = false
         androidx.compose.ui.graphics.kLog.d("VsyncOnDemand[id=$id] reason=surface_show")
-        androidx.compose.ui.graphics.kLog.i("ArkUIViewController($id) onSurfaceShow, resetting nativeSurfaceHasBeenDestroyed to false")
+        androidx.compose.ui.graphics.kLog.i(
+            "ArkUIViewController($id) onSurfaceShow, resetting nativeSurfaceHasBeenDestroyed to false"
+        )
         resetFusionRendererFrameState("surface_show")
         nativeSurfaceHasBeenDestroyed = false
         mediator?.onSurfaceShow()
@@ -836,23 +890,97 @@ internal class ComposeArkUIViewContainer(
 
     override fun onSurfaceDestroyed() {
         surfaceHandler.onSurfaceDestroyed()
-        // After scene.close() inside surfaceHandler; ref-counted reads may still finish safely.
+        // Page-hide unmount keeps the Skia scene. onPageShow puts the asset context back.
         OhosAssetReader.removeContext(id)
+        super.onSurfaceDestroyed()
+    }
+
+    /**
+     * Idempotent unbind: clear ExportTree bindings rooted at this component id and unregister the
+     * native node handle. Prerequisite for ArkUI's normal destroy path.
+     */
+    private fun releaseAccessibilityExportTreeBinding() {
+        if (id.isEmpty()) {
+            return
+        }
+        try {
+            memScoped {
+                AccessibilityExportTreeBindingManager.unbindAllForComposeId(id)
+                androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(id.cstr.ptr)
+            }
+        } catch (t: Throwable) {
+            androidx.compose.ui.graphics.kLog.w(
+                "ComposeArkUIViewContainer",
+                "releaseAccessibilityExportTreeBinding failed id=$id: ${t.message}",
+            )
+        }
     }
 
     override fun onHideCleanup() {
         androidx.compose.ui.graphics.kLog.d("ArkUIViewController($id) onHideCleanup (ClearSurface)")
+        if (isActive()) {
+            androidx.compose.ui.graphics.kLog.d(
+                "ArkUIViewController($id) onHideCleanup: aborting cleanup because controller is active again"
+            )
+            return
+        }
+        // Only defer for true multi-active (MultiInstance / 2-Ability): activeCount > 1.
+        // Was `> 0` — any covered back-stack page then deferred forever while the top page
+        // stayed active; triggerDeferred re-entered the same check and never closeRender
+        // (overnight Graph/GL soak, ctrl→17). Destroy sets surfaceCallbacksClosed → always heavy.
+        val activePeers = BasicArkUIViewController.getActiveControllerCount()
+        val peersActive =
+            OhosImageMemoryPolicy.deferHideCloseRenderWhilePeersActive &&
+                !surfaceCallbacksClosed &&
+                activePeers > 1
+        if (peersActive) {
+            // Keep DirectContext so return from MultiInstance does not force full_text_image.
+            // Still L2 + unlocked GPU purge. Heavy runs when activePeers drops to ≤1 (2s job /
+            // triggerDeferred) or on destroy.
+            androidx.compose.ui.graphics.kLog.i(
+                "MEMPROBE:",
+                "onHideCleanup DEFER closeRender id=$id activePeers=$activePeers",
+            )
+            OhosImageMemoryPolicy.trimControllerOnHide(id, allowTextSkia = false)
+            mediator?.prepareGpuForNativeSurfaceHide()
+            deferredHeavyCleanupNeeded = true
+            return
+        }
+        // L2 / @gen invalidate + offscreen + layer pools. Gated on the controller still being
+        // inactive, so a visible sibling instance is never trimmed from here.
+        OhosImageMemoryPolicy.trimControllerOnHide(id)
+        // GPU purge + DMA drain already ran in onSurfaceHide (prepareGpuForNativeSurfaceHide,
+        // while the DirectContext and the window surface were still live). This 2s cleanup job
+        // fires after disposeDirectContext, so any drain here can only fail in
+        // ensureReadyForDrain (25/25 on device) — keep this path CPU-only.
+        // destroyOwned calls us before destroyRender, so still force the EGL recover block.
+        androidx.compose.ui.graphics.kLog.i(
+            "MEMPROBE:",
+            "onHideCleanup HEAVY closeRender id=$id activePeers=$activePeers " +
+                "surfaceClosed=$surfaceCallbacksClosed",
+        )
+        mediator?.prepareGpuForNativeSurfaceHide()
         mediator?.closeRender()
+        OhosImageMemoryPolicy.runPostCloseCpuRelease()
         super.onHideCleanup()
     }
 
     override fun aboutToDisappear() {
+        // Idempotent fallback: preferred unbind is onPageHide (before DetachFromMainTree).
+        // While the provider holds the XComponent FrameNode, ArkUI may only DetachFromMainTree
+        // and keep the BufferQueue's last frame.
+        releaseAccessibilityExportTreeBinding()
         // Close the resize gate before the host starts tearing down the controller. ArkUI may
         // still deliver an already queued area-change callback between aboutToDisappear and
         // onSurfaceDestroyed.
         surfaceCallbacksClosed = true
         nativeSurfaceHasBeenDestroyed = true
         windowContext.clearCoordinateOffsets()
+        OhosRouteMemoryObserver.cancelPending(id)
+        // Mirror onSurfaceDestroyed asset cleanup for paths that tear down without that
+        // callback. Idempotent; a returning page re-registers via
+        // ProvideContainerCompositionLocals.
+        OhosAssetReader.removeContext(id)
         LtpoControllerRegistry.unregister(id)
         ltpoReportingContext.animationAggregator.clearAllFrameRates()
         disposeLtpoFrameRateController()
@@ -862,12 +990,29 @@ internal class ComposeArkUIViewContainer(
         onFoldDisplayModeChangedDisposable = null
         onWindowStageEventDisposable?.invoke()
         onWindowStageEventDisposable = null
+        mediator?.prepareGpuForNativeSurfaceHide()
+        // MultiInstance / router.back whole-page destroy never hits OhosRouteMemoryObserver.
+        // Mirror route-dispose heavy trim while DirectContext session is still alive (jemalloc
+        // SkData/Picture/text sticky; Graph already handled by GPU hide + destroyRender).
+        OhosImageMemoryPolicy.trimOnControllerDisposed(id)
         super.aboutToDisappear()
-        // Only reset global font/accessibility state when this is the last instance (multi-instance isolation)
+        // Only reset global font/accessibility state when this is the last instance (multi-instance
+        // isolation)
         if (BasicArkUIViewController.getControllerCount() <= 1) {
             OhosFontWeightScaleBridge.update(1.0f)
             OhosOffscreenGlobalCache.releaseIfInstalled()
         }
+        // Retry peers that deferred heavy cleanup while a sibling was alive. Heavy work still
+        // runs on each peer's own scope.
+        triggerDeferredCleanupForInactivePeers()
+        // Drop Scene / DirectContext here. Do not destroyRender in aboutToDisappear: that made
+        // ArkUI skip OnSurfaceDestroyedCB and leak a surface set per round. Native render
+        // teardown is owned by disposeOnDetach (ETS) / OnSurfaceDestroyedCB.
+        disposeMediator()
+        SelfRenderBackendHooks.disposeControllerSession?.invoke(id)
+        unregisterController()
+        // GC only after composition is unreachable — see OhosImageMemoryPolicy KDoc.
+        OhosImageMemoryPolicy.requestGcAfterMediatorDisposed(id)
     }
 
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
@@ -885,7 +1030,7 @@ internal class ComposeArkUIViewContainer(
 
     override fun dispatchTouchEvent(
         nativeTouchEvent: napi_value,
-        ignoreInteropView: Boolean
+        ignoreInteropView: Boolean,
     ): Boolean = inputStrategy.onDispatchTouch(nativeTouchEvent)
 
     override fun dispatchComposeMouseEvent(nativeMouseEvent: napi_value): Boolean =
@@ -894,12 +1039,13 @@ internal class ComposeArkUIViewContainer(
     override fun dispatchComposePinchEvent(nativePinchEvent: napi_value): Boolean =
         inputStrategy.onDispatchComposePinch(nativePinchEvent)
 
-    override fun dispatchComposeKeyEvent(keyCode: Long, nativeAction: Int, modifierKeyStates: Long): Boolean {
-        val event = ohosNativeKeyParamsToComposeKeyEvent(
-            keyCode,
-            nativeAction,
-            modifierKeyStates.toULong(),
-        )
+    override fun dispatchComposeKeyEvent(
+        keyCode: Long,
+        nativeAction: Int,
+        modifierKeyStates: Long,
+    ): Boolean {
+        val event =
+            ohosNativeKeyParamsToComposeKeyEvent(keyCode, nativeAction, modifierKeyStates.toULong())
         return mediator?.dispatchKeyEvent(event) ?: false
     }
 
@@ -915,6 +1061,10 @@ internal class ComposeArkUIViewContainer(
             }
         }
         OhosDeferredNoCopySkiaImageRelease.onFramePresentCompleted(id)
+        // Present completed (not the draw hot path): probe this session's GPU budget and, when over
+        // the soft threshold, schedule an in-pipeline unlocked purge. Inert unless the host opts in
+        // (see OhosSkiaMemoryTrim.proactiveGpuBudgetProbeEnabled).
+        OhosSkiaMemoryTrim.maybeScheduleGpuPurgeIfOverBudget(id)
         return true
     }
 
@@ -980,6 +1130,12 @@ internal class ComposeArkUIViewContainer(
 
     override fun onPageShow() {
         ensureOffscreenLayerCacheInstalled()
+        // Clears sticky low-memory pressure so this page can retry offscreen warmup and lazy
+        // prefetch. Pressure is set by OhosMemoryBudget's LowMemoryMonitor callback and stays set
+        // until reset here (or until the system immediately reports pressure again).
+        if (OhosImageMemoryPolicy.systemLowMemoryReclaimActive()) {
+            OhosMemoryBudget.reset()
+        }
         // Reset stale fusion-renderer flags so that the invalidate() call in
         // super.onPageShow() can successfully post a new frame callback.
         // Without this, fusionRendererInvalid may remain true from a pre-background
@@ -995,6 +1151,10 @@ internal class ComposeArkUIViewContainer(
         notifyFrameDispatcherPageActive(true)
         val hadDeferredConfiguration = configurationUpdateDeferred
 
+        // Router push/pop may pageHide+surfaceHide (sets eglRecoverBlockedUntilShow) then pageShow
+        // without a new OnSurfaceShow, so the surface-show paths never run and the latch would stay
+        // set — refusing markEglReadyFromParallelRenderThread forever (white page). Clear it here.
+        OhosSkiaDirectContextRegistry.sessionFor(id).allowEglRecoverAfterSurfaceShow()
         super.onPageShow()
         internalContext?.let { OhosAssetReader.setContext(it, id) }
         androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onPageShow")
@@ -1010,12 +1170,32 @@ internal class ComposeArkUIViewContainer(
             surfaceHandler.reapplyCachedSurfaceSizeIfNeeded()
         }
         mediator?.onPageShow()
+        // Pair Hide/Critical font reclaim with resume rebuild when mark ran while inactive.
+        OhosTextSkiaReloadScheduler.onPageShow(id)
     }
 
     override fun onPageHide() {
         androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onPageHide")
+        // Unbind ExportTree / owner FrameNode BEFORE ArkUI DetachFromMainTree.
+        // Observed Ability terminate order: onPageHide → DetachFromMainTree → aboutToDisappear
+        // (unregister). Unbind only in aboutToDisappear is too late: ArkUI already chose Detach
+        // without OnSurfaceDestroyed, leaving one xcomponent dmabuf per churn (§17 / handoff).
+        // Idempotent; aboutToDisappear still calls the same helper. onPageShow / onAreaChange
+        // re-registers the owner when the page becomes visible again.
+        releaseAccessibilityExportTreeBinding()
+        androidx.compose.ui.graphics.kLog.d(
+            "ComposeA11y: ExportTree unbound onPageHide (pre-Detach) id=$id"
+        )
         notifyFrameDispatcherPageActive(false)
         mediator?.onPageHide()
+        // Only when surface already hidden: full prepareGpu includes
+        // blockEglRecoverUntilSurfaceShow.
+        // If surface is still shown (pageHide without OnSurfaceHideCB), do NOT latch recover —
+        // ladder fix for that path is aboutToDisappear / onHideCleanup.
+        // Must read isSurfaceShown BEFORE super.onPageHide() (super clears the flag).
+        if (!isSurfaceShown) {
+            mediator?.prepareGpuForNativeSurfaceHide()
+        }
         super.onPageHide()
     }
 
@@ -1030,7 +1210,7 @@ internal class ComposeArkUIViewContainer(
         if (OhosLtpoDiagnostics.LOG_ENABLED) {
             androidx.compose.ui.graphics.kLog.i(
                 "CMP_LTPO initLtpoFrameRateController id=$id",
-                "available=${ltpoFrameRateController != null}"
+                "available=${ltpoFrameRateController != null}",
             )
         }
     }
@@ -1067,21 +1247,23 @@ internal class ComposeArkUIViewContainer(
     }
 
     private fun createMediator(component: OHNativeXComponent?): ComposeSceneMediator {
-        val mediator = ComposeSceneMediator(
-            controller = this,
-            configuration = configuration,
-            interopContext = interopContext,
-            windowContext = windowContext,
-            coroutineContext = MainDispatcherFactory.getDispatcher(),
-            frameRateSink = frameRateSink,
-            accessibilityProviderHost = if (component != null) {
-                XComponentAccessibilityProviderHost(component)
-            } else {
-                FrameNodeAccessibilityProviderHost(id)
-            },
-            composeSceneFactory = ::createComposeScene,
-            renderDelegateFactory = createMediatorRenderDelegateFactory(this)
-        )
+        val mediator =
+            ComposeSceneMediator(
+                controller = this,
+                configuration = configuration,
+                interopContext = interopContext,
+                windowContext = windowContext,
+                coroutineContext = MainDispatcherFactory.getDispatcher(),
+                frameRateSink = frameRateSink,
+                accessibilityProviderHost =
+                    if (component != null) {
+                        XComponentAccessibilityProviderHost(component)
+                    } else {
+                        FrameNodeAccessibilityProviderHost(id)
+                    },
+                composeSceneFactory = ::createComposeScene,
+                renderDelegateFactory = createMediatorRenderDelegateFactory(this),
+            )
         contentBinding.onMediatorCreated(mediator, wrappedContent)
         return mediator
     }
@@ -1104,7 +1286,9 @@ internal class ComposeArkUIViewContainer(
 
         val composeDensity = Density(this.density, this.fontScale)
         composeDensityState.value = composeDensity
-        androidx.compose.ui.graphics.kLog.d("FONT ComposeArkUIViewContainer createComposeScene density=${composeDensity.density}, fontScale=${composeDensity.fontScale}, fontWeightScale=$initialFontWeightScale")
+        androidx.compose.ui.graphics.kLog.d(
+            "FONT ComposeArkUIViewContainer createComposeScene density=${composeDensity.density}, fontScale=${composeDensity.fontScale}, fontWeightScale=$initialFontWeightScale"
+        )
         val composeSceneContext = createComposeSceneContext(platformContext)
 
         return if (configuration.platformLayers) {
@@ -1131,9 +1315,7 @@ internal class ComposeArkUIViewContainer(
         }
     }
 
-    private fun createComposeSceneContext(
-        platformContext: PlatformContext,
-    ): ComposeSceneContext {
+    private fun createComposeSceneContext(platformContext: PlatformContext): ComposeSceneContext {
         return object : ComposeSceneContext {
             override val platformContext: PlatformContext = platformContext
 
@@ -1145,17 +1327,25 @@ internal class ComposeArkUIViewContainer(
             ): ComposeSceneLayer {
                 val scene = mediator?.scene as? ComposeSceneContext
                 if (scene != null) {
-                    val layer = scene.createLayer(
-                        density = density,
-                        layoutDirection = layoutDirection,
-                        focusable = focusable,
-                        consumePointerInputOutside = consumePointerInputOutside,
-                    )
+                    val layer =
+                        scene.createLayer(
+                            density = density,
+                            layoutDirection = layoutDirection,
+                            focusable = focusable,
+                            consumePointerInputOutside = consumePointerInputOutside,
+                        )
                     return object : ComposeSceneLayer by layer {
-                        override fun calculateLocalPosition(positionInWindow: IntOffset): IntOffset =
-                            platformContext.convertWindowToLocalPosition(
-                                Offset(positionInWindow.x.toFloat(), positionInWindow.y.toFloat())
-                            ).round()
+                        override fun calculateLocalPosition(
+                            positionInWindow: IntOffset
+                        ): IntOffset =
+                            platformContext
+                                .convertWindowToLocalPosition(
+                                    Offset(
+                                        positionInWindow.x.toFloat(),
+                                        positionInWindow.y.toFloat(),
+                                    )
+                                )
+                                .round()
                     }
                 }
                 return object : ComposeSceneLayer {
@@ -1166,24 +1356,32 @@ internal class ComposeArkUIViewContainer(
                     override var scrimColor: Color? = null
                     override var focusable: Boolean = focusable
                     override var consumePointerInputOutside: Boolean = consumePointerInputOutside
+
                     override fun close() {}
+
                     override fun setContent(
                         parentCompositionContext: CompositionContext,
                         content: @Composable () -> Unit,
                     ) {}
+
                     override fun setKeyEventListener(
                         onPreviewKeyEvent: ((KeyEvent) -> Boolean)?,
-                        onKeyEvent: ((KeyEvent) -> Boolean)?
+                        onKeyEvent: ((KeyEvent) -> Boolean)?,
                     ) {
                         mediator?.setKeyEventListener(onPreviewKeyEvent, onKeyEvent)
                     }
+
                     override fun setOutsidePointerEventListener(
-                        onOutsidePointerEvent: ((eventType: PointerEventType, button: PointerButton?) -> Unit)?
+                        onOutsidePointerEvent:
+                            ((eventType: PointerEventType, button: PointerButton?) -> Unit)?
                     ) {}
+
                     override fun calculateLocalPosition(positionInWindow: IntOffset): IntOffset =
-                        platformContext.convertWindowToLocalPosition(
-                            Offset(positionInWindow.x.toFloat(), positionInWindow.y.toFloat())
-                        ).round()
+                        platformContext
+                            .convertWindowToLocalPosition(
+                                Offset(positionInWindow.x.toFloat(), positionInWindow.y.toFloat())
+                            )
+                            .round()
                 }
             }
         }
@@ -1193,9 +1391,7 @@ internal class ComposeArkUIViewContainer(
     internal fun setTrackInteropContent(content: @Composable () -> Unit) {
         requiredBackRootView.TrackInteropContainer {
             requiredForeRootView.TrackInteropContainer {
-                requiredTouchableRootView.TrackInteropContainer {
-                    content()
-                }
+                requiredTouchableRootView.TrackInteropContainer { content() }
             }
         }
     }
@@ -1206,85 +1402,90 @@ internal class ComposeArkUIViewContainer(
 internal fun ProvideContainerCompositionLocals(
     composeContainer: ComposeArkUIViewContainer,
     content: @Composable () -> Unit,
-) = with(composeContainer) {
-    OhosAssetReader.setContext(context, composeContainer.id)
-    OhosAssetReader.bindControllerIdForCurrentThread(composeContainer.id)
-
-    // removeContext runs only in ArkUIViewController.disposeAnything (after scene/render
-    // teardown) so painterResource / measure-pass asset reads do not race composition dispose.
-
-    SideEffect {
+) =
+    with(composeContainer) {
+        OhosAssetReader.setContext(context, composeContainer.id)
         OhosAssetReader.bindControllerIdForCurrentThread(composeContainer.id)
-    }
 
-    val skiaSession = remember(composeContainer.id) {
-        OhosSkiaDirectContextRegistry.sessionFor(composeContainer.id)
-    }
-    val ohosSkiaDirectContext by skiaSession.directContextState
-    val ohosSkiaDirectContextGeneration by skiaSession.generationState
+        // removeContext runs only in ArkUIViewController.disposeAnything (after scene/render
+        // teardown) so painterResource / measure-pass asset reads do not race composition dispose.
 
-    // Monitor font / density configuration changes to trigger recomposition
-    val fontWeightScale = fontWeightScaleState.value
-    val composeDensity = composeDensityState.value
+        SideEffect { OhosAssetReader.bindControllerIdForCurrentThread(composeContainer.id) }
 
-    CompositionLocalProvider(
-        LocalArkUIViewController provides this,
-        LocalLifecycleOwner provides this,
-        LocalViewModelStoreOwner provides this,
-        LocalSemanticsOwner provides currentSemanticsOwner(),
-        LocalNapiEnv provides requiredEnv,
-        LocalContext provides context,
-        LocalPopupHostBounds provides popupHostBoundsInWindow,
-        LocalPopupWindowSize provides windowContext.windowSize,
-        LocalOhosSkiaDirectContext provides ohosSkiaDirectContext,
-        LocalOhosSkiaDirectContextGeneration provides ohosSkiaDirectContextGeneration,
-        LocalOhosComposeControllerId provides composeContainer.id,
-        LocalUIContext provides uiContext,
-        LocalInterfaceOrientation provides interfaceOrientationState.value,
-        LocalApiVersion provides this.harmonyApiVersion,
-        LocalDensity provides composeDensity,
-        LocalBackInteropContainer provides requiredBackRootView,
-        LocalForeInteropContainer provides requiredForeRootView,
-        LocalTouchableInteropContainer provides requiredTouchableRootView,
-        LocalArkUIInteropContext provides interopContext,
-        LocalSystemTheme provides systemThemeState.value,
-        LocalDeviceInfoManager provides deviceInfoManager,
-        LocalFontFamilyResolver provides fontFamilyResolver,
-        LocalHapticFeedback provides hapticFeedback,
-        LocalPlatformInsetsHolder provides insetsHolder,
-        LocalMediaQueryManager provides mediaQueryManager,
-        LocalWindowDecorManager provides windowDecorManager,
-        LocalSafeArea provides deriveSafeAreaFromInsets(insetsHolder, windowDecorManager.isImmersiveLayout),
-        LocalLayoutDirection provides composeContainer.layoutDirection,
-        LocalLayoutMargins provides PlatformInsets.Zero,
-    ) {
-        DisposableEffect(composeContainer) {
-            val provider = OhosBackHandlerDispatcherProviderImpl(composeContainer)
-            PlatformBackHandlerDispatcherProviderRegistry.register(provider)
-            onDispose { PlatformBackHandlerDispatcherProviderRegistry.unregister() }
+        val skiaSession =
+            remember(composeContainer.id) {
+                OhosSkiaDirectContextRegistry.sessionFor(composeContainer.id)
+            }
+        val ohosSkiaDirectContext by skiaSession.directContextState
+        val ohosSkiaDirectContextGeneration by skiaSession.generationState
+
+        // Monitor font / density configuration changes to trigger recomposition
+        val fontWeightScale = fontWeightScaleState.value
+        val composeDensity = composeDensityState.value
+
+        CompositionLocalProvider(
+            LocalArkUIViewController provides this,
+            LocalLifecycleOwner provides this,
+            LocalViewModelStoreOwner provides this,
+            LocalSemanticsOwner provides currentSemanticsOwner(),
+            LocalNapiEnv provides requiredEnv,
+            LocalContext provides context,
+            LocalPopupHostBounds provides popupHostBoundsInWindow,
+            LocalPopupWindowSize provides windowContext.windowSize,
+            LocalOhosSkiaDirectContext provides ohosSkiaDirectContext,
+            LocalOhosSkiaDirectContextGeneration provides ohosSkiaDirectContextGeneration,
+            LocalOhosComposeControllerId provides composeContainer.id,
+            LocalUIContext provides uiContext,
+            LocalInterfaceOrientation provides interfaceOrientationState.value,
+            LocalApiVersion provides this.harmonyApiVersion,
+            LocalDensity provides composeDensity,
+            LocalBackInteropContainer provides requiredBackRootView,
+            LocalForeInteropContainer provides requiredForeRootView,
+            LocalTouchableInteropContainer provides requiredTouchableRootView,
+            LocalArkUIInteropContext provides interopContext,
+            LocalSystemTheme provides systemThemeState.value,
+            LocalDeviceInfoManager provides deviceInfoManager,
+            LocalFontFamilyResolver provides fontFamilyResolver,
+            LocalHapticFeedback provides hapticFeedback,
+            LocalPlatformInsetsHolder provides insetsHolder,
+            LocalMediaQueryManager provides mediaQueryManager,
+            LocalWindowDecorManager provides windowDecorManager,
+            LocalSafeArea provides
+                deriveSafeAreaFromInsets(insetsHolder, windowDecorManager.isImmersiveLayout),
+            LocalLayoutDirection provides composeContainer.layoutDirection,
+            LocalLayoutMargins provides PlatformInsets.Zero,
+        ) {
+            DisposableEffect(composeContainer) {
+                val provider = OhosBackHandlerDispatcherProviderImpl(composeContainer)
+                PlatformBackHandlerDispatcherProviderRegistry.register(provider)
+                onDispose { PlatformBackHandlerDispatcherProviderRegistry.unregister() }
+            }
+            // Renderer-specific CompositionLocals (e.g. LocalFrameManager, LocalRootNodeId)
+            // are provided by the active backend via ProvideRendererLocals.
+            ProvideRendererLocals(composeContainer) {
+                FrameMetricsTraceEffect(
+                    traceName = frameMetricsTraceName,
+                    controllerId = id,
+                    enabled = frameMetricsAutoTraceEnabled,
+                    uploader = frameMetricsUploader,
+                    sampling = frameMetricsSampling,
+                    slowFrameThresholdMode = frameMetricsSlowFrameThresholdMode,
+                    reportDroppedToPerformanceRadar = frameMetricsPerformanceRadarOnDropped,
+                    recordComposePhaseMetrics =
+                        frameMetricsAutoTraceEnabled && frameMetricsComposePhaseWithAutoTrace,
+                    customAttributes = frameMetricsCustomAttributes,
+                )
+                content()
+            }
         }
-        // Renderer-specific CompositionLocals (e.g. LocalFrameManager, LocalRootNodeId)
-        // are provided by the active backend via ProvideRendererLocals.
-        ProvideRendererLocals(composeContainer) {
-            FrameMetricsTraceEffect(
-                traceName = frameMetricsTraceName,
-                controllerId = id,
-                enabled = frameMetricsAutoTraceEnabled,
-                uploader = frameMetricsUploader,
-                sampling = frameMetricsSampling,
-                slowFrameThresholdMode = frameMetricsSlowFrameThresholdMode,
-                reportDroppedToPerformanceRadar = frameMetricsPerformanceRadarOnDropped,
-                recordComposePhaseMetrics = frameMetricsAutoTraceEnabled && frameMetricsComposePhaseWithAutoTrace,
-                customAttributes = frameMetricsCustomAttributes,
-            )
-            content()
-        }
     }
-}
 
 @OptIn(InternalComposeApi::class)
 @Composable
-private fun deriveSafeAreaFromInsets(holder: PlatformInsetsHolder, isImmersiveLayout: Boolean): PlatformInsets {
+private fun deriveSafeAreaFromInsets(
+    holder: PlatformInsetsHolder,
+    isImmersiveLayout: Boolean,
+): PlatformInsets {
     if (!isImmersiveLayout) return PlatformInsets.Zero
     return PlatformInsets(
         getLeft = { holder.statusBars.left },

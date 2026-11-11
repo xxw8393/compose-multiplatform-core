@@ -14,6 +14,8 @@
 
 package androidx.compose.ui.res
 
+import androidx.compose.ui.arkui.BasicArkUIViewController
+import androidx.compose.ui.graphics.DelegatingImageBitmap
 import androidx.compose.ui.graphics.GpuImageBitmapDrawGate
 import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
 import androidx.compose.ui.graphics.ImageBitmap
@@ -21,9 +23,12 @@ import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.colorspace.ColorSpace
 import androidx.compose.ui.graphics.gpuSessionBinding
+import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.ui.platform.OHOS_GPU_PROBE_API_ENABLED
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.MainDispatcherFactory
 import androidx.compose.ui.res.internal.OhosAssetReader
@@ -536,7 +541,7 @@ internal class OhosSessionBoundImageBitmap(
     initial: ImageBitmap,
     binding: GpuImageBitmapSessionBinding,
     private val reloadContext: OhosImageReloadContext,
-) : ImageBitmap {
+) : ImageBitmap, DelegatingImageBitmap {
     private data class SessionState(
         val delegate: ImageBitmap,
         val binding: GpuImageBitmapSessionBinding,
@@ -546,6 +551,85 @@ internal class OhosSessionBoundImageBitmap(
     private inline var state: SessionState
         get() = stateRef.value
         set(v) { stateRef.value = v }
+
+    /**
+     * Unwrap for [asSkiaImageOrNull] / [releaseSkiaBackingIfHeld]. Without this, close calls on the
+     * wrapper are no-ops and BorrowTextureFrom EGLImages leak in Graphic PSS.
+     */
+    override val underlyingImageBitmap: ImageBitmap
+        get() = state.delegate
+
+    /**
+     * True once no composition holders remain (or [abandonUnconsumed] ran while unused).
+     * Shared flight results must not flip this until the last [adoptForComposition] is balanced.
+     */
+    @Volatile
+    private var releasedFromComposition = false
+
+    /**
+     * Number of composition users that have [adoptForComposition] without a matching
+     * [releaseFromComposition]. Concurrent painters that share one flight result each take a hold.
+     */
+    private var compositionHoldCount = 0
+
+    private val releaseLock = platformLockObject()
+
+    /**
+     * Composition accepted this wrapper as the displayed bitmap. Takes / retains the SessionBound
+     * pin. Concurrent adopters of the same flight-shared wrapper each increment the hold count.
+     */
+    internal fun adoptForComposition() {
+        synchronized(releaseLock) {
+            compositionHoldCount++
+            if (compositionHoldCount == 1) {
+                releasedFromComposition = false
+                OhosNoCopyImageBitmapPins.pinDisplayBitmap(state.delegate, state.binding.controllerId)
+            }
+        }
+    }
+
+    /**
+     * One composition user left this wrapper. Balances a prior [adoptForComposition]. Resources
+     * and `@gen` reload cancel only when the last holder releases — so one painter leaving a
+     * shared flight result cannot blank another still-visible painter.
+     */
+    internal fun releaseFromComposition() {
+        synchronized(releaseLock) {
+            if (compositionHoldCount <= 0) return
+            compositionHoldCount--
+            if (compositionHoldCount > 0) return
+            releasedFromComposition = true
+            OhosSessionBoundImageReloadScheduler.cancel(this)
+            OhosNoCopyImageBitmapPins.unpinDisplayBitmap(state.delegate)
+            if (OHOS_GPU_PROBE_API_ENABLED) {
+                kLog.d(
+                    "OhosComposeMemory:",
+                    "sessionBoundReleaseFromComposition source=${sourceKeyForLog()} " +
+                        OhosNoCopyImageBitmapPins.diagnosticSummary(),
+                )
+            }
+        }
+    }
+
+    /**
+     * Drop a decode result that this caller will not adopt. If another composition user already
+     * holds the shared wrapper, this is a no-op (does not steal their pin / blank their draw).
+     */
+    internal fun abandonUnconsumed() {
+        synchronized(releaseLock) {
+            if (compositionHoldCount > 0) return
+            if (releasedFromComposition) return
+            releasedFromComposition = true
+            OhosSessionBoundImageReloadScheduler.cancel(this)
+            // Never adopted by anyone: close no-copy / soft backing now.
+            state.delegate.releaseSkiaBackingIfHeld()
+        }
+    }
+
+    internal fun isReleasedFromComposition(): Boolean = releasedFromComposition
+
+    /** Test / diagnostics: live [adoptForComposition] holders. */
+    internal fun compositionHoldCountForTest(): Int = synchronized(releaseLock) { compositionHoldCount }
 
     internal fun controllerIdForReload(): String? = state.binding.controllerId
 
@@ -559,25 +643,63 @@ internal class OhosSessionBoundImageBitmap(
     }
 
     internal fun applyReloadResult(reloaded: ImageBitmap) {
-        // CAS loop: two concurrent reloads (unlikely but possible) must not both defer-close the
-        // same previous bitmap — only the winner of the CAS owns the release.
-        while (true) {
-            val current = stateRef.value
-            if (current.delegate === reloaded) return
-            val newState = SessionState(
-                delegate = reloaded,
-                binding = reloaded.gpuSessionBinding() ?: current.binding,
-            )
-            if (!stateRef.compareAndSet(current, newState)) continue
-            val previous = current.delegate
-            // Defer close: reload runs on Main while in-flight draw may still sample [previous].
-            val controllerId = newState.binding.controllerId?.takeIf { it.isNotBlank() }
-            if (controllerId != null) {
-                OhosDeferredNoCopySkiaImageRelease.defer(previous, controllerId)
-            } else {
-                previous.releaseNoCopySkiaImageIfHeld()
+        // CAS loop: two concurrent reloads must not both defer-close the same previous bitmap —
+        // only the CAS winner owns the release.
+        synchronized(releaseLock) {
+            val targetBinding = reloaded.gpuSessionBinding() ?: state.binding
+            val controllerId = targetBinding.controllerId?.takeIf { it.isNotBlank() }
+            val controller = controllerId?.let { BasicArkUIViewController.getController(it) }
+            val isControllerActive = controller != null && controller.isActive()
+
+            if (compositionHoldCount == 0 && !isControllerActive) {
+                abandonUnconsumedDecodedImageBitmap(reloaded)
+                return@synchronized false
             }
-            return
+
+            while (true) {
+                if (compositionHoldCount == 0 && !isControllerActive) {
+                    abandonUnconsumedDecodedImageBitmap(reloaded)
+                    return@synchronized false
+                }
+                val current = stateRef.value
+                if (current.delegate === reloaded) return@synchronized false
+                val newState = SessionState(
+                    delegate = reloaded,
+                    binding = targetBinding,
+                )
+                if (!stateRef.compareAndSet(current, newState)) continue
+
+                // Note: isReleasedFromComposition() is filtered upstream by the reload scheduler.
+                // holdCount==0 here is an edge-case reload while unadopted; if the controller is
+                // still active, accept and take a composition hold, skipping previous unpin
+                // (never composition-pinned).
+                val wasRevivedFromRelease = compositionHoldCount == 0
+                if (wasRevivedFromRelease) {
+                    if (isControllerActive) {
+                        releasedFromComposition = false
+                        compositionHoldCount = 1
+                    } else {
+                        stateRef.value = current
+                        abandonUnconsumedDecodedImageBitmap(reloaded)
+                        return@synchronized false
+                    }
+                }
+
+                val previous = current.delegate
+                if (controllerId != null) {
+                    OhosDeferredNoCopySkiaImageRelease.defer(previous, controllerId)
+                } else {
+                    previous.releaseNoCopySkiaImageIfHeld()
+                }
+
+                if (!wasRevivedFromRelease) {
+                    OhosNoCopyImageBitmapPins.unpinDisplayBitmap(previous)
+                }
+                OhosNoCopyImageBitmapPins.pin(reloaded, controllerId)
+                return@synchronized true
+            }
+            @Suppress("UNREACHABLE_CODE")
+            false
         }
     }
 
@@ -628,6 +750,7 @@ internal class OhosSessionBoundImageBitmap(
     }
 
     private fun isBindingValid(snapshot: SessionState): Boolean {
+        if (releasedFromComposition) return false
         val controllerId = snapshot.binding.controllerId ?: return true
         if (controllerId.isBlank()) return true
         if (!OhosSkiaDirectContextRegistry.isSessionBindingValidForDraw(
@@ -637,7 +760,7 @@ internal class OhosSessionBoundImageBitmap(
         ) {
             return false
         }
-        return snapshot.delegate.asSkiaImageOrNull() != null
+        return snapshot.delegate.asSkiaImageOrNull()?.isClosed == false
     }
 }
 
@@ -687,6 +810,48 @@ internal fun finishLoadWithSessionWrap(
 ): ImageBitmap? {
     if (bitmap == null || skipSessionWrap) return bitmap
     return wrapSessionBoundIfNeeded(bitmap, binding, reloadContext)
+}
+
+/**
+ * Composition accepted [bitmap] as the displayed result. SessionBound → adoptForComposition;
+ * soft CPU / non-wrapper → pin so unpin can releaseSkiaBackingIfHeld.
+ */
+internal fun adoptDecodedImageBitmapForComposition(bitmap: ImageBitmap?) {
+    when (bitmap) {
+        null -> Unit
+        is OhosSessionBoundImageBitmap -> bitmap.adoptForComposition()
+        else -> OhosNoCopyImageBitmapPins.pinDisplayBitmap(bitmap)
+    }
+}
+
+/** Composition left [bitmap] (or replaced it). Balances [adoptDecodedImageBitmapForComposition]. */
+internal fun releaseDecodedImageBitmapFromComposition(bitmap: ImageBitmap?) {
+    when (bitmap) {
+        null -> Unit
+        is OhosSessionBoundImageBitmap -> bitmap.releaseFromComposition()
+        else -> OhosNoCopyImageBitmapPins.unpinDisplayBitmap(bitmap)
+    }
+}
+
+/**
+ * Drop a decode result that this caller will not adopt.
+ *
+ * For a flight-shared [OhosSessionBoundImageBitmap], does not release another painter's composition hold.
+ * For raw / unadopted bitmaps, closes backing only if the bitmap is not pinned by L2 or active visible users.
+ * Calling unpin here was invalid because this caller never pinned the raw bitmap (pins are only taken
+ * by L2 cache insertion or composition adoption). Unpinning an unowned pin decremented other users'
+ * refcount (e.g. L2 + visible painter: 2 -> 1), causing premature closure (2 -> 1 -> 0) on L2 eviction.
+ */
+internal fun abandonUnconsumedDecodedImageBitmap(bitmap: ImageBitmap?) {
+    when (bitmap) {
+        null -> Unit
+        is OhosSessionBoundImageBitmap -> bitmap.abandonUnconsumed()
+        else -> {
+            if (!OhosNoCopyImageBitmapPins.isPinned(bitmap)) {
+                bitmap.releaseSkiaBackingIfHeld()
+            }
+        }
+    }
 }
 
 @Volatile

@@ -33,6 +33,7 @@ import androidx.compose.ui.arkui._ArkUIViewController_dispatchTouchEvent
 import androidx.compose.ui.arkui._ArkUIViewController_getId
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillHide
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillShow
+import androidx.compose.ui.arkui._ArkUIViewController_disposeOnDetach
 import androidx.compose.ui.arkui._ArkUIViewController_onBackPress
 import androidx.compose.ui.arkui._ArkUIViewController_onConfigurationUpdate
 import androidx.compose.ui.arkui._ArkUIViewController_onFinalize
@@ -68,7 +69,10 @@ import androidx.compose.ui.arkui._ArkUIViewController_setUIContext
 import androidx.compose.ui.arkui._ArkUIViewController_getXComponentRender
 import androidx.compose.ui.arkui._ArkUIViewController_setXComponentRender
 import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.platform.ComposeMemoryReclaim
 import androidx.compose.ui.platform.LowMemoryMonitor
+import androidx.compose.ui.platform.MemoryReclaimSeverity
+import androidx.compose.ui.platform.MemoryReclaimSource
 import kotlinx.cinterop.COpaquePointer
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
@@ -180,6 +184,11 @@ fun _Export_ArkUIViewController_onConfigurationUpdate(controllerRef: COpaquePoin
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onBackPress")
 fun _Export_ArkUIViewController_onBackPress(controllerRef: COpaquePointer): Boolean =
     _ArkUIViewController_onBackPress(controllerRef)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_disposeOnDetach")
+fun _Export_ArkUIViewController_disposeOnDetach(controllerRef: COpaquePointer) =
+    _ArkUIViewController_disposeOnDetach(controllerRef)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceCreated")
@@ -346,4 +355,35 @@ fun _Export_ArkUIViewController_setFusionRendererRootNode(
 fun _Export_LowMemoryMonitor_notifyLowMemoryFromHost(rawLevel: Int) {
     kLog.i("LowMemory: NAPI notify low memory raw=$rawLevel foreground=true(default)")
     LowMemoryMonitor.notifyLowMemoryFromHost(rawLevel)
+}
+
+/**
+ * Demo / product / host lifecycle: trigger a CMP reclaim without synthesizing a host MemoryLevel.
+ *
+ * This is the NAPI entry point behind the ArkTS `ComposeComponentHost.reclaimMemory(level)` helper
+ * (which routes through the messenger instead). Use it when the host already talks to NAPI.
+ *
+ * [severity]: 0=Soft, 1=Normal, 2=Hard.
+ * [source]: 0=System, 1=Lifecycle, 2=Framework, 3=Manual (recommended for buttons).
+ * [appInForeground]: 1/0.
+ */
+@InternalExportApi
+@CName("androidx_compose_ui_platform_ComposeMemoryReclaim_request")
+fun _Export_ComposeMemoryReclaim_request(severity: Int, source: Int, appInForeground: Int) {
+    val sev = when (severity) {
+        0 -> MemoryReclaimSeverity.Soft
+        1 -> MemoryReclaimSeverity.Normal
+        else -> MemoryReclaimSeverity.Hard
+    }
+    val src = when (source) {
+        0 -> MemoryReclaimSource.System
+        1 -> MemoryReclaimSource.Lifecycle
+        2 -> MemoryReclaimSource.Framework
+        else -> MemoryReclaimSource.Manual
+    }
+    kLog.i(
+        "ComposeMemoryReclaim:",
+        "NAPI request severity=${sev.name} source=${src.name} foreground=${appInForeground != 0}",
+    )
+    ComposeMemoryReclaim.request(sev, src, appInForeground != 0)
 }

@@ -43,6 +43,33 @@ internal class SkiaGraphicsLayerPool {
     }
 
     fun discardLayers(graphicsContext: SkiaGraphicsContext) = synchronized(lock) {
+        discardAllLocked(graphicsContext)
+    }
+
+    /**
+     * Evict pooled layers (oldest first) until at most [retainRatio] of the current pool remains, so
+     * a graded low-memory signal can shrink the pool instead of being all-or-nothing.
+     * [retainRatio] <= 0 discards every pooled layer.
+     *
+     * Mirrors [androidx.compose.ui.graphics.layer.OffscreenSurfacePool.drainPool], which the same
+     * low-memory callback drives with the same ratio.
+     */
+    fun discardExcessLayers(
+        graphicsContext: SkiaGraphicsContext,
+        retainRatio: Float,
+    ) = synchronized(lock) {
+        if (retainRatio <= 0f) {
+            discardAllLocked(graphicsContext)
+            return@synchronized
+        }
+        val targetSize = (pool.size * retainRatio.coerceIn(0f, 1f)).toInt()
+        while (pool.size > targetSize) {
+            val layer = pool.removeAt(0)
+            graphicsContext.discardPooledLayer(layer)
+        }
+    }
+
+    private fun discardAllLocked(graphicsContext: SkiaGraphicsContext) {
         for (i in pool.indices) {
             graphicsContext.discardPooledLayer(pool[i])
         }

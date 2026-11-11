@@ -97,13 +97,6 @@ internal interface InteropContentWrappingDelegate {
 
     /** Called when keyboard hides. Fusion clears stale IME session stolen by embedded ArkUI TextInput; skia no-op. */
     fun onKeyboardHide(focusManager: ComposeSceneFocusManager) {}
-
-    /**
-     * Whether the keyboard inset should be animated to follow the keyboard's slide-up/slide-down
-     * (fusion / unified rendering), instead of snapping to its final value in a single step.
-     * Defaults to false so self-render (skia) keeps its original one-step behavior and is unaffected.
-     */
-    fun shouldAnimateKeyboardInset(): Boolean = false
 }
 
 /**
@@ -157,6 +150,14 @@ internal interface MediatorRenderDelegate {
     fun draw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long)
     fun dispose()
     fun resetSurface()
+
+    /**
+     * Called from native OnSurfaceHide **before** EGLSurface destroy. Parallel: cancel gate and
+     * unbind on the GL owner so this thread never steals eglMakeCurrent. Serial: unbind if
+     * current. Also marks Skia session eglReady=false without flush.
+     */
+    fun prepareGpuForNativeSurfaceHide() {}
+
     fun close()
 
     fun ensureSurface()

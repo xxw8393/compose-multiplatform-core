@@ -19,6 +19,7 @@ package androidx.compose.ui.res
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
@@ -52,11 +54,13 @@ import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromData
 import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromFile
 import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromRawFile
+import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmapNoCopy
 import androidx.compose.ui.graphics.painter.BitmapPainter
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.geometry.Size
+import kotlin.math.roundToInt
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalOhosComposeControllerId
 import androidx.compose.ui.platform.LocalContext
@@ -69,14 +73,17 @@ import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.OnLowMemoryCallback
 import androidx.compose.ui.platform.OhosImageDecodeContext
 import androidx.compose.ui.platform.OhosImageDecodeSessionKey
+import androidx.compose.ui.platform.OhosImageMemoryPolicy
 import androidx.compose.ui.platform.isOhosImageDecodeSessionCacheable
 import androidx.compose.ui.platform.resolveOhosImageDecodeSessionKey
+import androidx.compose.ui.platform.shouldHonorCurrentReclaimDispatch
 import androidx.compose.ui.res.internal.OhosAssetReader
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Codec
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.DirectContext
+import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint as SkPaint
@@ -92,6 +99,8 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlin.concurrent.Volatile
+import org.jetbrains.skiko.currentNanoTime
 
 internal fun canUseNativeRawFileImageSource(
     rawFilePath: String?,
@@ -278,6 +287,13 @@ object OhosImageLoadConfig {
      * (prefer Skia Codec subsampled decode first).
      */
     var dmaSkipFirstWhenTargetToSrcMaxAxisRatio: Float = 0.2f
+
+    /**
+     * When true, [rememberOhosResourcePainterBundle] evicts its L2 entry when the composable
+     * leaves the tree. Default false (LazyList recent-window path). Framework-internal only —
+     * immediate evict tends to thrash under scroll; not a product toggle.
+     */
+    internal var evictL2OnPainterDispose: Boolean = false
 }
 
 /** Immutable decode configuration captured when one image request is created. */
@@ -1084,11 +1100,13 @@ private fun contentScaleCacheKey(contentScale: ContentScale?): String = when (co
 }
 
 private class LruCache<K : Any, V : Any>(
-    private val maxSizeBytes: Long,
-    private val sizeOf: (V) -> Long
+    maxSizeBytes: Long,
+    private val sizeOf: (V) -> Long,
+    private val onEvicted: (V) -> Unit = {},
 ) {
     private val map = LinkedHashMap<K, V>()
     private var currentSize: Long = 0
+    private var maxSizeBytes: Long = maxSizeBytes
     private val lock = platformLockObject()
 
     fun get(key: K): V? = synchronized(lock) {
@@ -1099,41 +1117,65 @@ private class LruCache<K : Any, V : Any>(
         return value
     }
 
+    fun update(key: K, update: (V) -> Unit) = synchronized(lock) {
+        map[key]?.let(update)
+    }
+
+    /** Evicts entries matching [predicate]. Used by recent-window cache trimming. */
+    fun removeMatching(predicate: (K, V) -> Boolean) = synchronized(lock) {
+        val evicted = mutableListOf<V>()
+        val iterator = map.entries.iterator()
+        while (iterator.hasNext()) {
+            val entry = iterator.next()
+            if (predicate(entry.key, entry.value)) {
+                val value = entry.value
+                currentSize -= sizeOf(value)
+                iterator.remove()
+                evicted.add(value)
+            }
+        }
+        evicted.forEach(onEvicted)
+    }
+
     fun remove(key: K): V? = synchronized(lock) {
         val previous = map.remove(key) ?: return@synchronized null
         currentSize -= sizeOf(previous)
+        onEvicted(previous)
         previous
     }
 
-    fun put(key: K, value: V): Boolean = synchronized(lock) {
+    /**
+     * @param onStored invoked while the cache lock is held, after [value] is inserted (and after any
+     * same-key [onEvicted]), so callers can pin before a concurrent [get] observes the entry.
+     * @return false when [value] alone exceeds the budget (not stored, no `onEvicted`/`onStored`).
+     */
+    fun put(key: K, value: V, onStored: ((V) -> Unit)? = null): Boolean = synchronized(lock) {
         val size = sizeOf(value)
         if (size > maxSizeBytes) return@synchronized false
 
         val previous = map.remove(key)
         if (previous != null) {
             currentSize -= sizeOf(previous)
+            onEvicted(previous)
         }
         
         map[key] = value
         currentSize += size
+        onStored?.invoke(value)
 
-        while (currentSize > maxSizeBytes && map.isNotEmpty()) {
-            val iterator = map.entries.iterator()
-            if (iterator.hasNext()) {
-                val entry = iterator.next()
-                currentSize -= sizeOf(entry.value)
-                iterator.remove()
-            }
-        }
+        evictLruDownToMaxLocked()
         true
     }
 
     fun clear() = synchronized(lock) {
+        val values = map.values.toList()
         map.clear()
         currentSize = 0
+        values.forEach(onEvicted)
     }
 
     fun removeKeysMatching(predicate: (K) -> Boolean) = synchronized(lock) {
+        val evicted = mutableListOf<V>()
         val iterator = map.entries.iterator()
         while (iterator.hasNext()) {
             val entry = iterator.next()
@@ -1141,6 +1183,39 @@ private class LruCache<K : Any, V : Any>(
                 val value = entry.value
                 currentSize -= sizeOf(value)
                 iterator.remove()
+                evicted.add(value)
+            }
+        }
+        evicted.forEach(onEvicted)
+    }
+
+    /** Entry count, for memory-reclaim diagnostics only. */
+    fun entryCount(): Int = synchronized(lock) { map.size }
+
+    /** Currently retained bytes, for memory-reclaim diagnostics only. */
+    fun sizeBytes(): Long = synchronized(lock) { currentSize }
+
+    /**
+     * Shrinks the byte budget and evicts LRU entries down to it.
+     *
+     * Used by the low-memory L2 shrink: unlike rebuilding the cache, this keeps every surviving
+     * entry (and its key) intact, so visible content does not have to reload.
+     */
+    fun trimToMaxSize(newMaxSizeBytes: Long) = synchronized(lock) {
+        maxSizeBytes = newMaxSizeBytes.coerceAtLeast(0L)
+        evictLruDownToMaxLocked()
+    }
+
+    /** Caller must hold [lock]. */
+    private fun evictLruDownToMaxLocked() {
+        while (currentSize > maxSizeBytes && map.isNotEmpty()) {
+            val iterator = map.entries.iterator()
+            if (iterator.hasNext()) {
+                val entry = iterator.next()
+                val value = entry.value
+                currentSize -= sizeOf(value)
+                iterator.remove()
+                onEvicted(value)
             }
         }
     }
@@ -1166,7 +1241,33 @@ object OhosImageCache {
     /** Default off. Set via [setMaxSize] to enable, e.g. 32 MiB for list-heavy pages. */
     private const val DEFAULT_MAX_SIZE = 0L
 
+    /**
+     * Compile-time debug switch for cache hit/miss/eviction logging. Kept as `const val` so the
+     * compiler can eliminate the guarded blocks when disabled.
+     */
+    private const val CACHE_DEBUG_LOGGING = false
+
+    /**
+     * When true and [OhosImageLoadConfig.evictL2OnPainterDispose] is false, a disposed painter
+     * does NOT immediately evict its L2 entry; the entry is marked as recently-disposed and is
+     * evicted after [recentWindowMs] by the scroll-settle trim. Set false to fall back to pure LRU
+     * behavior with no recent-window trimming. Ignored when evictL2OnPainterDispose is true.
+     */
+    @Volatile
+    var recentWindowEvictionEnabled: Boolean = true
+
+    /** How long a disposed L2 entry may stay cached when [recentWindowEvictionEnabled] is true. */
+    @Volatile
+    var recentWindowMs: Long = 8_000L
+
+    private var baselineMaxSizeBytes: Long = DEFAULT_MAX_SIZE
     private var maxSizeBytes: Long = DEFAULT_MAX_SIZE
+
+    private data class CacheEntry(
+        val bitmap: ImageBitmap,
+        @Volatile var lastDisposedAtNanos: Long = 0L,
+    )
+
     private var cache = createCache(DEFAULT_MAX_SIZE)
     private var epoch = 0L
     private val configurationGeneration = mutableStateOf(0L)
@@ -1174,6 +1275,7 @@ object OhosImageCache {
 
     /** Aligned with Android ImageVectorCache: reclaim L2 on low memory without always nuking sibling instances. */
     private val lowMemoryCallback = OnLowMemoryCallback { level, foreground ->
+        if (!OhosImageMemoryPolicy.shouldHonorCurrentReclaimDispatch()) return@OnLowMemoryCallback
         kLog.i(
             "LowMemory: OhosImageCache reclaim level=${level.name} foreground=$foreground enabled=$isEnabled"
         )
@@ -1181,11 +1283,13 @@ object OhosImageCache {
         when (level) {
             LowMemoryLevel.Critical -> clear()
             LowMemoryLevel.Low, LowMemoryLevel.Moderate -> {
-                if (foreground) {
-                    OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
-                } else {
-                    clearForAllRegisteredControllers()
+                OhosSkiaDirectContextRegistry.clearImageCacheForInactiveSessions()
+                if (!foreground) {
                     clearForOrphanContextEntries()
+                    OhosSkiaDirectContextRegistry.registeredControllerIds().forEach { id ->
+                        val c = BasicArkUIViewController.getController(id)
+                        if (c == null || !c.isActive()) OhosImageCache.clearForController(id)
+                    }
                 }
             }
         }
@@ -1195,9 +1299,17 @@ object OhosImageCache {
         LowMemoryMonitor.addCallback(lowMemoryCallback)
     }
 
-    private fun createCache(size: Long) = LruCache<String, ImageBitmap>(size) { bitmap ->
-        bitmap.width.toLong() * bitmap.height.toLong() * 4L
-    }
+    private fun createCache(size: Long) = LruCache<String, CacheEntry>(
+        maxSizeBytes = size,
+        sizeOf = { entry -> entry.bitmap.width.toLong() * entry.bitmap.height.toLong() * 4L },
+        onEvicted = { entry ->
+            // Same pin key as composition/painter (Skia delegate), not the SessionBound wrapper.
+            OhosNoCopyImageBitmapPins.unpinDisplayBitmap(entry.bitmap)
+            if (!OhosNoCopyImageBitmapPins.isPinned(entry.bitmap)) {
+                entry.bitmap.releaseSkiaBackingIfHeld()
+            }
+        },
+    )
 
     /**
      * Whether the cache is enabled.
@@ -1224,6 +1336,7 @@ object OhosImageCache {
             androidx.compose.ui.graphics.kLog.d("OhosImageCache: Setting max size to ${sizeBytes / 1024 / 1024} MB")
             val safeSizeBytes = sizeBytes.coerceAtLeast(0L)
             epoch++
+            baselineMaxSizeBytes = safeSizeBytes
             maxSizeBytes = safeSizeBytes
             cache.clear()
             cache = createCache(safeSizeBytes)
@@ -1231,12 +1344,51 @@ object OhosImageCache {
         }
     }
 
-    fun get(key: String): ImageBitmap? {
-        val bitmap = synchronized(lock) { cache.get(key) }
-        if (bitmap != null) {
-            androidx.compose.ui.graphics.kLog.d("OhosImageCache: Hit for key: $key")
+    /**
+     * Low-memory L2 shrink: drop the effective budget to `baseline * [retainRatio]` and evict LRU
+     * entries down to it.
+     *
+     * Deliberately does **not** bump `epoch` / `configurationGeneration`: trimming is not a reload,
+     * and bumping the generation while a screen stays composed makes visible bitmaps flash.
+     * Caller must already have passed the reclaim gates
+     * ([OhosImageMemoryPolicy.handleForegroundLowMemory] does).
+     */
+    fun shrinkMaxSizeByRatio(retainRatio: Float) {
+        synchronized(lock) {
+            // Read the field directly instead of `isEnabled` to avoid nesting this same lock.
+            if (maxSizeBytes <= 0L) return@synchronized
+            val ratio = retainRatio.coerceIn(0f, 1f)
+            if (ratio >= 1f) return@synchronized
+            val newMax = (baselineMaxSizeBytes * ratio).toLong().coerceAtLeast(0L)
+            maxSizeBytes = newMax
+            if (newMax <= 0L) {
+                cache.clear()
+            } else {
+                cache.trimToMaxSize(newMax)
+            }
+            kLog.i(
+                "LowMemory: OhosImageCache shrink retainRatio=$ratio baseline=$baselineMaxSizeBytes newMax=$newMax"
+            )
         }
-        return bitmap
+    }
+
+    /** Compact L2 summary for reclaim logging / GPU-pressure A/B. */
+    fun diagnosticSummary(): String = synchronized(lock) {
+        "l2Entries=${cache.entryCount()} l2Bytes=${cache.sizeBytes()} l2Max=$maxSizeBytes"
+    }
+
+    fun get(key: String): ImageBitmap? {
+        val entry = synchronized(lock) { cache.get(key) }
+        if (entry != null) {
+            if (recentWindowEvictionEnabled && entry.lastDisposedAtNanos != 0L) {
+                entry.lastDisposedAtNanos = 0L
+            }
+            if (CACHE_DEBUG_LOGGING) {
+                androidx.compose.ui.graphics.kLog.d("OhosImageCache: Hit for key: $key")
+            }
+            return entry.bitmap
+        }
+        return null
     }
 
     /**
@@ -1252,15 +1404,52 @@ object OhosImageCache {
             evict(key)
             return null
         }
-        return get(key)
+        val cached = get(key) ?: return null
+        val skiaImage = cached.asSkiaImageOrNull()
+        if (skiaImage != null && skiaImage.isClosed) {
+            evict(key)
+            return null
+        }
+        return cached
     }
 
     /** Removes a single L2 entry (e.g. stale generation key). */
     fun evict(key: String) {
         synchronized(lock) {
             if (cache.remove(key) != null) {
-                kLog.d("OhosImageCache: Evicted key: $key")
+                if (CACHE_DEBUG_LOGGING) {
+                    kLog.d("OhosImageCache: Evicted key: $key")
+                }
             }
+        }
+    }
+
+    /**
+     * Marks an L2 entry as recently disposed instead of evicting it immediately. Only meaningful
+     * when [recentWindowEvictionEnabled] is true; otherwise this is a no-op.
+     */
+    fun markDisposed(key: String, disposedAtNanos: Long = currentNanoTime()) {
+        if (!recentWindowEvictionEnabled) return
+        synchronized(lock) {
+            cache.update(key) { entry -> entry.lastDisposedAtNanos = disposedAtNanos }
+        }
+        if (CACHE_DEBUG_LOGGING) {
+            kLog.d("OhosImageCache: mark_disposed key=$key")
+        }
+    }
+
+    /** Evicts recently-disposed entries whose recent window has expired. */
+    fun evictStaleRecent(nowNanos: Long = currentNanoTime()) {
+        if (!recentWindowEvictionEnabled) return
+        val windowNanos = recentWindowMs * 1_000_000L
+        synchronized(lock) {
+            cache.removeMatching { _, entry ->
+                entry.lastDisposedAtNanos != 0L &&
+                    nowNanos - entry.lastDisposedAtNanos >= windowNanos
+            }
+        }
+        if (CACHE_DEBUG_LOGGING) {
+            kLog.d("OhosImageCache: recent_trim windowMs=$recentWindowMs")
         }
     }
 
@@ -1276,14 +1465,31 @@ object OhosImageCache {
         val sizeBytes = bitmap.width.toLong() * bitmap.height.toLong() * 4L
         val result = synchronized(lock) {
             when {
-                expectedEpoch != epoch -> OhosImageCachePutResult.RejectedStaleEpoch
-                maxSizeBytes <= 0L -> OhosImageCachePutResult.Disabled
-                sizeBytes > maxSizeBytes -> OhosImageCachePutResult.RejectedTooLarge
-                cache.put(key, bitmap) -> OhosImageCachePutResult.Stored
-                else -> OhosImageCachePutResult.RejectedTooLarge
+                expectedEpoch != epoch -> return OhosImageCachePutResult.RejectedStaleEpoch
+                maxSizeBytes <= 0L -> return OhosImageCachePutResult.Disabled
+                sizeBytes > maxSizeBytes -> return OhosImageCachePutResult.RejectedTooLarge
+            }
+            // Keep an already-live same-key entry: replacing it would onEvicted-unpin and close the
+            // Skia backing still held between decode return and composition adopt.
+            val existing = cache.get(key)
+            if (existing != null &&
+                existing.bitmap !== bitmap &&
+                OhosNoCopyImageBitmapPins.isPinned(existing.bitmap) &&
+                existing.bitmap.asSkiaImageOrNull() != null
+            ) {
+                return OhosImageCachePutResult.Stored
+            }
+            // Pin the Skia delegate (not SessionBound wrapper) so L2 shares refcount with composition.
+            val accepted = cache.put(key, CacheEntry(bitmap)) { entry ->
+                OhosNoCopyImageBitmapPins.pinDisplayBitmap(entry.bitmap)
+            }
+            if (accepted) {
+                OhosImageCachePutResult.Stored
+            } else {
+                OhosImageCachePutResult.RejectedTooLarge
             }
         }
-        if (result == OhosImageCachePutResult.Stored) {
+        if (result == OhosImageCachePutResult.Stored && CACHE_DEBUG_LOGGING) {
             kLog.d("OhosImageCache: Putting bitmap into cache for key: $key, size: ${sizeBytes / 1024L} KB")
         }
         return result
@@ -1325,6 +1531,18 @@ object OhosImageCache {
             cache.removeKeysMatching { it.contains("@ctx") }
         }
     }
+}
+
+/**
+ * Closes Skia / DMA backing from an **open** imperative decode
+ * ([loadImageBitmap], [loadImageBitmapFromFile]).
+ *
+ * Same effect as [releaseSkiaBackingIfHeld] (which unwraps [DelegatingImageBitmap]); safe to call
+ * multiple times. Do **not** call on bitmaps still owned by Composable [loadImageBitmap] /
+ * [rememberOhosSessionImageBitmap] / painters.
+ */
+fun ImageBitmap.releaseDecodedImageBitmap() {
+    releaseSkiaBackingIfHeld()
 }
 
 private fun ImageBitmap.reportDecodeSuccess(sourceKey: String, usedDma: Boolean): ImageBitmap {
@@ -1488,13 +1706,14 @@ fun loadImageBitmap(
         contentScale = contentScale,
         enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
         reloadKey = bytesReloadKey,
-    ) { ctx, controllerId ->
+        intrinsicSizeHint = { peekEncodedDimensions(bytes) },
+    ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
         loadImageBitmap(
             bytes = bytes,
             directContext = ctx,
             controllerId = controllerId,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
+            targetWidthPx = decodeWidthPx,
+            targetHeightPx = decodeHeightPx,
             sourceKey = sourceKey,
             contentScale = contentScale,
             enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
@@ -1525,13 +1744,14 @@ fun loadImageBitmapFromFile(
     contentScale = contentScale,
     enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
     reloadKey = filePath,
-) { ctx, controllerId ->
+    intrinsicSizeHint = { peekEncodedDimensionsFromFile(filePath) },
+) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
     loadImageBitmapFromFile(
         filePath = filePath,
         directContext = ctx,
         controllerId = controllerId,
-        targetWidthPx = targetWidthPx,
-        targetHeightPx = targetHeightPx,
+        targetWidthPx = decodeWidthPx,
+        targetHeightPx = decodeHeightPx,
         sourceKey = sourceKey,
         contentScale = contentScale,
         enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
@@ -1555,41 +1775,86 @@ fun rememberOhosSessionImageBitmap(
     targetHeightPx: Int? = null,
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
-): ImageBitmap = rememberSessionAwareOhosImageBitmap(
-    sourceKey = sourceKey,
-    targetWidthPx = targetWidthPx,
-    targetHeightPx = targetHeightPx,
-    contentScale = contentScale,
-    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
-    reloadKey = rawFilePath ?: sourceKey,
-) { ctx, controllerId ->
-    val path = rawFilePath?.takeIf { it.isNotEmpty() }
-    val useRawFilePath = path != null && controllerId.isNotBlank()
-    if (useRawFilePath) {
-        loadImageBitmapFromFile(
-            filePath = path,
-            directContext = ctx,
-            controllerId = controllerId,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
-            sourceKey = sourceKey,
-            contentScale = contentScale,
-            enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
-        )
-    } else {
-        val bytes = encodedBytesLoader()?.takeIf { it.isNotEmpty() }
-            ?: return@rememberSessionAwareOhosImageBitmap null
-        loadImageBitmap(
-            bytes = bytes,
-            directContext = ctx,
-            controllerId = controllerId,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
-            sourceKey = sourceKey,
-            contentScale = contentScale,
-            enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
-        )
+): ImageBitmap {
+    // Controller id is needed for the rawfile dimension peek; read once here so the hint lambda
+    // stays non-composable.
+    val hintControllerId = LocalOhosComposeControllerId.current
+    return rememberSessionAwareOhosImageBitmap(
+        sourceKey = sourceKey,
+        targetWidthPx = targetWidthPx,
+        targetHeightPx = targetHeightPx,
+        contentScale = contentScale,
+        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+        reloadKey = rawFilePath ?: sourceKey,
+        intrinsicSizeHint = {
+            val path = rawFilePath?.takeIf { it.isNotEmpty() }
+            if (path != null && hintControllerId.isNotBlank()) {
+                peekEncodedDimensionsFromRawFile(path, hintControllerId)
+            } else {
+                null
+            }
+        },
+    ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
+        val path = rawFilePath?.takeIf { it.isNotEmpty() }
+        val useRawFilePath = path != null && controllerId.isNotBlank()
+        if (useRawFilePath) {
+            loadImageBitmapFromFile(
+                filePath = path,
+                directContext = ctx,
+                controllerId = controllerId,
+                targetWidthPx = decodeWidthPx,
+                targetHeightPx = decodeHeightPx,
+                sourceKey = sourceKey,
+                contentScale = contentScale,
+                enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+            )
+        } else {
+            val bytes = encodedBytesLoader()?.takeIf { it.isNotEmpty() }
+                ?: return@rememberSessionAwareOhosImageBitmap null
+            loadImageBitmap(
+                bytes = bytes,
+                directContext = ctx,
+                controllerId = controllerId,
+                targetWidthPx = decodeWidthPx,
+                targetHeightPx = decodeHeightPx,
+                sourceKey = sourceKey,
+                contentScale = contentScale,
+                enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+            )
+        }
     }
+}
+
+/**
+ * Decode size for [rememberSessionAwareOhosImageBitmap] auto target.
+ *
+ * Priority: layout-reported size (bucketed) → intrinsic-hint pending preview capped by
+ * [OhosImageLoadConfig.autoTargetIntrinsicCapPx] → `null`/`null` (no size yet: caller waits for
+ * layout instead of decoding full size). Explicit targets are returned untouched so existing
+ * callers keep their exact decode size.
+ */
+private fun resolveSessionAutoDecodeTarget(
+    useAutoLayoutTarget: Boolean,
+    explicitWidthPx: Int?,
+    explicitHeightPx: Int?,
+    layoutWidthPx: Int?,
+    layoutHeightPx: Int?,
+    intrinsicHint: Size?,
+): Pair<Int?, Int?> {
+    if (!useAutoLayoutTarget) return explicitWidthPx to explicitHeightPx
+    if (layoutWidthPx != null && layoutWidthPx > 0 && layoutHeightPx != null && layoutHeightPx > 0) {
+        return bucketDecodeTargetSize(layoutWidthPx, layoutHeightPx)
+    }
+    val hint = intrinsicHint ?: return null to null
+    val capped = capEncodedIntrinsicHint(
+        hint.width.roundToInt(),
+        hint.height.roundToInt(),
+        OhosImageLoadConfig.autoTargetIntrinsicCapPx,
+    )
+    val widthPx = capped.width.roundToInt()
+    val heightPx = capped.height.roundToInt()
+    if (widthPx <= 0 || heightPx <= 0) return null to null
+    return bucketDecodeTargetSize(widthPx, heightPx)
 }
 
 /**
@@ -1600,6 +1865,14 @@ fun rememberOhosSessionImageBitmap(
  *
  * Skia `@gen` recovery is handled by [OhosSessionBoundImageBitmap] async reload — do not key
  * [remember] / [LaunchedEffect] on [LocalOhosSkiaDirectContextGeneration] here (avoids double decode).
+ *
+ * Auto layout target: when no explicit target is passed and
+ * [OhosImageLoadConfig.enableTargetSizeDecodeExperimental] is on, the decode size follows the
+ * layout-reported size ([OhosImageDecodeTarget]) so `Image(bitmap = …)` decodes at its display size
+ * instead of full encoded size. Until layout reports, an intrinsic-hint pending preview capped by
+ * [OhosImageLoadConfig.autoTargetIntrinsicCapPx] is decoded; with neither size available decoding
+ * waits for layout (painter parity, never a wasted full-size decode). The returned [ImageBitmap]
+ * then carries the same layout modifier through [OhosSessionAutoTargetImageBitmap].
  */
 @Composable
 private fun rememberSessionAwareOhosImageBitmap(
@@ -1609,7 +1882,8 @@ private fun rememberSessionAwareOhosImageBitmap(
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
     reloadKey: Any,
-    decodeOnce: suspend (DirectContext, String) -> ImageBitmap?,
+    intrinsicSizeHint: (() -> Pair<Int, Int>?)? = null,
+    decodeOnce: suspend (DirectContext, String, Int?, Int?) -> ImageBitmap?,
 ): ImageBitmap {
     val skiaDirectContext = LocalOhosSkiaDirectContext.current
     val controllerId = LocalOhosComposeControllerId.current
@@ -1617,6 +1891,40 @@ private fun rememberSessionAwareOhosImageBitmap(
         OhosSkiaDirectContextRegistry.sessionFor(controllerId)
     }
     val eglReadyForDecode by skiaSession.eglReadyState
+    val useAutoLayoutTarget =
+        targetWidthPx == null &&
+            targetHeightPx == null &&
+            OhosImageLoadConfig.enableTargetSizeDecodeExperimental
+    val autoTarget = if (useAutoLayoutTarget) rememberOhosImageDecodeTarget() else null
+    // Full encoded size for measure (unsized Image must not collapse to the pending-preview cap).
+    val intrinsicHint =
+        remember(sourceKey, reloadKey, useAutoLayoutTarget) {
+            if (!useAutoLayoutTarget) return@remember null
+            intrinsicSizeHint?.invoke()?.let { (w, h) ->
+                if (w > 0 && h > 0) Size(w.toFloat(), h.toFloat()) else null
+            }
+        }
+    val layoutWidthPx = targetWidthPx ?: autoTarget?.widthPx
+    val layoutHeightPx = targetHeightPx ?: autoTarget?.heightPx
+    val (decodeWidthPx, decodeHeightPx) = resolveSessionAutoDecodeTarget(
+        useAutoLayoutTarget = useAutoLayoutTarget,
+        explicitWidthPx = targetWidthPx,
+        explicitHeightPx = targetHeightPx,
+        layoutWidthPx = layoutWidthPx,
+        layoutHeightPx = layoutHeightPx,
+        intrinsicHint = intrinsicHint,
+    )
+    // Target-size decode is legitimate for both the layout size and the capped pending preview.
+    val effectiveTargetSizeDecodeOverride =
+        enableTargetSizeDecodeOverride
+            ?: true.takeIf {
+                useAutoLayoutTarget && decodeWidthPx != null && decodeHeightPx != null
+            }
+    // Painter parity: with auto target on, wait for a size (layout or intrinsic hint) instead of
+    // decoding full size, which would defeat the point.
+    val shouldDecode =
+        !useAutoLayoutTarget ||
+            resolveTargetSizeState(decodeWidthPx, decodeHeightPx) == TargetSizeState.READY
     val decodeSession = remember(controllerId, skiaDirectContext) {
         resolveOhosImageDecodeSessionKey(controllerId, skiaDirectContext)
     }
@@ -1624,10 +1932,10 @@ private fun rememberSessionAwareOhosImageBitmap(
         sourceKey,
         reloadKey,
         decodeSession,
-        targetWidthPx,
-        targetHeightPx,
+        decodeWidthPx,
+        decodeHeightPx,
         contentScale,
-        enableTargetSizeDecodeOverride,
+        effectiveTargetSizeDecodeOverride,
         eglReadyForDecode,
     ) {
         if (!eglReadyForDecode || skiaDirectContext == null || controllerId.isBlank()) return@remember null
@@ -1636,13 +1944,13 @@ private fun rememberSessionAwareOhosImageBitmap(
         buildSessionAwareDecodedBitmapCacheKey(
             sourceKey = sourceKey,
             cacheOwnerKey = decodeSession.cacheOwnerKey,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
+            targetWidthPx = decodeWidthPx,
+            targetHeightPx = decodeHeightPx,
             contentScale = contentScale,
             targetSizeDecodeEnabled = resolveTargetSizeDecodeEnabled(
-                targetWidthPx,
-                targetHeightPx,
-                enableTargetSizeDecodeOverride,
+                decodeWidthPx,
+                decodeHeightPx,
+                effectiveTargetSizeDecodeOverride,
             ),
             directContextGeneration = decodeSession.generation,
         )
@@ -1651,11 +1959,21 @@ private fun rememberSessionAwareOhosImageBitmap(
     // onDispose reads the ref to evict whichever key was active when the Composable left.
     val latestL2CacheKey by rememberUpdatedState(l2CacheKey)
     var imageBitmap by remember(sourceKey, reloadKey) { mutableStateOf<ImageBitmap?>(null) }
+    /** Composition-owned display slot; balanced by adopt/release below. */
+    val ownedDisplayBitmap = remember(sourceKey, reloadKey) { arrayOfNulls<ImageBitmap>(1) }
     val placeholder = remember(sourceKey) { ImageBitmap(1, 1) }
 
-    DisposableEffect(Unit) {
+    DisposableEffect(sourceKey, reloadKey) {
+        val slot = ownedDisplayBitmap
         onDispose {
-            latestL2CacheKey?.let { OhosImageCache.evict(it) }
+            if (OhosImageLoadConfig.evictL2OnPainterDispose) {
+                latestL2CacheKey?.let { OhosImageCache.evict(it) }
+            } else {
+                latestL2CacheKey?.let { OhosImageCache.markDisposed(it) }
+            }
+            releaseDecodedImageBitmapFromComposition(slot[0])
+            slot[0] = null
+            imageBitmap = null
         }
     }
 
@@ -1665,25 +1983,74 @@ private fun rememberSessionAwareOhosImageBitmap(
         skiaDirectContext,
         controllerId,
         eglReadyForDecode,
-        targetWidthPx,
-        targetHeightPx,
+        decodeWidthPx,
+        decodeHeightPx,
         contentScale,
-        enableTargetSizeDecodeOverride,
+        effectiveTargetSizeDecodeOverride,
     ) {
         val ctx = skiaDirectContext
         if (!eglReadyForDecode || ctx == null || controllerId.isBlank()) {
+            val prev = ownedDisplayBitmap[0]
+            ownedDisplayBitmap[0] = null
+            releaseDecodedImageBitmapFromComposition(prev)
             imageBitmap = null
             return@LaunchedEffect
         }
-        imageBitmap = try {
-            decodeOnce(ctx, controllerId)
+        if (!shouldDecode) return@LaunchedEffect
+        var decoded: ImageBitmap? = null
+        try {
+            decoded = decodeOnce(ctx, controllerId, decodeWidthPx, decodeHeightPx)
+            ensureActive()
+            val prev = ownedDisplayBitmap[0]
+            ownedDisplayBitmap[0] = decoded
+            adoptDecodedImageBitmapForComposition(decoded)
+            if (prev != null && prev !== decoded) {
+                releaseDecodedImageBitmapFromComposition(prev)
+            }
+            imageBitmap = decoded
         } catch (e: CancellationException) {
+            if (decoded != null && ownedDisplayBitmap[0] === decoded) {
+                ownedDisplayBitmap[0] = null
+                releaseDecodedImageBitmapFromComposition(decoded)
+            } else {
+                abandonUnconsumedDecodedImageBitmap(decoded)
+            }
+            val stuck = imageBitmap
+            if (stuck is OhosSessionBoundImageBitmap && stuck.isReleasedFromComposition()) {
+                imageBitmap = null
+            }
             throw e
         } catch (_: Throwable) {
-            null
+            if (decoded != null && ownedDisplayBitmap[0] === decoded) {
+                ownedDisplayBitmap[0] = null
+                releaseDecodedImageBitmapFromComposition(decoded)
+            } else {
+                abandonUnconsumedDecodedImageBitmap(decoded)
+            }
+            imageBitmap = null
         }
     }
-    return imageBitmap ?: placeholder
+    val displayBitmap = imageBitmap ?: placeholder
+    val layoutTarget = autoTarget ?: return displayBitmap
+    // Expose a proxy (not the raw bitmap) so `Image(bitmap = …)` carries the layout modifier and the
+    // painter resolves this host through ImageBitmapComposeBridge for lazy re-decode at target size.
+    val layoutModifier = remember(layoutTarget) {
+        Modifier.ohosImageBitmapAutoDecode(layoutTarget)
+    }
+    val host = remember(sourceKey, reloadKey, layoutTarget) {
+        OhosSessionAutoTargetImageBitmap(
+            decodeTarget = layoutTarget,
+            layoutModifier = layoutModifier,
+            intrinsicHint = intrinsicHint,
+            initialDisplay = placeholder,
+        )
+    }
+    SideEffect {
+        host.updateLayoutModifier(layoutModifier)
+        host.updateIntrinsicHint(intrinsicHint)
+        host.updateDisplay(displayBitmap)
+    }
+    return host
 }
 
 /**
@@ -1889,7 +2256,15 @@ internal fun loadImageBitmapFromFileInternal(
         )?.let { return wrap(it) }
     }
     if (!trySkia) return null
-    val bytes = runCatching { OhosAssetReader.readSandboxFile(filePath) }.getOrNull() ?: return null
+    val bytes = runCatching {
+        if (filePath.startsWith("/")) {
+            OhosAssetReader.readSandboxFile(filePath)
+        } else if (!controllerId.isNullOrEmpty()) {
+            OhosAssetReader.read(filePath, controllerId)
+        } else {
+            OhosAssetReader.readWithImplicitController(filePath)
+        }
+    }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
     return wrap(
         loadImageBitmapInternal(
             bytes = bytes,
@@ -2487,13 +2862,24 @@ private fun decodeBytesToImageBitmapWithTargetFallback(
             "path=decodeToImageBitmap_full_intrinsic source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey reason=target_sized_paths_exhausted"
         )
     }
-    if (decodeConfig != null) return bytes.decodeToImageBitmap()
-    return loadImageBitmap(
-        bytes = bytes,
-        directContext = requireNotNull(directContext),
-        controllerId = controllerId,
-        sourceKey = sourceKey,
-    )
+    // Target-sized paths are exhausted: finish on the CPU only. Never route back through
+    // loadImageBitmap / SkiaImageDecodeBackend from here — decodeBytes() re-enters
+    // loadImageBitmapInternal, which lands in this same fallback again, so the chain recursed
+    // until the stack overflowed (SIGSEGV_ACCERR@0x7fb8c2ffa0, 4 cppcrash dumps on device).
+    return runCatching {
+        val image = Image.makeFromEncoded(bytes)
+        try {
+            Bitmap.makeFromImage(image).asComposeImageBitmap()
+        } finally {
+            image.close()
+        }
+    }.getOrElse {
+        kLog.w(
+            "ImageDecode:",
+            "path=cpu_fulldecode_failed source=$sourceKey reason=${it.message}"
+        )
+        throwIllegalImageDecodeFailure(sourceKey)
+    }
 }
 
 /**
@@ -2933,7 +3319,11 @@ internal suspend fun loadImageBitmapDmaPhase(
         return null
     }
 
-    // Keep a backend-agnostic entry: only Skia registers this bridge, fusion keeps it null.
+    // Backend-agnostic entry. Correction (2026-10): in `both` builds the skia bridge *is* registered
+    // here too; what actually keeps fusion safe is that this whole DMA path is unreachable under
+    // fusion (`tryLoadImageBitmapWithNativeDma` short-circuits on `directContext == null`), and since
+    // the P3 fix the skia registration itself is gated on the active backend (see
+    // `registerSkiaStrategies`), so the bridge really is null under fusion-renderer.
     if ((decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable)) {
         kLog.w(
             "ImageDecodeDiag:",
@@ -3086,6 +3476,17 @@ private fun tryDecodeImageBitmapWithSkiaCodec(
         val srcW = codec.size.x
         val srcH = codec.size.y
         if (srcW <= 0 || srcH <= 0) return null
+        // OHOS routes SkCodec PNG decode through the system extplugin (SkOHOSSampledCodec →
+        // ExtDecoder::DoSampleDecode → libskia_canvaskit SkPngCodec::processData), which
+        // segfaults on some PNGs: SEGV_MAPERR@0x5d7257ddd8, cppcrash 20261023221645842.
+        // Read PNGs through Image.makeFromEncoded instead, which stays inside skiko's own skia.
+        if (codec.encodedImageFormat == EncodedImageFormat.PNG) {
+            kLog.d(
+                "ImageDecode:",
+                "path=png_codec_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} reason=ohos_extplugin_png_unsafe"
+            )
+            return null
+        }
         val plan = buildDecodePlan(
             srcWidth = srcW,
             srcHeight = srcH,
@@ -3466,8 +3867,31 @@ internal fun rememberOhosResourcePainterBundle(
     }
     val autoTarget = decodeTarget.takeIf { useAutoLayoutTarget }
     val visibilityTarget = decodeTarget.takeIf { decodeOnlyWhenVisible }
-    val resolvedWidthPx = explicitTargetWidthPx ?: autoTarget?.widthPx
-    val resolvedHeightPx = explicitTargetHeightPx ?: autoTarget?.heightPx
+
+    var cachedMediaBytesState by remember(mediaResId, controllerId, managerGeneration) {
+        mutableStateOf<ByteArray?>(null)
+    }
+    val intrinsicHint = remember(cacheKey, encodedBytes, rawFilePath, mediaResId, controllerId, useAutoLayoutTarget, cachedMediaBytesState, managerGeneration, decodeConfig) {
+        if (useAutoLayoutTarget) {
+            val dims = when {
+                canUseNativeRawFileImageSource(rawFilePath, controllerId, decodeConfig = decodeConfig) ->
+                    peekEncodedDimensionsFromRawFile(rawFilePath!!, controllerId)
+                encodedBytes.isNotEmpty() -> peekEncodedDimensions(encodedBytes, decodeConfig = decodeConfig)
+                cachedMediaBytesState != null -> peekEncodedDimensions(cachedMediaBytesState!!, decodeConfig = decodeConfig)
+                !rawFilePath.isNullOrEmpty() && !controllerId.isNullOrEmpty() ->
+                    peekEncodedDimensionsFromRawFile(rawFilePath, controllerId)
+                else -> null
+            }
+            dims?.let { (w, h) ->
+                capEncodedIntrinsicHint(w, h, OhosImageLoadConfig.autoTargetIntrinsicCapPx)
+            }
+        } else {
+            null
+        }
+    }
+    val effectiveIntrinsic = stableIntrinsicHint ?: intrinsicHint
+    val resolvedWidthPx = explicitTargetWidthPx ?: autoTarget?.widthPx ?: effectiveIntrinsic?.width?.roundToInt()?.takeIf { it > 0 }
+    val resolvedHeightPx = explicitTargetHeightPx ?: autoTarget?.heightPx ?: effectiveIntrinsic?.height?.roundToInt()?.takeIf { it > 0 }
     val decodeWidthPx = if (useAutoLayoutTarget && resolvedWidthPx != null && resolvedWidthPx > 0) {
         bucketDecodeTargetPx(resolvedWidthPx, decodeConfig.decodeSizeBucketPx)
     } else {
@@ -3489,33 +3913,61 @@ internal fun rememberOhosResourcePainterBundle(
     var imageBitmap by remember(cacheKey) { mutableStateOf<ImageBitmap?>(null) }
 
     var isLoading by remember(cacheKey) { mutableStateOf(false) }
-    var cachedMediaBytesState by remember(mediaResId, controllerId, managerGeneration) {
-        mutableStateOf<ByteArray?>(null)
-    }
     val loadToken = remember(cacheKey) { LoadToken() }
-    val intrinsicHint = remember(cacheKey, encodedBytes, rawFilePath, mediaResId, controllerId, useAutoLayoutTarget, cachedMediaBytesState, managerGeneration, decodeConfig) {
-        if (useAutoLayoutTarget) {
-            val dims = when {
-                canUseNativeRawFileImageSource(rawFilePath, controllerId, decodeConfig = decodeConfig) ->
-                    peekEncodedDimensionsFromRawFile(rawFilePath!!, controllerId)
-                encodedBytes.isNotEmpty() -> peekEncodedDimensions(encodedBytes, decodeConfig = decodeConfig)
-                cachedMediaBytesState != null -> peekEncodedDimensions(cachedMediaBytesState!!, decodeConfig = decodeConfig)
-                !rawFilePath.isNullOrEmpty() && !controllerId.isNullOrEmpty() ->
-                    peekEncodedDimensionsFromRawFile(rawFilePath, controllerId)
-                else -> null
-            }
-            dims?.let { (w, h) ->
-                capEncodedIntrinsicHint(w, h, OhosImageLoadConfig.autoTargetIntrinsicCapPx)
-            }
-        } else {
-            null
-        }
-    }
     val shouldDecode = shouldStartOhosResourceDecode(
         useAutoLayoutTarget = useAutoLayoutTarget,
         targetReady = targetReady,
         visibilityTarget = visibilityTarget,
     )
+
+    // Function-level copy of the decode L2 key so the DisposableEffect below can evict the entry the
+    // decode published (same inputs as the in-effect decodedCacheKey).
+    val l2DecodeSession = remember(controllerId, skiaDirectContext) {
+        resolveOhosImageDecodeSessionKey(controllerId, skiaDirectContext)
+    }
+    val l2CacheEnabled = cacheSnapshot.isEnabled
+    val l2CacheKey = remember(
+        resourceSourceKey,
+        l2DecodeSession,
+        decodeWidthPx,
+        decodeHeightPx,
+        contentScale,
+        decodeConfig,
+        l2CacheEnabled,
+    ) {
+        if (!l2CacheEnabled) return@remember null
+        buildSessionAwareDecodedBitmapCacheKey(
+            sourceKey = resourceSourceKey,
+            cacheOwnerKey = l2DecodeSession.cacheOwnerKey,
+            targetWidthPx = decodeWidthPx,
+            targetHeightPx = decodeHeightPx,
+            contentScale = contentScale,
+            targetSizeDecodeEnabled = resolveTargetSizeDecodeEnabled(
+                decodeWidthPx,
+                decodeHeightPx,
+                decodeConfig.targetSizeDecodeEnabled,
+            ),
+            directContextGeneration = l2DecodeSession.generation,
+            decodeConfig = decodeConfig,
+            bucketStepPx = decodeConfig.decodeSizeBucketPx,
+        )
+    }
+    // Track the latest key without restarting the DisposableEffect on every @gen / target change.
+    val latestL2CacheKey by rememberUpdatedState(l2CacheKey)
+    val ownedPainterDisplayBitmap = remember(cacheKey) { arrayOfNulls<ImageBitmap>(1) }
+
+    DisposableEffect(cacheKey) {
+        val slot = ownedPainterDisplayBitmap
+        onDispose {
+            if (OhosImageLoadConfig.evictL2OnPainterDispose) {
+                latestL2CacheKey?.let { OhosImageCache.evict(it) }
+            } else {
+                latestL2CacheKey?.let { OhosImageCache.markDisposed(it) }
+            }
+            releaseDecodedImageBitmapFromComposition(slot[0])
+            slot[0] = null
+        }
+    }
 
     LaunchedEffect(
         cacheKey,
@@ -3534,6 +3986,9 @@ internal fun rememberOhosResourcePainterBundle(
     ) {
         val myToken = ++loadToken.value
         if (!shouldDecode) {
+            val prev = ownedPainterDisplayBitmap[0]
+            ownedPainterDisplayBitmap[0] = null
+            releaseDecodedImageBitmapFromComposition(prev)
             imageBitmap = null
             if (loadToken.value == myToken) {
                 isLoading = false
@@ -3621,20 +4076,7 @@ internal fun rememberOhosResourcePainterBundle(
                         sessionBinding = sessionBinding,
                         reloadContext = reloadContext,
                         sessionPolicy = OhosImageCacheSessionPolicy.InferFromBitmap,
-                    )?.let { cached ->
-                        // Keep the final session-bound object in L2 so later callers reuse the same
-                        // wrapper instead of creating independent wrappers over one delegate.
-                        ensureActive()
-                        maybePutNoCopyImageBitmapInCache(
-                            cacheKey = decodedCacheKey,
-                            bitmap = cached,
-                            decodeSession = decodeSession,
-                            directContext = skiaDirectContext,
-                            sessionPolicy = OhosImageCacheSessionPolicy.InferFromBitmap,
-                            expectedCacheEpoch = cacheSnapshot.epoch,
-                        )
-                        return@decodeOnce cached
-                    }
+                    )?.let { return@decodeOnce it }
 
                     // Preserve packaged resources as handles when the active renderer supports
                     // them; materialize compatibility bytes only inside the elected producer.
@@ -3710,7 +4152,6 @@ internal fun rememberOhosResourcePainterBundle(
                                 rawFilePath = rawFilePath,
                                 mediaResId = mediaResId,
                                 decodeConfig = decodeConfig,
-                                publishToCache = false,
                                 expectedManagerGeneration = managerGeneration.takeIf { it != 0L },
                             )
                         },
@@ -3730,7 +4171,6 @@ internal fun rememberOhosResourcePainterBundle(
                                 cacheKey = decodedCacheKey,
                                 rawFilePath = rawFilePath,
                                 decodeConfig = decodeConfig,
-                                publishToCache = false,
                                 expectedManagerGeneration = managerGeneration.takeIf { it != 0L },
                                 cacheEpoch = cacheSnapshot.epoch,
                             )
@@ -3767,7 +4207,6 @@ internal fun rememberOhosResourcePainterBundle(
                                 trySkia = true,
                                 skipSessionWrap = true,
                                 decodeConfig = decodeConfig,
-                                publishToCache = false,
                             )
                         },
                         decodeConfig = decodeConfig,
@@ -3780,14 +4219,6 @@ internal fun rememberOhosResourcePainterBundle(
                     )
                     if (wrapped != null) {
                         ensureActive()
-                        maybePutNoCopyImageBitmapInCache(
-                            cacheKey = decodedCacheKey,
-                            bitmap = wrapped,
-                            decodeSession = decodeSession,
-                            directContext = skiaDirectContext,
-                            sessionPolicy = OhosImageCacheSessionPolicy.InferFromBitmap,
-                            expectedCacheEpoch = cacheSnapshot.epoch,
-                        )
                     }
                     wrapped
                 }
@@ -3797,8 +4228,23 @@ internal fun rememberOhosResourcePainterBundle(
                 androidx.compose.ui.graphics.kLog.e("Failed to load ohos resource $cacheKey: ${e.message}")
                 ImageBitmap(1, 1)
             }
-            ensureActive()
-            if (loadToken.value != myToken) return@LaunchedEffect
+            try {
+                ensureActive()
+            } catch (e: CancellationException) {
+                abandonUnconsumedDecodedImageBitmap(decodedBitmap)
+                throw e
+            }
+            if (loadToken.value != myToken) {
+                abandonUnconsumedDecodedImageBitmap(decodedBitmap)
+                return@LaunchedEffect
+            }
+            val prev = ownedPainterDisplayBitmap[0]
+            // Plain no-copy pins are counted: re-adopting the same L2 instance would never unpin.
+            if (prev !== decodedBitmap) {
+                ownedPainterDisplayBitmap[0] = decodedBitmap
+                adoptDecodedImageBitmapForComposition(decodedBitmap)
+                releaseDecodedImageBitmapFromComposition(prev)
+            }
             imageBitmap = decodedBitmap
         } finally {
             // Always clear loading flag only if this coroutine owns the current loadToken, preventing race conditions on restart/cancel.
