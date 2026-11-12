@@ -11,7 +11,7 @@ import {
   DisposePreCompose,
   getPreComposedEntry,
   ArkUIViewController,
-  LifecycleLimitHandle
+  // LifecycleLimitHandle
 } from '@cpf-kmp-cmp/compose'
 
 interface PreComposeSize { width: number; height: number }
@@ -33,9 +33,9 @@ class FakePreComposeController {
   // ArkUIViewController
   onPageShow(): void {}
   onPageHide(): void {}
-  acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle {
-    return { dispose: () => {} }
-  }
+  // acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle {
+  //   return { dispose: () => {} }
+  // }
   onSurfaceShow(): void {}
   onSurfaceHide(): void {}
   onBackPress(): boolean { return false }

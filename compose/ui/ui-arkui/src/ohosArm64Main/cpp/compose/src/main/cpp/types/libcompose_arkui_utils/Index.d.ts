@@ -21,8 +21,8 @@ export declare interface ArkUIViewController {
 
   onPageHide(): void
 
-  /** Restricts the controller to CREATED (2) or STARTED (3) until disposed. */
-  acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle
+  // /** Restricts the controller to CREATED (2) or STARTED (3) until disposed. */
+  // acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle
 
   onSurfaceShow(): void
 
@@ -46,9 +46,9 @@ export declare interface ArkUIViewController {
   consumeOuterScroll(offsetVp: number, sourceInt: number): number
 }
 
-export declare interface LifecycleLimitHandle {
-  dispose(): void
-}
+// export declare interface LifecycleLimitHandle {
+//   dispose(): void
+// }
 
 export declare interface InternalArkUIViewController extends ArkUIViewController {
   /** Returns the process-unique id assigned when the Kotlin controller is created. */

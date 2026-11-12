@@ -18,8 +18,8 @@ package androidx.compose.ui.window
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.ProvidableCompositionLocal
-import androidx.compose.runtime.staticCompositionLocalOf
+// import androidx.compose.runtime.ProvidableCompositionLocal
+// import androidx.compose.runtime.staticCompositionLocalOf
 
 /**
  * Properties used to customize the behavior of a [Dialog].
@@ -80,5 +80,5 @@ interface DialogOverride {
     )
 }
 
-val LocalDialogOverride: ProvidableCompositionLocal<DialogOverride?> =
-    staticCompositionLocalOf { null }
+// val LocalDialogOverride: ProvidableCompositionLocal<DialogOverride?> =
+//     staticCompositionLocalOf { null }

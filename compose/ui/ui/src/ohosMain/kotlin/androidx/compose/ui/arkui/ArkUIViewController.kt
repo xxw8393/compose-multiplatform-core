@@ -168,13 +168,13 @@ sealed interface ArkUIViewController :
 
     fun setSplitModeEnabled(enabled: Boolean)
 
-    /**
-     * Restricts this controller's lifecycle without overriding the state requested by its host.
-     *
-     * Multiple limits can coexist. The most restrictive active limit wins until its handle is
-     * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
-     */
-    @MainThread fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
+    // /**
+    //  * Restricts this controller's lifecycle without overriding the state requested by its host.
+    //  *
+    //  * Multiple limits can coexist. The most restrictive active limit wins until its handle is
+    //  * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
+    //  */
+    // @MainThread fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
 }
 
 // ParentScrollBridgeBinderKey + nested-scroll @CName entries live in
@@ -983,14 +983,14 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         }
     }
 
-    @MainThread
-    override fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle {
-        val token = acquireLifecycleLimitToken(maxState)
-        check(token != InvalidLifecycleLimitToken) {
-            "Cannot acquire a lifecycle limit after ArkUIViewController is destroyed"
-        }
-        return LifecycleLimitHandleImpl { releaseLifecycleLimitToken(token) }
-    }
+    // @MainThread
+    // override fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle {
+    //     val token = acquireLifecycleLimitToken(maxState)
+    //     check(token != InvalidLifecycleLimitToken) {
+    //         "Cannot acquire a lifecycle limit after ArkUIViewController is destroyed"
+    //     }
+    //     return LifecycleLimitHandleImpl { releaseLifecycleLimitToken(token) }
+    // }
 
     @MainThread
     override fun acquireLifecycleLimitToken(maxState: Lifecycle.State): Long {

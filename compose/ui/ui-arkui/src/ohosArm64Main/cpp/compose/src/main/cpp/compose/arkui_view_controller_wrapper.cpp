@@ -1101,7 +1101,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     bindFunction(env, result, "onConfigurationUpdate", OnConfigurationUpdate);
     bindFunction(env, result, "onPageShow", OnPageShow);
     bindFunction(env, result, "onPageHide", OnPageHide);
-    bindFunction(env, result, "acquireLifecycleLimit", AcquireLifecycleLimit);
+    // bindFunction(env, result, "acquireLifecycleLimit", AcquireLifecycleLimit);
     bindFunction(env, result, "onSurfaceShow", OnSurfaceShow);
     bindFunction(env, result, "onSurfaceHide", OnSurfaceHide);
     bindFunction(env, result, "onBackPress", OnBackPress);

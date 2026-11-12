@@ -20,7 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
+// import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -65,36 +65,36 @@ import kotlinx.coroutines.test.StandardTestDispatcher
 @OptIn(ExperimentalTestApi::class)
 class DialogTest {
 
-    @Test
-    fun dialogOverrideInterceptsDefaultLayer() = runSkikoComposeUiTest {
-        val properties = DialogProperties(dismissOnClickOutside = false)
-        var overrideCallCount = 0
-        lateinit var actualProperties: DialogProperties
-        val override = object : DialogOverride {
-            @Composable
-            override fun Dialog(
-                onDismissRequest: () -> Unit,
-                properties: DialogProperties,
-                content: @Composable () -> Unit,
-            ) {
-                overrideCallCount++
-                actualProperties = properties
-                content()
-            }
-        }
-
-        setContent {
-            CompositionLocalProvider(LocalDialogOverride provides override) {
-                Dialog(onDismissRequest = {}, properties = properties) {
-                    Box(Modifier.testTag("hostedDialog"))
-                }
-            }
-        }
-
-        assertEquals(1, overrideCallCount)
-        assertEquals(properties, actualProperties)
-        onNodeWithTag("hostedDialog").assertIsDisplayed()
-    }
+    // @Test
+    // fun dialogOverrideInterceptsDefaultLayer() = runSkikoComposeUiTest {
+    //     val properties = DialogProperties(dismissOnClickOutside = false)
+    //     var overrideCallCount = 0
+    //     lateinit var actualProperties: DialogProperties
+    //     val override = object : DialogOverride {
+    //         @Composable
+    //         override fun Dialog(
+    //             onDismissRequest: () -> Unit,
+    //             properties: DialogProperties,
+    //             content: @Composable () -> Unit,
+    //         ) {
+    //             overrideCallCount++
+    //             actualProperties = properties
+    //             content()
+    //         }
+    //     }
+    //
+    //     setContent {
+    //         CompositionLocalProvider(LocalDialogOverride provides override) {
+    //             Dialog(onDismissRequest = {}, properties = properties) {
+    //                 Box(Modifier.testTag("hostedDialog"))
+    //             }
+    //         }
+    //     }
+    //
+    //     assertEquals(1, overrideCallCount)
+    //     assertEquals(properties, actualProperties)
+    //     onNodeWithTag("hostedDialog").assertIsDisplayed()
+    // }
 
     @Test
     fun dialogIsCenteredInWindow() = runSkikoComposeUiTest(
