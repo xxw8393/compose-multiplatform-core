@@ -17,6 +17,8 @@
 package androidx.compose.foundation.text.modifiers
 
 import androidx.annotation.VisibleForTesting
+import androidx.compose.runtime.CurrentPlatform
+import androidx.compose.runtime.PlatformType
 import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.ceilToIntPx
@@ -339,10 +341,17 @@ internal class MultiParagraphLayoutCache(
                     localIntrinsics.hasStaleResolvedFonts
             ) {
                 intrinsicsLayoutDirection = layoutDirection
+                // Cached intrinsics must not retain a measure scope, even before culling is enabled.
+                val layoutDensity = density!!
+                val intrinsicsDensity = if (CurrentPlatform == PlatformType.HARMONY) {
+                    Density(layoutDensity.density, layoutDensity.fontScale)
+                } else {
+                    layoutDensity
+                }
                 MultiParagraphIntrinsics(
                     annotatedString = text,
                     style = resolveDefaults(style, layoutDirection),
-                    density = density!!,
+                    density = intrinsicsDensity,
                     fontFamilyResolver = fontFamilyResolver,
                     placeholders = placeholders.orEmpty(),
                     softWrap = softWrap,
