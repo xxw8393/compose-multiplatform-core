@@ -181,7 +181,7 @@ internal class SkiaParagraph(
     override fun getCursorRect(offset: Int): Rect {
         checkOffsetIsValid(offset)
         val horizontal = getHorizontalPosition(offset, true)
-        val line = lineMetricsForOffset(offset)!!
+        val line = lineMetricsForOffset(offset) ?: return Rect.Zero
 
         // workaround for https://bugs.chromium.org/p/skia/issues/detail?id=11321 :(
         // Otherwise it shows a big cursor on a new empty line https://youtrack.jetbrains.com/issue/CMP-1895
@@ -280,7 +280,7 @@ internal class SkiaParagraph(
         when {
             offset < 0 -> 0
             offset > text.length -> lineCount - 1
-            else -> lineMetricsForOffset(offset)!!.lineNumber
+            else -> lineMetricsForOffset(offset)?.lineNumber ?: 0
         }
 
     override fun getLineForVerticalPosition(vertical: Float): Int {
