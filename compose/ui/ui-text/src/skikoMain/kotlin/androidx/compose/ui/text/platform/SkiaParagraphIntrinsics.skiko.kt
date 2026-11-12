@@ -126,7 +126,7 @@ internal fun createSkiaParagraphIntrinsics(
             style,
             annotations,
             placeholders,
-            density,
+            Density(key.densityDpi, key.densityFontScale),
             fontFamilyResolver,
         )
         .also { SkiaParagraphIntrinsicsCache.put(key, it) }
