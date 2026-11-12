@@ -14,9 +14,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
@@ -89,7 +89,6 @@ fun NavigationSplitContainer(
     }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val containerWidth = maxWidth
         val guardedContent: @Composable () -> Unit = {
             CompositionLocalProvider(
                 LocalNestedSplitPolicy provides NestedSplitPolicy.ForceSinglePane
@@ -98,24 +97,17 @@ fun NavigationSplitContainer(
             }
         }
 
-        val actualMode by remember(mode, safeThreshold) {
-            derivedStateOf {
-                ModeCalculator.calculateActualMode(
-                    declared = mode,
-                    containerWidth = containerWidth,
-                    threshold = safeThreshold,
-                )
-            }
-        }
+        val actualMode = ModeCalculator.calculateActualMode(
+            declared = mode,
+            containerWidth = maxWidth,
+            threshold = safeThreshold,
+        )
+        val currentOnModeChange by rememberUpdatedState(onModeChange)
 
         // Sync the resolved mode to state and notify listeners.
-        LaunchedEffect(state, onModeChange) {
-            snapshotFlow { actualMode }
-                .distinctUntilChanged()
-                .collect { resolved ->
-                    state.currentMode = resolved
-                    onModeChange?.invoke(resolved)
-                }
+        LaunchedEffect(state, actualMode) {
+            state.currentMode = actualMode
+            currentOnModeChange?.invoke(actualMode)
         }
 
         // Notify navigation visibility changes (only meaningful in Stack mode).
