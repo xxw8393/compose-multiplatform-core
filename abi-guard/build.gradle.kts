@@ -49,6 +49,7 @@ val kotlinVersion =
 dependencies {
     compileOnly("org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlinVersion")
     testImplementation(kotlin("test-junit"))
+    testImplementation(gradleTestKit())
 }
 
 gradlePlugin {

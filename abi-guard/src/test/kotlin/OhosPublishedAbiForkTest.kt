@@ -79,6 +79,27 @@ class OhosPublishedAbiForkTest {
         assertTrue(inspect("final fun sample/unknown()").headerMissesOhos)
     }
 
+    @Test fun reportsMultipleForks() {
+        val result = inspect("""
+            // Targets: [ohosArm64, ohosX64]
+            final fun sample/shared()
+            // Targets: [ohosArm64]
+            final fun sample/a()
+            // Targets: [ohosX64]
+            final fun sample/b()
+        """)
+        assertEquals(2, result.forks.size)
+    }
+
+    @Test fun skipsAliasCommentLinesWhenScanning() {
+        val result = inspect("""
+            // Targets: [ohosArm64, ohosX64]
+            // Alias: ohos => [ohosArm64, ohosX64]
+            final fun sample/shared()
+        """)
+        assertTrue(result.forks.isEmpty())
+    }
+
     @Test fun checkedInBaselinesCoverBothArchitectures() {
         OhosPublishedAbiModules.modules.forEach { module ->
             val projectName = OhosPublishedAbiModules.projectName(module.projectPath)
