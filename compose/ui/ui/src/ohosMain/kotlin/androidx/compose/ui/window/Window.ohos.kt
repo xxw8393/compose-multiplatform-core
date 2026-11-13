@@ -21,13 +21,16 @@ import androidx.compose.ui.platform.Context
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import kotlinx.cinterop.BooleanVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
 import kotlinx.cinterop.toCValues
 import kotlinx.cinterop.value
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_and_clear_last_exception
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_is_exception_pending
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ok
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_valuetype
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_valueVar
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_call_function
 
@@ -256,6 +259,7 @@ fun setWindowDecorVisible(context: Context, visible: Boolean) {
     val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
         .call("getMainWindowSync").asJsObject()
     val func = win["setWindowDecorVisible"]
+    var succeeded = false
     memScoped {
         val result = alloc<napi_valueVar>()
         val status = napi_call_function(
@@ -266,11 +270,14 @@ fun setWindowDecorVisible(context: Context, visible: Boolean) {
             arrayOf(JsEnv.getBoolean(visible)).toCValues(),
             result.ptr
         )
-        if (status != napi_ok) {
-            val errMsg = clearNapiException()
+        val errMsg = clearNapiException()
+        if (status != napi_ok || errMsg != null) {
             kLog.w("Window: setWindowDecorVisible - not supported on this device: $errMsg")
+        } else {
+            succeeded = true
         }
     }
+    if (succeeded) WindowChromeChangeNotifier.notifyChanged()
 }
 
 @OptIn(InternalComposeApi::class)
@@ -281,6 +288,12 @@ fun setWindowDecorVisible(visible: Boolean) {
 
 @OptIn(InternalComposeApi::class)
 fun getWindowDecorHeight(context: Context): Int {
+    return queryWindowDecorHeightOrNull(context) ?: 0
+}
+
+/** Unlike the public compatibility API, null does not overwrite a previous valid inset. */
+@OptIn(InternalComposeApi::class)
+internal fun queryWindowDecorHeightOrNull(context: Context): Int? {
     val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
         .call("getMainWindowSync").asJsObject()
     val func = win["getWindowDecorHeight"]
@@ -297,9 +310,9 @@ fun getWindowDecorHeight(context: Context): Int {
         val errMsg = clearNapiException()
         if (status != napi_ok || errMsg != null) {
             kLog.w("Window: getWindowDecorHeight - not supported on this device: status=$status err=$errMsg")
-            0
+            null
         } else {
-            JsEnv.getValueInt32(result.value) ?: 0
+            JsEnv.getValueInt32(result.value)
         }
     }
 }
@@ -320,7 +333,8 @@ fun setWindowTitleButtonVisible(
     val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
         .call("getMainWindowSync").asJsObject()
     val func = win["setWindowTitleButtonVisible"]
-    return memScoped {
+    var succeeded = false
+    val visible = memScoped {
         val maximizeValue = JsEnv.getBoolean(isMaximizeButtonVisible)
         val minimizeValue = JsEnv.getBoolean(isMinimizeButtonVisible)
         val closeValue = JsEnv.getBoolean(isCloseButtonVisible)
@@ -334,14 +348,17 @@ fun setWindowTitleButtonVisible(
             args.toCValues(),
             result.ptr
         )
-        if (status != napi_ok) {
-            val errMsg = clearNapiException()
+        val errMsg = clearNapiException()
+        if (status != napi_ok || errMsg != null) {
             kLog.w("Window: setWindowTitleButtonVisible - not supported on this device: $errMsg")
             false
         } else {
+            succeeded = true
             JsEnv.getValueBool(result.value) ?: false
         }
     }
+    if (succeeded) WindowChromeChangeNotifier.notifyChanged()
+    return visible
 }
 
 @OptIn(InternalComposeApi::class)
@@ -356,6 +373,12 @@ fun setWindowTitleButtonVisible(
 
 @OptIn(InternalComposeApi::class)
 fun getTitleButtonRect(context: Context): TitleButtonRect {
+    return queryTitleButtonRectOrNull(context) ?: TitleButtonRect.Zero
+}
+
+/** A missing result differs from a valid empty title-button rectangle. */
+@OptIn(InternalComposeApi::class)
+internal fun queryTitleButtonRectOrNull(context: Context): TitleButtonRect? {
     val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
         .call("getMainWindowSync").asJsObject()
     val func = win["getTitleButtonRect"]
@@ -369,22 +392,22 @@ fun getTitleButtonRect(context: Context): TitleButtonRect {
             null,
             result.ptr
         )
-        if (status != napi_ok) {
-            val errMsg = clearNapiException()
+        val errMsg = clearNapiException()
+        if (status != napi_ok || errMsg != null) {
             kLog.w("Window: getTitleButtonRect - not supported on this device: $errMsg")
-            TitleButtonRect.Zero
+            null
         } else {
             try {
                 val rectObj = result.value.asJsObject()
                 TitleButtonRect(
-                    left = rectObj["left"].asInt() ?: 0,
-                    top = rectObj["top"].asInt() ?: 0,
-                    width = rectObj["width"].asInt() ?: 0,
-                    height = rectObj["height"].asInt() ?: 0,
+                    left = rectObj["left"].asInt() ?: return@memScoped null,
+                    top = rectObj["top"].asInt() ?: return@memScoped null,
+                    width = rectObj["width"].asInt() ?: return@memScoped null,
+                    height = rectObj["height"].asInt() ?: return@memScoped null,
                 )
             } catch (e: Exception) {
                 kLog.e("Window: getTitleButtonRect - exception parsing result: ${e.message}")
-                TitleButtonRect.Zero
+                null
             }
         }
     }
@@ -408,26 +431,33 @@ fun getTitleButtonRect(): TitleButtonRect {
  */
 @InternalComposeApi
 fun getWindowDecorVisibleInternal(context: Context): Boolean {
-    val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
-        .call("getMainWindowSync").asJsObject()
-    val func = win["getWindowDecorVisible"]
-    return memScoped {
-        val result = alloc<napi_valueVar>()
-        val status = napi_call_function(
-            JsEnv.env(),
-            win.jsValue,
-            func,
-            0UL,
-            null,
-            result.ptr
-        )
-        val errMsg = clearNapiException()
-        if (status != napi_ok || errMsg != null) {
-            kLog.w("Window: getWindowDecorVisible - not supported on this device: status=$status err=$errMsg")
-            false
-        } else {
-            JsEnv.getValueBool(result.value) ?: false
+    return queryWindowDecorVisibleOrNull(context) ?: false
+}
+
+@InternalComposeApi
+internal fun queryWindowDecorVisibleOrNull(context: Context): Boolean? {
+    return try {
+        val win =
+            context.rawValue
+                .asJsObject()["windowStage"]
+                .asJsObject()
+                .call("getMainWindowSync")
+                .asJsObject()
+        val func = win["getWindowDecorVisible"]
+        memScoped {
+            val result = alloc<napi_valueVar>()
+            val status = napi_call_function(JsEnv.env(), win.jsValue, func, 0UL, null, result.ptr)
+            val errMsg = clearNapiException()
+            if (status != napi_ok || errMsg != null) {
+                WindowDecorApiSupport.logQueryFailure("status=$status err=$errMsg")
+                null
+            } else {
+                JsEnv.getValueBool(result.value)
+            }
         }
+    } catch (e: Throwable) {
+        WindowDecorApiSupport.logQueryFailure("exception=${e.message}")
+        null
     }
 }
 
@@ -442,6 +472,21 @@ fun getWindowDecorVisibleInternal(context: Context): Boolean {
  */
 @InternalComposeApi
 fun isImmersiveLayoutInternal(context: Context): Boolean {
+    return queryImmersiveLayoutOrNull(context) ?: false
+}
+
+private object WindowImmersiveQueryLog {
+    private val warnedPhases = mutableSetOf<String>()
+
+    fun failure(phase: String, detail: String) {
+        val message = "Window: immersive layout $detail"
+        // The primary API is unsupported on some devices; avoid warning on every resize.
+        if (warnedPhases.add(phase)) kLog.w(message) else kLog.d(message)
+    }
+}
+
+@InternalComposeApi
+internal fun queryImmersiveLayoutOrNull(context: Context): Boolean? {
     val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
         .call("getMainWindowSync").asJsObject()
     val func = win["getImmersiveModeEnabledState"]
@@ -457,7 +502,10 @@ fun isImmersiveLayoutInternal(context: Context): Boolean {
         )
         val errMsg = clearNapiException()
         if (status != napi_ok || errMsg != null) {
-            kLog.w("Window: getImmersiveModeEnabledState - NAPI call failed: status=$status err=$errMsg, fallback to isLayoutFullScreen")
+            WindowImmersiveQueryLog.failure(
+                "primary",
+                "getImmersiveModeEnabledState failed: status=$status err=$errMsg, fallback to isLayoutFullScreen"
+            )
             null
         } else {
             JsEnv.getValueBool(result.value)
@@ -467,30 +515,91 @@ fun isImmersiveLayoutInternal(context: Context): Boolean {
         return primary
     }
     return try {
-        win.call("getWindowProperties").asJsObject()["isLayoutFullScreen"].asBoolean() ?: false
+        win.call("getWindowProperties").asJsObject()["isLayoutFullScreen"].asBoolean()
     } catch (e: Throwable) {
-        kLog.w("Window: isLayoutFullScreen fallback failed: ${e.message}")
-        false
+        WindowImmersiveQueryLog.failure("fallback", "isLayoutFullScreen failed: ${e.message}")
+        null
+    }
+}
+
+internal data class WindowDecorProbeFailure(val code: Int?, val message: String)
+
+/** Only the structured capability error is permanent; message text is not an error code. */
+internal fun isWindowDecorUnsupported(failure: WindowDecorProbeFailure): Boolean =
+    failure.code == 801
+
+/** Synchronous window setters must invalidate every active Compose host after succeeding. */
+internal object WindowChromeChangeNotifier {
+    private val listeners = mutableSetOf<() -> Unit>()
+
+    fun add(listener: () -> Unit) {
+        listeners.add(listener)
+    }
+
+    fun remove(listener: () -> Unit) {
+        listeners.remove(listener)
+    }
+
+    fun notifyChanged() {
+        listeners.toList().forEach { listener ->
+            try {
+                listener()
+            } catch (e: Throwable) {
+                kLog.w("WindowChromeChangeNotifier: refresh failed: ${e.message}")
+            }
+        }
     }
 }
 
 @InternalComposeApi
 internal object WindowDecorApiSupport {
     private var supported: Boolean? = null
+    private var deferredWarningLogged = false
+    private var queryWarningLogged = false
+
+    private fun logDeferred(detail: String) {
+        val message = "WindowDecorApiSupport: probe deferred: $detail"
+        if (!deferredWarningLogged) {
+            deferredWarningLogged = true
+            kLog.w(message)
+        } else {
+            kLog.d(message)
+        }
+    }
+
+    fun logQueryFailure(detail: String) {
+        val message = "Window: getWindowDecorVisible failed: $detail"
+        if (!queryWarningLogged) {
+            queryWarningLogged = true
+            kLog.w(message)
+        } else {
+            kLog.d(message)
+        }
+    }
 
     fun isSupported(context: Context): Boolean {
         supported?.let { return it }
-        val errMsg = probeWindowDecorVisible(context)
-        val isSupported = errMsg == null
-        supported = isSupported
-        if (!isSupported) {
-            kLog.d("WindowDecorApiSupport: window decor APIs not supported on this device")
+        val failure = try {
+            probeWindowDecorVisible(context)
+        } catch (e: Throwable) {
+            logDeferred("exception=${e.message}")
+            return false
         }
-        return isSupported
+        if (failure == null) {
+            supported = true
+            return true
+        }
+        if (isWindowDecorUnsupported(failure)) {
+            supported = false
+            kLog.d("WindowDecorApiSupport: window decor APIs not supported on this device")
+        } else {
+            logDeferred("code=${failure.code} ${failure.message}")
+        }
+        return false
     }
 
-    /** Returns error message if unsupported, null if supported. */
-    private fun probeWindowDecorVisible(context: Context): String? {
+    /** Returns a structured failure, or null only when the call and exception check both succeed. */
+    private fun probeWindowDecorVisible(context: Context): WindowDecorProbeFailure? {
         val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
             .call("getMainWindowSync").asJsObject()
         val func = win["getWindowDecorVisible"]
@@ -504,13 +613,37 @@ internal object WindowDecorApiSupport {
                 null,
                 result.ptr
             )
-            clearNapiException().let { pending ->
+            val pending = alloc<BooleanVar>()
+            val pendingStatus = napi_is_exception_pending(JsEnv.env(), pending.ptr)
+            if (pendingStatus != napi_ok) {
+                return@memScoped WindowDecorProbeFailure(null, "napiStatus=$status pendingStatus=$pendingStatus")
+            }
+            if (!pending.value) {
+                return@memScoped if (status == napi_ok) null
+                else WindowDecorProbeFailure(null, "napiStatus=$status")
+            }
+            val exceptionResult = alloc<napi_valueVar> { value = null }
+            val clearStatus = napi_get_and_clear_last_exception(JsEnv.env(), exceptionResult.ptr)
+            val exceptionValue = if (clearStatus == napi_ok) exceptionResult.value else null
+            val code = try {
+                val codeValue = exceptionValue?.asJsObject()?.get("code")
+                if (clearStatus == napi_ok && JsEnv.isNumber(codeValue)) codeValue.asInt() else null
+            } catch (_: Throwable) {
+                null
+            }
+            val message = try {
+                val messageValue = exceptionValue?.asJsObject()?.get("message")
                 when {
-                    status != napi_ok -> pending ?: "napi_call_function failed: $status"
-                    pending != null -> pending
+                    JsEnv.getType(messageValue) == napi_valuetype.napi_string ->
+                        JsEnv.getValueStringUtf8(messageValue)
+                    JsEnv.getType(exceptionValue) == napi_valuetype.napi_string ->
+                        JsEnv.getValueStringUtf8(exceptionValue)
                     else -> null
                 }
+            } catch (_: Throwable) {
+                null
             }
+            WindowDecorProbeFailure(code, message ?: "napiStatus=$status exceptionStatus=$clearStatus")
         }
     }
 }
@@ -522,21 +655,8 @@ val LocalWindowDecorManager = staticCompositionLocalOf<WindowDecorManager> {
 
 @InternalComposeApi
 class WindowDecorManager internal constructor(val owner: ArkUIViewController){
-    init {
-        owner.lifecycle.addObserver(
-            object : DefaultLifecycleObserver {
-                override fun onCreate(owner: LifecycleOwner) {
-                    if (owner is ArkUIViewController) {
-                        registerMessengerListeners()
-                    }
-                }
+    private val onWindowChromeChanged: () -> Unit = { refreshWindowChrome() }
 
-                override fun onDestroy(owner: LifecycleOwner) {
-                    // Clean up resources (if needed)
-                }
-            }
-        )
-    }
     private fun registerMessengerListeners() {        // Need to convert owner to InternalArkUIViewController to access messenger
         val internalOwner = owner as? InternalArkUIViewController
         if (internalOwner == null) {
@@ -548,31 +668,25 @@ class WindowDecorManager internal constructor(val owner: ArkUIViewController){
             kLog.d("WindowDecorManager: windowStatus=$windowStatus")
         }
         internalOwner.messenger.onReceive("compose.ui:WindowInsets.refreshAll") {
-            if (WindowDecorApiSupport.isSupported(owner.context)) {
-                try {
-                    isDecorVisible = getWindowDecorVisibleInternal(owner.context)
-                } catch (e: Throwable) {
-                    kLog.w("WindowDecorManager: refreshAll isDecorVisible failed: ${e.message}")
-                }
-            }
-            try {
-                isImmersiveLayout = isImmersiveLayoutInternal(owner.context)
-            } catch (e: Throwable) {
-                kLog.w("WindowDecorManager: refreshAll isImmersiveLayout failed: ${e.message}")
-            }
-            kLog.d("WindowDecorManager: refreshAll isDecorVisible=$isDecorVisible, isImmersiveLayout=$isImmersiveLayout")
+            (owner as? ComposeArkUIViewContainer)?.insetsHolder?.refreshCurrentWindowInsets()
+            refreshCurrentWindowState()
+            ""
+        }
+        internalOwner.messenger.onReceive("compose.ui:WindowChrome.refresh") {
+            refreshWindowChrome()
             ""
         }
     }
 
     /** Window decoration (title bar) visibility state, used to trigger Compose recomposition */
-    var isDecorVisible by mutableStateOf(
-        if (WindowDecorApiSupport.isSupported(owner.context)) {
-            getWindowDecorVisibleInternal(owner.context)
-        } else {
-            false
-        }
-    )
+    var isDecorVisible by
+        mutableStateOf(
+            if (WindowDecorApiSupport.isSupported(owner.context)) {
+                queryWindowDecorVisibleOrNull(owner.context) ?: false
+            } else {
+                false
+            }
+        )
 
     /** Immersive layout state, used to trigger Compose recomposition */
     var isImmersiveLayout by mutableStateOf(isImmersiveLayoutInternal(owner.context))
@@ -580,25 +694,63 @@ class WindowDecorManager internal constructor(val owner: ArkUIViewController){
     /** Window status state, used to trigger Compose recomposition */
     var windowStatus by mutableStateOf(getWindowStatus(owner.context))
 
-    internal fun refreshAfterDensityChange() {
+    // addObserver may synchronously dispatch onCreate/onResume when the owner is already resumed.
+    // Register only after every state property accessed by those callbacks is initialized.
+    init {
+        owner.lifecycle.addObserver(
+            object : DefaultLifecycleObserver {
+                override fun onCreate(owner: LifecycleOwner) {
+                    if (owner is ArkUIViewController) {
+                        registerMessengerListeners()
+                        WindowChromeChangeNotifier.add(onWindowChromeChanged)
+                    }
+                }
+
+                override fun onResume(owner: LifecycleOwner) {
+                    refreshCurrentWindowState()
+                }
+
+                override fun onDestroy(owner: LifecycleOwner) {
+                    WindowChromeChangeNotifier.remove(onWindowChromeChanged)
+                }
+            }
+        )
+    }
+
+    internal fun refreshCurrentWindowState() {
         if (WindowDecorApiSupport.isSupported(owner.context)) {
             try {
-                isDecorVisible = getWindowDecorVisibleInternal(owner.context)
+                queryWindowDecorVisibleOrNull(owner.context)?.let { isDecorVisible = it }
             } catch (e: Throwable) {
-                kLog.w("WindowDecorManager: refreshAfterDensityChange isDecorVisible failed: ${e.message}")
+                kLog.w(
+                    "WindowDecorManager: refreshCurrentWindowState isDecorVisible failed: ${e.message}"
+                )
             }
         }
         try {
-            isImmersiveLayout = isImmersiveLayoutInternal(owner.context)
+            queryImmersiveLayoutOrNull(owner.context)?.let { isImmersiveLayout = it }
         } catch (e: Throwable) {
-            kLog.w("WindowDecorManager: refreshAfterDensityChange isImmersiveLayout failed: ${e.message}")
+            kLog.w(
+                "WindowDecorManager: refreshCurrentWindowState isImmersiveLayout failed: ${e.message}"
+            )
         }
-        kLog.d("WindowDecorManager: refreshAfterDensityChange isDecorVisible=$isDecorVisible, isImmersiveLayout=$isImmersiveLayout")
+        kLog.d(
+            "WindowDecorManager: refreshCurrentWindowState isDecorVisible=$isDecorVisible, isImmersiveLayout=$isImmersiveLayout"
+        )
+    }
+
+    private fun refreshWindowChrome() {
+        refreshCurrentWindowState()
+        try {
+            (owner as? ComposeArkUIViewContainer)?.insetsHolder?.refreshWindowChrome()
+        } catch (e: Throwable) {
+            kLog.w("WindowDecorManager: window chrome insets refresh failed: ${e.message}")
+        }
     }
 
     internal fun refreshImmersiveLayout() {
         try {
-            isImmersiveLayout = isImmersiveLayoutInternal(owner.context)
+            queryImmersiveLayoutOrNull(owner.context)?.let { isImmersiveLayout = it }
         } catch (e: Throwable) {
             kLog.w("WindowDecorManager: refreshImmersiveLayout failed: ${e.message}")
         }
@@ -609,10 +761,17 @@ class WindowDecorManager internal constructor(val owner: ArkUIViewController){
 @OptIn(InternalComposeApi::class)
 internal fun clearNapiException(): String? {
     return memScoped {
-        val exceptionResult = alloc<napi_valueVar>()
-        napi_get_and_clear_last_exception(JsEnv.env(), exceptionResult.ptr)
-        val exceptionValue = exceptionResult.value
-        if (exceptionValue == null) return null
+        val pending = alloc<BooleanVar>()
+        val pendingStatus = napi_is_exception_pending(JsEnv.env(), pending.ptr)
+        if (pendingStatus != napi_ok)
+            return@memScoped "napi_is_exception_pending failed: $pendingStatus"
+        if (!pending.value) return@memScoped null
+        val exceptionResult = alloc<napi_valueVar> { value = null }
+        val clearStatus = napi_get_and_clear_last_exception(JsEnv.env(), exceptionResult.ptr)
+        if (clearStatus != napi_ok)
+            return@memScoped "napi_get_and_clear_last_exception failed: $clearStatus"
+        val exceptionValue =
+            exceptionResult.value ?: return@memScoped "pending JavaScript exception without a value"
         try {
             val exObj = exceptionValue.asJsObject()
             val msgValue = exObj["message"]
@@ -623,6 +782,6 @@ internal fun clearNapiException(): String? {
             }
         } catch (_: Exception) {
             null
-        }
+        } ?: "pending JavaScript exception"
     }
 }

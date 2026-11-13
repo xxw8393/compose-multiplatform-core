@@ -1,0 +1,3 @@
+{
+  "@ohos.window": { "source": "src/mock/Window.mock.ets" }
+}
