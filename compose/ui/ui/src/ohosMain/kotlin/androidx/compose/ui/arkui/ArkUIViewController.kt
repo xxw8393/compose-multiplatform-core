@@ -24,6 +24,7 @@ import androidx.annotation.CallSuper
 import androidx.annotation.MainThread
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.annotation.InternalComposeApi
 import androidx.compose.ui.arkui.backhandler.OnBackPressedDispatcher
@@ -486,6 +487,9 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     private val syncRefreshList = ArrayList<Int>()
     private val densityManager by lazy { DensityManager(this) }
     private var lastSurfaceHeight = 0
+    // The host sends its window origin in pixels, matching accessibility coordinates.
+    // Fusion uses the same offset to position native selection overlays.
+    internal val fusionWindowOffsetPx = mutableStateOf(IntOffset.Zero)
 
     @OptIn(InternalComposeUiApi::class)
     override fun setSplitModeEnabled(enabled: Boolean) {
@@ -694,13 +698,18 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                 if (parts.size == 2) {
                     val x = parts[0].toIntOrNull() ?: 0
                     val y = parts[1].toIntOrNull() ?: 0
+                    val offset = IntOffset(x, y)
+                    if (fusionWindowOffsetPx.value != offset) {
+                        fusionWindowOffsetPx.value = offset
+                        kLog.i("FusionInteropWindow: hostOffsetPx=$offset controller=$id")
+                    }
                     // Update only the mediator for this specific controller instance.
                     // Critical for Multi-Instance scenarios to avoid coordinate interference
                     // between XComponents.
                     semanticsOwner?.let {
                         SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(
                             it,
-                            androidx.compose.ui.unit.IntOffset(x, y),
+                            offset,
                         )
                     }
                 }
@@ -714,11 +723,16 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                 if (parts.size == 4 && values.size == 4) {
                     val positionInWindow = Offset(values[0], values[1])
                     val positionOnScreen = Offset(values[2], values[3])
+                    val windowOffset = IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt())
+                    if (fusionWindowOffsetPx.value != windowOffset) {
+                        fusionWindowOffsetPx.value = windowOffset
+                        kLog.i("FusionInteropWindow: hostOffsetPx=$windowOffset controller=$id")
+                    }
                     onCoordinateOffsetsChanged(positionInWindow, positionOnScreen)
                     semanticsOwner?.let {
                         SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.updateWindowOffset(
                             it,
-                            IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt()),
+                            windowOffset,
                         )
                     }
                 } else {
@@ -728,6 +742,10 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
             }
 
             onReceive("compose.ui:CoordinateOffsets.clear") {
+                if (fusionWindowOffsetPx.value != IntOffset.Zero) {
+                    fusionWindowOffsetPx.value = IntOffset.Zero
+                    kLog.i("FusionInteropWindow: hostOffsetPx reset controller=$id")
+                }
                 onCoordinateOffsetsCleared()
                 ""
             }
