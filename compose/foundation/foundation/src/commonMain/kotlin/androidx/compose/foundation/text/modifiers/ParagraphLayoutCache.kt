@@ -21,6 +21,8 @@ package androidx.compose.foundation.text.modifiers
 import androidx.compose.foundation.platform.synchronized
 import androidx.compose.foundation.platform.makeSynchronizedObject
 import androidx.annotation.VisibleForTesting
+import androidx.compose.runtime.CurrentPlatform
+import androidx.compose.runtime.PlatformType
 import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.ceilToIntPx
 import androidx.compose.ui.platform.LazyPrefetchTrace
@@ -77,13 +79,21 @@ internal class ParagraphLayoutCache(
             val localField = field
             val newDensity = value?.let { InlineDensity(it) } ?: InlineDensity.Unspecified
             if (localField == null) {
-                field = value
+                field = if (CurrentPlatform == PlatformType.HARMONY && value != null) {
+                    Density(newDensity.density, newDensity.fontScale)
+                } else {
+                    value
+                }
                 lastDensity = newDensity
                 return
             }
 
             if (value == null || lastDensity != newDensity) {
-                field = value
+                field = if (CurrentPlatform == PlatformType.HARMONY && value != null) {
+                    Density(newDensity.density, newDensity.fontScale)
+                } else {
+                    value
+                }
                 lastDensity = newDensity
                 recordHistory(LayoutCacheOperation.MarkDirtyDensity)
                 markDirty()
