@@ -46,6 +46,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.arkui.ArkUIView
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.bindExternalRenderNode
 import androidx.compose.ui.arkui.pointerInteropFilterRenderNode
 import androidx.compose.ui.arkui.pointerInteropFilterC2ADriver
@@ -54,6 +55,7 @@ import androidx.compose.ui.arkui.nestedscroll.C2AInnerMarkerConnection
 import androidx.compose.ui.arkui.trackUIKitInteropRenderNode
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.paint
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
@@ -62,6 +64,7 @@ import androidx.compose.ui.platform.isNestedScrollEnabledByApi
 import androidx.compose.ui.platform.nestedScrollSupport
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.MeasurePolicy
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.materializerOf
 import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.napi.call
@@ -204,6 +207,8 @@ internal fun InternalArkUIViewRenderNode(
     }
     val densityState = LocalDensity.current
     val density = densityState.density
+    val controller = LocalArkUIViewController.current as? BasicArkUIViewController
+    val windowOffsetPx = controller?.fusionWindowOffsetPx?.value ?: IntOffset.Zero
     val fontScale = densityState.fontScale
 
     LaunchedEffect(fontScale) {
@@ -247,9 +252,34 @@ internal fun InternalArkUIViewRenderNode(
     val painter = remember {
         ArkUIViewPainter(externalRenderNode)
     }
+    // Compose paints the external node at its surface-relative position, while
+    // ArkUI's Web selection overlay queries the native node's window position.
+    // Keep the two positions aligned without changing touch hit-test coordinates.
+    val interopOriginPx = remember(externalRenderNode) { floatArrayOf(Float.NaN, Float.NaN) }
+    SideEffect {
+        if (enableCApi && interopOriginPx[0].isFinite() && interopOriginPx[1].isFinite()) {
+            val position = interopWindowPositionPx(
+                Offset(interopOriginPx[0], interopOriginPx[1]), windowOffsetPx
+            )
+            externalRenderNode.setWindowPosition(position.x, position.y)
+        }
+    }
 
     PlaceInteropLayout(
-        modifier = modifier.then(exportTreeModifier)
+        modifier = modifier
+            .then(if (enableCApi) Modifier.onGloballyPositioned { coordinates ->
+                val origin = coordinates.localToRoot(Offset.Zero)
+                val firstPlacement = interopOriginPx[0].isNaN()
+                interopOriginPx[0] = origin.x
+                interopOriginPx[1] = origin.y
+                val position = interopWindowPositionPx(origin, windowOffsetPx)
+                externalRenderNode.setWindowPosition(position.x, position.y)
+                if (firstPlacement) {
+                    kLog.i("FusionInteropWindow: root=$rootNodeId ext=$extNodeId " +
+                        "originPx=$origin hostOffsetPx=${position - origin}")
+                }
+            } else Modifier)
+            .then(exportTreeModifier)
             .let { currentModifier ->
                 if (nestedScrollConnection != null && nestedScrollDispatcher != null) {
                     currentModifier.nestedScroll(nestedScrollConnection, nestedScrollDispatcher)
