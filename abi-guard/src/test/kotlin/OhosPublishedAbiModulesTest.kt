@@ -87,17 +87,22 @@ class OhosPublishedAbiModulesTest {
     }
 
     @Test fun verifyArtifactsCatalogFailsOnDrift() {
-        val root = locateRepoRoot()
-        val artifacts = File(root, OhosPublishedAbiModules.ARTIFACTS_RELATIVE_PATH)
-        val original = artifacts.readText()
-        artifacts.writeText("bogus\t:fake:module\n")
+        val sandbox = createSandboxRoot()
         try {
+            val artifacts = File(sandbox, OhosPublishedAbiModules.ARTIFACTS_RELATIVE_PATH)
+            artifacts.parentFile.mkdirs()
+            artifacts.writeText("bogus\t:fake:module\n")
             assertFailsWith<IllegalStateException> {
-                OhosPublishedAbiModules.verifyArtifactsCatalog(root)
+                OhosPublishedAbiModules.verifyArtifactsCatalog(sandbox)
             }
         } finally {
-            artifacts.writeText(original)
+            sandbox.deleteRecursively()
         }
+    }
+
+    private fun createSandboxRoot(): File {
+        val parent = File(System.getProperty("java.io.tmpdir"))
+        return File(parent, "abi-guard-sandbox-${System.nanoTime()}").apply { mkdirs() }
     }
 
     private fun locateRepoRoot(): File {

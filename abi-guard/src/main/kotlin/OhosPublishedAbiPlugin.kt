@@ -113,7 +113,13 @@ fun Project.configureOhosPublishedAbiValidation(kmp: KotlinMultiplatformExtensio
     }
 
     val dumpTask = tasks.named(kgpDumpTask)
-    dumpTask.configure { dependsOn(rootProject.tasks.named("verifyOhosPublishedAbiCatalog")) }
+    dumpTask.configure {
+        dependsOn(rootProject.tasks.named("verifyOhosPublishedAbiCatalog"))
+        doLast {
+            val dump = layout.buildDirectory.file("kotlin/abi/${project.name}.klib.api").get().asFile
+            prependKlibApiLicenseHeaderIfAbsent(dump)
+        }
+    }
     val kgpCheck = tasks.named(kgpCheckTask)
     val kgpUpdate = tasks.named(kgpUpdateTask)
 

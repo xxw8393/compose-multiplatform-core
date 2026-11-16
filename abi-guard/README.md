@@ -1,3 +1,18 @@
+<!--
+  Copyright (c) 2026 Huawei Device Co., Ltd.
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+
 # OHOS published ABI guard
 
 Standalone Gradle project for the **published OHOS klib ABI gate** on Compose Multiplatform Core (46 modules). It is **not** in root `settings.gradle` and does not run on normal `./gradlew` / `:mpp:publish*`.
@@ -29,7 +44,7 @@ Public API snapshots for libraries that ship an OHOS klib. Uses KGP `abiValidati
 | File | Purpose |
 | --- | --- |
 | `artifacts.txt` | `shortName` + Gradle path; must match `OhosPublishedAbiModules.kt`. |
-| `<shortName>/<project.name>.klib.api` | Merged OHOS baseline; **commit to git**. |
+| `<shortName>/<project.name>.klib.api` | Merged OHOS baseline; **commit to git**. KGP dump text is prefixed with an Apache `//` license block after `internalDumpKotlinAbi` so `check` matches committed baselines. |
 
 Example: `:compose:runtime:runtime` → `runtime/runtime.klib.api`.
 
