@@ -56,6 +56,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.yield
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_CLICK
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_COPY
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_CUT
@@ -248,6 +249,8 @@ internal class AccessibilityMediator(
     private val previousLiveRegionText = mutableMapOf<Int, String>()
     // Frequency control for navigation refreshes
     private var lastIdentityRefreshTime: Long = 0
+    /** Deadline after page_show / identity soft-refresh that limits PREFETCH size (ms). */
+    private var lightPrefetchUntilMs: Long = 0
     private var lastFocusedIdBeforeNavigation: Int = -1
     
     // Cache for navigation sequences to ensure stability during swipes
@@ -600,6 +603,40 @@ internal class AccessibilityMediator(
         syncExportTreePlaceholders(map)
     }
 
+    /**
+     * After defer / soft-invalidate, if map is empty or only dirty: controlled rebuild on non-motion paths
+     * to avoid long reliance on O(N) findSemanticsNode… (Hover/FindById can stall the main thread).
+     * Full map adopt must go through [adoptSemanticsNodesSnapshot] so ExportTree Bind placeholders stay in sync.
+     */
+    private fun warmSemanticsMapIfNeeded(reason: String) {
+        if (_allSemanticsNodes != null && !currentSemanticsNodesInvalidated) return
+        val count = semanticsOwner.countSemanticsNodesInHierarchy()
+        if (count > TREE_SIZE_CAP_FOR_INCREMENTAL) {
+            // Huge trees do not force a full map; keep on-demand find; still scan once to sync ExportTree, matching allSemanticsNodes getter.
+            currentSemanticsNodesInvalidated = false
+            val ephemeral = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
+            syncExportTreePlaceholders(ephemeral)
+            if (COMPOSE_A11Y_INTERNAL_DIAG) {
+                kLog.d(
+                    "ComposeA11y:",
+                    "warmSemanticsMap skipFullMap reason=$reason " +
+                        "cap=$TREE_SIZE_CAP_FOR_INCREMENTAL actual=$count",
+                )
+            }
+            return
+        }
+        adoptSemanticsNodesSnapshot(
+            semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap(),
+        )
+        currentSemanticsNodesInvalidated = false
+        if (COMPOSE_A11Y_INTERNAL_DIAG) {
+            kLog.d(
+                "ComposeA11y:",
+                "warmSemanticsMap rebuilt reason=$reason size=${_allSemanticsNodes?.size}",
+            )
+        }
+    }
+
     private fun syncExportTreePlaceholders(map: Map<Int, SemanticsNodeWithAdjustedBounds>) {
         if (!AccessibilityExportTreeBindingManager.affectsSemanticsTree()) return
         val composeId = hostArkUIViewControllerId
@@ -661,19 +698,18 @@ internal class AccessibilityMediator(
     }
 
     private fun getSemanticsNode(id: Int): SemanticsNodeWithAdjustedBounds? {
-        // Scrolling/layout often only local update map (see onLayoutChange), or not invalidated。
-        // The cache of adjustdBounds may be disconnected from the live boundsInWindow (adjusted is not empty, win has adjustedBounds 0×0），
-        // The host FocusMove will move the old rectangle GAIN to the off-screen node → green box/read dislocation. When it hits the cache, it will recalculate the clipping rectangle according to the live node.
-        if (!currentSemanticsNodesInvalidated) {
-            _allSemanticsNodes?.get(id)?.let { cached ->
-                val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
-                if (fresh.adjustedBounds != cached.adjustedBounds) {
-                    _allSemanticsNodes?.put(id, fresh)
-                }
-                return fresh
+        // On map hit always recompute the clipped rect from the live node (scroll/layout partial update or soft-invalidate keeping old map:
+        // adjustedBounds may diverge from boundsInWindow → host FocusMove green-box/announce misalignment).
+        // While soft identity refresh keeps the old map, still use this O(1) path to avoid Hover-storm full rebuilds.
+        _allSemanticsNodes?.get(id)?.let { cached ->
+            val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
+            if (fresh.adjustedBounds != cached.adjustedBounds) {
+                _allSemanticsNodes?.put(id, fresh)
             }
-        } else {
-            // dirty：Rebuild all SemanticsNodes (write if cap is not exceeded allSemanticsNodes _allSemanticsNodes）
+            return fresh
+        }
+        if (currentSemanticsNodesInvalidated) {
+            // No cache and dirty: rebuild via allSemanticsNodes (under cap writes _allSemanticsNodes + ExportTree sync)
             allSemanticsNodes[id]?.let { return it }
         }
         val primary = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = false)
@@ -1394,9 +1430,16 @@ internal class AccessibilityMediator(
             var found = false
             if (mode == ARKUI_ACCESSIBILITY_NATIVE_SEARCH_MODE_PREFETCH_RECURSIVE_CHILDREN) {
                 val rootId = if (elementId > 0) elementId else semanticsOwner.rootSemanticsNode.id
+                // After page_show / identity soft-refresh, limit PREFETCH to cut foreground Hover storm cost
+                val prefetchCap =
+                    if (nowMs < lightPrefetchUntilMs) {
+                        MAX_RECURSIVE_PREFETCH_NODES_LIGHT
+                    } else {
+                        MAX_RECURSIVE_PREFETCH_NODES
+                    }
                 var attached = 0
                 for (node in getSemanticsNodesSubtree(rootId)) {
-                    if (attached >= MAX_RECURSIVE_PREFETCH_NODES) break
+                    if (attached >= prefetchCap) break
                     val slot = elementList.addAndGetAccessibilityElementInfo() ?: break
                     if (createNodeInfo(node.semanticsNode.id, slot, node)) {
                         attached++
@@ -2405,7 +2448,7 @@ internal class AccessibilityMediator(
                             kLog.w("ComposeA11y:", "executeAction CLEAR_FOCUS suppressed by focusLock: " +
                                 "elementId=$elementId == lockTarget=$focusLockTargetId remainMs=${focusLockUntilMs - nowClearLock}")
                         }
-                        return true // Pretends CLEAR success, but does not actually clear accessibilityFocusedId
+                        return true // Pretend CLEAR succeeded without clearing accessibilityFocusedId
                     }
 
                     lastHostClearActionElementId = elementId
@@ -3223,10 +3266,10 @@ internal class AccessibilityMediator(
 
         // Sticky Bounds: Maintain last valid bounds for focal nodes to avoid LazyGrid/LazyList races resulting in
         // ArkUI Get 0x0 coordinates when looking back after FOCUSED event and trigger built-in focus restoration (default to Title）。
-        // 恢复 1.9.2（74a10a190e8）的终点 live 重算：缓存 adjustedBounds 在动画 motion-defer /
-        // 纯位移布局（语义不变）后会过期（探针包 -12 实证：切全屏后 78 节点中 66 个报出分栏旧坐标）。
-        // createNodeInfo 是全部查询路径（递归预取/FindByText/单点/FindNext/sendEvent）的公共出口，
-        // 此处一律用实时裁剪坐标；merge 上游时勿回退为缓存值（上游 ca51ef7809a 即缓存写法）。
+        // Restore 1.9.2 (74a10a190e8) endpoint live recompute: cached adjustedBounds goes stale under animation motion-defer /
+        // pure translate layout (semantics unchanged) (probe -12: after fullscreen 66/78 nodes reported old split-pane coords).
+        // createNodeInfo is the common exit for all query paths (recursive prefetch/FindByText/point/FindNext/sendEvent);
+        // always use live clipped coordinates here; when merging upstream do not fall back to cache (upstream ca51ef7809a was cache style).
         val rawBounds = semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds
         val effectiveAdjustedBounds: androidx.compose.ui.geometry.Rect = if (virtualViewId == accessibilityFocusedId) {
             val nowMs = nowMs
@@ -4803,7 +4846,7 @@ internal class AccessibilityMediator(
                             kLog.d(
                                 "ComposeA11y:",
                                 "PAGE_CONTENT_DIAG emit branch=scrolled_off_nearest_subtree_only " +
-                                    "PAGE_CONTENT id=$nearId requestFocusId=$nearId + FOCUSED (no root 2048; 1.log root+requestFocus then races the host async CLEAR 1373 → GAIN title)",
+                                    "PAGE_CONTENT id=$nearId requestFocusId=$nearId + FOCUSED (no root 2048; 1.log root+requestFocus then async host CLEAR 1373 conflict → GAIN title)",
                             )
                         }
                         accessibilityFocusedId = nearId
@@ -4884,7 +4927,7 @@ internal class AccessibilityMediator(
                             kLog.d(
                                 "ComposeA11y:",
                                 "PAGE_CONTENT_DIAG emit branch=normal_root_incremental root PAGE_CONTENT " +
-                                    "requestFocusId=$keepFocusId (driven by changedRoots: subtree content, geometry, or merged bounds changed)",
+                                    "requestFocusId=$keepFocusId (changedRoots-driven: subtree content/geometry/merged-bounds change)",
                             )
                         }
                         // Normal path: focused node has valid bounds, assert focus normally.
@@ -4932,7 +4975,7 @@ internal class AccessibilityMediator(
             if (COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG) {
                 kLog.d(
                     "ComposeA11y:",
-                    "PAGE_CONTENT_DIAG skip_incremental changedRoots empty (no diffSemanticsTrees root change, so no root-level 2048); sync the cached state",
+                    "PAGE_CONTENT_DIAG skip_incremental changedRoots empty (no diffSemanticsTrees root change, no root-level 2048); sync cache state",
                 )
             }
             adoptSemanticsNodesSnapshot(newTree)
@@ -5314,12 +5357,18 @@ internal class AccessibilityMediator(
         val now = nowMs
         lastLayoutActivityTimeMs = now
         sortedNodesPool = null // CRITICAL: Invalidate navigation cache
-        val root = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(nodeId, allowUnplaced = true)
-            ?: return
-        _allSemanticsNodes?.let { map ->
-            map[root.semanticsNode.id] = root
-            root.semanticsNode.hierarchicalTraversal { (it.layoutNode.isPlaced && it.layoutNode.isAttached) || it.isFake }
-                .forEach { map[it.id] = it.toSemanticsNodeWithAdjustedBounds() }
+        // First frame after defer ends: if map still empty/dirty, controlled warm (incl. ExportTree sync) then partial subtree refresh.
+        warmSemanticsMapIfNeeded("onLayoutChange_after_defer_or_dirty")
+        val cached = _allSemanticsNodes?.get(nodeId)
+        val root = if (cached != null) {
+            val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
+            _allSemanticsNodes?.put(nodeId, fresh)
+            fresh
+        } else {
+            val queried = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(nodeId, allowUnplaced = true)
+                ?: return
+            _allSemanticsNodes?.put(nodeId, queried)
+            queried
         }
         if (shouldLayoutChangeRefreshAccessibilityBounds(nodeId)) {
             if (now - lastLayoutDrivenPageContentSentAtMs >= 50) {
@@ -5743,7 +5792,7 @@ internal class AccessibilityMediator(
     private fun scrollChainHasHorizontal(elementId: Int): Boolean {
         val wrapper = getSemanticsNode(elementId) ?: return false
         val chain = collectScrollableAncestorsInnermostFirst(wrapper.semanticsNode)
-        val isTarget = wrapper.semanticsNode.allContentText?.contains("项 4") == true
+        val isTarget = wrapper.semanticsNode.allContentText?.contains("Item 4") == true
         if (isTarget && COMPOSE_A11Y_HOTPATH_TRACE) {
             kLog.d("ComposeA11y:", "SCROLL_CHAIN_TRACE id=$elementId chain=$chain")
         }
@@ -6271,11 +6320,31 @@ internal class AccessibilityMediator(
             sendEvent(oldId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED)
         }
         
-        // Step 2: Invalidate semantics cache to force rebuild
+        // Step 2: Soft-invalidate semantics cache.
+        // Keep existing map for O(1) FindById during page_show Hover storm; mark dirty so
+        // createNodeInfo / getSemanticsNode use live clip and the next warm/rebuild refreshes
+        // geometry + ExportTree Bind. Dropping the map here forced O(N) finds × Hover → AppFreeze.
         currentSemanticsNodesInvalidated = true
-        _allSemanticsNodes = null
+        if (!COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP) {
+            _allSemanticsNodes = null
+        } else {
+            // Soft-keep: lightweight sync Bind with the current map first; hole portals need not wait for async warm;
+            // the full node set is still refreshed on the next beat by adoptSemanticsNodesSnapshot.
+            _allSemanticsNodes?.let { syncExportTreePlaceholders(it) }
+        }
         _previousSemanticsNodes = null
         transientSnackBarTrackedSemanticsIds.clear()
+        lightPrefetchUntilMs = nowMs + COMPOSE_A11Y_LIGHT_PREFETCH_WINDOW_MS
+
+        // Async warm map: do not sync full rebuild on the FindById/Hover stack; next beat adoptSemanticsNodesSnapshot clears dirty + syncs Bind.
+        if (COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP) {
+            coroutineScope.launch {
+                yield()
+                // dispose() cancels the scope; when Full is off but Inspect is still on, a warm map is still needed.
+                if (!isProviderQueryEnabled) return@launch
+                warmSemanticsMapIfNeeded("identity_refresh_async")
+            }
+        }
         
         // Step 3: Mark that we need initial focus on next semantics update
         needsInitialFocus = true
@@ -6292,7 +6361,8 @@ internal class AccessibilityMediator(
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d(
                 "ComposeA11y:",
-                "requestIdentityRefresh scheduled (needsInitialFocus=$needsInitialFocus, focusId=$requestFocusId)",
+                "requestIdentityRefresh scheduled (needsInitialFocus=$needsInitialFocus, focusId=$requestFocusId, " +
+                    "keepMap=$COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP lightPrefetchUntil=$lightPrefetchUntilMs)",
             )
         }
     }
@@ -6316,7 +6386,7 @@ internal class AccessibilityMediator(
         // Social calendar onSemanticsChange may cancel this job, and that doesn't matter (onSemanticsChange's 48ms job will take over).
         accessibilityJob?.cancel()
         accessibilityJob = coroutineScope.launch {
-            delay(A11Y_TIME_SHORT_MS) // Give rotation layout more time to stabilize (change screen orientation)
+            delay(A11Y_TIME_SHORT_MS) // Give rotation layout more time to settle (orientation change)
             checkForSemanticsChanges()
         }
         
@@ -6837,8 +6907,21 @@ internal class AccessibilityMediator(
         private const val HOST_VIEW_PARENT_ID = -2100000
         private const val TREE_SIZE_CAP_FOR_INCREMENTAL = 32768
         private const val MAX_RECURSIVE_PREFETCH_NODES = 256
+        /** PREFETCH cap during the identity soft-refresh window; dampens foreground Hover storms. */
+        private const val MAX_RECURSIVE_PREFETCH_NODES_LIGHT = 32
         private const val MAX_TEXT_SEARCH_RESULTS = 48
         private const val ENABLE_INCREMENTAL_PAGE_CONTENT_UPDATE = true
+
+        /**
+         * On identity refresh keep the old map (dirty only) to avoid O(N) FindById after page_show.
+         * While dirty, [getSemanticsNode] uses live clip for hits; then [warmSemanticsMapIfNeeded]
+         * rebuilds via [adoptSemanticsNodesSnapshot] and syncs ExportTree Bind.
+         * soft-keep first [syncExportTreePlaceholders] on the old map so hole Bind is not delayed to async warm.
+         */
+        private const val COMPOSE_A11Y_SOFT_IDENTITY_REFRESH_KEEP_MAP = true
+
+        /** Duration (ms) to use lightweight PREFETCH after soft identity refresh. */
+        private const val COMPOSE_A11Y_LIGHT_PREFETCH_WINDOW_MS = 800L
 
         // ---------------------------------------------------------------------------
         // Lazy / Focal space recovery: first index calculation, equidistant bandwidth, STICKY 0×0 grace window
