@@ -22,7 +22,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.onVisibilityChanged
@@ -63,16 +62,6 @@ internal fun bucketDecodeTargetPx(
 
 internal fun bucketDecodeTargetSize(widthPx: Int, heightPx: Int): Pair<Int, Int> =
     bucketDecodeTargetPx(widthPx) to bucketDecodeTargetPx(heightPx)
-
-/** Caps encoded intrinsic hint so Lazy measure does not expand to full image pixels. */
-internal fun capEncodedIntrinsicHint(srcWidth: Int, srcHeight: Int, capPx: Int): Size {
-    if (srcWidth <= 0 || srcHeight <= 0) return Size.Unspecified
-    if (capPx <= 0) return Size(srcWidth.toFloat(), srcHeight.toFloat())
-    val longEdge = maxOf(srcWidth, srcHeight)
-    if (longEdge <= capPx) return Size(srcWidth.toFloat(), srcHeight.toFloat())
-    val scale = capPx.toFloat() / longEdge.toFloat()
-    return Size(srcWidth * scale, srcHeight * scale)
-}
 
 internal fun OhosImageDecodeTarget.updateDecodeTargetSize(
     widthPx: Int,

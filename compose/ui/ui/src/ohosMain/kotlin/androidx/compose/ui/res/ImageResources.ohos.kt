@@ -225,6 +225,18 @@ object OhosImageLoadConfig {
     var enableTargetSizeDecodeExperimental: Boolean = true
 
     /**
+     * Controls CMP Composable auto layout-target (no explicit [targetWidthPx]/[targetHeightPx]):
+     * - **true (default):** wait for layout/draw size, then decode **once** at that size (later
+     *   first frame, better memory).
+     * - **false:** skip auto layout-target; decode the **full encoded intrinsic** as soon as the
+     *   session is ready (earlier first frame, higher memory).
+     *
+     * Explicit targets still follow [enableTargetSizeDecodeExperimental]. Imperative external-loader
+     * APIs ([loadImageBitmapWithNativeDma], non-Composable [loadImageBitmap], …) never read this flag.
+     */
+    var enableAutoLayoutTargetDecode: Boolean = true
+
+    /**
      * When true (default), use [OH_ImageSourceNative_GetImageInfo] for intrinsic / decode-plan peek
      * instead of Skia [Codec] when possible (rawfile + encoded bytes).
      */
@@ -246,12 +258,6 @@ object OhosImageLoadConfig {
      * Keep this value small enough to avoid visible quality mismatch, and large enough to avoid cache fragmentation.
      */
     var decodeSizeBucketPx: Int = 16
-
-    /**
-     * Max long-edge (px) for PENDING intrinsic hint while auto target is not ready.
-     * Prevents Lazy items from measuring at full encoded dimensions. 0 = use full encoded size.
-     */
-    var autoTargetIntrinsicCapPx: Int = 256
 
     /**
      * When true (default), [rememberOhosResourcePainterBundle] decodes Skia paths on [kotlinx.coroutines.Dispatchers.Default].
@@ -308,6 +314,7 @@ internal data class OhosImageDecodeConfigSnapshot(
     val yuvDecodeEnabled: Boolean = true,
     val skipNativeDmaForSmallIntrinsic: Boolean = false,
     val minNativeDmaDimensionPx: Int = 64,
+    val autoLayoutTargetDecodeEnabled: Boolean = true,
 )
 
 internal fun OhosImageLoadConfig.snapshot(): OhosImageDecodeConfigSnapshot =
@@ -323,6 +330,7 @@ internal fun OhosImageLoadConfig.snapshot(): OhosImageDecodeConfigSnapshot =
         yuvDecodeEnabled = useYuvDecodeWhenAvailable,
         skipNativeDmaForSmallIntrinsic = skipNativeDmaForSmallIntrinsic,
         minNativeDmaDimensionPx = minNativeDmaDimensionPx,
+        autoLayoutTargetDecodeEnabled = enableAutoLayoutTargetDecode,
     )
 
 /**
@@ -1709,7 +1717,6 @@ fun loadImageBitmap(
         contentScale = contentScale,
         enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
         reloadKey = bytesReloadKey,
-        intrinsicSizeHint = { peekEncodedDimensions(bytes) },
     ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
         loadImageBitmap(
             bytes = bytes,
@@ -1747,7 +1754,6 @@ fun loadImageBitmapFromFile(
     contentScale = contentScale,
     enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
     reloadKey = filePath,
-    intrinsicSizeHint = { peekEncodedDimensionsFromFile(filePath) },
 ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
     loadImageBitmapFromFile(
         filePath = filePath,
@@ -1779,9 +1785,6 @@ fun rememberOhosSessionImageBitmap(
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
 ): ImageBitmap {
-    // Controller id is needed for the rawfile dimension peek; read once here so the hint lambda
-    // stays non-composable.
-    val hintControllerId = LocalOhosComposeControllerId.current
     return rememberSessionAwareOhosImageBitmap(
         sourceKey = sourceKey,
         targetWidthPx = targetWidthPx,
@@ -1789,14 +1792,6 @@ fun rememberOhosSessionImageBitmap(
         contentScale = contentScale,
         enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
         reloadKey = rawFilePath ?: sourceKey,
-        intrinsicSizeHint = {
-            val path = rawFilePath?.takeIf { it.isNotEmpty() }
-            if (path != null && hintControllerId.isNotBlank()) {
-                peekEncodedDimensionsFromRawFile(path, hintControllerId)
-            } else {
-                null
-            }
-        },
     ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
         val path = rawFilePath?.takeIf { it.isNotEmpty() }
         val useRawFilePath = path != null && controllerId.isNotBlank()
@@ -1831,10 +1826,8 @@ fun rememberOhosSessionImageBitmap(
 /**
  * Decode size for [rememberSessionAwareOhosImageBitmap] auto target.
  *
- * Priority: layout-reported size (bucketed) → intrinsic-hint pending preview capped by
- * [OhosImageLoadConfig.autoTargetIntrinsicCapPx] → `null`/`null` (no size yet: caller waits for
- * layout instead of decoding full size). Explicit targets are returned untouched so existing
- * callers keep their exact decode size.
+ * Priority: layout-reported size (bucketed) → `null`/`null` (wait for layout; no early/capped
+ * decode). Explicit targets are returned untouched so existing callers keep their exact decode size.
  */
 private fun resolveSessionAutoDecodeTarget(
     useAutoLayoutTarget: Boolean,
@@ -1842,22 +1835,12 @@ private fun resolveSessionAutoDecodeTarget(
     explicitHeightPx: Int?,
     layoutWidthPx: Int?,
     layoutHeightPx: Int?,
-    intrinsicHint: Size?,
 ): Pair<Int?, Int?> {
     if (!useAutoLayoutTarget) return explicitWidthPx to explicitHeightPx
     if (layoutWidthPx != null && layoutWidthPx > 0 && layoutHeightPx != null && layoutHeightPx > 0) {
         return bucketDecodeTargetSize(layoutWidthPx, layoutHeightPx)
     }
-    val hint = intrinsicHint ?: return null to null
-    val capped = capEncodedIntrinsicHint(
-        hint.width.roundToInt(),
-        hint.height.roundToInt(),
-        OhosImageLoadConfig.autoTargetIntrinsicCapPx,
-    )
-    val widthPx = capped.width.roundToInt()
-    val heightPx = capped.height.roundToInt()
-    if (widthPx <= 0 || heightPx <= 0) return null to null
-    return bucketDecodeTargetSize(widthPx, heightPx)
+    return null to null
 }
 
 /**
@@ -1870,12 +1853,11 @@ private fun resolveSessionAutoDecodeTarget(
  * [remember] / [LaunchedEffect] on [LocalOhosSkiaDirectContextGeneration] here (avoids double decode).
  *
  * Auto layout target: when no explicit target is passed and
- * [OhosImageLoadConfig.enableTargetSizeDecodeExperimental] is on, the decode size follows the
- * layout-reported size ([OhosImageDecodeTarget]) so `Image(bitmap = …)` decodes at its display size
- * instead of full encoded size. Until layout reports, an intrinsic-hint pending preview capped by
- * [OhosImageLoadConfig.autoTargetIntrinsicCapPx] is decoded; with neither size available decoding
- * waits for layout (painter parity, never a wasted full-size decode). The returned [ImageBitmap]
- * then carries the same layout modifier through [OhosSessionAutoTargetImageBitmap].
+ * [OhosImageLoadConfig.enableAutoLayoutTargetDecode] is on, decode waits for layout/draw size
+ * ([OhosImageDecodeTarget]) and runs once at that size; measure stays [Size.Unspecified] until then.
+ * When the flag is off, decode uses full encoded intrinsic as soon as the session is ready (no
+ * layout gate). The returned [ImageBitmap] carries the layout modifier through
+ * [OhosSessionAutoTargetImageBitmap] only while auto layout-target is enabled.
  */
 @Composable
 private fun rememberSessionAwareOhosImageBitmap(
@@ -1885,7 +1867,6 @@ private fun rememberSessionAwareOhosImageBitmap(
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
     reloadKey: Any,
-    intrinsicSizeHint: (() -> Pair<Int, Int>?)? = null,
     decodeOnce: suspend (DirectContext, String, Int?, Int?) -> ImageBitmap?,
 ): ImageBitmap {
     val skiaDirectContext = LocalOhosSkiaDirectContext.current
@@ -1897,16 +1878,10 @@ private fun rememberSessionAwareOhosImageBitmap(
     val useAutoLayoutTarget =
         targetWidthPx == null &&
             targetHeightPx == null &&
-            OhosImageLoadConfig.enableTargetSizeDecodeExperimental
+            OhosImageLoadConfig.enableAutoLayoutTargetDecode
     val autoTarget = if (useAutoLayoutTarget) rememberOhosImageDecodeTarget() else null
-    // Full encoded size for measure (unsized Image must not collapse to the pending-preview cap).
-    val intrinsicHint =
-        remember(sourceKey, reloadKey, useAutoLayoutTarget) {
-            if (!useAutoLayoutTarget) return@remember null
-            intrinsicSizeHint?.invoke()?.let { (w, h) ->
-                if (w > 0 && h > 0) Size(w.toFloat(), h.toFloat()) else null
-            }
-        }
+    // Auto-target measure stays Unspecified until layout/draw reports size (no fake encoded estimate).
+    val intrinsicHint: Size? = null
     val layoutWidthPx = targetWidthPx ?: autoTarget?.widthPx
     val layoutHeightPx = targetHeightPx ?: autoTarget?.heightPx
     val (decodeWidthPx, decodeHeightPx) = resolveSessionAutoDecodeTarget(
@@ -1915,16 +1890,14 @@ private fun rememberSessionAwareOhosImageBitmap(
         explicitHeightPx = targetHeightPx,
         layoutWidthPx = layoutWidthPx,
         layoutHeightPx = layoutHeightPx,
-        intrinsicHint = intrinsicHint,
     )
-    // Target-size decode is legitimate for both the layout size and the capped pending preview.
+    // Target-size decode is legitimate once layout has reported a size.
     val effectiveTargetSizeDecodeOverride =
         enableTargetSizeDecodeOverride
             ?: true.takeIf {
                 useAutoLayoutTarget && decodeWidthPx != null && decodeHeightPx != null
             }
-    // Painter parity: with auto target on, wait for a size (layout or intrinsic hint) instead of
-    // decoding full size, which would defeat the point.
+    // With auto target on, wait for layout-reported size instead of decoding full / capped early.
     val shouldDecode =
         !useAutoLayoutTarget ||
             resolveTargetSizeState(decodeWidthPx, decodeHeightPx) == TargetSizeState.READY
@@ -3867,7 +3840,7 @@ internal fun rememberOhosResourcePainterBundle(
     val useAutoLayoutTarget =
         explicitTargetWidthPx == null &&
             explicitTargetHeightPx == null &&
-            (decodeConfig.targetSizeDecodeEnabled || stableIntrinsicHint != null)
+            decodeConfig.autoLayoutTargetDecodeEnabled
     val decodeTarget = if (useAutoLayoutTarget || decodeOnlyWhenVisible) {
         rememberOhosImageDecodeTarget(decodeOnlyWhenVisible = decodeOnlyWhenVisible)
     } else {
@@ -3879,27 +3852,12 @@ internal fun rememberOhosResourcePainterBundle(
     var cachedMediaBytesState by remember(mediaResId, controllerId, managerGeneration) {
         mutableStateOf<ByteArray?>(null)
     }
-    val intrinsicHint = remember(cacheKey, encodedBytes, rawFilePath, mediaResId, controllerId, useAutoLayoutTarget, cachedMediaBytesState, managerGeneration, decodeConfig) {
-        if (useAutoLayoutTarget) {
-            val dims = when {
-                canUseNativeRawFileImageSource(rawFilePath, controllerId, decodeConfig = decodeConfig) ->
-                    peekEncodedDimensionsFromRawFile(rawFilePath!!, controllerId)
-                encodedBytes.isNotEmpty() -> peekEncodedDimensions(encodedBytes, decodeConfig = decodeConfig)
-                cachedMediaBytesState != null -> peekEncodedDimensions(cachedMediaBytesState!!, decodeConfig = decodeConfig)
-                !rawFilePath.isNullOrEmpty() && !controllerId.isNullOrEmpty() ->
-                    peekEncodedDimensionsFromRawFile(rawFilePath, controllerId)
-                else -> null
-            }
-            dims?.let { (w, h) ->
-                capEncodedIntrinsicHint(w, h, OhosImageLoadConfig.autoTargetIntrinsicCapPx)
-            }
-        } else {
-            null
-        }
-    }
-    val effectiveIntrinsic = stableIntrinsicHint ?: intrinsicHint
-    val resolvedWidthPx = explicitTargetWidthPx ?: autoTarget?.widthPx ?: effectiveIntrinsic?.width?.roundToInt()?.takeIf { it > 0 }
-    val resolvedHeightPx = explicitTargetHeightPx ?: autoTarget?.heightPx ?: effectiveIntrinsic?.height?.roundToInt()?.takeIf { it > 0 }
+    // Auto-target: no encoded-size measure estimate (Unspecified). Layout/draw report decode size.
+    // Callers that pass [stableIntrinsicHint] still win for measure.
+    val intrinsicHint = stableIntrinsicHint
+    // Auto path: decode only after layout reports.
+    val resolvedWidthPx = explicitTargetWidthPx ?: autoTarget?.widthPx
+    val resolvedHeightPx = explicitTargetHeightPx ?: autoTarget?.heightPx
     val decodeWidthPx = if (useAutoLayoutTarget && resolvedWidthPx != null && resolvedWidthPx > 0) {
         bucketDecodeTargetPx(resolvedWidthPx, decodeConfig.decodeSizeBucketPx)
     } else {
@@ -4269,7 +4227,7 @@ internal fun rememberOhosResourcePainterBundle(
             OhosAutoTargetPainter(
                 decodeTarget = autoTarget,
                 bitmap = imageBitmap,
-                intrinsicHint = stableIntrinsicHint ?: intrinsicHint,
+                intrinsicHint = intrinsicHint,
                 preferIntrinsicHintAfterDecode = stableIntrinsicHint != null,
             )
         }

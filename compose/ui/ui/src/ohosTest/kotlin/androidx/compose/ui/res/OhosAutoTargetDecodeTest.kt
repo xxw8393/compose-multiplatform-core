@@ -59,25 +59,6 @@ class OhosAutoTargetDecodeTest {
     }
 
     @Test
-    fun capKeepsSmallImageUntouched() {
-        assertEquals(Size(200f, 100f), capEncodedIntrinsicHint(200, 100, capPx = 256))
-        assertEquals(Size(256f, 256f), capEncodedIntrinsicHint(256, 256, capPx = 256))
-    }
-
-    @Test
-    fun capScalesLongEdgeDown() {
-        assertEquals(Size(256f, 128f), capEncodedIntrinsicHint(400, 200, capPx = 256))
-        assertEquals(Size(128f, 256f), capEncodedIntrinsicHint(200, 400, capPx = 256))
-    }
-
-    @Test
-    fun capHandlesDegenerateInput() {
-        assertEquals(Size.Unspecified, capEncodedIntrinsicHint(0, 100, capPx = 256))
-        assertEquals(Size.Unspecified, capEncodedIntrinsicHint(100, 0, capPx = 256))
-        assertEquals(Size(400f, 200f), capEncodedIntrinsicHint(400, 200, capPx = 0))
-    }
-
-    @Test
     fun layoutReportBucketsAndFlagsTarget() {
         val target = OhosImageDecodeTarget()
         assertNull(target.widthPx)
