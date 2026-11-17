@@ -153,7 +153,7 @@ export class FusionInteropArkUIView extends ArkUIView {
    * — `ArkUIParentScrollBridge.scrollByVp(0, dy)`, ArkTS `Scroller` shape, the
    * `(dyConsumed, dyUnconsumed)` callback signature — is single-axis). Horizontal
    * support would require either an `axis` parameter or a parallel
-   * `handleHorizontalNestedScroll` method; see local-docs/嵌套滚动设计.md §7.
+   * `handleHorizontalNestedScroll` method; see local-docs/nested-scroll-design.md §7.
    *
    * Auto-detects viewport height from `Scroller.isAtEnd()` and frame-to-frame tracking
    * if [viewHeight] is not provided; passing the explicit value makes the first fling

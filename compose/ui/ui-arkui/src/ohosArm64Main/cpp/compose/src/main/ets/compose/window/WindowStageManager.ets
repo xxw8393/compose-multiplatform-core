@@ -120,7 +120,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
 
   /**
    * rotationChange callback (API 19+). Sends orientation 0-3 to Kotlin for 4-way orientation.
-   * RotationChangeInfo.orientation: 0=竖屏, 1=反向横屏, 2=反向竖屏, 3=横屏.
+   * RotationChangeInfo.orientation: 0=vertical screen, 1=reverse horizontal screen, 2=reverse vertical screen, 3=horizontal screen.
    * When type is WINDOW_WILL_ROTATE we must return RotationChangeResult; on rotation end we return void.
    */
   private rotationChangeCallback: (info: window.RotationChangeInfo) => window.RotationChangeResult | void = (info: window.RotationChangeInfo) => {

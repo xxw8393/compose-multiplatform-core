@@ -188,7 +188,7 @@ actual fun CameraPreview(
             kLog.e("CameraPreview", "camera error: $message")
             // Do not clear isInitialized here. stopPreview()/ready own that flag.
             // Clearing on transient errors (e.g. failed video start while preview restores)
-            // leaves sticky "等待就绪" / black preview until process restart.
+            // leaves sticky "Wait for ready" / black preview until process restart.
             stateController?.updateValue { value ->
                 value.copy(
                     hasError = true,

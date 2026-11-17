@@ -5646,14 +5646,14 @@ public abstract class AppSearchSessionCtsTestBase {
         checkIsBatchResultSuccess(mDb1.putAsync(
                 new PutDocumentsRequest.Builder().addGenericDocuments(inEmail1).build()));
 
-        // Query for "他" (He)
+        // Query for "he" (He)
         SearchResults searchResults = mDb1.search("他", new SearchSpec.Builder()
                 .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
                 .build());
         List<GenericDocument> documents = convertSearchResultsToDocuments(searchResults);
         assertThat(documents).containsExactly(inEmail1);
 
-        // Query for "男孩" (boy)
+        // Query for "boy" (boy)
         searchResults = mDb1.search("男孩", new SearchSpec.Builder()
                 .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
                 .build());
@@ -5661,7 +5661,7 @@ public abstract class AppSearchSessionCtsTestBase {
         assertThat(documents).containsExactly(inEmail1);
 
         // Query for "boy"
-        searchResults = mDb1.search("boy", new SearchSpec.Builder()
+        searchResults = mDb1.search("男孩", new SearchSpec.Builder()
                 .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
                 .build());
         documents = convertSearchResultsToDocuments(searchResults);

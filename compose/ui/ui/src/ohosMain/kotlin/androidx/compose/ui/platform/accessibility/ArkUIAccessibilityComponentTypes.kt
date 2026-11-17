@@ -37,10 +37,10 @@ internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_CUSTOM = "CustomFrameNode"
 internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_UNKNOWN = "Unknown"
 
 /**
- * 与仓库内 Flutter OHOS 桥 `OhosAccessibilityBridge::FlutterSetElementInfoOperationActions` 的
+ * Matches the in-repo Flutter OHOS bridge `OhosAccessibilityBridge::FlutterSetElementInfoOperationActions`
  * common 分支一致（CLICK → `"点击动作"`），作 [SemanticsActions.OnClick] 无 label 时的回退。
  */
 internal const val ARKUI_ACCESSIBILITY_DEFAULT_CLICK_ACTION_DESCRIPTION = "点击动作"
 
-/** 同上桥接 textfield 分支中 LONG_CLICK 的默认文案（无 [SemanticsActions.OnLongClick] label 时）。 */
+/** Same bridge, textfield LONG_CLICK default when [SemanticsActions.OnLongClick] has no label. */
 internal const val ARKUI_ACCESSIBILITY_DEFAULT_LONG_CLICK_ACTION_DESCRIPTION = "长按操作"

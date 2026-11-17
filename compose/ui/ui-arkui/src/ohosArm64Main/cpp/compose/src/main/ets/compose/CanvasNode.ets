@@ -37,7 +37,7 @@ export class CanvasNodeController extends NodeController {
     this.context = uiContext;
     this.context.getUIObserver().on("willDraw", () => {
       this.notifyRedraw()
-    }) // 正确姿势应该是将renderNode的invalidate接入compose中需要重绘的逻辑，此处仅为示例
+    }) // The correct pose should be to connect the invalidate of renderNode to the logic that needs to be redrawn in compose. Here is only an example.
     this.frameRate = displaySync.create();
     this.frameRate.setExpectedFrameRateRange({expected: 120, min: 0, max: 120});
     hilog.info(0x0000, 'testTag', `ArkUIRootView constructor`);
@@ -105,7 +105,7 @@ export class CanvasNodeController extends NodeController {
   }
 
   dispose(): void {
-    // 下面这些实际不调用也不会影响node的释放
+    // The following do not actually call and do not affect the release of the node
     this.canvasNode?.clearChildren()
     this.canvasNode?.dispose()
     this.canvasNode = null

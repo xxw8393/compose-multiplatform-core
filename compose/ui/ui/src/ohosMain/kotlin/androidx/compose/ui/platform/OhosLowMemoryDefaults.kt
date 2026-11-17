@@ -87,7 +87,7 @@ internal object OhosLowMemoryDefaults {
 
     private val paragraphIntrinsicsCallback = OnLowMemoryCallback { level, _ ->
         if (!OhosImageMemoryPolicy.shouldHonorCurrentReclaimDispatch()) return@OnLowMemoryCallback
-        // 当内存紧绷（Low / Critical）时，清除底层 ui-text 与 foundation 段落测量缓存
+        // When memory is Low / Critical, clear the underlying ui-text and foundation paragraph measurement cache.
         if (level == LowMemoryLevel.Low || level == LowMemoryLevel.Critical) {
             androidx.compose.ui.text.platform.TextPlatformLayoutCache.clear()
         }

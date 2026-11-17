@@ -39,13 +39,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlin.math.min
 import kotlin.math.roundToInt
 
-// TODO("补API')
+// TODO("repairAPI')
 @ExperimentalFoundationApi
 @Composable
 internal actual fun rememberTextFieldOverscrollEffect(): OverscrollEffect? = null
 
 /**
- * OHOS 使用与 iOS 一致的“滚到光标上一行”行为：垂直滚动时保持光标所在行的上一行可见。
+ * OHOS Use the "scroll one line above cursor" behavior consistent with iOS: Keep the line above the cursor visible when scrolling vertically.
  */
 internal actual fun Modifier.textFieldScroll(
     scrollerPosition: TextFieldScrollerPosition,
@@ -81,7 +81,7 @@ internal actual fun Modifier.textFieldScroll(
 }
 
 /**
- * 垂直滚动：与 iOS 一致，滚动到「光标上一行」可见。
+ * Vertical scrolling: Consistent with iOS, scroll to "one line above cursor" to be visible.
  */
 private data class OhosVerticalScrollLayoutModifier(
     val scrollerPosition: TextFieldScrollerPosition,
@@ -108,7 +108,7 @@ private data class OhosVerticalScrollLayoutModifier(
             )
 
             val additionalDeltaY = if (textLayoutResult != null) {
-                // 与 iOS 一致：滚动到光标上一行可见
+                // Consistent with iOS: Scroll to the top of the cursor to see a line
                 val cursorLine = textLayoutResult.getLineForOffset(cursorOffset)
                 val scrollToLine = (cursorLine - 1).coerceAtLeast(0)
                 textLayoutResult.multiParagraph.getLineHeight(scrollToLine)

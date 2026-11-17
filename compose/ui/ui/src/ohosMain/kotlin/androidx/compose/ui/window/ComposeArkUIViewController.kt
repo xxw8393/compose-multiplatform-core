@@ -37,9 +37,9 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 /**
- * 创建一个包含 Compose UI 组件的 ComposeArkUIViewController，用于接入鸿蒙 ArkUI 视图体系
+ * Create a ComposeArkUIViewController containing Compose UI components for accessing the Hongmeng ArkUI view system
  *
- * @return [ArkUIViewController] 的 [napi_value]
+ * @return [ArkUIViewController] of [napi_value]
  * @author gavinbaoliu
  * @since 2024/5/21
  */
@@ -50,9 +50,9 @@ fun ComposeArkUIViewController(
 ): napi_value = ComposeArkUIViewController(env, configure = {}, content = content)
 
 /**
- * 创建一个包含 Compose UI 组件的 ComposeArkUIViewController，用于接入鸿蒙 ArkUI 视图体系
+ * Create a ComposeArkUIViewController containing Compose UI components for accessing the Hongmeng ArkUI view system
  *
- * @return [ArkUIViewController] 的 [napi_value]
+ * @return [ArkUIViewController] of [napi_value]
  */
 @OptIn(InternalComposeUiApi::class)
 fun ComposeArkUIViewController(

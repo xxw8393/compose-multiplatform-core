@@ -105,7 +105,7 @@ void XComponentHolder::InitXComponent(napi_env env, napi_value exports) {
 
     auto controller = GetArkUIViewController(id);
     if (controller != nullptr) {
-        // 互相赋值
+        // mutual assignment
         render->controller = controller;
         ArkUIViewController_setXComponentRender(controller, render);
     }
@@ -118,7 +118,7 @@ void XComponentHolder::InitArkViewController(napi_env env, const std::string &id
     auto render = GetXComponentRender(id);
     if (render != nullptr) {
         LOGI("XComponentHolder: InitArkViewController: render found for id=%{public}s, linking", id.c_str());
-        // 互相赋值
+        // mutual assignment
         render->controller = controller;
         ArkUIViewController_setXComponentRender(controller, render);
     } else {

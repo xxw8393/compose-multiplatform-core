@@ -47,7 +47,7 @@ subprojects { sub ->
                     "org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable"
             )
             disableCacheReason = Class.forName(
-                    'org.jetbrains.kotlin.gradle.plugin.mpp.DisableCacheInKotlinVersion$2_4_21'
+                    'org.jetbrains.kotlin.gradle.plugin.mpp.DisableCacheInKotlinVersion$2_4_20'
             ).getField("INSTANCE").get(null)
         } catch (ReflectiveOperationException | LinkageError ignored) {
             // The project does not expose Kotlin/Native test APIs.

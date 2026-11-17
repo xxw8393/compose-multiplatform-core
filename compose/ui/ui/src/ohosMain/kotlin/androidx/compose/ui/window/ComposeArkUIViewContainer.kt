@@ -646,7 +646,7 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Task switcher path: user changes 辅助功能→字体粗细 in Settings while our page is inactive. ArkTS
+     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is inactive.
      * chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
      * [onConfigurationUpdate] so [DensityManager]'s cache and [fontWeightScaleState] stay stale.
      */

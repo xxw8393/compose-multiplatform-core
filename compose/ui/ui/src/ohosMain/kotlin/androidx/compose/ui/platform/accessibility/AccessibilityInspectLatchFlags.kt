@@ -7,21 +7,21 @@ package androidx.compose.ui.platform.accessibility
 import kotlin.concurrent.Volatile
 
 /**
- * Unattended Inspect latch（系统无障碍 OFF 时的结构查询闩）。
+ * Unattended Inspect latch（System accessibility OFF structural query latch).
  *
- * 系统无障碍未开启时，Compose 默认不对外提供语义树（避免热路径开销）。但 DevEco UI Viewer /
- * hidumper 在 a11y 关闭时仍要读 CMP 节点，因此默认在 Mediator 创建时**预开** Inspect 闩：
- * `FindById` / `FindText` / `FindNext` 可返回 ElementInfo，而**不**启用 Full session
- * （不发焦点/PAGE 事件、不跑 debounce 扫描、不产生事件热路径开销）。
+ * When system accessibility is not enabled, Compose does not provide semantic trees by default (to avoid hot path overhead). DevEco UI Viewer /
+ * hidumper CMP nodes are still read when a11y is closed, so by default ** pre-open ** Inspect latch when Mediator is created:
+ * `FindById` / `FindText` / `FindNext` ElementInfo can be returned while ** not ** enabled Full session
+ * （No focus/PAGE events, no debounce scans, no event hot path overhead).
  *
- * - `true`（默认，产品行为）：闩随 Mediator 创建即开，不依赖 ArkTS soft-off 消息，也不依赖
- *   首个 `Find*` 到达（后者在「soft-off 早于 Mediator 创建 + 系统不再下发 Find*」时会漏开）；
- * - `false`（对照 / 回归定位）：退回惰性语义 —— 仅由 ArkTS `setEnabled(false)` 软关或首个
- *   `Find*` 回调打开。
+ * - `true`（Default, product behavior): Latch opens upon Mediator creation, does not rely on ArkTS soft-off messages, and does not rely on
+ *   the first `Find*` Arrive (the latter will be missed when "soft-off is created earlier than Mediator + the system will not send Find*");
+ * - `false`（Contrast/Regression Positioning): Revert Lazy Semantics--Only by ArkTS `setEnabled(false)` Soft Off or First
+ *   `Find*` Callback is on.
  *
- * 置 `false` 可复现「a11y 关闭时 UI Viewer 看不到 CMP 节点」；若置 `true` 后仍看不到，
- * 说明查询根本没到达 Provider（系统在 a11y 未激活时不向下层 XComponent Provider 下发
- * `Find*`），需改走 ExportTree 绑定方向。
+ * set `false` Reproduce "CMP node is not visible in UI Viewer when a11y is closed"; if set `true` After still can't see,
+ * Indicates that the query has not reached the Provider at all (the system does not send the query to the lower XComponent Provider when a11y is not activated
+ * `Find*`），Need to change the ExportTree binding direction.
  */
 @Volatile
 var accessibilityInspectLatchUnattended: Boolean = true

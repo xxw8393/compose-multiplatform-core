@@ -31,17 +31,17 @@ import org.jetbrains.skia.drainOhosSurfaceBufferReleases
 import org.jetbrains.skia.makeFromOhosSurfaceBuffer
 
 /**
- * HarmonyOS **native DMA 解码 + Skiko `Image.makeFromOhosSurfaceBuffer`** 的公共入口，
- * 供 [androidx.compose.ui.res.loadImageBitmap] 及业务层图片加载（如 Coil 自定义 `Decoder`）复用。
+ * HarmonyOS **native DMA decode + Skiko `Image.makeFromOhosSurfaceBuffer`** to the public,
+ * supply [androidx.compose.ui.res.loadImageBitmap] And business layer image loading (such as Coil custom `Decoder`）Reuse.
  *
- * **线程模型**（推荐异步路径）：
- * 1. [decodeNativePhase] — `DecodeToPixelmapNative` / native buffer，**任意线程**（通常 Default）
- * 2. [importToImageBitmap] — `makeFromOhosSurfaceBuffer` + drain，**Main / EGL 线程**
+ * **Threading model **(asynchronous path recommended):
+ * 1. [decodeNativePhase] — `DecodeToPixelmapNative` / native buffer，**Any thread **(typically Default）
+ * 2. [importToImageBitmap] — `makeFromOhosSurfaceBuffer` + drain，**Main / EGL thread**
  *
- * 同步 [decodeToImageBitmap] 仍在一处调用两阶段（供 `decodeOnBackgroundThread=false` 或简单集成）。
+ * synchronization [decodeToImageBitmap] Still in one place to call two phase (for `decodeOnBackgroundThread=false` or simple integration).
  *
- * **策略开关**：本对象不读取 [androidx.compose.ui.res.OhosImageLoadConfig]；Compose 资源路径由
- * `loadImageBitmap` 检查 `useNativeDmaDecodeWhenAvailable`；第三方加载器在集成层自行开关。
+ * **policy switch **: Do not read for this object [androidx.compose.ui.res.OhosImageLoadConfig]；Compose The resource path is defined by
+ * `loadImageBitmap` examine `useNativeDmaDecodeWhenAvailable`；Third-party loaders switch on and off themselves at the integration layer.
  */
 internal object SkiaNativeImageDecoder {
     private const val DMA_LOG_ENABLED = false

@@ -29,7 +29,7 @@ enum class PlatformType {
 
 expect val CurrentPlatform: PlatformType
 
-/** IOSParagraph开关 */
+/** IOSParagraphswitch */
 var EnableIOSParagraph = false
 
 var EnableSkiaBackedCanvasLog = false
@@ -38,10 +38,10 @@ var DeleteRedundantGraphicsLayer = false
 
 var EnableLocaleListCachedHashCode = false
 
-/* 强制开启 ViewProxy 复用 */
+/* Force ViewProxy reuse to be enabled */
 var ForceEnableViewProxyReuse = false
 
-/* 本地开关强制不优化 updateParentLayer 的频率方便各场景快速回滚 */
+/* Local switch forces not to optimize the frequency of updateParentLayer to facilitate quick rollback of scenes */
 var ForceDisableReduceUpdateParentLayer = false
 
 var ForceEnablePictureRecorderV2 = true
@@ -49,7 +49,7 @@ var ForceEnablePictureRecorderV2 = true
 /** OHOS initial culling / MultiParagraph layout cache gate (see [ComposeTabService.drawCullingEnable]). */
 var ForceEnableDrawCulling = true
 
-/* 本地兜底:置 true 重编降级单步 */
+/* Local bottom: set true reedit downgrade step */
 var ForceDisableOhosParallelRender = false //region Ohos
 
 object GlobalSwitch {
@@ -80,7 +80,7 @@ interface TabService {
 
 object ComposeTabService {
 
-    // 是否关闭 updateParentLayer 频率优化
+    // Turn off updateParentLayer frequency optimization
     private const val COMPOSE_REDUCE_UPDATE_PARENT_DISABLE = "ios_compose_reduce_update_parent_disable"
     private const val COMPOSE_GESTURE_ENABLE = "ios_compose_gesture"
     private const val COMPOSE_ASYNC_TOUCH_ENABLE = "ios_compose_async_touch"
@@ -122,12 +122,12 @@ object ComposeTabService {
 
     val reduceUpdateParentLayer: Boolean by lazy {
         if (!isIOSPlatForm || ForceDisableReduceUpdateParentLayer) {
-            // 本地强制关闭，返回 false
+            // Local forced shutdown, return false
             false
         } else {
             val currentTabService = tabService
             if (currentTabService != null) {
-                // tab 返回为 true  则说明关闭了该优化
+                // tab Returns true to indicate that the optimization is turned off
                 !currentTabService.isOn(COMPOSE_REDUCE_UPDATE_PARENT_DISABLE, false)
             } else {
                 true
@@ -161,7 +161,7 @@ object ComposeTabService {
         }
     //endregion
 
-    // 异步绘制可能导致文本偏移,暂时屏蔽
+    // Asynchronous drawing can cause text offset,temporarily block
     val textAsyncPaint: Boolean by lazy {
         false
 //        if (CurrentPlatform == PlatformType.IOS) {

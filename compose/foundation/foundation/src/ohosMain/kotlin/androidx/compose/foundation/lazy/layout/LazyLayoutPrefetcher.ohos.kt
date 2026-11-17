@@ -33,5 +33,5 @@ import androidx.compose.ui.unit.Constraints
 import kotlinx.coroutines.Runnable
 
 val LocalOpenPrefetch = staticCompositionLocalOf {
-    true  // 默认开启，保持与未引入该 Local 前的行为一致
+    true  // On by default, consistent with behavior before Local was introduced
 }

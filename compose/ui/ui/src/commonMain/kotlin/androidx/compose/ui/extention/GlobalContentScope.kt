@@ -20,25 +20,25 @@ import androidx.compose.runtime.Composable
 import kotlin.jvm.JvmStatic
 
 // region Tencent Code
-// 定义代理函数类型
+// Define proxy function types
 @DelicateComposeApi
 typealias GlobalContent = @Composable ((content: @Composable () -> Unit) -> Unit)
 
 /**
- * 代理函数，用于在 Compose 中注册自定义的 Composable 函数
- * 主要用于给所有的入口Composable方法增加各种自定义拦截
+ * Proxy function to register custom Composable functions in Compose
+ * Mainly used to add custom interceptions to all entry Composable methods
  */
 @DelicateComposeApi
 object GlobalContentScope {
 
     internal var content: GlobalContent = @Composable { content -> content() }
-    // 标记是否已经初始化
+    // Is the tag initialized
     private var isInitialized = false
 
     /**
-     * 初始化全局Composable代理
-     * @param content 要设置的Composable代理
-     * @throws IllegalStateException 如果已经初始化过
+     * Initialize Global Composable Agent
+     * @param content Composable agent to set up
+     * @throws IllegalStateException If it's already initialized
      */
     @DelicateComposeApi
     @JvmStatic

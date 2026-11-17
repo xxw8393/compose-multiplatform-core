@@ -214,7 +214,7 @@ internal interface SafariCompositeInput : СompositeInputTestSpec {
     fun compositeWithSuggestionAndKeyboard() = runApplicationTest {
         val textFieldValue = createApplicationWithHolder()
 
-        // Phase 1: input "我" via single-step composition
+        // Phase 1: input "I" via single-step composition
         eventsSequence(
             compositionStart(),
             beforeInput("insertCompositionText", "我", isComposing = true),
@@ -225,7 +225,7 @@ internal interface SafariCompositeInput : СompositeInputTestSpec {
 
         textFieldValue.awaitAndAssertTextEquals("我")
 
-        // Phase 2: input "在" via single-step composition
+        // Phase 2: input "in" via single-step composition
         eventsSequence(
             compositionStart(),
             beforeInput("insertCompositionText", "在", isComposing = true),
@@ -236,7 +236,7 @@ internal interface SafariCompositeInput : СompositeInputTestSpec {
 
         textFieldValue.awaitAndAssertTextEquals("我在")
 
-        // Phase 3: input "法国" via multi-step composition ("f" -> "f g" -> "法国")
+        // Phase 3: input "France" via multi-step composition ("f" -> "f g" -> "France")
         eventsSequence(
             compositionStart(),
             keyEvent("f", keyCode = 229),

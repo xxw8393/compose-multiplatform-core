@@ -173,7 +173,7 @@ static void FinalizeArkViewController(napi_env env, void *data, void *hint) {
     auto id = ArkUIViewController_getId(controller);
     auto render = reinterpret_cast<XComponentRender *>(ArkUIViewController_getXComponentRender(controller));
     if (render != nullptr && render->controller == controller) {
-        // 解除赋值，重置为 nullptr
+        // Unassign, reset to nullptr
         render->controller = nullptr;
     }
     XComponentHolder::GetInstance()->RemoveArkUIViewController(id);

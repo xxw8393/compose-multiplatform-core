@@ -25,7 +25,7 @@ typedef napi_value SkikoBridgeJSTouchEvent;
 typedef napi_value SkikoBridgeJSTouchObject;
 
 #pragma mark - v2
-/* 单个触摸事件点位对象 */
+/* Single touch event point object */
 typedef struct SkikoBridgeNativeTouchObject {
     int touchType;
     int id;
@@ -33,7 +33,7 @@ typedef struct SkikoBridgeNativeTouchObject {
     float y;
 } SkikoBridgeNativeTouchObject;
 
-/* 单个触摸事件历史点位对象（touchObject 内嵌为值，POD 无 ownership 坑） */
+/* Single touch event history point object (touchObject embedded as value, POD without ownership pit) */
 typedef struct SkikoBridgeNativeTouchHistoricalPoint {
     int size;
     float force;
@@ -41,11 +41,11 @@ typedef struct SkikoBridgeNativeTouchHistoricalPoint {
     SkikoBridgeNativeTouchObject touchObject;
 } SkikoBridgeNativeTouchHistoricalPoint;
 
-/* 单个触摸事件历史点位对象 */
+/* Single Touch Event History Point Object */
 typedef struct SkikoBridgeNativeTouchEvent {
     int id;
     int touchType;
-    long timeStamp; // 对齐到 Android Compose
+    long timeStamp; // aligned to Android Compose
 
     int touchesCount;
     void *touchesObject;
@@ -56,25 +56,25 @@ typedef struct SkikoBridgeNativeTouchEvent {
 } SkikoBridgeNativeTouchEvent;
 
 /*
-根据 JS 的 touchEvent 创建一个 C 的 TouchEvent
+Create a C TouchEvent from the JS touchEvent
 */
 SKIKO_EXPORT SkikoBridgeNativeTouchEvent *
 skikobridge_create_native_touch_event_from_jsevent(SkikoBridgeJSTouchEvent jsTouchEvent);
 
 /*
-获取 nativeTouchEvent 数组中的 touchObject
+Read the touchObject at index from the nativeTouchEvent array
 */
 SKIKO_EXPORT SkikoBridgeNativeTouchObject *
 skikobridge_native_touch_get_touch_object_at_index(SkikoBridgeNativeTouchEvent *nativeEvent, int index);
 
 /*
-获取 nativeTouchEvent 数组中的 historicalPoint
+Read the historicalPoint at index from the nativeTouchEvent array
 */
 SKIKO_EXPORT SkikoBridgeNativeTouchHistoricalPoint *
 skikobridge_native_touch_get_historycal_point_at_index(SkikoBridgeNativeTouchEvent *nativeEvent, int index);
 
 /*
-释放 nativeTouchEvent
+Release the nativeTouchEvent
 */
 SKIKO_EXPORT void skikobridge_delete_native_touch_event(SkikoBridgeNativeTouchEvent *nativeEvent);
 
