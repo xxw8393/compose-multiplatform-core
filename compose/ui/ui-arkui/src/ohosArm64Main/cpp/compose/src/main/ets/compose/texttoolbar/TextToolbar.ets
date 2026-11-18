@@ -173,7 +173,8 @@ export struct TextToolbarOverlay {
     const popupCenterX = (anchor.left + anchor.right - popup.width) / 2
     const popupCenterY = (anchor.top + anchor.bottom - popup.height) / 2
 
-    // Choose the appropriate position for popups according to the remaining space between the four directions of surround and the container
+    // Choose the appropriate position for popups according to the remaining space between the
+    // four directions of surround and the container
     let area = 0
     let position: Point = { x: popupCenterX, y: popupCenterY }
     if (bottomArea > area) {

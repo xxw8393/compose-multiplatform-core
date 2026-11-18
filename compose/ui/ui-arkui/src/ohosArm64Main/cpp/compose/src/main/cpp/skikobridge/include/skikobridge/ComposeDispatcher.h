@@ -73,7 +73,8 @@ COMPOSE_EXPORT void skikobridge_napi_clipboard_set_text(const char *text);
 COMPOSE_EXPORT const char *skikobridge_napi_clipboard_get_text(void);
 COMPOSE_EXPORT bool skikobridge_napi_clipboard_has_text(void);
 
-/* Set platform provider (LocaleAndStringProvider) for clipboard/openUri/getSystemTheme, called by registerLocaleAndStringProvider */
+/* Set platform provider (LocaleAndStringProvider) for clipboard/openUri/getSystemTheme,
+   called by registerLocaleAndStringProvider */
 COMPOSE_EXPORT void skikobridge_set_platform_provider(napi_env env, napi_value provider);
 
 #endif  //SKIKOBRIDGE_MAIN_CPP_INCLUDE_SKIKOBRIDGE_COMPOSEDISPATCHER_H_

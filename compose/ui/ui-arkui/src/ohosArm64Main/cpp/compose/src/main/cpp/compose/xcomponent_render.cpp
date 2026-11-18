@@ -606,7 +606,8 @@ bool XComponentRender::EglPrepareDraw() const {
     }
 
     if (newRenderer()) {
-        // Huawei used different rendering methods after Maleoon 920, and added glClear to solve the flash rendering problem of this model.
+        // GPUs after Maleoon 920 use a different rendering method; an extra glClear fixes the
+        // flash rendering problem of this model.
         glClear(GL_COLOR_BUFFER_BIT);
     }
     return true;

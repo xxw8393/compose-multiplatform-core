@@ -1027,7 +1027,9 @@ export struct SkiaRenderCompose {
       this.collectNativeAccessibilityHits(child, targetX, targetY, depth + 1, i, out);
     }
 
-    // Child nodes participate in hits first (avoid parent blocking child when accessbilityGroup is included). Leaves without position/size may still have only barrier-free bounds, and cannot be advanced. accessibilityGroup return。
+    // Child nodes participate in hits first (avoid a parent blocking a child when accessibilityGroup is included).
+    // Leaves without position/size may still have only barrier-free bounds and cannot be advanced;
+    // in that case, fall back to accessibilityGroup.
     const hitRect = this.frameNodeWindowHitRect(ifn);
     const inside = hitRect !== null && this.rectContainsPoint(hitRect, targetX, targetY);
     const hitArea = hitRect ? (hitRect.r - hitRect.l) * (hitRect.b - hitRect.t) : 0;

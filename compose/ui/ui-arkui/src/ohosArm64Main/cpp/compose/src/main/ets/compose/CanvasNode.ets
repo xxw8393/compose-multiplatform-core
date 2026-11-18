@@ -37,7 +37,8 @@ export class CanvasNodeController extends NodeController {
     this.context = uiContext;
     this.context.getUIObserver().on("willDraw", () => {
       this.notifyRedraw()
-    }) // The correct pose should be to connect the invalidate of renderNode to the logic that needs to be redrawn in compose. Here is only an example.
+    }) // The correct pose should be to connect the invalidate of renderNode to the logic that needs
+       // to be redrawn in compose. Here is only an example.
     this.frameRate = displaySync.create();
     this.frameRate.setExpectedFrameRateRange({expected: 120, min: 0, max: 120});
     hilog.info(0x0000, 'testTag', `ArkUIRootView constructor`);

@@ -128,17 +128,18 @@ namespace skikobridge {
         long *longArray(int index) const {
             // Get the incoming array typearray generated typedarrayinput_buffer
             napi_typedarray_type type; // data type
-            napi_value input_buffer;
-            size_t byte_offset; // data offset
-            size_t i, length;   // Data byte size
-            // fromvalues[index]Read array type information from
-            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &input_buffer, &byte_offset);
+            napi_value inputBuffer;
+            size_t byteOffset; // data offset
+            size_t i;          // loop index
+            size_t length;     // data byte size
+            // Read the array type information from values[index]
+            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &inputBuffer, &byteOffset);
 
             // Get array data
             void *data;
-            size_t byte_length;
+            size_t byteLength;
             // Read the array into the buffer and save the buffer address to the data pointer
-            napi_get_arraybuffer_info(env, input_buffer, &data, &byte_length);
+            napi_get_arraybuffer_info(env, inputBuffer, &data, &byteLength);
             // Check if array type isbigint64array
             if (type == napi_bigint64_array) {
                 return reinterpret_cast<long *>(data);
@@ -149,17 +150,18 @@ namespace skikobridge {
         KByte *byteArray(int index) const {
             // Get the incoming array typearray generated typedarrayinput_buffer
             napi_typedarray_type type; // data type
-            napi_value input_buffer;
-            size_t byte_offset; // data offset
-            size_t i, length;   // Data byte size
-            // fromvalues[index]Read array type information from
-            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &input_buffer, &byte_offset);
+            napi_value inputBuffer;
+            size_t byteOffset; // data offset
+            size_t i;          // loop index
+            size_t length;     // data byte size
+            // Read the array type information from values[index]
+            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &inputBuffer, &byteOffset);
 
             // Get array data
             void *data;
-            size_t byte_length;
+            size_t byteLength;
             // Read the array into the buffer and save the buffer address to the data pointer
-            napi_get_arraybuffer_info(env, input_buffer, &data, &byte_length);
+            napi_get_arraybuffer_info(env, inputBuffer, &data, &byteLength);
             // Check if array type isuint8array
             if (type == napi_uint8_array) {
                 return reinterpret_cast<KByte *>(data);

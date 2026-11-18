@@ -45,7 +45,7 @@ typedef struct SkikoBridgeNativeTouchHistoricalPoint {
 typedef struct SkikoBridgeNativeTouchEvent {
     int id;
     int touchType;
-    long timeStamp; // aligned to Android Compose
+    long timeStamp; // aligned to Compose
 
     int touchesCount;
     void *touchesObject;

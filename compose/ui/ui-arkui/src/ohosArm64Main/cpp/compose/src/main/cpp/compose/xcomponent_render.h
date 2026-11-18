@@ -63,7 +63,8 @@ public:
     void RegisterFrameCallback();
     void UnregisterFrameCallback();
 
-    /** Native DVSync (OH_NativeVSync_DVSyncSwitch); [enable] false releases resources. API &lt; 14 no-op (capistarting revision). */
+    /** Native DVSync (OH_NativeVSync_DVSyncSwitch); [enable] false releases resources.
+     * API < 14 no-op (CAPI starting revision). */
     void SetNativeDvsyncEnabled(bool enable);
     void ReleaseNativeDvsync();
 

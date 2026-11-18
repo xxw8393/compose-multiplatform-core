@@ -299,7 +299,8 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   aboutToAppear(): void {
-    // When registration fails (system service is not bound, etc.), retry here to avoid not receiving state change events throughout the page lifecycle.
+    // When registration fails (system service is not bound, etc.), retry here to keep receiving
+    // state change events throughout the page lifecycle.
     this.attachSystemListeners()
     syncAccessibilityEnabledToKotlin(this.messenger, 'appear')
   }
@@ -336,7 +337,8 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   /**
-   * Actual delivery: optional skip global accessibilityFocusClear; window prompt + requestFocus (rf mapping is preferred for elementId).
+   * Actual delivery: optionally skip the global accessibilityFocusClear; window prompt + requestFocus
+   * (rf mapping is preferred for elementId).
    */
   private flushPageUpdateEvent(raw?: string): void {
     try {
@@ -407,7 +409,7 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
       if (requestFocusElementId > 0) {
         // Suppress double focus: Skip if immediate requestFocus has sent a request to the same node within 500 ms.
         // Scene: hover hits native node → immediate requestFocus; same frame Kotlin also sends pageUpdate，
-        // debounce After flushPageUpdateEvent, send the same id again → read the screen twice to focus, the cursor shakes.
+        // debounce: after flushPageUpdateEvent, sending the same id again reads the screen twice (cursor shakes).
         const nowMs = Date.now()
         const recentDuplicate =
           this.lastImmediateRequestFocusId === requestFocusElementId &&
@@ -441,7 +443,8 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
    */
   public requestFocusForAccessibility(targetId: number): void {
     try {
-      // Record this immediate requestFocus and use it for flushPageUpdateEvent to prevent double focusing on the same node in a short period of time
+      // Record this immediate requestFocus and use it for flushPageUpdateEvent to prevent double
+      // focusing on the same node within a short period of time.
       this.lastImmediateRequestFocusId = targetId
       this.lastImmediateRequestFocusTime = Date.now()
       accessibility.sendAccessibilityEvent({
