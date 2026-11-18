@@ -336,6 +336,11 @@ object OhosImageMemoryPolicy {
         // after disposeMediator.
     }
 
+    private var lastDisposeGcTimeMs: Long = 0L
+    private var burstStartTimeMs: Long = 0L
+    private var pendingDisposeFinalizerSweepJob: kotlinx.coroutines.Job? = null
+    private const val MAX_DEFERRED_GC_BURST_MS = 1800L
+
     /**
      * Kotlin/Native GC after the Compose mediator/composition is gone.
      *
@@ -346,13 +351,54 @@ object OhosImageMemoryPolicy {
      */
     fun requestGcAfterMediatorDisposed(controllerId: String) {
         if (!proactiveReclaimActive() || !requestGcAfterRouteTrim) return
-        // Immediate collect for newly unreachable composition. A deferred second pass lets
-        // K/N finalizers / Skia Managed close() finish so jemalloc Heap Alloc can drop (one
-        // collect often leaves SafeAlloc/SkData slabs until finalizers run).
-        requestNativeGc("controller_dispose_post_mediator")
-        reclaimScope.launch {
-            kotlinx.coroutines.delay(50)
-            requestNativeGc("controller_dispose_finalizer_sweep")
+
+        val now = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
+        val peerControllers = androidx.compose.ui.arkui.BasicArkUIViewController.getControllerCount()
+        val isUnderMemoryPressure = !OhosMemoryBudget.isHealthy()
+        val timeSinceLastGc = now - lastDisposeGcTimeMs
+
+        // 1. Memory pressure fast-path: reclaim immediately without waiting for transition settling
+        // as long as the minimum 500ms cooldown is met.
+        if (isUnderMemoryPressure && timeSinceLastGc >= 500L) {
+            lastDisposeGcTimeMs = now
+            burstStartTimeMs = 0L
+            pendingDisposeFinalizerSweepJob?.cancel()
+            composeMemoryReclaimLog {
+                "requestGcAfterMediatorDisposed: urgent collect under memory pressure controllerId=$controllerId"
+            }
+            requestNativeGc("controller_dispose_urgent_pressure")
+            return
+        }
+
+        // 2. Anti-starvation guard: if rapid popping continues beyond MAX_DEFERRED_GC_BURST_MS,
+        // force a collection instead of postponing indefinitely.
+        if (burstStartTimeMs > 0L && (now - burstStartTimeMs) >= MAX_DEFERRED_GC_BURST_MS && timeSinceLastGc >= 500L) {
+            lastDisposeGcTimeMs = now
+            burstStartTimeMs = 0L
+            pendingDisposeFinalizerSweepJob?.cancel()
+            composeMemoryReclaimLog {
+                "requestGcAfterMediatorDisposed: forced collect hitting max burst window controllerId=$controllerId"
+            }
+            requestNativeGc("controller_dispose_max_burst")
+            return
+        }
+
+        if (burstStartTimeMs == 0L) {
+            burstStartTimeMs = now
+        }
+
+        // 3. Normal transition-aware trailing debounce
+        val targetDelayMs = if (peerControllers <= 0) 150L else 600L
+        pendingDisposeFinalizerSweepJob?.cancel()
+        pendingDisposeFinalizerSweepJob = reclaimScope.launch {
+            kotlinx.coroutines.delay(targetDelayMs)
+            lastDisposeGcTimeMs = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
+            burstStartTimeMs = 0L
+            val tag = if (peerControllers <= 0) "controller_dispose_all_idle" else "controller_dispose_settled"
+            composeMemoryReclaimLog {
+                "requestGcAfterMediatorDisposed executing $tag delay=${targetDelayMs}ms controllerId=$controllerId"
+            }
+            requestNativeGc(tag)
         }
     }
 

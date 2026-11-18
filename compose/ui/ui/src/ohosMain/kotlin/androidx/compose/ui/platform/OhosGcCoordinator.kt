@@ -35,6 +35,8 @@ internal object OhosGcCoordinator {
 
     private var suppressDepth: Int = 0
     private var pendingCollectReason: String? = null
+    private var lastCollectMs: Long = 0L
+    private const val MIN_GC_INTERVAL_MS = 500L
 
     fun startSuppress() {
         suppressDepth++
@@ -65,6 +67,12 @@ internal object OhosGcCoordinator {
     }
 
     private fun collectNow(reason: String) {
+        val now = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
+        if (now - lastCollectMs < MIN_GC_INTERVAL_MS) {
+            kLog.d(TAG, "GC throttled (interval < ${MIN_GC_INTERVAL_MS}ms): $reason")
+            return
+        }
+        lastCollectMs = now
         runCatching {
             GC.collect()
             kLog.d(TAG, "GC executed: $reason")
