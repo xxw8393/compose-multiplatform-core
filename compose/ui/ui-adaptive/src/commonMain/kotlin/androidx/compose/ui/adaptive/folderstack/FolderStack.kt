@@ -220,7 +220,9 @@ fun FolderStack(
         content = { FolderStackScopeInstance.content() },
         measurePolicy = measurePolicy,
         modifier = modifier.onGloballyPositioned { coordinates ->
-            val position = coordinates.localToWindow(Offset.Zero)
+            // localToRoot: offset within the Compose host (localToWindow would add the host's
+            // positionInWindow again — hostDisplayOriginPx already contains it once).
+            val position = coordinates.localToRoot(Offset.Zero)
             val geometry = ContainerGeometry(
                 IntOffset(position.x.toInt(), position.y.toInt()), coordinates.size,
             )

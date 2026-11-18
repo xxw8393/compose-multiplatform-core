@@ -464,9 +464,11 @@ fun FoldSplitContainer(
 
     val positionModifier = Modifier.then(object : OnPlacedModifier {
         override fun onPlaced(coordinates: LayoutCoordinates) {
-            val posInWindow = coordinates.localToWindow(Offset.Zero)
+            // localToRoot: offset within the Compose host (localToWindow would add the host's
+            // positionInWindow again — hostDisplayOriginPx already contains it once).
+            val posInHost = coordinates.localToRoot(Offset.Zero)
             val geometry = ContainerGeometry(
-                IntOffset(posInWindow.x.toInt(), posInWindow.y.toInt()), coordinates.size,
+                IntOffset(posInHost.x.toInt(), posInHost.y.toInt()), coordinates.size,
             )
             if (containerGeometry.value != geometry) {
                 containerGeometry.value = geometry
