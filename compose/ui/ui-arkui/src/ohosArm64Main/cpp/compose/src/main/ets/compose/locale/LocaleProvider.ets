@@ -212,12 +212,11 @@ export interface LocaleAndStringProvider {
   __display_getDensity: () => string;
   /** "0" = dark, "1" = light, "-1" = not set */
   __theme_getColorMode: () => string;
-  // Date/calendar (aligned with iOS: firstDayOfWeek, weekdayNames, format/parse, short pattern, is24h)
+  // Date/calendar (aligned with iOS: firstDayOfWeek, weekdayNames, format, short pattern, is24h)
   __date_firstDayOfWeek: (localeTag: string) => number;
   __date_weekdayNames: (localeTag: string) => WeekdayNamesResult;
   __date_format: (utcMillis: number, pattern: string, localeTag: string) => string;
   __date_formatSkeleton: (utcMillis: number, skeleton: string, localeTag: string) => string;
-  __date_parse: (dateStr: string, pattern: string, localeTag: string) => number | null;
   __date_getShortDatePattern: (localeTag: string) => string;
   __date_is24HourFormat: (localeTag: string) => boolean;
 }
@@ -957,15 +956,6 @@ export function initLocaleAndStringProviders(
         ComposeLogger.w(TAG, `__date_formatSkeleton Intl failed locale=${localeTag} skeleton=${skeleton} error=${msg}, fallback=utcMillis string`);
         return String(utcMillis);
       }
-    },
-
-    __date_parse: (dateStr: string, pattern: string, localeTag: string): number | null => {
-      const t = Date.parse(dateStr);
-      if (!Number.isNaN(t)) {
-        return t;
-      }
-      ComposeLogger.w(TAG, `__date_parse failed dateStr=${dateStr} pattern=${pattern} locale=${localeTag}`);
-      return null;
     },
 
     __date_getShortDatePattern: (localeTag: string): string => {

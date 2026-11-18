@@ -177,6 +177,8 @@ internal object OhosIcuTextPlatformHelper {
                 pattern = patternUChars,
                 patternLength = -1,
                 status = status,
+                // Same UTC zone as iOS NSDateFormatter and Android CalendarModel.
+                timeZoneId = "UTC",
             ) ?: return@memScoped null
             val result = formatMillis(df, utcTimeMillis.toDouble(), status)
             ohos_udat_close(df)
@@ -201,6 +203,7 @@ internal object OhosIcuTextPlatformHelper {
             pattern = patternUChars,
             patternLength = -1,
             status = status,
+            timeZoneId = "UTC",
         ) ?: return@memScoped null
         val pos = alloc<IntVar>()
         pos.value = 0
@@ -255,8 +258,11 @@ internal object OhosIcuTextPlatformHelper {
         if (df == null) {
             return@memScoped true
         }
-        val pattern = readPattern(df, status) ?: return@memScoped true
+        val pattern = readPattern(df, status)
         ohos_udat_close(df)
+        if (pattern == null) {
+            return@memScoped true
+        }
         pattern.contains('H') || pattern.contains('k')
     }
 
@@ -292,12 +298,14 @@ internal object OhosIcuTextPlatformHelper {
         pattern: CPointer<UShortVar>?,
         patternLength: Int,
         status: IntVar,
+        timeZoneId: String? = null,
     ): DateFormatter? {
+        val timeZone = timeZoneId?.let { stringToUChars(it, status) ?: return null }
         val df = ohos_udat_open(
             timeStyle,
             dateStyle,
             localeTag,
-            null,
+            timeZone,
             -1,
             pattern,
             patternLength,

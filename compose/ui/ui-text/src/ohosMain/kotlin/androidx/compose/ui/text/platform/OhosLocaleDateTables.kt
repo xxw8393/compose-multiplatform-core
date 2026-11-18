@@ -45,7 +45,7 @@ object OhosLocaleDateTables {
 
     fun is24HourFormat(localeTag: String): Boolean = localeTableFor(localeTag).is24HourFormat
 
-    @OptIn(FormatStringsInDatetimeFormats::class)
+    @OptIn(FormatStringsInDatetimeFormats::class, kotlin.time.ExperimentalTime::class)
     fun formatWithPattern(
         utcTimeMillis: Long,
         pattern: String,
@@ -53,12 +53,13 @@ object OhosLocaleDateTables {
     ): String? {
         if (pattern.isEmpty()) return null
         return try {
+            val normalized = normalizedPattern(pattern)
             val localDate = Instant.fromEpochMilliseconds(utcTimeMillis)
                 .toLocalDateTime(TimeZone.UTC)
                 .date
             localDate.format(
                 LocalDate.Format {
-                    byUnicodePattern(normalizedPattern(pattern))
+                    byUnicodePattern(normalized)
                 },
             )
         } catch (_: Throwable) {
@@ -101,9 +102,7 @@ object OhosLocaleDateTables {
                     byUnicodePattern(normalized)
                 },
             )
-            val useSystemTimeZone = normalized.contains('/') || trimmed.contains('/')
-            val zone = if (useSystemTimeZone) TimeZone.currentSystemDefault() else TimeZone.UTC
-            localDate.atTime(LocalTime(0, 0)).toInstant(zone).toEpochMilliseconds()
+            localDate.atTime(LocalTime(0, 0)).toInstant(TimeZone.UTC).toEpochMilliseconds()
         } catch (_: Throwable) {
             null
         }

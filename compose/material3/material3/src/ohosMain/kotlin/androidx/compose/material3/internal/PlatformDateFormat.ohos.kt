@@ -95,8 +95,13 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
         utcTimeMillis: Long,
         pattern: String,
     ): String {
-        val (year, month, day) = epochMillisecondsToUtcDate(utcTimeMillis)
-        return formatPatternWithDate(pattern, year, month, day)
+        val dateTime = Instant.fromEpochMilliseconds(utcTimeMillis).toLocalDateTime(TimeZone.UTC)
+        return formatPatternWithDate(
+            pattern,
+            dateTime.year,
+            dateTime.month.number,
+            dateTime.day,
+        )
     }
 
     @OptIn(FormatStringsInDatetimeFormats::class)
@@ -106,10 +111,8 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
                 input = date,
                 format = LocalDate.Format { byUnicodePattern(pattern) }
             )
-            val useSystemTimeZone = pattern.contains('/') || date.contains('/')
-            val zone = if (useSystemTimeZone) TimeZone.currentSystemDefault() else TimeZone.UTC
-            val instant = localDate.atTime(LocalTime(0, 0)).toInstant(zone)
-            val dateTime = instant.toLocalDateTime(zone)
+            val instant = localDate.atTime(LocalTime(0, 0)).toInstant(TimeZone.UTC)
+            val dateTime = instant.toLocalDateTime(TimeZone.UTC)
             CalendarDate(
                 year = dateTime.year,
                 month = dateTime.month.number,
@@ -137,39 +140,5 @@ internal actual class PlatformDateFormat actual constructor(private val locale: 
         out = out.replace("dd", day.toString().padStart(2, '0'))
         out = out.replace(Regex("(?<![d])d(?![d])"), day.toString())
         return out
-    }
-
-    private fun epochMillisecondsToUtcDate(utcTimeMillis: Long): Triple<Int, Int, Int> {
-        var days = (utcTimeMillis / 86400000L).toInt()
-        if (utcTimeMillis < 0 && utcTimeMillis % 86400000L != 0L) days--
-        var year = 1970
-        if (days >= 0) {
-            while (days >= 365 + if (isLeapYear(year)) 1 else 0) {
-                days -= 365 + if (isLeapYear(year)) 1 else 0
-                year++
-            }
-        } else {
-            while (days < 0) {
-                year--
-                days += 365 + if (isLeapYear(year)) 1 else 0
-            }
-        }
-        var month = 1
-        while (month <= 12) {
-            val dim = daysInMonth(year, month)
-            if (days < dim) break
-            days -= dim
-            month++
-        }
-        return Triple(year, month, days + 1)
-    }
-
-    private fun isLeapYear(year: Int): Boolean =
-        (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
-
-    private fun daysInMonth(year: Int, month: Int): Int = when (month) {
-        2 -> if (isLeapYear(year)) 29 else 28
-        4, 6, 9, 11 -> 30
-        else -> 31
     }
 }
