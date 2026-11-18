@@ -9,12 +9,23 @@ package androidx.compose.ui.adaptive.foldcrease
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 
 import androidx.compose.ui.platform.LocalArkUIViewController
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalInterfaceOrientation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.FoldCreaseManager
+import androidx.compose.ui.window.rememberComposeHostDisplayOriginPx
+
+@Composable
+internal actual fun rememberFoldDisplayOriginPx(): IntOffset? =
+    rememberComposeHostDisplayOriginPx(LocalArkUIViewController.current)
+
+@Composable
+internal actual fun rememberFoldDisplaySizePx(): IntSize? =
+    FoldCreaseManager.getInstance(LocalArkUIViewController.current).foldDisplaySizePx
 
 @Composable
 actual fun rememberFoldCreaseArea(): FoldCreaseArea {

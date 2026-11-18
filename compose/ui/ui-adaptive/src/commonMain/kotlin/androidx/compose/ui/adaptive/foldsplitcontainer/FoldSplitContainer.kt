@@ -19,8 +19,8 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -28,7 +28,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.adaptive.foldcrease.FoldCreaseArea
 import androidx.compose.ui.adaptive.foldcrease.FoldState
+import androidx.compose.ui.adaptive.foldcrease.CachedHorizontalCrease
+import androidx.compose.ui.adaptive.foldcrease.HorizontalCreaseGeometry
+import androidx.compose.ui.adaptive.foldcrease.LocalHorizontalCrease
+import androidx.compose.ui.adaptive.foldcrease.isHalfFolded
 import androidx.compose.ui.adaptive.foldcrease.rememberFoldCreaseArea
+import androidx.compose.ui.adaptive.foldcrease.rememberFoldDisplayOriginPx
+import androidx.compose.ui.adaptive.foldcrease.rememberFoldDisplaySizePx
+import androidx.compose.ui.adaptive.foldcrease.resolveHorizontalCrease
+import androidx.compose.ui.adaptive.foldcrease.retainedHorizontalCrease
 import androidx.compose.ui.adaptive.folderstack.AutoHalfFoldOrientationEffect
 import androidx.compose.ui.adaptive.screenorientation.rememberScreenOrientationInfo
 import androidx.compose.ui.adaptive.window.getWindowStatus
@@ -38,8 +46,13 @@ import androidx.compose.ui.layout.MeasureResult
 import androidx.compose.ui.layout.OnPlacedModifier
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.SubcomposeMeasureScope
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.max
 import kotlin.math.min
@@ -57,14 +70,14 @@ data class HoverModeStatus(
     val windowStatusType: WindowStatusType = WindowStatusType.UNDEFINED,
 )
 
-private data class RegionPlacement(
+internal data class RegionPlacement(
     val x: Int = 0,
     val y: Int = 0,
     val width: Int = 0,
     val height: Int = 0,
 )
 
-private data class LayoutPlacements(
+internal data class LayoutPlacements(
     val primary: RegionPlacement,
     val secondary: RegionPlacement,
     val extra: RegionPlacement = RegionPlacement(),
@@ -72,6 +85,10 @@ private data class LayoutPlacements(
     val layoutWidth: Int,
     val layoutHeight: Int,
 )
+
+private data class ContainerGeometry(val offsetInHostPx: IntOffset, val sizePx: IntSize)
+
+private const val HOVER_EXIT_CONFIRM_MS = 450L
 
 private fun lerpInt(a: Int, b: Int, t: Float): Int = (a + (b - a) * t).toInt()
 
@@ -84,7 +101,7 @@ private fun lerpPlacement(from: RegionPlacement, to: RegionPlacement, t: Float):
     )
 }
 
-private fun interpolatePlacements(from: LayoutPlacements, to: LayoutPlacements, progress: Float): LayoutPlacements {
+internal fun interpolatePlacements(from: LayoutPlacements, to: LayoutPlacements, progress: Float): LayoutPlacements {
     return LayoutPlacements(
         primary = lerpPlacement(from.primary, to.primary, progress),
         secondary = lerpPlacement(from.secondary, to.secondary, progress),
@@ -131,33 +148,17 @@ private fun computeHorizontalSplit(ratio: Float, totalWidth: Int): Int {
     return (totalWidth * (1.0f - mainRatio)).toInt()
 }
 
-private fun isHalfFoldedState(state: FoldState): Boolean {
-    return state == FoldState.FOLD_STATUS_HALF_FOLDED ||
-        state == FoldState.FOLD_STATUS_HALF_FOLDED_WITH_SECOND_EXPANDED ||
-        state == FoldState.FOLD_STATUS_HALF_FOLDED_WITH_SECOND_HALF_FOLDED
-}
-
 private fun determineLayoutMode(
     totalWidthPx: Int,
     foldThresholdWidthPx: Int,
-    foldCreaseArea: FoldCreaseArea,
-    isLandscape: Boolean,
+    canHover: Boolean,
 ): FoldSplitLayoutMode {
-    val isWide = totalWidthPx > foldThresholdWidthPx
-    val isHalfFolded = isHalfFoldedState(foldCreaseArea.state)
-
-    if (!isWide) {
-        return FoldSplitLayoutMode.FOLDED
-    }
-
-    if (isHalfFolded && isLandscape) {
-        return FoldSplitLayoutMode.HOVERING
-    }
-
-    return FoldSplitLayoutMode.EXPANDED
+    if (canHover) return FoldSplitLayoutMode.HOVERING
+    return if (totalWidthPx > foldThresholdWidthPx) FoldSplitLayoutMode.EXPANDED
+        else FoldSplitLayoutMode.FOLDED
 }
 
-private fun SubcomposeMeasureScope.calculateFoldedPlacements(
+private fun Density.calculateFoldedPlacements(
     totalWidth: Int,
     totalHeight: Int,
     layoutOptions: FoldSplitContainerLayoutOptions,
@@ -208,7 +209,7 @@ private fun SubcomposeMeasureScope.calculateFoldedPlacements(
     )
 }
 
-private fun SubcomposeMeasureScope.calculateExpandedPlacements(
+private fun Density.calculateExpandedPlacements(
     totalWidth: Int,
     totalHeight: Int,
     layoutOptions: FoldSplitContainerLayoutOptions,
@@ -250,18 +251,15 @@ private fun SubcomposeMeasureScope.calculateExpandedPlacements(
     )
 }
 
-private fun SubcomposeMeasureScope.calculateHoveringPlacements(
+private fun Density.calculateHoveringPlacements(
     totalWidth: Int,
     totalHeight: Int,
     layoutOptions: FoldSplitContainerLayoutOptions,
-    foldCreaseArea: FoldCreaseArea,
-    containerOffsetYPx: Int,
+    crease: LocalHorizontalCrease,
 ): LayoutPlacements {
     val hoverOpts = layoutOptions.hoverModeLayoutOptions
-    val crease = foldCreaseArea.firstCrease
-    val creaseTopPx = if (crease != null) (crease.top.roundToPx() - containerOffsetYPx).coerceAtLeast(0) else 0
-    val creaseHeightPx = if (crease != null) crease.height.roundToPx() else 0
-    val creaseBottomPx = creaseTopPx + creaseHeightPx
+    val creaseTopPx = crease.topPx
+    val creaseBottomPx = crease.bottomPx
 
     if (creaseTopPx <= 0 || creaseBottomPx >= totalHeight || creaseTopPx >= totalHeight) {
         return calculateExpandedPlacements(totalWidth, totalHeight, layoutOptions)
@@ -304,18 +302,19 @@ private fun SubcomposeMeasureScope.calculateHoveringPlacements(
     }
 }
 
-private fun SubcomposeMeasureScope.calculatePlacements(
+internal fun Density.calculatePlacements(
     layoutMode: FoldSplitLayoutMode,
     totalWidth: Int,
     totalHeight: Int,
     layoutOptions: FoldSplitContainerLayoutOptions,
-    foldCreaseArea: FoldCreaseArea,
-    containerOffsetYPx: Int = 0,
+    crease: LocalHorizontalCrease?,
 ): LayoutPlacements {
     return when (layoutMode) {
         FoldSplitLayoutMode.FOLDED -> calculateFoldedPlacements(totalWidth, totalHeight, layoutOptions)
         FoldSplitLayoutMode.EXPANDED -> calculateExpandedPlacements(totalWidth, totalHeight, layoutOptions)
-        FoldSplitLayoutMode.HOVERING -> calculateHoveringPlacements(totalWidth, totalHeight, layoutOptions, foldCreaseArea, containerOffsetYPx)
+        FoldSplitLayoutMode.HOVERING -> if (crease != null) {
+            calculateHoveringPlacements(totalWidth, totalHeight, layoutOptions, crease)
+        } else calculateExpandedPlacements(totalWidth, totalHeight, layoutOptions)
     }
 }
 
@@ -375,8 +374,51 @@ fun FoldSplitContainer(
     extraContent: @Composable () -> Unit = {},
 ) {
     val foldCreaseArea = rememberFoldCreaseArea()
+    val hostDisplayOriginPx = rememberFoldDisplayOriginPx()
+    val displaySizePx = rememberFoldDisplaySizePx()
     val screenOrientationInfo = rememberScreenOrientationInfo()
-    val isLandscape = screenOrientationInfo.isLandscape
+    val containerGeometry = remember { mutableStateOf<ContainerGeometry?>(null) }
+    val containerOrigin = containerGeometry.value?.let { geometry ->
+        hostDisplayOriginPx?.plus(geometry.offsetInHostPx)
+    }
+    val density = LocalDensity.current
+    val minUpperPx = with(density) { layoutOptions.minPrimaryViewportHeight.roundToPx() }
+    val minLowerPx = with(density) { layoutOptions.minSecondaryViewportHeight.roundToPx() }
+    val avoidancePx = with(density) { layoutOptions.creaseAvoidancePadding.roundToPx() }
+    val creaseGeometry = HorizontalCreaseGeometry(
+        containerOrigin, containerGeometry.value?.sizePx, hostDisplayOriginPx,
+        displaySizePx, screenOrientationInfo.rotationDegrees, density.density,
+        minUpperPx, minLowerPx, avoidancePx,
+    )
+    val localCrease = containerGeometry.value?.let { geometry ->
+        with(density) {
+            resolveHorizontalCrease(
+                foldCreaseArea, containerOrigin, geometry.sizePx,
+                minUpperPx, minLowerPx, avoidancePx,
+                rotationDegrees = screenOrientationInfo.rotationDegrees,
+                displaySizePx = displaySizePx,
+            )
+        }
+    }
+    val canHover = foldCreaseArea.state.isHalfFolded() && localCrease != null
+    val hoverLatched = remember { mutableStateOf(false) }
+    val cachedCrease = remember { mutableStateOf<CachedHorizontalCrease?>(null) }
+    if (canHover && localCrease != null) {
+        cachedCrease.value = CachedHorizontalCrease(creaseGeometry, localCrease, foldCreaseArea.state)
+    }
+    val hoverCrease = retainedHorizontalCrease(
+        localCrease, cachedCrease.value, creaseGeometry, foldCreaseArea.state, hoverLatched.value,
+    )
+
+    LaunchedEffect(foldCreaseArea.state, canHover) {
+        if (hoverLatched.value) {
+            if (canHover) return@LaunchedEffect
+            delay(HOVER_EXIT_CONFIRM_MS)
+            hoverLatched.value = false
+        } else if (canHover) {
+            hoverLatched.value = true
+        }
+    }
 
     AutoHalfFoldOrientationEffect(
         autoHalfFold = autoHalfFold,
@@ -385,7 +427,7 @@ fun FoldSplitContainer(
 
     val appRotation = screenOrientationInfo.rotationDegrees
 
-    val isHoverMode = isHalfFoldedState(foldCreaseArea.state) && isLandscape
+    val isHoverMode = hoverLatched.value && hoverCrease != null
     val windowStatusType = getWindowStatus()
 
     if (onHoverStatusChange != null) {
@@ -414,15 +456,20 @@ fun FoldSplitContainer(
     val animFromMode = remember { mutableStateOf<FoldSplitLayoutMode?>(null) }
     val animTargetMode = remember { mutableStateOf<FoldSplitLayoutMode?>(null) }
     val lastMeasuredLayoutMode = remember { mutableStateOf<FoldSplitLayoutMode?>(null) }
-
-    val containerOffsetYPx = remember { mutableIntStateOf(0) }
+    val animationPending = remember { mutableStateOf(false) }
+    val layoutCrease = retainedHorizontalCrease(
+        localCrease, cachedCrease.value, creaseGeometry, foldCreaseArea.state,
+        isHoverMode || (animationSpec != null && animFromMode.value == FoldSplitLayoutMode.HOVERING),
+    )
 
     val positionModifier = Modifier.then(object : OnPlacedModifier {
         override fun onPlaced(coordinates: LayoutCoordinates) {
             val posInWindow = coordinates.localToWindow(Offset.Zero)
-            val yPx = posInWindow.y.toInt()
-            if (containerOffsetYPx.intValue != yPx) {
-                containerOffsetYPx.intValue = yPx
+            val geometry = ContainerGeometry(
+                IntOffset(posInWindow.x.toInt(), posInWindow.y.toInt()), coordinates.size,
+            )
+            if (containerGeometry.value != geometry) {
+                containerGeometry.value = geometry
             }
         }
     })
@@ -457,7 +504,7 @@ fun FoldSplitContainer(
         }
 
         val foldThresholdWidthPx = layoutOptions.foldThresholdWidth.roundToPx()
-        val layoutMode = determineLayoutMode(totalWidth, foldThresholdWidthPx, foldCreaseArea, isLandscape)
+        val layoutMode = determineLayoutMode(totalWidth, foldThresholdWidthPx, isHoverMode)
 
         if (animFromMode.value == null) {
             animFromMode.value = layoutMode
@@ -468,8 +515,10 @@ fun FoldSplitContainer(
             val currentSpec = animationSpec
             lastMeasuredLayoutMode.value = layoutMode
             animTargetMode.value = layoutMode
+            animationPending.value = true
             coroutineScope.launch {
                 animatable.snapTo(0f)
+                animationPending.value = false
                 val result = animatable.animateTo(
                     1f,
                     animationSpec = currentSpec.toAnimationSpec()
@@ -485,15 +534,15 @@ fun FoldSplitContainer(
         }
 
         val targetPlacements = calculatePlacements(
-            layoutMode, totalWidth, totalHeight, layoutOptions, foldCreaseArea, containerOffsetYPx.intValue
+            layoutMode, totalWidth, totalHeight, layoutOptions, layoutCrease
         )
 
-        val progress = animatable.value
+        val progress = if (animationPending.value) 0f else animatable.value
         val fromMode = animFromMode.value
 
         val finalPlacements = if (animationSpec != null && progress < 1f && fromMode != null && fromMode != layoutMode) {
             val fromPlacements = calculatePlacements(
-                fromMode, totalWidth, totalHeight, layoutOptions, foldCreaseArea, containerOffsetYPx.intValue
+                fromMode, totalWidth, totalHeight, layoutOptions, layoutCrease
             )
             interpolatePlacements(fromPlacements, targetPlacements, progress)
         } else {

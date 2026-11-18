@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.adaptive.foldcrease.FoldState
+import androidx.compose.ui.adaptive.foldcrease.isHalfFolded
 import androidx.compose.ui.arkui.window.WindowOrientation
 import androidx.compose.ui.arkui.window.WindowOrientationManager
 
@@ -25,7 +26,7 @@ actual fun AutoHalfFoldOrientationEffect(autoHalfFold: Boolean, foldState: FoldS
     val currentSavedOriginalOrientation = rememberUpdatedState(savedOriginalOrientation.value)
 
     DisposableEffect(foldState) {
-        val isNowHalfFolded = isHalfFoldedState(foldState)
+        val isNowHalfFolded = foldState.isHalfFolded()
         if (isNowHalfFolded && !currentIsInAutoRotation.value) {
             val original = WindowOrientationManager.getPreferredOrientation()
             savedOriginalOrientation.value = original
@@ -52,10 +53,4 @@ actual fun AutoHalfFoldOrientationEffect(autoHalfFold: Boolean, foldState: FoldS
             }
         }
     }
-}
-
-private fun isHalfFoldedState(state: FoldState): Boolean {
-    return state == FoldState.FOLD_STATUS_HALF_FOLDED ||
-        state == FoldState.FOLD_STATUS_HALF_FOLDED_WITH_SECOND_EXPANDED ||
-        state == FoldState.FOLD_STATUS_HALF_FOLDED_WITH_SECOND_HALF_FOLDED
 }

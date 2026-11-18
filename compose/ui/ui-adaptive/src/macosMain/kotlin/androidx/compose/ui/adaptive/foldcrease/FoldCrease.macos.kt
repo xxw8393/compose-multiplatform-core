@@ -6,6 +6,14 @@
 package androidx.compose.ui.adaptive.foldcrease
 
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+
+@Composable
+internal actual fun rememberFoldDisplayOriginPx(): IntOffset? = IntOffset.Zero
+
+@Composable
+internal actual fun rememberFoldDisplaySizePx(): IntSize? = null
 
 /**
  * Get fold crease area information (macOS implementation)

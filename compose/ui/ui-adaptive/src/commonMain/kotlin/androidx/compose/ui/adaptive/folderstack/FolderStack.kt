@@ -18,13 +18,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.adaptive.foldcrease.FoldCreaseArea
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.adaptive.foldcrease.FoldState
+import androidx.compose.ui.adaptive.foldcrease.CachedHorizontalCrease
+import androidx.compose.ui.adaptive.foldcrease.HorizontalCreaseGeometry
+import androidx.compose.ui.adaptive.foldcrease.LocalHorizontalCrease
+import androidx.compose.ui.adaptive.foldcrease.isHalfFolded
 import androidx.compose.ui.adaptive.foldcrease.rememberFoldCreaseArea
+import androidx.compose.ui.adaptive.foldcrease.rememberFoldDisplayOriginPx
+import androidx.compose.ui.adaptive.foldcrease.rememberFoldDisplaySizePx
+import androidx.compose.ui.adaptive.foldcrease.resolveHorizontalCrease
+import androidx.compose.ui.adaptive.foldcrease.retainedHorizontalCrease
 import androidx.compose.ui.adaptive.screenorientation.rememberScreenOrientationInfo
 import androidx.compose.ui.adaptive.window.getWindowStatus
 import androidx.compose.ui.adaptive.window.WindowStatusType
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.Measurable
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.ui.layout.MeasureResult
@@ -33,6 +42,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.node.ModifierNodeElement
 import androidx.compose.ui.node.ParentDataModifierNode
 import androidx.compose.ui.platform.InspectorInfo
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.debugInspectorInfo
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -56,6 +66,8 @@ private const val SPLIT_ENTRY_CONFIRM_MS = 280L
  * Filters out small-range fold adjustments after hover is already latched.
  */
 private const val SPLIT_EXIT_CONFIRM_MS = 450L
+
+private data class ContainerGeometry(val offsetInHostPx: IntOffset, val sizePx: IntSize)
 
 data class FolderStackOptions(
     val upperItems: Set<String> = emptySet()
@@ -86,27 +98,52 @@ fun FolderStack(
     content: @Composable FolderStackScope.() -> Unit,
 ) {
     val foldCreaseArea = rememberFoldCreaseArea()
+    val hostDisplayOriginPx = rememberFoldDisplayOriginPx()
+    val displaySizePx = rememberFoldDisplaySizePx()
     val screenOrientationInfo = rememberScreenOrientationInfo()
-    val isLandscape = screenOrientationInfo.isLandscape
+    val containerGeometry = remember { mutableStateOf<ContainerGeometry?>(null) }
+    val containerOrigin = containerGeometry.value?.let { geometry ->
+        hostDisplayOriginPx?.plus(geometry.offsetInHostPx)
+    }
+    val density = LocalDensity.current
+    val minPaneHeightPx = with(density) { 48.dp.roundToPx() }
+    val creaseGeometry = HorizontalCreaseGeometry(
+        containerOrigin, containerGeometry.value?.sizePx, hostDisplayOriginPx,
+        displaySizePx, screenOrientationInfo.rotationDegrees, density.density,
+        minPaneHeightPx, minPaneHeightPx, 0,
+    )
+    val localCrease = containerGeometry.value?.let { geometry ->
+        with(density) {
+            resolveHorizontalCrease(
+                foldCreaseArea, containerOrigin, geometry.sizePx,
+                minPaneHeightPx, minPaneHeightPx,
+                rotationDegrees = screenOrientationInfo.rotationDegrees,
+                displaySizePx = displaySizePx,
+            )
+        }
+    }
+    val canHover = foldCreaseArea.state.isHalfFolded() && localCrease != null
 
     val hoverLatched = remember { mutableStateOf(false) }
+    val cachedCrease = remember { mutableStateOf<CachedHorizontalCrease?>(null) }
+    if (canHover && localCrease != null) {
+        cachedCrease.value = CachedHorizontalCrease(creaseGeometry, localCrease, foldCreaseArea.state)
+    }
+    val hoverCrease = retainedHorizontalCrease(
+        localCrease, cachedCrease.value, creaseGeometry, foldCreaseArea.state, hoverLatched.value,
+    )
 
-    LaunchedEffect(foldCreaseArea.state, isLandscape) {
+    LaunchedEffect(foldCreaseArea.state, canHover) {
         if (hoverLatched.value) {
-            if (!isLandscape) {
-                delay(SPLIT_EXIT_CONFIRM_MS)
-                hoverLatched.value = false
-                return@LaunchedEffect
-            }
-            if (!isDefinitiveStackFoldState(foldCreaseArea.state)) return@LaunchedEffect
+            if (canHover) return@LaunchedEffect
             delay(SPLIT_EXIT_CONFIRM_MS)
             hoverLatched.value = false
             return@LaunchedEffect
         }
 
-        if (!isHalfFoldedState(foldCreaseArea.state) || !isLandscape) return@LaunchedEffect
+        if (!canHover) return@LaunchedEffect
         delay(SPLIT_ENTRY_CONFIRM_MS)
-        if (isHalfFoldedState(foldCreaseArea.state) && isLandscape) {
+        if (canHover) {
             hoverLatched.value = true
         }
     }
@@ -128,7 +165,7 @@ fun FolderStack(
         }
     }
 
-    val isHoverMode = hoverLatched.value
+    val isHoverMode = hoverLatched.value && hoverCrease != null
     val appRotation = screenOrientationInfo.rotationDegrees
     val windowStatusType = getWindowStatus()
 
@@ -153,12 +190,7 @@ fun FolderStack(
         }
     }
 
-    val shouldSplit = hoverLatched.value && isLandscape
-
-    val layoutFoldCreaseArea = rememberLatchedHoverCreaseArea(
-        foldCreaseArea = foldCreaseArea,
-        hoverLatched = shouldSplit,
-    )
+    val shouldSplit = isHoverMode
 
     val splitProgress = if (enableAnimation) {
         animateFloatAsState(
@@ -170,51 +202,31 @@ fun FolderStack(
         if (shouldSplit) 1f else 0f
     }
 
-    val rememberedSplitCreaseArea = remember { mutableStateOf<FoldCreaseArea?>(null) }
-    if (shouldSplit) {
-        rememberedSplitCreaseArea.value = layoutFoldCreaseArea
-    }
-
-    val effectiveFoldCreaseArea = if (enableAnimation && splitProgress > 0f && !shouldSplit) {
-        rememberedSplitCreaseArea.value ?: layoutFoldCreaseArea
-    } else if (shouldSplit) {
-        layoutFoldCreaseArea
-    } else {
-        foldCreaseArea
-    }
-
-    val measurePolicy = remember(contentAlignment, propagateMinConstraints, options.upperItems, effectiveFoldCreaseArea, splitProgress) {
+    val layoutCrease = retainedHorizontalCrease(
+        localCrease, cachedCrease.value, creaseGeometry, foldCreaseArea.state,
+        isHoverMode || splitProgress > 0f,
+    )
+    val measuredProgress = if (layoutCrease != null) splitProgress else 0f
+    val measurePolicy = remember(contentAlignment, propagateMinConstraints, options.upperItems, layoutCrease, measuredProgress) {
         FolderStackMeasurePolicy(
             alignment = contentAlignment,
             propagateMinConstraints = propagateMinConstraints,
             upperItems = options.upperItems,
-            foldCreaseArea = effectiveFoldCreaseArea,
-            splitProgress = splitProgress,
+            localCrease = layoutCrease,
+            splitProgress = measuredProgress,
         )
     }
     Layout(
         content = { FolderStackScopeInstance.content() },
         measurePolicy = measurePolicy,
-        modifier = modifier,
+        modifier = modifier.onGloballyPositioned { coordinates ->
+            val position = coordinates.localToWindow(Offset.Zero)
+            val geometry = ContainerGeometry(
+                IntOffset(position.x.toInt(), position.y.toInt()), coordinates.size,
+            )
+            if (containerGeometry.value != geometry) containerGeometry.value = geometry
+        },
     )
-}
-
-@Composable
-private fun rememberLatchedHoverCreaseArea(
-    foldCreaseArea: FoldCreaseArea,
-    hoverLatched: Boolean,
-): FoldCreaseArea {
-    val frozenArea = remember { mutableStateOf<FoldCreaseArea?>(null) }
-    if (!hoverLatched) {
-        frozenArea.value = null
-        return foldCreaseArea
-    }
-    if (frozenArea.value == null || !hasValidCreaseForSplit(frozenArea.value!!)) {
-        if (hasValidCreaseForSplit(foldCreaseArea)) {
-            frozenArea.value = foldCreaseArea
-        }
-    }
-    return frozenArea.value ?: foldCreaseArea
 }
 
 @LayoutScopeMarker
@@ -299,45 +311,21 @@ private data class FoldContext(
     }
 }
 
-private fun isHalfFoldedState(state: FoldState): Boolean {
-    return state == FoldState.FOLD_STATUS_HALF_FOLDED ||
-        state == FoldState.FOLD_STATUS_HALF_FOLDED_WITH_SECOND_EXPANDED ||
-        state == FoldState.FOLD_STATUS_HALF_FOLDED_WITH_SECOND_HALF_FOLDED
-}
-
-private fun isDefinitiveStackFoldState(state: FoldState): Boolean {
-    return when (state) {
-        FoldState.FOLD_STATUS_EXPANDED,
-        FoldState.FOLD_STATUS_FOLDED,
-        FoldState.FOLD_STATUS_EXPANDED_WITH_SECOND_EXPANDED,
-        FoldState.FOLD_STATUS_FOLDED_WITH_SECOND_EXPANDED -> true
-        else -> false
-    }
-}
-
-private fun hasValidCreaseForSplit(area: FoldCreaseArea): Boolean {
-    val crease = area.firstCrease ?: return false
-    return crease.top > 0.dp && crease.height > 0.dp
-}
-
-private fun Density.computeFoldContext(foldCreaseArea: FoldCreaseArea, inSplitMode: Boolean): FoldContext {
-    if (!inSplitMode) {
+private fun computeFoldContext(
+    localCrease: LocalHorizontalCrease?,
+    inSplitMode: Boolean,
+): FoldContext {
+    if (!inSplitMode || localCrease == null) {
         return FoldContext(halfFolded = false, creaseTopPx = 0, creaseBottomPx = 0)
     }
-    val crease = foldCreaseArea.firstCrease ?: return FoldContext(halfFolded = false, creaseTopPx = 0, creaseBottomPx = 0)
-    val creaseTopPx = crease.top.roundToPx()
-    val creaseBottomPx = (crease.top + crease.height).roundToPx()
-    if (creaseTopPx <= 0 || creaseBottomPx <= creaseTopPx) {
-        return FoldContext(halfFolded = false, creaseTopPx = 0, creaseBottomPx = 0)
-    }
-    return FoldContext(halfFolded = true, creaseTopPx = creaseTopPx, creaseBottomPx = creaseBottomPx)
+    return FoldContext(true, localCrease.topPx, localCrease.bottomPx)
 }
 
 private data class FolderStackMeasurePolicy(
     private val alignment: Alignment,
     private val propagateMinConstraints: Boolean,
     private val upperItems: Set<String>,
-    private val foldCreaseArea: FoldCreaseArea,
+    private val localCrease: LocalHorizontalCrease?,
     private val splitProgress: Float,
 ) : MeasurePolicy {
     override fun MeasureScope.measure(
@@ -349,7 +337,7 @@ private data class FolderStackMeasurePolicy(
         }
 
         val inSplitMode = splitProgress > 0f
-        val foldContext = computeFoldContext(foldCreaseArea, inSplitMode)
+        val foldContext = computeFoldContext(localCrease, inSplitMode)
         val contentConstraints =
             if (propagateMinConstraints) constraints else constraints.copyMaxDimensions()
 

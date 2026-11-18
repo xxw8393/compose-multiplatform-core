@@ -7,15 +7,21 @@ package androidx.compose.ui.window
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.InternalComposeApi
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.arkui.ArkUIViewController
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.arkui.messenger.send
 import androidx.compose.ui.graphics.kLog
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
+import kotlin.math.roundToInt
 
 /**
  * Represents a crease rectangle in pixels.
@@ -52,6 +58,111 @@ public class CreaseRect(
         return "CreaseRect(left=$left, top=$top, width=$width, height=$height)"
     }
 }
+
+/** Maps the Compose host into the display space in which the fold crease is reported. */
+@Composable
+@InternalComposeApi
+fun rememberComposeHostDisplayOriginPx(viewController: ArkUIViewController): IntOffset? {
+    val controller = viewController as? BasicArkUIViewController ?: return null
+    val hostOffset = controller.foldHostOffsetPx.value ?: return null
+    val manager = FoldCreaseManager.getInstance(viewController)
+    val foldDisplay = manager.foldDisplayGeometry ?: return null
+    val messenger = (viewController as? InternalArkUIViewController)?.messenger ?: return null
+    val reply = controller.foldWindowGeometryReply.value
+    if (reply == null) {
+        // The initial ArkTS push can precede receiver registration. Query once
+        // after composition; later window changes arrive through the push path.
+        LaunchedEffect(viewController) {
+            if (controller.foldWindowGeometryReply.value == null) {
+                val initialReply = try {
+                    messenger.send("compose.ui:WindowStage.getWindowRect")
+                } catch (_: Exception) {
+                    null
+                }
+                controller.foldWindowGeometryReply.value = initialReply?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+    val windowGeometry = validatedComposeHostDisplayGeometry(foldDisplay, hostOffset, reply)
+        ?: return null
+    SideEffect {
+        manager.recordVerifiedFoldDisplay(foldDisplay.verifiedWith(windowGeometry))
+    }
+    return windowGeometry.hostOriginPx
+}
+
+internal data class ValidatedComposeHostDisplayGeometry(
+    val hostOriginPx: IntOffset,
+    val displaySizePx: IntSize,
+    val windowRect: FoldWindowRect,
+)
+
+internal data class FoldWindowRect(
+    val left: Float,
+    val top: Float,
+    val width: Float,
+    val height: Float,
+)
+
+internal fun validatedComposeHostDisplayGeometry(
+    foldDisplay: FoldDisplayGeometry,
+    hostOffset: IntOffset,
+    windowReply: String?,
+): ValidatedComposeHostDisplayGeometry? {
+    val reply = windowReply ?: return null
+    val fields = reply.split(',')
+    if (fields.size != 7 || fields[4].toLongOrNull() != foldDisplay.displayId) return null
+    val values = fields.take(4).map {
+        it.toFloatOrNull()?.takeIf { value -> value.isFinite() } ?: return null
+    }
+    if (values[2] <= 0f || values[3] <= 0f) return null
+    val windowRect = FoldWindowRect(values[0], values[1], values[2], values[3])
+    if (foldDisplay.verifiedWindowRect != null && foldDisplay.verifiedWindowRect != windowRect) {
+        return null
+    }
+    val displayWidth = fields[5].toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val displayHeight = fields[6].toIntOrNull()?.takeIf { it > 0 } ?: return null
+    val currentSize = IntSize(displayWidth, displayHeight)
+    val expectedSize = foldDisplay.verifiedDisplaySizePx
+    if (expectedSize != null && expectedSize != currentSize) return null
+    return ValidatedComposeHostDisplayGeometry(
+        IntOffset(values[0].roundToInt() + hostOffset.x, values[1].roundToInt() + hostOffset.y),
+        currentSize,
+        windowRect,
+    )
+}
+
+internal data class FoldRegionSnapshot(
+    val displayId: Long? = null,
+    val rects: List<CreaseRect> = emptyList(),
+    val displaySizePx: IntSize? = null,
+    val source: String = "unknown",
+)
+
+internal data class FoldDisplayGeometry(
+    val displayId: Long,
+    /** Only live crease data supplies the size used for coordinate inversion. */
+    val displaySizePx: IntSize?,
+    /** Independently validated against the current window; also available for legacy creases. */
+    val verifiedDisplaySizePx: IntSize? = displaySizePx,
+    val verifiedWindowRect: FoldWindowRect? = null,
+)
+
+internal fun FoldDisplayGeometry.verifiedWith(
+    window: ValidatedComposeHostDisplayGeometry,
+): FoldDisplayGeometry = copy(
+    verifiedDisplaySizePx = window.displaySizePx,
+    verifiedWindowRect = window.windowRect,
+)
+
+/** Keep complete display geometry across a failed crease query for window validation. */
+internal fun foldDisplayGeometryFor(
+    region: FoldRegionSnapshot,
+    lastValid: FoldDisplayGeometry?,
+): FoldDisplayGeometry? = region.displayId?.let {
+    FoldDisplayGeometry(it, region.displaySizePx)
+} ?: lastValid?.takeIf { it.verifiedDisplaySizePx != null && it.verifiedWindowRect != null }
 
 /**
  * Get fold status of foldable device (for ui-adaptive module to call).
@@ -93,11 +204,30 @@ fun getFoldStatusInternal(viewController: ArkUIViewController): Int {
 @InternalComposeApi
 class FoldCreaseManager private constructor(private val viewController: ArkUIViewController) {
 
-    private val _foldRegion = mutableStateOf<List<CreaseRect>>(emptyList())
+    private val _foldRegion = mutableStateOf(FoldRegionSnapshot())
+    private val _lastVerifiedFoldDisplay = mutableStateOf<FoldDisplayGeometry?>(null)
 
     val foldRegion: List<CreaseRect>
         @Composable
-        get() = _foldRegion.value
+        get() = _foldRegion.value.rects
+
+    val foldDisplayId: Long?
+        @Composable
+        get() = foldDisplayGeometry?.displayId
+
+    val foldDisplaySizePx: IntSize?
+        @Composable
+        get() = foldDisplayGeometry?.displaySizePx
+
+    internal val foldDisplayGeometry: FoldDisplayGeometry?
+        @Composable
+        get() {
+            val region = _foldRegion.value
+            return foldDisplayGeometryFor(
+                region,
+                if (region.displayId == null) _lastVerifiedFoldDisplay.value else null,
+            )
+        }
 
     private val _foldStatus = mutableStateOf(0)
 
@@ -112,7 +242,7 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
         get() = _isFoldable.value
 
     init {
-        _foldRegion.value = readFoldRegion()
+        updateFoldRegion()
         _foldStatus.value = getFoldStatusInternal(viewController)
         _isFoldable.value = getIsFoldableInternal(viewController)
 
@@ -139,7 +269,11 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
             _foldStatus.value = newStatus
             androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
                 .onDisplayGeometryChanged("foldStatus:$newStatus")
-            _foldRegion.value = readFoldRegion()
+            updateFoldRegion()
+            ""
+        }
+        internalController.messenger.onReceive("compose.ui:Display.onFoldDisplayModeChange") { _ ->
+            updateFoldRegion()
             ""
         }
     }
@@ -151,51 +285,81 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
 
     @InternalComposeApi
     fun refreshFoldRegion() {
+        updateFoldRegion()
+    }
+
+    private fun updateFoldRegion() {
         _foldRegion.value = readFoldRegion()
     }
 
-    private fun readFoldRegion(): List<CreaseRect> {
+    internal fun recordVerifiedFoldDisplay(geometry: FoldDisplayGeometry) {
+        if (_lastVerifiedFoldDisplay.value != geometry) {
+            _lastVerifiedFoldDisplay.value = geometry
+        }
+    }
+
+    private fun readFoldRegion(): FoldRegionSnapshot {
         return try {
             val internalController = viewController as? InternalArkUIViewController
             if (internalController != null) {
                 val result = internalController.messenger.send("compose.ui:Display.getCurrentFoldCreaseRegion")
                 if (result.isNullOrEmpty() || result == "null") {
-                    emptyList()
+                    FoldRegionSnapshot()
                 } else {
                     kLog.d("FoldCreaseManager: getCurrentFoldCreaseRegion - raw result: $result")
                     parseCreaseRegionData(result)
                 }
             } else {
-                emptyList()
+                FoldRegionSnapshot()
             }
         } catch (e: Exception) {
             kLog.e("FoldCreaseManager: getCurrentFoldCreaseRegion - exception: ${e.message}")
-            emptyList()
+            FoldRegionSnapshot()
         }
     }
 
-    private fun parseCreaseRegionData(data: String): List<CreaseRect> {
+    private fun parseCreaseRegionData(data: String): FoldRegionSnapshot {
         return try {
             val parts = data.split("|")
-            if (parts.isEmpty()) return emptyList()
+            val sourceSuffix = parts.lastOrNull()?.takeIf { it.startsWith("source=") }
+            val source = sourceSuffix?.substringAfter("source=") ?: "legacy"
+            val idIndex = 0
+            val rectEnd = if (sourceSuffix != null) parts.lastIndex else parts.size
+            val displayId = parts.getOrNull(idIndex)?.toLongOrNull()
+                ?: return FoldRegionSnapshot()
+            var displaySizePx: IntSize? = null
 
             val creaseRects = mutableListOf<CreaseRect>()
-            for (i in 1 until parts.size) {
+            for (i in idIndex + 1 until rectEnd) {
+                if (parts[i].startsWith("displaySize=")) {
+                    val size = parts[i].substringAfter("displaySize=").split(',')
+                    if (size.size != 2) return FoldRegionSnapshot()
+                    val width = size[0].toIntOrNull() ?: return FoldRegionSnapshot()
+                    val height = size[1].toIntOrNull() ?: return FoldRegionSnapshot()
+                    if (width <= 0 || height <= 0) return FoldRegionSnapshot()
+                    displaySizePx = IntSize(width, height)
+                    continue
+                }
                 val rectParts = parts[i].split(",")
                 if (rectParts.size == 4) {
-                    val left = rectParts[0].toFloatOrNull() ?: 0f
-                    val top = rectParts[1].toFloatOrNull() ?: 0f
-                    val width = rectParts[2].toFloatOrNull() ?: 0f
-                    val height = rectParts[3].toFloatOrNull() ?: 0f
+                    val values = rectParts.map { field ->
+                        field.toFloatOrNull()?.takeIf { it.isFinite() }
+                    }
+                    if (values.any { it == null }) return FoldRegionSnapshot()
+                    val left = values[0]!!
+                    val top = values[1]!!
+                    val width = values[2]!!
+                    val height = values[3]!!
+                    if (width <= 0f || height <= 0f) return FoldRegionSnapshot()
                     creaseRects.add(CreaseRect(left, top, width, height))
                     kLog.d("FoldCreaseManager: parseCreaseRegionData - rect[$i]: left=$left, top=$top, width=$width, height=$height")
-                }
+                } else return FoldRegionSnapshot()
             }
-            kLog.d("FoldCreaseManager: parseCreaseRegionData - parsed ${creaseRects.size} crease rects")
-            creaseRects
+            kLog.d("FoldCreaseManager: parsed ${creaseRects.size} $source crease rects on display $displayId")
+            FoldRegionSnapshot(displayId, creaseRects, displaySizePx, source)
         } catch (e: Exception) {
             kLog.e("FoldCreaseManager: parseCreaseRegionData - exception: ${e.message}")
-            emptyList()
+            FoldRegionSnapshot()
         }
     }
 

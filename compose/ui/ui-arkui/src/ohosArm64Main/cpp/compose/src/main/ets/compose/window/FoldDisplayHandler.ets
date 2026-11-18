@@ -40,6 +40,7 @@ export class FoldDisplayHandler {
       this.foldDisplayModeTimeoutId = setTimeout(() => {
         this.foldDisplayModeTimeoutId = undefined
         this.messenger.send("compose.ui:WindowStage.onFoldDisplayModeChange", String(mode))
+        this.messenger.send("compose.ui:Display.onFoldDisplayModeChange", String(mode))
       }, 80)
     }
     try {
@@ -144,13 +145,24 @@ export class FoldDisplayHandler {
 
   /**
    * Get current fold crease region
-   * Returns fold crease information in format: displayId|rect1Left,rect1Top,rect1Width,rect1Height|rect2Left,rect2Top,rect2Width,rect2Height|...
+   * Returns displayId|rect1Left,rect1Top,rect1Width,rect1Height|...
+   * |displaySize=width,height|source=<live|legacy>.
+   * Display size is optional and only accompanies live data for the same display.
    * For dual-fold axis devices, multiple crease rectangles may be returned
    * Note: The values are in px (pixels), need to convert to dp on Kotlin side via toDp()
    */
   private getCurrentFoldCreaseRegion(): string {
     try {
-      const creaseRegion: display.FoldCreaseRegion = display.getCurrentFoldCreaseRegion()
+      let creaseRegion: display.FoldCreaseRegion | undefined
+      let source: string = 'legacy'
+      try {
+        // API 20+: prefer the current display mode's live crease region.
+        creaseRegion = display.getDefaultDisplaySync().getLiveCreaseRegion()
+        source = 'live'
+      } catch (err) {
+        ComposeLogger.d(TAG, `getLiveCreaseRegion unavailable; using legacy region: ${err}`)
+        creaseRegion = display.getCurrentFoldCreaseRegion()
+      }
       if (!creaseRegion || !creaseRegion.creaseRects || creaseRegion.creaseRects.length === 0) {
         ComposeLogger.d(TAG, "getCurrentFoldCreaseRegion: no crease region available")
         return "null"
@@ -160,6 +172,17 @@ export class FoldDisplayHandler {
         const rect = creaseRegion.creaseRects[i]
         creaseData += `|${rect.left},${rect.top},${rect.width},${rect.height}`
       }
+      if (source === 'live') {
+        try {
+          const activeDisplay = display.getDefaultDisplaySync()
+          if (activeDisplay.id === creaseRegion.displayId) {
+            creaseData += `|displaySize=${activeDisplay.width},${activeDisplay.height}`
+          }
+        } catch (err) {
+          ComposeLogger.d(TAG, `display size unavailable: ${err}`)
+        }
+      }
+      creaseData += `|source=${source}`
       
       ComposeLogger.d(TAG, `getCurrentFoldCreaseRegion: ${creaseData}`)
       return creaseData
