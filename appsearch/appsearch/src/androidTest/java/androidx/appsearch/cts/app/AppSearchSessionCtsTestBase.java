@@ -5661,7 +5661,7 @@ public abstract class AppSearchSessionCtsTestBase {
         assertThat(documents).containsExactly(inEmail1);
 
         // Query for "boy"
-        searchResults = mDb1.search("男孩", new SearchSpec.Builder()
+        searchResults = mDb1.search("boy", new SearchSpec.Builder()
                 .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
                 .build());
         documents = convertSearchResultsToDocuments(searchResults);
