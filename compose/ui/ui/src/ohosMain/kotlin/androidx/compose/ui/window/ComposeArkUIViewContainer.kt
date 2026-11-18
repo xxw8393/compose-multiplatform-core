@@ -484,10 +484,19 @@ internal class ComposeArkUIViewContainer(
     internal fun currentSemanticsOwner() = mediator?.currentSemanticsOwner()
 
     // Instance-based resolver wrapped in mutableStateOf to trigger recomposition when replaced upon
-    // configuration changes
+    // configuration changes. Skia backend: [ProvideSkiaCompositionLocals] owns construction and
+    // syncs here via [adoptSkiaFontFamilyResolver] so we never allocate a second FontMgr.
     internal var fontFamilyResolver: FontFamily.Resolver by
         mutableStateOf(createFontFamilyResolver())
         private set
+
+    /** Skia locals path: single resolver instance shared with [LocalFontFamilyResolver]. */
+    internal fun adoptSkiaFontFamilyResolver(resolver: FontFamily.Resolver) {
+        fontFamilyResolver = resolver
+    }
+
+    /** True when Skia [ProvideSkiaCompositionLocals] overrides [LocalFontFamilyResolver]. */
+    private fun skiaOwnsFontFamilyResolver(): Boolean = frameDispatcher.requiresPostDrawFlush()
 
     /**
      * Config arrived while page inactive; apply visuals on next [onPageShow] instead of
@@ -603,7 +612,15 @@ internal class ComposeArkUIViewContainer(
         // Resolver rebuild picks up density / font-weight / locale (font family resolution depends
         // on all three). Theme does not affect the resolver.
         if (densityChanged || fontWeightScaleChanged || localeChanged) {
-            fontFamilyResolver = createFontFamilyResolver()
+            if (skiaOwnsFontFamilyResolver()) {
+                // Weight already bumped epoch via OhosFontWeightScaleBridge; density/locale need one.
+                // ProvideSkiaCompositionLocals recreates the shared resolver (coalesced).
+                if (densityChanged || localeChanged) {
+                    OhosSkiaDirectContextRegistry.sessionFor(id).bumpTextLayoutRefreshEpoch()
+                }
+            } else {
+                fontFamilyResolver = createFontFamilyResolver()
+            }
             // Stale paragraph metrics after a density/font/locale change — soft clear only (no @gen
             // bump, no Critical reshape). Correctness-first: this is NOT gated on
             // proactiveReclaimActive, because stale metrics would be wrong, not merely cached.
@@ -635,6 +652,11 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun refreshTextLayoutAfterSkiaSessionChange() {
+        if (skiaOwnsFontFamilyResolver()) {
+            // ProvideSkiaCompositionLocals rebuilds on epoch; avoid a second FontMgr here.
+            OhosSkiaDirectContextRegistry.sessionFor(id).bumpTextLayoutRefreshEpoch()
+            return
+        }
         fontFamilyResolver = createFontFamilyResolver()
     }
 
@@ -661,7 +683,9 @@ internal class ComposeArkUIViewContainer(
         )
         fontWeightScaleState.value = newScale
         OhosFontWeightScaleBridge.update(id, newScale, refreshTextLayout = true)
-        fontFamilyResolver = createFontFamilyResolver()
+        if (!skiaOwnsFontFamilyResolver()) {
+            fontFamilyResolver = createFontFamilyResolver()
+        }
         (mediator?.scene as? BaseComposeScene)?.invalidateLayoutAfterDensityChange()
         requestSyncRefresh()
         if (isActive()) invalidate()

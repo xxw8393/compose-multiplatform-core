@@ -122,14 +122,27 @@ internal fun registerSkiaRendererBackendHooks() {
             }
             val session = OhosSkiaDirectContextRegistry.sessionFor(controllerId)
             if (session.markCompositionRefreshIfNeeded()) {
+                // Surface-show often runs prepareRefresh before ensureSurface publishes DC.
+                // Classifying that hole as full_text_image bumped the text epoch and built a new
+                // FontMgr on the main thread (THREAD_BLOCK_6S). Defer the text tier until DC is
+                // live; keep pending so the create→generation path retries. Image L2 still clears.
+                if (!session.isDirectContextValid || !session.isEglReady) {
+                    session.markPendingCompositionRefresh()
+                    OhosImageCache.clearForController(controllerId)
+                    controller.invalidate()
+                    kLog.d(
+                        "SkiaSession($controllerId) composition refresh gen=${session.currentGeneration()} " +
+                            "mode=deferred_until_dc " +
+                            "egl=${session.isEglReady} dcValid=${session.isDirectContextValid} " +
+                            "activeControllers=${BasicArkUIViewController.getActiveControllerCount()}"
+                    )
+                    return@prepareSkiaGenerationCompositionRefresh
+                }
                 // A recreated DirectContext holds no GPU caches (text glyphs, offscreen layers), so
                 // force a full refresh; image-only would leave stale text/glyph textures that draw
                 // black/missing after the instance returns (multi-instance back → home).
                 val contextRecreated = session.directContextRecreatedSinceLastRefresh()
-                val softImageOnly =
-                    session.isDirectContextValid &&
-                        session.isEglReady &&
-                        !contextRecreated
+                val softImageOnly = !contextRecreated
                 session.recordRefreshContextIdentity()
                 kLog.d(
                     "SkiaSession($controllerId) composition refresh gen=${session.currentGeneration()} " +

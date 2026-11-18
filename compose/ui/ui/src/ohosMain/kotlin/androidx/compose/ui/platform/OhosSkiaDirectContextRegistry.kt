@@ -131,9 +131,17 @@ internal class OhosSkiaDirectContextSession(
     val isDirectContextValid: Boolean
         get() = gpuSnapshot.get().let { it.eglReady && it.directContextReady }
 
-    /** True when the DirectContext was recreated (or is absent) since the last composition refresh. */
+    /**
+     * True when a **live** DirectContext was republished since the last composition refresh.
+     *
+     * Callers must only consult this when [isDirectContextValid]: a transient null / not-ready hole
+     * (surface-show before `ensureSurface` publishes DC) must not be treated as recreation — that
+     * forced `full_text_image` + `createFontFamilyResolver()` on the main thread and tripped
+     * `THREAD_BLOCK_6S` inside `SkFontMgr_New_OHOS`. True recreation is signaled by
+     * [contextRepublishedSinceRefresh] when the next DC is published.
+     */
     internal fun directContextRecreatedSinceLastRefresh(): Boolean {
-        val current = directContextState.value ?: return true
+        val current = directContextState.value ?: return false
         if (contextRepublishedSinceRefresh) return true
         // No refresh on this session yet → this context is not a recreation, it is the first one.
         if (lastRefreshContextIdentity == -1) return false
@@ -232,7 +240,7 @@ internal class OhosSkiaDirectContextSession(
 
     /** System font-weight scale changed; remeasure text without clearing global Skia caches. */
     internal fun notifyFontWeightConfigurationChanged() {
-        textLayoutRefreshEpochState.value++
+        bumpTextLayoutRefreshEpoch()
     }
 
     /**
@@ -243,10 +251,24 @@ internal class OhosSkiaDirectContextSession(
      * `FontCache`/`FontCollection` (`createFontFamilyResolver()`), which drops every resolved
      * typeface and makes text remeasure asynchronously — with an alive DirectContext that renders
      * glyph-less/smeared text on screen until the page is re-entered.
+     *
+     * Coalesced (~100ms): full_text_image bump + Critical [OhosTextSkiaReloadScheduler] refresh
+     * would otherwise create two FontMgrs in the same reclaim.
      */
     internal fun bumpTextLayoutRefreshEpoch() {
+        val now = currentNanoTime()
+        val last = lastTextLayoutEpochBumpNanos
+        if (last != 0L && now - last < TEXT_LAYOUT_EPOCH_COALESCE_NANOS) {
+            return
+        }
+        lastTextLayoutEpochBumpNanos = now
         textLayoutRefreshEpochState.value++
     }
+
+    private var lastTextLayoutEpochBumpNanos = 0L
+
+    /** Coalesce full_text_image + Critical TextSkiaReload bumps in one reclaim (~6 frames). */
+    private val TEXT_LAYOUT_EPOCH_COALESCE_NANOS = 100_000_000L
 
     fun onDirectContextCreated(context: DirectContext) {
         renderDirectContext = context
