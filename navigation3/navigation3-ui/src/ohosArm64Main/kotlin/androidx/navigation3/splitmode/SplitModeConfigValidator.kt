@@ -19,6 +19,7 @@ internal object SplitModeConfigValidator {
             "fullScreenPages",
             "enableReducedContainerSize",
             "supportLandscapeFullscreen",
+            "enableInSplitScreen",
             "homeNavigationId",
             "disablePlaceholder",
             "disableDivider",
@@ -96,6 +97,13 @@ internal object SplitModeConfigValidator {
                 errors = errors,
             ) ?: false
 
+        val enableInSplitScreen =
+            parseOptionalBooleanField(
+                rawValue = fieldValues["enableInSplitScreen"],
+                fieldName = "enableInSplitScreen",
+                warnings = warnings,
+            )
+
         val homeNavigationId = parseNullableStringField(
             fieldValues = fieldValues,
             fieldName = "homeNavigationId",
@@ -151,6 +159,7 @@ internal object SplitModeConfigValidator {
                 relatedPage = pageFlow.relatedPage,
                 transPages = pageFlow.transPages,
                 pagePairs = pageFlow.pagePairs,
+                enableInSplitScreen = enableInSplitScreen,
             )
 
 

@@ -125,6 +125,9 @@ public data class SplitModeConfig(
 
     /** Directed page pairs (navigation mode only). */
     val pagePairs: List<SplitModePagePair> = emptyList(),
+
+    /** Allows two-pane mode while the window is in system split screen. */
+    val enableInSplitScreen: Boolean = false,
 ) {
     public companion object {
         /** Page-flow routing mode: shopping (left = second-newest, right = newest). */
