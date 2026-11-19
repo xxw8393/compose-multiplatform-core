@@ -87,7 +87,7 @@ export class ComposeMessengerServices {
     this.dispose();
     ctrl.initMessenger(this.messenger);
     this.messenger.controller = ctrl;
-    // Kotlin onPageShow / 生命周期侧请求重查无障碍扩展列表（见 BasicArkUIViewController.onPageShow）
+    // Kotlin onPageShow / The lifecycle side requests a review of the accessibility extension list (see BasicArkUIViewController.onPageShow）
     this.messenger.onReceive('compose.ui:Accessibility.requestSync', (_msg: string) => {
       syncAccessibilityEnabledToKotlin(this.messenger, 'kotlinPageShow');
       return '';
@@ -95,7 +95,7 @@ export class ComposeMessengerServices {
     this.messenger.onReceive('compose.ui:Accessibility.notifyPageChanged', (msg: string) => {
       const trimmed = (msg ?? '').trim();
       ComposeLogger.i(TAG, `Messenger received notifyPageChanged: msg=${msg}`);
-      // 完整载荷交由 AccessibilityStateManager.parsePageNotifyPayload（支持 "103" 与 "103;rf=1000000103"）
+      // Full Payload Delivered to AccessibilityStateManager.parsePageNotifyPayload "103" and "103;rf=1000000103"）
       this.accessibilityStateManager?.dispatchPageUpdateEvent(trimmed.length > 0 ? trimmed : undefined);
       return '';
     });

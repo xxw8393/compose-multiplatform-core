@@ -281,7 +281,7 @@ void skikobridge_delete_native_touch_event(SkikoBridgeNativeTouchEvent *nativeEv
     if (nativeEvent == nullptr) {
         return;
     }
-    // 存的是 vector<value>，delete vector 即释放全部，无需遍历
+    // Save is vector<value>, delete vector is to release all, no need to traverse
     if (nativeEvent->touchesObject != nullptr) {
         delete static_cast<std::vector<SkikoBridgeNativeTouchObject> *>(nativeEvent->touchesObject);
         nativeEvent->touchesObject = nullptr;

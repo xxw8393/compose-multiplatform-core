@@ -73,7 +73,8 @@ void androidx_compose_ui_arkui_utils_xcomponent_unbindController(const char *con
 void androidx_compose_ui_arkui_utils_xcomponent_registerFrameCallback(void *render);
 void androidx_compose_ui_arkui_utils_xcomponent_unregisterFrameCallback(void *render);
 
-/** [enable]: 0 = off and destroy OH_NativeVSync; non-zero = DVSync on (API &lt; 14 no-op in native; capi起始版本). */
+/** [enable]: 0 = off and destroy OH_NativeVSync; non-zero = DVSync on
+ * (API < 14 no-op in native; CAPI starting revision). */
 void androidx_compose_ui_arkui_utils_native_dvsync_set_enabled(void *render, int enable);
 
 int androidx_compose_ui_arkui_utils_getHarmonyApiVersion(void);

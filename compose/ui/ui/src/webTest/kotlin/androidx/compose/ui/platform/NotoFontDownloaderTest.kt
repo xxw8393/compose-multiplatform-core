@@ -218,7 +218,7 @@ class NotoFontDownloaderTest {
     @Test
     fun cjkCharacter_resolvesToNotoSansSC_forZhCN() {
         val downloader = NotoFontDownloader()
-        // U+5B57 字 CJK Unified Ideograph — covered by SC + TC + HK + JP; zh-CN picks SC
+        // U+5B57 CJK Unified Ideograph — covered by SC + TC + HK + JP; zh-CN picks SC
         val fonts = downloader.getFontsToDownload(setOf(0x5B57), language = "zh-CN")
         val names = fonts.map { it.font.name }
         assertTrue(names.isNotEmpty(), "No fonts found for CJK character (zh-CN)")

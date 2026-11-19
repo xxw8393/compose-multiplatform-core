@@ -46,7 +46,7 @@ export class FusionRenderFrameManager extends RenderFrameManager {
    *
    * Skia self-rendering does NOT use this code path (`skiarender/Compose.ets` runs its
    * own surface/frame pump independent of `RenderFrameManager`), so the kick would be
-   * dead code there. Per docs/嵌套滚动设计.md the design isolates fusion-specific behavior
+   * dead code there. Per docs/nested-scroll-design.md the design isolates fusion-specific behavior
    * under this directory; the base class keeps the renderer-neutral surface.
    */
   override setCallbackController(uiView: InternalArkUIViewController) {

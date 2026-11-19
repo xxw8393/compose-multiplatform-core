@@ -46,8 +46,8 @@ internal class FrameController(
     }
 
     /**
-     * 与 [OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID] 对齐：
-     * 首包自动 id 视为「整页主表面」，延迟 unregister 策略与嵌入 `Compose_n` 区分。
+     * and [OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID] Alignment:
+     * First pack auto id as "whole page main surface," deferred unregister policy and embedding `Compose_n` Distinction.
      */
     private fun isMultiInstance(): Boolean {
         return controllerId.startsWith(OhosComposeControllerIdContracts.AUTO_GENERATED_CONTROLLER_ID_PREFIX) && controllerId != OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID

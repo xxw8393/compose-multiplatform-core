@@ -444,7 +444,7 @@ bool XComponentRender::EglInit(void *window) {
             LOGW("%{public}s: unable to recreate EGL surface, error=0x%{public}x. Will terminate EGL and retry full init.",
                  "XComponentRender: EglInit",
                  error);
-            // 这里不调用 terminateEGL，因为可能还有其他实例在用 eglDisplay
+            // terminateEGL is not called here because there may be other instances in use eglDisplay
             if (eglGetCurrentContext() == eglContext) {
                 eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             }
@@ -606,7 +606,8 @@ bool XComponentRender::EglPrepareDraw() const {
     }
 
     if (newRenderer()) {
-        // 华为在 Maleoon 920 之后使用了不同的渲染方式，对此增加 glClear 解决此型号屏闪渲染问题。
+        // GPUs after Maleoon 920 use a different rendering method; an extra glClear fixes the
+        // flash rendering problem of this model.
         glClear(GL_COLOR_BUFFER_BIT);
     }
     return true;

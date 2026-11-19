@@ -24,18 +24,18 @@ export class RotateScreenManager {
   private callback: ScreenChangeCallback | undefined = undefined
 
   /**
-   * 系统回调转屏开始通知
+   * System Callback Screen Transfer Start Notification
    * */
   private sysCallback: Callback<Size> = () => {
     console.log(this.TAG, "onScreenChangeStart～～～")
-    // 转屏开始时结束上一次转屏
+    // Ends the previous screen turn when the screen turn starts
     this.notifyScreenChangeEnd()
     this.callback?.onScreenChangeStart()
     this.timeoutId = setTimeout(this.pendingCallback, this.ROTATE_ANIM_TIME)
   }
 
   /**
-   * 自定义转屏结束通知
+   * Custom Screen Transfer End Notification
    * */
   private pendingCallback = () => {
     this.notifyScreenChangeEnd()

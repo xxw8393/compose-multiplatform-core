@@ -20,7 +20,7 @@ package androidx.compose.foundation.text.selection
 import androidx.compose.runtime.Stable
 import androidx.compose.ui.graphics.Color
 
-// TODO("补API；need check the impl）
+// TODO("repairAPI；need check the impl）
 private val DefaultSelectionColor = Color(0xFF4286F4)
 
 @Stable

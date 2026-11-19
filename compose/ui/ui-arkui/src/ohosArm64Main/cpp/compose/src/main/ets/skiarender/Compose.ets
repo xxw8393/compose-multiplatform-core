@@ -33,7 +33,7 @@ interface InternalRect {
   bottom: number;
 }
 
-/** 窗口坐标系下的轴对齐命中矩形（ArkTS 要求显式接口，禁止匿名对象类型） */
+/** Axis-aligned hit rectangle in the window coordinate system (ArkTS requires explicit interfaces and prohibits anonymous object types) */
 interface AxisAlignedWindowRect {
   l: number;
   t: number;
@@ -42,29 +42,29 @@ interface AxisAlignedWindowRect {
 }
 
 interface InternalAccessibilityProperty {
-  /** 运行时可能未赋值；与 getAccessibilityId 并存时以日志同时打出便于对照系统 a11y 树 */
+  /** It may not be assigned at runtime; when it coexists with getAccessibilityId, it will log and print out the a11y tree for easy comparison system. */
   accessibilityId?: number;
   getBounds?(): InternalRect;
-  /** 部分 SDK 仅通过 getter 暴露无障碍 element id */
+  /** Some SDKs expose accessibility only through getters element id */
   getAccessibilityId?(): number;
-  /** 与声明式 .accessibilityLevel() 对齐；不同 SDK 可能仅暴露其一 */
+  /** and declarative .accessibilityLevel() Alignment; different SDKs may expose only one of them */
   accessibilityLevel?: string;
-  /** 若运行时以 getter 形式提供 */
+  /** If the runtime provides a getter */
   getAccessibilityLevel?(): string;
   accessibilityGroup?: boolean;
   getAccessibilityGroup?(): boolean;
-  /** 若无障碍属性层单独暴露可见性（与布局 visibility 互补） */
+  /** If the accessibility attribute layer exposes visibility alone (complementary to layout visibility) */
   isVisible?: boolean;
   getVisible?(): boolean;
 }
 
 interface NativeHitCandidate {
-  /** 传给 requestFocusForAccessibility：优先 accessibilityId，否则 uniqueId */
+  /** Passed to requestFocusForAccessibility: priority accessibilityId, otherwise uniqueId */
   focusId: number;
   area: number;
   depth: number;
   childIndex: number;
-  /** 越小越优先（交互控件优先于 Row/Column 等容器） */
+  /** Smaller takes precedence (interactive controls take precedence over containers such as Row/Column) */
   typeRank: number;
 }
 
@@ -79,39 +79,39 @@ interface InternalFrameNode {
   getParent?(): FrameNode | null;
   getUniqueId?(): number;
   /**
-   * 与 ace_engine `FrameNode::GetAccessibilityId()` 对齐（无障碍 element id）；部分 SDK 类型声明未列出但运行期可能存在。
-   * 优先于 `getAccessibilityProperty().accessibilityId` / `getUniqueId()` 用于 `requestFocusForAccessibility`。
+   * and ace_engine `FrameNode::GetAccessibilityId()` Alignment (accessibility element id); some SDK type declarations are not listed but runtimes may exist.
+   * prior to `getAccessibilityProperty().accessibilityId` / `getUniqueId()` use for `requestFocusForAccessibility`。
    */
   getAccessibilityId?(): number;
   /**
-   * ArkUI 在窗口坐标下按与触摸派发一致的规则解析命中节点（HitTestMode、叠放/z-order 等）。
-   * 部分版本未在类型上导出；运行期若不存在则走几何遍历兜底。
+   * ArkUI Resolve hit nodes (HitTestMode, Stack/z-order, etc.) at window coordinates according to rules consistent with touch distribution.
+   * Some versions are not exported on type; if they do not exist at runtime, they go through geometric traversal.
    */
   hitTest?(globalPoint: Position): FrameNode | null;
 }
 
 interface InternalUIContext {
   getFrameNodeByUniqueId(id: number): FrameNode | null;
-  /** ExportTree Bind owner：XComponent attach 后解析其 FrameNode（API 视 SDK 而定） */
+  /** ExportTree Bind owner：XComponent attach Parse its FrameNode afterwards (API depends on SDK) */
   getAttachedFrameNodeById?(id: string): FrameNode | null | undefined;
   getFrameNodeById?(id: string): FrameNode | null | undefined;
 }
 
 /**
- * 无障碍命中 / handoff 相关调试输出总开关（本文件内 ComposeA11yHitDebug、handoff、hitTest 等）。
- * - 实现为 `console.info`，未直接 import `@ohos.hilog`；在 HarmonyOS 上一般由运行时转发到 HiLog。
- * - 设为 false 可一次性关闭上述输出；`ComposeA11y Search Error` 仍走 `console.error`，不受此项影响。
+ * General switch for debug output related to accessibility hit/ handoff (CompositeA 11yHitDebug, handoff, hitTest, etc. in this file). ComposeA11yHitDebug
+ * - implemented as `console.info`，not directly import `@ohos.hilog`；On HarmonyOS generally forwarded by runtime to HiLog。
+ * - Set to false to turn off the above output once;`ComposeA11y Search Error` still walked `console.error`，Not affected by this.
  */
 const COMPOSE_A11Y_HIT_DEBUG_ENABLED = false;
 
 /**
- * 为 true：开启 Compose 无障碍命中测试向原生 ArkUI 节点的“移交（Handoff）”逻辑。
- * 适用于 Compose 与原生 ArkUI 混排的“三明治”布局。
- * 为 false：仅支持 Compose 内部节点的无障碍探索，不向底层原生节点穿透。
+ * True: Turns on the "Handoff" logic for Compose accessibility hit tests to native ArkUI nodes.
+ * Suitable for Compose and native ArkUI mixed "sandwich" layout.
+ * False: only supports barrier-free exploration of Compose internal nodes, and does not penetrate to the underlying native nodes.
  */
 const COMPOSE_A11Y_ENABLE_HYBRID_HANDOFF = false;
 
-/** 单次无障碍 hover 命中调试：FrameNode 与悬停点坐标对照（日志条数上限，避免刷屏；仅当 COMPOSE_A11Y_HIT_DEBUG_ENABLED 为 true 时生效） */
+/** Single unobstructed hover hit debugging: FrameNode vs. hover point coordinates (upper limit on log entries to avoid overshooting; effective only when COMPOSE_A11Y_HIT_DEBUG_ENABLED is true) */
 const COMPOSE_A11Y_HIT_DEBUG_MAX_LINES = 800;
 
 function composeA11yHitConsoleInfo(message: string): void {
@@ -121,7 +121,7 @@ function composeA11yHitConsoleInfo(message: string): void {
   console.info(message);
 }
 
-/** 与 Kotlin notifyPageChanged rf 偏移（1e9）一致：≥ 视为 CMP 编码 id，否则为原生/FrameNode 小整数空间 */
+/** Consistent with Kotlin notifyPageChanged rf offset (1e9): ≥ considered CMP code id, otherwise native/FrameNode small integer space */
 const CMP_ENCODED_ACCESSIBILITY_ID_THRESHOLD = 1_000_000_000;
 
 @Component
@@ -154,9 +154,9 @@ export struct SkiaRenderCompose {
   private lastHoverY: number = -1;
   private lastFullScanTime: number = 0;
   private hostInitialized: boolean = false;
-  /** 已知有效的原生节点 ID 缓存，用于加速 Fallback 扫描 */
+  /** Known valid native node ID cache for accelerated Fallback scanning */
   private knownNativeIds: Set<number> = new Set();
-  /** ExportTree Bind owner（XComponent FrameNode）是否已写入 g_nodeHandles */
+  /** ExportTree Bind owner（XComponent FrameNode）Is it written? g_nodeHandles */
   private accessibilityOwnerFrameNodeRegistered: boolean = false;
 
   private composeA11yHitDebugLog(message: string): void {
@@ -170,7 +170,7 @@ export struct SkiaRenderCompose {
     console.info(message);
   }
 
-  /** 区分宿主原生无障碍 id 与 CMP 虚拟节点编码（大数），与 Kotlin 侧日志对齐 */
+  /** Distinguish host native accessibility id from CMP virtual node code (large number), align with Kotlin side log */
   private composeA11yIdSpaceLabel(id: number): string {
     if (id < 0) {
       return "negative";
@@ -315,8 +315,8 @@ export struct SkiaRenderCompose {
           .size({ width: '100%', height: '100%' })
           .renderFit(RenderFit.TOP_LEFT)
           .onAttach(() => {
-            // ExportTree Bind needs owner in g_nodeHandles; Skia Provider 走 XComponent 直取，
-            // 但 BindExportTree 仍依赖 composeId → FrameNode 登记，否则恒 -10002 进不了 OS。
+            // ExportTree Bind needs owner in g_nodeHandles; Skia Provider Take XComponent straight,
+            // But BindExportTree still depends on composeId → FrameNode registration, otherwise constant-10002 cannot enter OS。
             this.registerAccessibilityOwnerFrameNode('onAttach');
           })
           .onAreaChange((oldArea: Area, newArea: Area) => {
@@ -344,8 +344,8 @@ export struct SkiaRenderCompose {
               return;
             }
             if (isHover && (event.type === AccessibilityHoverType.HOVER_MOVE || event.type === AccessibilityHoverType.HOVER_ENTER)) {
-              // 优化 1：跳动过滤 (Movement Threshold)
-              // 如果位移非常微小（< 3vp），认为目标未变，跳过此次重算。
+              // Optimization 1: Beat filtering (Movement Threshold)
+              // If the displacement is very small (< 3vp), the target is considered unchanged and the recalculation is skipped.
               const distSq = Math.pow(event.x - this.lastHoverX, 2) + Math.pow(event.y - this.lastHoverY, 2);
               if (event.type === AccessibilityHoverType.HOVER_MOVE && distSq < 9) {
                 return;
@@ -370,7 +370,7 @@ export struct SkiaRenderCompose {
 
               try {
                 let nativeId: number = -1;
-                /** 为 true 表示 [nativeId] 来自 uniqueId 扫描，而非树遍历 pickBest（抑制逻辑仅针对后者） */
+                /** of true indicates [nativeId] From uniqueId scan, not tree traversal pickBest (suppression logic only for the latter) */
                 let nativeIdFromUniqueIdScan = false;
                 const pxForCmpX = vp2px(targetX);
                 const pxForCmpY = vp2px(targetY);
@@ -428,11 +428,11 @@ export struct SkiaRenderCompose {
                   let bestWeighted: number = Number.MAX_VALUE;
                   let bestFocusId: number = -1;
 
-                  // 优化 2：优先扫描已知 ID (Cache Scan)
+                  // Optimization 2: Priority scanning known ID (Cache Scan)
                   this.knownNativeIds.forEach((id) => {
                     const node = ctx.getFrameNodeByUniqueId(id);
                     if (!node) {
-                      this.knownNativeIds.delete(id); // 失效清理
+                      this.knownNativeIds.delete(id); // failure cleaning
                       return;
                     }
                     const ifn = node as InternalFrameNode;
@@ -457,8 +457,8 @@ export struct SkiaRenderCompose {
                     }
                   });
 
-                  // 优化 3：限频全量扫描 (Throttled Fallback Scan)
-                  // 仅在缓存未命中的情况下，且距离上次全量扫描超过 1s 时才执行 3.1 万次轮询。
+                  // Optimization 3: Frequency limited full scan (Throttled Fallback Scan)
+                  // 31,000 polls are performed only in the case of cache misses and more than 1s since the last full scan.
                   const now = Date.now();
                   if (bestFocusId === -1 && (now - this.lastFullScanTime > 1000)) {
                     this.lastFullScanTime = now;
@@ -489,7 +489,7 @@ export struct SkiaRenderCompose {
                           continue;
                         }
 
-                        // 发现新有效节点，存入缓存
+                        // Found new valid nodes, stored in cache
                         this.knownNativeIds.add(id);
 
                         const area = (hitRect.r - hitRect.l) * (hitRect.b - hitRect.t);
@@ -514,8 +514,8 @@ export struct SkiaRenderCompose {
                   composeA11yHitConsoleInfo(`[ComposeA11yHitDebug] after scan nativeId=${nativeId} bestRank=${bestRank}`);
                 }
 
-                // findNodeIdAt=-1：语义空白/仅根被抑制时，树遍历常只剩全屏 CustomFrameNode（typeRank=20），
-                // pickBest 会落到 XComponent 壳 id（如 19）→ 读屏表现为 root 抢焦；真·原生控件应走 uniqueId 扫描分支。
+                // findNodeIdAt=-1：When semantic blank/only root is suppressed, tree traversal often leaves only full screen CustomFrameNode（typeRank=20），
+                // pickBest Will fall to XComponent shell id (such as 19) → read screen performance as root focus; true·native control should take uniqueId scan branch.
                 if (nativeId !== -1 && !nativeIdFromUniqueIdScan && treePickCand !== undefined &&
                   this.shouldSuppressBlankSemanticsShellHandoff(treePickCand)) {
                   composeA11yHitConsoleInfo(
@@ -664,8 +664,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * ArkUI FrameNode.hitTest（窗口坐标）：与触摸派发链一致（HitTestMode、叠放等）。
-   * 仅用于向候选池追加一条「触摸链」参考，不单独定终选，避免命中父 Row 时跳过 Checkbox 等几何候选。
+   * ArkUI FrameNode.hitTest（Window coordinates): consistent with touch distribution chain (HitTestMode, stacking, etc.).
+   * It is only used to add a "touch chain" reference to the candidate pool, and does not determine the final selection separately, so as to avoid skipping geometric candidates such as Checkbox when hitting the parent Row.
    */
   private tryGetFrameNodeFromHitTest(
     rootsFrontToBack: (FrameNode | null | undefined)[],
@@ -712,7 +712,7 @@ export struct SkiaRenderCompose {
     return null;
   }
 
-  /** 将 hitTest 结果并入候选池，与 collect 结果一起经 pickBest 择优 */
+  /** The hitTest results are merged into the candidate pool, and pickBest is selected together with the collect results. */
   private appendHitTestBackedCandidate(hit: FrameNode, targetX: number, targetY: number, out: NativeHitCandidate[]): void {
     const ifn = hit as InternalFrameNode;
     const aprop = ifn.getAccessibilityProperty?.();
@@ -757,8 +757,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 当已命中「非容器」候选（typeRank 小于 40，与 classifyArkUiNodeTypeRank 中 Row/Column 等 40 对齐）时，
-   * 去掉纯布局容器（typeRank 大于等于 40），避免与 Row（Inspector 常见 id=45）同池竞争时仍落到父容器。
+   * When a "non-container" candidate has been hit (typeRank less than 40, aligned with Row/Column in classifyArkUiNodeTypeRank, etc. 40),
+   * Remove pure layout containers (typeRank greater than or equal to 40), avoid row (Inspector common) id=45）When competing with the pool, it still falls to the parent container.
    */
   private pruneRedundantLayoutContainersFromHitCandidates(candidates: NativeHitCandidate[]): NativeHitCandidate[] {
     if (candidates.length === 0) {
@@ -785,8 +785,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 当 Compose 语义未命中（Kotlin findNodeIdAt=-1）且树遍历最优解仅为「默认档 + 接近整屏」的壳节点时，
-   * 不向系统 requestFocus：否则会聚焦 XComponent/CustomFrameNode（日志里常见 id=19），读屏像点在 root。
+   * When Compose semantic misses (Kotlin findNodeIdAt=-1）and the optimal solution of tree traversal is only the shell node of "default file + close to whole screen",
+   * Do not requestFocus to the system: otherwise focus on XComponent/CustomFrameNode (common in logs id=19），Read the screen image point root。
    */
   private shouldSuppressBlankSemanticsShellHandoff(cand: NativeHitCandidate): boolean {
     if (cand.typeRank !== 20) {
@@ -802,8 +802,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 无障碍命中：交互类组件优先于 Row/Column 等容器；同档再按面积、深度、子序打破平局。
-   * 同一 focusId 多根重复时保留更优一条。
+   * Barrier-free hits: interactive components take precedence over containers such as Row/Column; the same file breaks the tie by area, depth and suborder.
+   * When the same focusId has multiple duplicate roots, a better one is reserved.
    */
   private pickBestAccessibilityCandidate(candidates: NativeHitCandidate[]): NativeHitCandidate | undefined {
     if (candidates.length === 0) {
@@ -840,7 +840,7 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 从 FrameNode 宿主读取无障碍 element id（`GetAccessibilityId`）；不存在或非正数时返回 -1。
+   * Reading accessibility from FrameNode hosts element id（`GetAccessibilityId`）；Returns if non-existent or non-positive -1。
    */
   private readFrameNodeHostAccessibilityId(ifn: InternalFrameNode): number {
     const fn = ifn.getAccessibilityId;
@@ -858,7 +858,7 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 打印当前节点无障碍 id 的所有可读来源，用于对照系统日志里的 accessibilityId（例如 Checkbox 是否为 46）。
+   * Print all readable sources of the accessibility id of the current node, which is used to compare the accessibilityId in the system log (for example, whether Checkbox is 46）。
    */
   private describeAccessibilityIdsForLog(ifn: InternalFrameNode, aprop: InternalAccessibilityProperty | undefined): string {
     const uid = ifn.getUniqueId?.() ?? -1;
@@ -892,8 +892,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 与 SendAccessibilityEvent / 系统无障碍树 `accessibilityId` 对齐。
-   * 顺序：FrameNode.getAccessibilityId() → property.getAccessibilityId() → property.accessibilityId 字段 → getUniqueId()。
+   * SendAccessibilityEvent /System Accessibility Tree `accessibilityId` Alignment.
+   * Sequence:FrameNode.getAccessibilityId() → property.getAccessibilityId() → property.accessibilityId field → getUniqueId()。
    */
   private resolveAccessibilityFocusId(ifn: InternalFrameNode, aprop: InternalAccessibilityProperty | undefined): number {
     const fromFrame = this.readFrameNodeHostAccessibilityId(ifn);
@@ -920,7 +920,7 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 命中矩形：优先无障碍 getBounds（部分子控件布局测量为 0 时仍可有有效无障碍区域），否则 position+size。
+   * hit rectangle: accessibility priority getBounds (some child control layout measures are 0 when there is still a valid accessibility area), otherwise position+size。
    */
   private frameNodeWindowHitRect(ifn: InternalFrameNode): AxisAlignedWindowRect | null {
     const aprop = ifn.getAccessibilityProperty?.();
@@ -962,7 +962,7 @@ export struct SkiaRenderCompose {
     return x >= r.l && x <= r.r && y >= r.t && y <= r.b;
   }
 
-  /** 数值越小越应作为「直接操作」的无障碍焦点目标 */
+  /** The smaller the value, the more accessible the focus target should be as a "direct operation" */
   private classifyArkUiNodeTypeRank(nodeType: string): number {
     const t = (nodeType || "").toLowerCase();
     if (t.includes("checkbox") || t.includes("toggle")) {
@@ -1027,7 +1027,9 @@ export struct SkiaRenderCompose {
       this.collectNativeAccessibilityHits(child, targetX, targetY, depth + 1, i, out);
     }
 
-    // 子节点先参与命中（含 accessibilityGroup 时避免父挡子）。无 position/size 的叶子仍可能仅有无障碍 bounds，不可提前 return。
+    // Child nodes participate in hits first (avoid a parent blocking a child when accessibilityGroup is included).
+    // Leaves without position/size may still have only barrier-free bounds and cannot be advanced;
+    // in that case, fall back to accessibilityGroup.
     const hitRect = this.frameNodeWindowHitRect(ifn);
     const inside = hitRect !== null && this.rectContainsPoint(hitRect, targetX, targetY);
     const hitArea = hitRect ? (hitRect.r - hitRect.l) * (hitRect.b - hitRect.t) : 0;
@@ -1097,16 +1099,16 @@ export struct SkiaRenderCompose {
     return prop.accessibilityGroup === true;
   }
 
-  /** false：整棵子树不参与无障碍命中（no-hide-descendants） */
+  /** false：The entire subtree does not participate in unobstructed hits (no-hide-descendants） */
   private isAccessibilitySubtreeVisible(prop: InternalAccessibilityProperty | undefined): boolean {
     const level = this.readAccessibilityLevel(prop);
     return level !== 'no-hide-descendants';
   }
 
   /**
-   * 当前节点是否可作为独立无障碍命中目标。
-   * accessibilityLevel 为 no 时默认穿透；但部分 SDK/混排下 Checkbox 等交互控件仍会被标为 no，
-   * 与系统无障碍树不一致，故对典型控件类型仍允许参与 handoff 候选。
+   * Whether the current node can be hit as an independent obstacle free target.
+   * accessibilityLevel Default penetration when no; but interactive controls such as Checkbox under some SDK/mix-up will still be marked as no，
+   * Inconsistent with the system accessibility tree, it is still allowed to participate in handoff candidates for typical control types.
    */
   private isNodeAccessibilitySelectable(prop: InternalAccessibilityProperty | undefined, nodeType: string): boolean {
     const level = this.readAccessibilityLevel(prop);
@@ -1119,7 +1121,7 @@ export struct SkiaRenderCompose {
     return this.isInteractiveArkUiControlNodeType(nodeType);
   }
 
-  /** 与 handoff 相关的可交互原生控件（getNodeType 字符串，大小写不敏感） */
+  /** Interactable native controls related to handoff (getNodeType string, case-insensitive) */
   private isInteractiveArkUiControlNodeType(nodeType: string): boolean {
     const t = (nodeType || "").toLowerCase();
     return t.includes("checkbox") || t.includes("toggle") || t.includes("switch") || t.includes("radio") ||
@@ -1129,8 +1131,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * 无障碍属性层显式声明「不可见」时排除；未声明则保留（不把 FrameNode 几何/挂载状态当无障碍可见性）。
-   * 与 accessibilityLevel（no / no-hide-descendants）互补；后者在调用方先做整枝裁剪。
+   * Excluded if the accessibility attribute layer explicitly declares "invisible"; retained if not declared (FrameNode geometry/mount state is not treated as accessibility visibility).
+   * Complementary to accessibilityLevel (no / no-hide-descendants); the latter does pruning first at the caller.
    */
   private isAccessibilityPropertyVisibleToService(aprop: InternalAccessibilityProperty | undefined): boolean {
     if (aprop !== undefined && aprop !== null) {

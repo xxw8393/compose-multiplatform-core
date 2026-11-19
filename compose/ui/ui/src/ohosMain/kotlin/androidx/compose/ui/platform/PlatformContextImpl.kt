@@ -212,7 +212,7 @@ internal class PlatformContextImpl(
 
     companion object {
         // android.view.ViewConfiguration#MAXIMUM_FLING_VELOCITY = 8000dp.
-        // 参考iOS fling体验， 低初速度，低摩擦力
+        // Refer to iOS flying experience, low initial speed, low friction fling
         private val MAXIMUM_FLING_VELOCITY = 5000.dp
     }
 }

@@ -26,65 +26,65 @@ import androidx.compose.ui.util.fastForEachReversed
 typealias Cancel = () -> Unit
 
 /**
- * 提供返回事件分发器实例的组件接口，通常由根界面组件实现。
+ * Provides the back-event dispatcher. The root UI component usually implements this.
  *
- * 实现此接口的类应负责将系统返回事件路由到其[onBackPressedDispatcher]，
- * 并确保分发器能够正确处理组件树各层级的返回事件。
+ * The implementor routes system back events to [onBackPressedDispatcher] and makes sure
+ * the dispatcher handles back events at every level of the component tree.
  *
- * ### 实现要求
- * - 应优先处理最近注册的回调
- * - 当无回调消费事件时执行默认回退逻辑
+ * ### Implementation requirements
+ * - Prefer the most recently registered callback
+ * - Run the default fallback when no callback consumes the event
  *
- * @see OnBackPressedDispatcher 返回事件分发机制的核心实现
+ * @see OnBackPressedDispatcher Core of back-event dispatch
  * @author gavinbaoliu
  * @since 2025/3/3
  */
 interface OnBackPressedDispatcherOwner {
 
     /**
-     * 用于处理系统返回按钮事件的分发器。
+     * Dispatcher for system back-button events.
      */
     val onBackPressedDispatcher: OnBackPressedDispatcher
 }
 
 /**
- * 处理系统返回按钮事件的分发控制器，协调多个回调之间的优先级和消费关系。
+ * Coordinates priority and consumption when several callbacks handle a system back press.
  *
- * ### 实现要求
- * - 回调执行顺序应为后注册先回调
- * - 当任一回调返回`true`时应终止事件传递
+ * ### Implementation requirements
+ * - Callbacks run last-registered, first-called
+ * - Stop delivery when any callback returns `true`
  *
- * @see OnBackPressedDispatcherOwner 提供分发器实例的宿主接口
+ * @see OnBackPressedDispatcherOwner Host that provides the dispatcher
  */
 interface OnBackPressedDispatcher {
 
     /**
-     * 触发返回事件分发流程。
+     * Dispatches the back event.
      *
-     * @return `true` 表示事件已被消费，`false` 表示事件未被消费
+     * @return `true` when the event was consumed, `false` when it was not
      */
     @MainThread
     fun onBackPressed(): Boolean
 
     /**
-     * 注册返回事件回调，并返回用于取消注册的函数。
+     * Registers a back callback and returns a function that removes it.
      *
-     * 示例：
+     * Example:
      * ```
      * val cancel = dispatcher.addOnBackPressedCallback {
      *     if (shouldHandleBack) {
-     *         // 处理逻辑
+     *         // Handle the event
      *         true
      *     } else {
      *         false
      *     }
      * }
-     * // 取消注册
+     * // Unregister
      * cancel()
      * ```
      *
-     * @param callback 当返回事件发生时触发的回调，返回true表示已消费事件
-     * @return 用于取消注册的函数。
+     * @param callback Called for a back event. Return true when the event was consumed.
+     * @return Function that unregisters the callback.
      */
     @MainThread
     fun addOnBackPressedCallback(callback: () -> Boolean): Cancel
@@ -97,7 +97,7 @@ internal class PlatformOnBackPressedDispatcher(
     private val callbacks: MutableList<() -> Boolean> = ArrayList(INITIAL_CAPACITY)
 
     override fun onBackPressed(): Boolean {
-        // toList() 创建回调列表的不可变快照，防止在迭代过程中因回调函数自身修改原始列表
+        // toList() snapshots the callbacks so a callback cannot change the list during iteration
         callbacks.toList().fastForEachReversed { callback ->
             if (callback()) return true
         }

@@ -126,20 +126,21 @@ namespace skikobridge {
         }
 
         long *longArray(int index) const {
-            // 获取传入数组typedarray生成input_buffer
-            napi_typedarray_type type; // 数据类型
-            napi_value input_buffer;
-            size_t byte_offset; // 数据偏移
-            size_t i, length;   // 数据字节大小
-            // 从values[index]中读取数组类型信息
-            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &input_buffer, &byte_offset);
+            // Get the incoming array typearray generated typedarrayinput_buffer
+            napi_typedarray_type type; // data type
+            napi_value inputBuffer;
+            size_t byteOffset; // data offset
+            size_t i;          // loop index
+            size_t length;     // data byte size
+            // Read the array type information from values[index]
+            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &inputBuffer, &byteOffset);
 
-            // 获取数组数据
+            // Get array data
             void *data;
-            size_t byte_length;
-            // 将数组读入buffer中，并将buffer地址保存到data指针中
-            napi_get_arraybuffer_info(env, input_buffer, &data, &byte_length);
-            // 检查数组类型是否为bigint64array
+            size_t byteLength;
+            // Read the array into the buffer and save the buffer address to the data pointer
+            napi_get_arraybuffer_info(env, inputBuffer, &data, &byteLength);
+            // Check if array type isbigint64array
             if (type == napi_bigint64_array) {
                 return reinterpret_cast<long *>(data);
             }
@@ -147,20 +148,21 @@ namespace skikobridge {
         }
 
         KByte *byteArray(int index) const {
-            // 获取传入数组typedarray生成input_buffer
-            napi_typedarray_type type; // 数据类型
-            napi_value input_buffer;
-            size_t byte_offset; // 数据偏移
-            size_t i, length;   // 数据字节大小
-            // 从values[index]中读取数组类型信息
-            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &input_buffer, &byte_offset);
+            // Get the incoming array typearray generated typedarrayinput_buffer
+            napi_typedarray_type type; // data type
+            napi_value inputBuffer;
+            size_t byteOffset; // data offset
+            size_t i;          // loop index
+            size_t length;     // data byte size
+            // Read the array type information from values[index]
+            napi_get_typedarray_info(env, values[index], &type, &length, NULL, &inputBuffer, &byteOffset);
 
-            // 获取数组数据
+            // Get array data
             void *data;
-            size_t byte_length;
-            // 将数组读入buffer中，并将buffer地址保存到data指针中
-            napi_get_arraybuffer_info(env, input_buffer, &data, &byte_length);
-            // 检查数组类型是否为uint8array
+            size_t byteLength;
+            // Read the array into the buffer and save the buffer address to the data pointer
+            napi_get_arraybuffer_info(env, inputBuffer, &data, &byteLength);
+            // Check if array type isuint8array
             if (type == napi_uint8_array) {
                 return reinterpret_cast<KByte *>(data);
             }

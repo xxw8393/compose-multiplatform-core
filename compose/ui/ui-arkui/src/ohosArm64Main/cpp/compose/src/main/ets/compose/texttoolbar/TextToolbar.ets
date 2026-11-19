@@ -154,7 +154,7 @@ export struct TextToolbarOverlay {
     marginContainer: number = 16,
     marginAnchor: number = 16
   ): Position {
-    // 将 popup 环绕在 anchor 四周将会占用的矩形
+    // Wrap popup around the rectangle that anchor will occupy
     const surround: Rect = {
       left: anchor.left - marginAnchor - popup.width - marginContainer,
       top: anchor.top - marginAnchor - popup.height - marginContainer,
@@ -164,7 +164,7 @@ export struct TextToolbarOverlay {
     const containerWidth = container.right - container.left
     const containerHeight = container.bottom - container.top
 
-    // surround 四个方向与 container 之间的剩余空间
+    // surround Remaining space between four directions and container
     const leftArea = (surround.left - container.left) * containerHeight
     const topArea = (surround.top - container.top) * containerWidth
     const rightArea = (container.right - surround.right) * containerHeight
@@ -173,7 +173,8 @@ export struct TextToolbarOverlay {
     const popupCenterX = (anchor.left + anchor.right - popup.width) / 2
     const popupCenterY = (anchor.top + anchor.bottom - popup.height) / 2
 
-    // 根据 surround 四个方向与 container 之间剩余的空间选择合适摆放 popup 的位置
+    // Choose the appropriate position for popups according to the remaining space between the
+    // four directions of surround and the container
     let area = 0
     let position: Point = { x: popupCenterX, y: popupCenterY }
     if (bottomArea > area) {
@@ -184,7 +185,7 @@ export struct TextToolbarOverlay {
       area = topArea
       position = { x: popupCenterX, y: anchor.top - marginAnchor - popup.height }
     }
-    // 仅当上下都没有空间时才考虑左右
+    // Consider left and right only when there is no room above and below
     if (area == 0) {
       if (rightArea > area) {
         area = rightArea
@@ -196,7 +197,7 @@ export struct TextToolbarOverlay {
       }
     }
 
-    // 将 popup 左上角约束在 margined 中
+    // Constrain the upper-left corner of popup to margined
     const margined: Rect = {
       left: marginContainer,
       top: marginContainer,

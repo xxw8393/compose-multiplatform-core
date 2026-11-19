@@ -21,20 +21,20 @@ import ComposeLogger from '../logger/ComposeLogger';
 
 const TAG = "A11yStateManager"
 const MESSAGE_SET_ENABLED = "compose.ui:Accessibility.setEnabled"
-/** 尾部去抖：Kotlin 稳定扫描可能对同一轮导航触发多次 onNavigationStable（不同 findInitialFocusCandidate id），合并为一次原生 requestFocus。 */
+/** Tail debounce: Kotlin stable scan may trigger onNavigationStable (different findInitialFocusCandidate ids) multiple times for the same round of navigation, merged into one native requestFocus。 */
 const PAGE_UPDATE_DEBOUNCE_MS = 160
 
-/** 与 Kotlin [ComposeSceneMediator] notifyPageChanged 的 rf 偏移一致 */
+/** and Kotlin [ComposeSceneMediator] notifyPageChanged consistent rf offset */
 const CMP_ENCODED_ACCESSIBILITY_ID_THRESHOLD = 1_000_000_000
 
-/** ArkTS 严格模式：禁止匿名对象类型与无类型对象字面量，须显式 interface */
+/** ArkTS Strict mode: Anonymous object types and untyped object literals are prohibited, explicit interface */
 interface PageNotifyPayload {
   virtualId: number
   requestFocusElementId: number
   skipAccessibilityFocusClear: boolean
 }
 
-/** 与 Kotlin 约定：enabled;extensionCount;source;screenReader;animationReduce;touchMode;seniorMode。 */
+/** Agreed with Kotlin:enabled;extensionCount;source;screenReader;animationReduce;touchMode;seniorMode。 */
 function buildSetEnabledPayload(
   enabled: boolean,
   extensionCount: number,
@@ -48,7 +48,7 @@ function buildSetEnabledPayload(
 }
 
 /**
- * 解析 Kotlin [COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED] 载荷。
+ * analysis Kotlin [COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED] The load.
  */
 function parsePageNotifyPayload(raw: string): PageNotifyPayload | undefined {
   const trimmed = (raw ?? "").trim()
@@ -80,7 +80,7 @@ function parsePageNotifyPayload(raw: string): PageNotifyPayload | undefined {
 }
 
 /**
- * 同步当前无障碍启用状态到 Kotlin Mediator（compose.ui:Accessibility.setEnabled）。
+ * Synchronize current accessibility enable status to Kotlin Mediator（compose.ui:Accessibility.setEnabled）。
  */
 export function syncAccessibilityEnabledToKotlin(
   messenger: Messenger,
@@ -299,7 +299,8 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   aboutToAppear(): void {
-    // 注册失败（系统服务未绑定等）时在此重试，避免整个页面生命周期收不到状态变化事件。
+    // When registration fails (system service is not bound, etc.), retry here to keep receiving
+    // state change events throughout the page lifecycle.
     this.attachSystemListeners()
     syncAccessibilityEnabledToKotlin(this.messenger, 'appear')
   }
@@ -317,9 +318,9 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   /**
-   * 向系统发送原生页面刷新事件（pageUpdate）。
-   * 经 Messenger 从 Kotlin onNavigationStable 调用；同一轮导航可能连发不同载荷，此处做尾部去抖后只执行一次。
-   * @param payload Kotlin 发来的字符串：纯虚拟 id 或 `virtual;rf=hostId`（见 [parsePageNotifyPayload]）。
+   * sen a native page refresh event to that system (pageUpdate）。
+   * Called from Kotlin onNavigationStable via Messenger; the same round of navigation may have multiple payloads in succession, which is performed only once after tail debounce.
+   * @param payload Kotlin String sent: pure virtual id or `virtual;rf=hostId`（see [parsePageNotifyPayload]）。
    */
   dispatchPageUpdateEvent(payload?: string): void {
     this.pendingPageUpdatePayload = payload
@@ -336,7 +337,8 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   /**
-   * 实际下发：可选跳过全局 accessibilityFocusClear；窗口提示 + requestFocus（elementId 优先使用 rf 映射）。
+   * Actual delivery: optionally skip the global accessibilityFocusClear; window prompt + requestFocus
+   * (rf mapping is preferred for elementId).
    */
   private flushPageUpdateEvent(raw?: string): void {
     try {
@@ -405,9 +407,9 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
       } as accessibility.EventInfo).catch(() => {})
 
       if (requestFocusElementId > 0) {
-        // 抑制双重对焦：若 immediate requestFocus 在 500ms 内已对同一节点发送过请求，则跳过。
-        // 场景：hover 命中原生节点 → immediate requestFocus；同一帧 Kotlin 也发 pageUpdate，
-        // debounce 后 flushPageUpdateEvent 再发一次相同 id → 读屏收到两次对焦，光标抖动。
+        // Suppress double focus: Skip if immediate requestFocus has sent a request to the same node within 500 ms.
+        // Scene: hover hits native node → immediate requestFocus; same frame Kotlin also sends pageUpdate，
+        // debounce: after flushPageUpdateEvent, sending the same id again reads the screen twice (cursor shakes).
         const nowMs = Date.now()
         const recentDuplicate =
           this.lastImmediateRequestFocusId === requestFocusElementId &&
@@ -437,11 +439,12 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   /**
-   * 立即请求焦点（常用于反向查询到 ArkUI 节点时直接强切焦点）
+   * Request focus immediately (often used to reverse query to the ArkUI node directly cut focus)
    */
   public requestFocusForAccessibility(targetId: number): void {
     try {
-      // 记录本次 immediate requestFocus，用于 flushPageUpdateEvent 防止短时间内对同一节点双重对焦
+      // Record this immediate requestFocus and use it for flushPageUpdateEvent to prevent double
+      // focusing on the same node within a short period of time.
       this.lastImmediateRequestFocusId = targetId
       this.lastImmediateRequestFocusTime = Date.now()
       accessibility.sendAccessibilityEvent({
@@ -460,12 +463,12 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   /**
-   * 获取当前启用的无障碍扩展列表。
-   * 由于 SDK 类型限制，目前返回基础对象数组。
+   * Gets a list of accessibility extensions that are currently enabled.
+   * Due to SDK type limitations, an array of underlying objects is now returned.
    */
   public getAccessibilityExtensionListSync(): Array<object> {
     try {
-      // 暂时返回空，待确认 AbilityState 正确枚举值
+      // Temporarily return null, pending confirmation of correct enumeration value of AbilityState
       return []
     } catch (e) {
       return []
