@@ -21,8 +21,8 @@ export declare interface ArkUIViewController {
 
   onPageHide(): void
 
-  /** Restricts the controller to CREATED (2) or STARTED (3) until disposed. */
-  acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle
+  // /** Restricts the controller to CREATED (2) or STARTED (3) until disposed. */
+  // acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle
 
   onSurfaceShow(): void
 
@@ -46,9 +46,9 @@ export declare interface ArkUIViewController {
   consumeOuterScroll(offsetVp: number, sourceInt: number): number
 }
 
-export declare interface LifecycleLimitHandle {
-  dispose(): void
-}
+// export declare interface LifecycleLimitHandle {
+//   dispose(): void
+// }
 
 export declare interface InternalArkUIViewController extends ArkUIViewController {
   /** Returns the process-unique id assigned when the Kotlin controller is created. */
@@ -60,22 +60,22 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
 
   initUIContext(uiContext: any /*UIContext*/): void
 
-  /* 注入 ArkUI 侧的 Messenger, 给 Compose 侧调用 */
+  /* Inject ArkUI side Messenger, Call to Compose Side */
   initMessenger(messenger: /*Messenger*/ any): void
 
-  /* 注册 Locale 与字符串处理 provider（ArkTS 不使用 globalThis，由 ETS 传入对象） */
+  /* Register Locale and String Handling Provider (ArkTS does not use globalThis, passed in by ETS object) */
   registerLocaleAndStringProvider(provider: object): void
 
-  /* 向 Kotlin 发送消息 */
+  /* Send a message to Kotlin */
   sendMessage(type: string, message: string): string | null
 
-  /* 获取构建期选择的渲染后端，返回 skia 或 fusion-renderer */
+  /* Get the render backend selected at build time; returns "skia" or "fusion-renderer". */
   getRenderBackend(): string
 
-  /* 获取构建期选择的渲染后端 id：0=skia，1=fusion-renderer */
+  /* Get render backend for build time selection id：0=skia，1=fusion-renderer */
   getRenderBackendId(): number
 
-  /* 在 (x, y) 坐标处查找 Compose 无障碍节点 ID（PX） */
+  /* in (x, y) Find Compose unobstructed nodes at coordinates ID（PX） */
   findNodeIdAt(x: number, y: number): number
 
   aboutToAppear(): void

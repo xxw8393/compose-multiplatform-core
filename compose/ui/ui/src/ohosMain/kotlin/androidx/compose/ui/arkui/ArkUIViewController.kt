@@ -168,13 +168,13 @@ sealed interface ArkUIViewController :
 
     fun setSplitModeEnabled(enabled: Boolean)
 
-    /**
-     * Restricts this controller's lifecycle without overriding the state requested by its host.
-     *
-     * Multiple limits can coexist. The most restrictive active limit wins until its handle is
-     * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
-     */
-    @MainThread fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
+    // /**
+    //  * Restricts this controller's lifecycle without overriding the state requested by its host.
+    //  *
+    //  * Multiple limits can coexist. The most restrictive active limit wins until its handle is
+    //  * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
+    //  */
+    // @MainThread fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
 }
 
 // ParentScrollBridgeBinderKey + nested-scroll @CName entries live in
@@ -545,10 +545,10 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     private var cleanupJob: Job? = null
 
     /**
-     * 通常来自 ArkTS `Compose_${n}` 或
-     * [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]。 自动 id 首值契约见
-     * [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]；勿随意改名以免与
-     * [androidx.compose.ui.arkui.frame.FrameController]、多表面无障碍首焦启发式失配。
+     * Usually comes from ArkTS `Compose_${n}` or
+     * [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]. The first automatic id
+     * is defined by [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]. Do not rename it,
+     * or it will disagree with [androidx.compose.ui.arkui.frame.FrameController] and the multi-surface accessibility initial-focus heuristic.
      */
     override var id: String = ""
         set(value) {
@@ -983,14 +983,14 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         }
     }
 
-    @MainThread
-    override fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle {
-        val token = acquireLifecycleLimitToken(maxState)
-        check(token != InvalidLifecycleLimitToken) {
-            "Cannot acquire a lifecycle limit after ArkUIViewController is destroyed"
-        }
-        return LifecycleLimitHandleImpl { releaseLifecycleLimitToken(token) }
-    }
+    // @MainThread
+    // override fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle {
+    //     val token = acquireLifecycleLimitToken(maxState)
+    //     check(token != InvalidLifecycleLimitToken) {
+    //         "Cannot acquire a lifecycle limit after ArkUIViewController is destroyed"
+    //     }
+    //     return LifecycleLimitHandleImpl { releaseLifecycleLimitToken(token) }
+    // }
 
     @MainThread
     override fun acquireLifecycleLimitToken(maxState: Lifecycle.State): Long {
@@ -2354,20 +2354,20 @@ fun _InitJsRenderNodeContext(
     JsRenderNodeBridge.tryInit(env, nodeConstructor, statusModifyConstructor, ratio, fixed)
 }
 
-/** Kotlin → ArkTS：请求按 AccessibilityKit 重查扩展列表并回推 `compose.ui:Accessibility.setEnabled`。 */
+/** Kotlin → ArkTS：Request press Accessibility Kit to review the extension list and push back AccessibilityKit `compose.ui:Accessibility.setEnabled`。 */
 internal const val COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC = "compose.ui:Accessibility.requestSync"
 
-/** ArkTS → Kotlin：XComponent/Fusion root FrameNode 已登记为 ExportTree Bind owner，可重试 pending binds。 */
+/** ArkTS → Kotlin：XComponent/Fusion root FrameNode Registered as ExportTree Bind owner, retry pending binds。 */
 internal const val COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY =
     "compose.ui:Accessibility.ownerFrameNodeReady"
 internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED =
     "compose.ui:Accessibility.notifyPageChanged"
 
-/** ArkTS → Kotlin：剪贴板读权限弹窗前主动失焦，避免华为 IME 在权限窗后僵尸态。 */
+/** ArkTS → Kotlin：Active defocus before clipboard read permission pop-up window to avoid Huawei IME zombie state after permission window. */
 internal const val COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION =
     "compose.ui:Ime.proactiveClearFocusBeforePasteboardPermission"
 
-/** ArkTS 载荷：旧版 `true`/`false`，或新版 `enabled;extensionCount;source`（source 如 appear、foreground）。 */
+/** ArkTS payload: legacy `true`/`false`, or the newer `enabled;extensionCount;source` (source such as appear or foreground). */
 internal data class AccessibilityEnabledPayload(
     val enabled: Boolean,
     val extensionCount: Int,

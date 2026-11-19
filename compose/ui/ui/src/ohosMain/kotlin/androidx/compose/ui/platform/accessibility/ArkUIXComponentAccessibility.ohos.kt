@@ -139,7 +139,7 @@ internal class SemanticsOwnerListenerImpl(
             ListenersByControllerId.remove(controllerId)
         }
         AllListeners.remove(this)
-        // 必须始终注销 native provider；会话关闭时 session 可能为 false，跳过会导致泄漏与幽灵回调。
+        // You must always log out of the native provider; session may be false when the session is closed, skipping can cause leaks and ghost callbacks.
         provider?.let { currentProvider ->
             val unregisterCode = platform.ArkUI.ArkUI_Accessibility.OH_ArkUI_AccessibilityProviderRegisterCallbackWithInstance(
                 instanceId,
@@ -163,8 +163,8 @@ internal class SemanticsOwnerListenerImpl(
      */
     fun onAccessibilityOwnerFrameNodeReady() {
         if (!ensureProviderRegistered("ownerFrameNodeReady")) return
-        // Provider 晚于 owner 到达（Fusion/FrameNode 已知竞态）：append 时 Provider 未就绪会早退，
-        // Mediator 从不创建 —— a11y OFF 下闩也无从生效（UI Viewer 全程 Empty）。Provider 就绪后补建。
+        // Provider Arrive later than owner (Fusion/FrameNode known race): Provider not ready at append will leave early,
+        // Mediator Never create-- a11y OFF latch does not take effect (UI Viewer Empty). Provider ready to build.
         ensureMediatorsForCurrentOwners()
     }
 
@@ -197,8 +197,8 @@ internal class SemanticsOwnerListenerImpl(
 
     //region Ohos Code
     override fun onLayoutChange(semanticsOwner: SemanticsOwner, semanticsNodeId: Int) {
-        // a11y OFF：仅当本实例存在 Inspect 闩 Mediator（UI Viewer 场景）时才继续，
-        // 其余情况保持原有零开销早退。
+        // a11y OFF：Continue only if Inspect latch Mediator exists for this instance UI Viewer
+        // In the rest of the case, keep the original zero overhead and leave early.
         if (!accessibilitySessionEnabled && !hasInspectLatchMediator(instanceId)) return
         findMediatorByInstanceId(instanceId, semanticsOwner)?.onLayoutChange(semanticsNodeId)
     }
@@ -210,9 +210,9 @@ internal class SemanticsOwnerListenerImpl(
     }
 
     /**
-     * 首次 append 与「补建」共用的注册流程。二者唯一差别是 overlay 焦点簿记：
-     * 补建发生在 setAccessibilityEnabledGlobally 已置 session=true 之后，若复用簿记会把**跨实例**
-     * 焦点 id 压入共享 preOverlayAccessibilityFocusIdStack，污染弹层关闭后的焦点回退，故 repairing 时跳过。
+     * The registration process is shared between first append and build. The only difference between the two is overlay focus bookkeeping:
+     * Supplement occurs on setAccessibilityEnabledGlobally set session=true After that, if multiplexing bookkeeping will put ** across instances**
+     * Focus id pushed into shared preOverlayAccessibilityFocusIdStack, focus retrogression after contamination shell is closed, so skip during repairing.
      */
     private fun appendSemanticsOwner(semanticsOwner: SemanticsOwner, repairing: Boolean) {
         semanticsOwners.remove(semanticsOwner)
@@ -220,9 +220,9 @@ internal class SemanticsOwnerListenerImpl(
 
         controller?.semanticsOwner = semanticsOwner
 
-        // a11y OFF：若预开 Inspect 闩（UI Viewer / hidumper 需读树），仍需注册 Provider 与 Mediator。
-        // 否则 Mediator 从不创建，soft-off 的 setStructureQueryEnabled(true) 落在空列表上，
-        // Provider 回调里 Find* 也永远拿不到 mediator → a11y 关闭时 UI Viewer 看不到 CMP 节点。
+        // a11y OFF：If the Inspect latch is pre-opened (UI Viewer / hidumper needs to read the tree), you still need to register the Provider and Mediator。
+        // Otherwise Mediator never creates, soft-off setStructureQueryEnabled(true) falls on an empty list,
+        // Provider Find* will never get mediator in callback → UI Viewer will not see CMP node when a11y is closed.
         if (!accessibilitySessionEnabled && !accessibilityInspectLatchUnattended) return
         if (!ensureProviderRegistered("onSemanticsOwnerAppended")) return
         val currentProvider = provider ?: return
@@ -231,7 +231,7 @@ internal class SemanticsOwnerListenerImpl(
         val existingBeforeAppend = mediatorsInInstance?.toList() ?: emptyList()
 
         if (!repairing && accessibilitySessionEnabled) {
-            // 附加 Dialog/Popup 前记下当前最上层 Mediator 的无障碍虚拟 id，供 overlay 关闭后回退（栈支持嵌套弹层）。
+            // Before attaching a Dialog/Popup, write down the barrier-free virtual id of the current top-level Mediator for rollback after the overlay is closed (the stack supports nested layers).
             val allMediators = AccessibilityMediatorsByInstance.values.flatten().toList()
             if (allMediators.isNotEmpty()) {
                 val topId = allMediators.asReversed()
@@ -242,8 +242,8 @@ internal class SemanticsOwnerListenerImpl(
                 }
             }
 
-            // 仅清已有弹层 Mediator（插入顺序非第一个）；若当前只有主场景则勿 forceClearFocus：
-            // 否则主场景 CLEAR 后 Kit 常立刻把读屏焦点抢到下栏「返回」，关闭弹层后又无法从栈恢复主内容焦点。
+            // Clear only existing shell Mediator (insert order is not the first); do not if there is only the main scene currently forceClearFocus：
+            // Otherwise, Kit often immediately grabs the screen reading focus to the bottom column "Return" after the main scene CLEAR, and cannot restore the main content focus from the stack after closing the pop-up layer.
             if (existingBeforeAppend.size > 1) {
                 existingBeforeAppend.drop(1).asReversed().forEach { it.forceClearFocus() }
             }
@@ -265,16 +265,16 @@ internal class SemanticsOwnerListenerImpl(
         )
         registerMediator(instanceId, mediator)
         
-        // Messenger 可能在 Mediator 创建之前已 setEnabled(true)（此时 map 为空）。
-        // 新 mediator 需要补上 per-mediator 开关，否则 Find*/Execute* 回调因
-        // accessibilityEnabled==false 在 mediator 内部提前 return，首帧树不可见。
+        // Messenger Probably before Mediator was created. setEnabled(true)（The map is empty.)
+        // New mediator needs to be added with per-mediator switch, otherwise Find*/Execute* callback cause
+        // accessibilityEnabled==false Early return inside mediator, first frame tree not visible.
         if (accessibilitySessionEnabled) {
             mediator.setAccessibilityEnabled(true)
         }
 
-        // a11y OFF（session 未激活）：闩已在 Mediator 构造时按 [accessibilityInspectLatchUnattended] 预开，
-        // UI Viewer / hidumper 可读树。此日志用于现场区分「闩未开」（无此行）与
-        // 「系统未把 Find* 下发到 Provider」（有此行但 UI Viewer 仍无节点 → 需走 ExportTree 方向）。
+        // a11y OFF（session inactive): latch is pressed when Mediator is constructed [accessibilityInspectLatchUnattended] Pre-opening,
+        // UI Viewer / hidumper Readable tree. This log is used to distinguish between "latch not open"(no row) and
+        // 「The system did not send Find* to Provider "(there is this line but UI Viewer still has no node → you need to go to ExportTree direction).
         if (mediator.isInspectLatchOnly) {
             kLog.w(
                 "ComposeA11y:",
@@ -283,8 +283,8 @@ internal class SemanticsOwnerListenerImpl(
             )
         }
         
-        // 跨 XComponent 启发式 owner（见 [OhosComposeControllerIdContracts]），避免多主场景并行抢默认焦点。
-        // reconcileNavigationWinnerFlags 已废弃，现由 shouldEmitPageNavigationAccessibilitySignalsToHost 动态判定。
+        // Cross-XComponent heuristic owner (see [OhosComposeControllerIdContracts]），Avoid multiple main scenes competing for the default focus in parallel.
+        // reconcileNavigationWinnerFlags Obsolete, now dynamically determined by shouldEmitPageNavigationAccessibilitySignalsToHost.
         
         mediator.onSemanticsOwnerAppended(semanticsOwner)
         val offset = (controller as? ComposeArkUIViewContainer)?.windowContext?.positionInWindow
@@ -305,9 +305,9 @@ internal class SemanticsOwnerListenerImpl(
                 removedMediator?.let { m ->
                     val fid = m.peekAccessibilityFocusVirtualId()
 
-                    // pendingStale 为单槽：overlay mediator 随后 dispose 会丢弃其上 pending；
-                    // 若在同一 mediator 上先 leaf 再 root，root 会覆盖 leaf，宿主仍对已撤 leaf id 发 GAIN。
-                    // 记在 primary 上，且先 root 再 leaf，使最终 pending 为 leaf（与读屏实际焦点 id 一致）。
+                    // pendingStale For single slot: overlay mediator subsequently dispose will discard it pending；
+                    // If leaf is first rooted on the same mediator, root will overwrite leaf, and the host will still issue the removed leaf id. GAIN。
+                    // Write it down on primary, root first and then leaf, so that the final pending is leaf (consistent with the actual focus ID of screen reading).
                     AccessibilityMediatorsByInstance[instanceId]?.firstOrNull { !it.isOverlayMediator }?.let { primary ->
                         val overlayRootId = semanticsOwner.rootSemanticsNode.id
                         primary.markVirtualIdStaleForHostKitSync(overlayRootId)
@@ -328,8 +328,8 @@ internal class SemanticsOwnerListenerImpl(
             }
         }
 
-        // PAGE_OPEN 在 overlay 根上发出；先于 dispose 发 PAGE_CLOSE，再主场景 restore 发主根 PAGE_CLOSE+2048+32768。
-        // 避免先 dispose 里 overlay 根 PAGE_STATE 与 Kit 对已移除 split id 的查询打架（-10002）。
+        // PAGE_OPEN Send on overlay root; send PAGE_CLOSE before dispose, then main scene restore sends main root PAGE_CLOSE+2048+32768。
+        // Avoid overlay root PAGE_STATE in first dispose and Kit fight for queries with split id removed-10002）。
         removedMediator?.emitOverlayPageCloseBeforeUnregister()
 
         unregisterMediator(instanceId, semanticsOwner)?.dispose()
@@ -340,18 +340,18 @@ internal class SemanticsOwnerListenerImpl(
     }
 
     override fun onSemanticsChange(semanticsOwner: SemanticsOwner) {
-        // 同 onLayoutChange：Inspect 闩（a11y OFF + UI Viewer）时仍需保持 Find* 缓存 dirty 标记。
+        // Same as onLayoutChange: Inspect latch (a11y OFF + UI Viewer) still needs to keep Find* cache dirty flag.
         if (!accessibilitySessionEnabled && !hasInspectLatchMediator(instanceId)) return
         findMediatorByInstanceId(instanceId, semanticsOwner)?.onSemanticsChange()
     }
 
     /**
-     * 第二道防线：为当前**全部**语义 owner 补建缺失的 Mediator。
+     * Second line of defense: make up for the missing ones for the current ** all * semantic owners Mediator。
      *
-     * 覆盖三类时序：页面 append 早于 a11y 开启；Provider 晚于 owner 到达（append 早退）；
-     * [accessibilityInspectLatchUnattended] 被置 false 退回惰性语义后 append 发生在 session OFF。
-     * 必须遍历全部 owner 而非只看 lastOrNull：多 owner（主场景 + overlay）时主根节点会漏补，
-     * 之后主根 id 的 Find* 只能落到 overlay Mediator 上。
+     * Covers three types of timing: page append opens earlier than a11y;Provider arrives later than owner (append leaves early);
+     * [accessibilityInspectLatchUnattended] append occurs after setting false to return lazy semantics session OFF。
+     * You must traverse all owners instead of just looking at lastOrNull: when there are multiple owners (main scene + overlay), the main root node will be missed.
+     * Then the Find* of the main root id can only fall on the overlay Mediator.
      */
     private fun ensureMediatorsForCurrentOwners() {
         semanticsOwners.toList().forEach { owner ->
@@ -377,27 +377,27 @@ internal class SemanticsOwnerListenerImpl(
         
         internal val mediatorCount: Int get() = AccessibilityMediatorsByInstance.values.sumOf { it.size }
 
-        /** ArkUI 桥接层常规 trace；默认关闭，避免 Find* Execute* 热路径刷屏。 */
+        /** ArkUI Bridging Layer General trace; off by default to avoid Find* Execute* hot path brushing. */
         private const val COMPOSE_A11Y_PLATFORM_TRACE = false
 
         /**
-         * 本实例是否存在「仅 Inspect 闩」Mediator（系统 a11y OFF 但 UI Viewer / hidumper 需读树）。
-         * 供热路径回调（onLayoutChange / onSemanticsChange）在 session OFF 时判断是否继续。
+         * Is there an Inspect latch only Mediator for this instance (system a11y OFF but UI Viewer / hidumper needs to read the tree)?
+         * Heating path callback (onLayoutChange / onSemanticsChange) determines whether to continue when the session is OFF.
          */
         internal fun hasInspectLatchMediator(id: String): Boolean =
             AccessibilityMediatorsByInstance[id]?.any { it.isInspectLatchOnly } == true
 
         /**
-         * 全部活跃 Listener（用 listener 全量集合，而非按 controller id 索引的
-         * [ListenersByControllerId]，后者在 controller id 为空时不登记）。
+         * All active Listeners (with the full set of listeners, not indexed by controller id
+         * [ListenersByControllerId]，The latter does not register when the controller id is empty).
          */
         private val AllListeners = mutableSetOf<SemanticsOwnerListenerImpl>()
 
         /**
-         * a11y 由关转开时的补建入口（第二道防线）。
+         * a11y The second line of defense is the second line of defense.
          *
-         * 覆盖两类时序：页面 append 早于 a11y 开启；或 [accessibilityInspectLatchUnattended]
-         * 被置 false 退回惰性语义后，append 发生在 session OFF。
+         * Covers two types of timing: page append opens earlier than a11y; or [accessibilityInspectLatchUnattended]
+         * When false is set to return to lazy semantics, append occurs on session OFF。
          */
         internal fun ensureMediatorsForKnownOwners() {
             AllListeners.toList().forEach { it.ensureMediatorsForCurrentOwners() }
@@ -453,7 +453,7 @@ internal class SemanticsOwnerListenerImpl(
             }
 
         /**
-         * 多主场景下在「无法仅靠 controller 字符串区分」时，确定性选出**唯一**对外发整页/首焦信号的主 [AccessibilityMediator]。
+         * In multi-master scenes, when "cannot be distinguished only by controller string", the ** unique ** master that sends the whole page/first focus signal to the outside is selected deterministically. [AccessibilityMediator]。
          */
         private fun pickSoleMainWhenAmbiguous(mains: List<AccessibilityMediator>): AccessibilityMediator =
             mains.minWith(
@@ -462,8 +462,8 @@ internal class SemanticsOwnerListenerImpl(
             )
 
         /**
-         * 全局至多一个主场景（除 overlay 栈外）被授权发送导航信号。
-         * - 多个实例配置了**相同** [hostArkUIViewControllerId] 且均匹配启发式 owner 时，旧逻辑会让每个实例的 main 均为 winner → 返回首页时多个 Skia「Compose - Skia」各发 32768，title 连读多遍（见 1.log）。
+         * Globally, at most one master scene (except overlay stack) is authorized to send navigation signals.
+         * - Multiple instances configured with ** same** [hostArkUIViewControllerId] When both match the heuristic owner, the old logic will make the main of each instance winner → multiple Skia when returning to the home page "Compose - Skia" each issue 32768, title read multiple times (see 1.log）。
          */
         private fun computeGlobalNavigationWinnerMain(ownerId: String?): AccessibilityMediator? {
             val mains = mainSceneMediatorsPerOhosInstance()
@@ -479,10 +479,10 @@ internal class SemanticsOwnerListenerImpl(
         }
 
         /**
-         * 启发式认定「页面级」默认无障碍/首焦由哪个 [AccessibilityMediator.hostArkUIViewControllerId] 负责（零配置、单套规则）。
-         * - 全局仅一个主场景 → 该 controller；
-         * - 多个主场景：若存在 [OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID]（ArkTS 首包 `Compose_0`）则选之；否则取各主场景 id 的 **字典序最小值**；
-         * - 无任何非空 controller id → **无主**（不触发 [refreshPageShowFocusGlobally]；整页信号仲裁见 [computeGlobalNavigationWinnerMain]）。
+         * Heuristics identify "page level" default accessibility/first focus by which [AccessibilityMediator.hostArkUIViewControllerId] Responsible (zero configuration, single set of rules).
+         * - Global Only one main scene → This controller；
+         * - Multiple Main Scenes: if present [OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID]（ArkTS first packet `Compose_0`）Select it; otherwise, take the ** dictionary order minimum value of each main scene id**；
+         * - No non-empty controller id → ** No master **(does not trigger [refreshPageShowFocusGlobally]；Full Page Signal Arbitration See [computeGlobalNavigationWinnerMain]）。
          */
         internal fun heuristicPageFocusOwnerControllerId(): String? {
             val mains = mainSceneMediatorsPerOhosInstance().filter { it.hostArkUIViewControllerId.isNotEmpty() }
@@ -497,18 +497,18 @@ internal class SemanticsOwnerListenerImpl(
             computeGlobalNavigationWinnerMain(heuristicPageFocusOwnerControllerId())
 
 
-        /** 仅启发式 owner 在 [androidx.compose.ui.scene.ComposeSceneMediator.onPageShow] 时触发全局清焦；无主则跳过。 */
+        /** Only heuristic owner in [androidx.compose.ui.scene.ComposeSceneMediator.onPageShow] Trigger global defocus when there is no master; skip when there is no master. */
         internal fun shouldRunPageShowGlobalFocusClear(controllerId: String): Boolean {
             val owner = heuristicPageFocusOwnerControllerId()
             return owner != null && owner == controllerId
         }
 
         /**
-         * 多主场景且已仲裁出启发式 owner 时：仅 owner 主场景向宿主发 **整页导航**（PAGE_STATE + stableScan）信号；
-         * 其它主场景仅同步内部语义快照，避免同页多 embed 各发 32/2048 争焦点。
-         * - overlay 始终发（各 XComponent 内独立）；
-         * - 全局仅一个主场景 → 发；
-         * - 多主：仅 [computeGlobalNavigationWinnerMain] 选中的那一个 main 发（含「无主」或重复 controller id 的确定性 sole）。
+         * When there are multiple master scenes and the heuristic owner has been arbitrated: only the master scene sends a ** full page navigation **(PAGE_STATE + stableScan) signal to the host;
+         * Other main scenes only synchronize internal semantic snapshots to avoid multiple embeds on the same page.
+         * - overlay Always send (independent within each XComponent);
+         * - Global Only one main scene → hair;
+         * - Multiple owners: only [computeGlobalNavigationWinnerMain] The selected main hair (including "no master" or repeated controller id certainty) sole）。
          */
         private var activeNavigationMediator: AccessibilityMediator? = null
 
@@ -530,14 +530,14 @@ internal class SemanticsOwnerListenerImpl(
         }
 
         /**
-         * 每次附加 Dialog/Popup 等独立 [SemanticsOwner] 之前，若当时存在无障碍焦点则压栈；
-         * [resolveNotifyPageChangedTargetAfterOverlayDismissed] 在弹层移除后弹出并校验仍存在于当前树。
+         * Each additional Dialog/Popup, etc. Independent [SemanticsOwner] Before, if there is no obstacle focus at that time, press the stack;
+         * [resolveNotifyPageChangedTargetAfterOverlayDismissed] Pop-up and verify that the shell still exists in the current tree after removal.
          */
         private val preOverlayAccessibilityFocusIdStack = ArrayDeque<Int>()
 
         /**
-         * 未开无障碍时（从未被系统 Find* / Execute* 且未 setAccessibilityEnabledGlobally(true)）为 false，
-         * onLayoutChange/onSemanticsChange 直接 return，不做 map 查找与 mediator 调用，避免热路径开销。
+         * Not open when accessibility (never found * / Execute* and not Find setAccessibilityEnabledGlobally(true)）act as false，
+         * onLayoutChange/onSemanticsChange Direct return, no map lookup and mediator calls, avoid hot path overhead.
          */
         @Volatile
         internal var accessibilitySessionEnabled = false
@@ -547,11 +547,11 @@ internal class SemanticsOwnerListenerImpl(
             accessibilitySessionEnabled = enabled
         }
 
-        /** 热路径异步满启是否在途。 */
+        /** Hot path asynchronous full open whether in transit. */
         @Volatile
         private var asyncFullEnablePending = false
 
-        /** 递增以作废已排队的异步满启（关读屏 / 改为同步满启）。 */
+        /** Increment to void queued asynchronous full start (off reading screen/changed to synchronous full start). */
         @Volatile
         private var asyncFullEnableSeq = 0
 
@@ -559,24 +559,24 @@ internal class SemanticsOwnerListenerImpl(
             CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
         /**
-         * 与 [ClearFocusedFocusAccessibilityNode] 一致：优先取最上层仍持无障碍焦点的 Mediator 的虚拟 id。
+         * and [ClearFocusedFocusAccessibilityNode] Consistency: priority is given to the top Mediator that still holds the unobstructed focus id。
          * 
-         * 多实例优化：如果没有任何实例持有焦点，则默认返回「主 Mediator」对应的值。
+         * Multi-instance optimization: If none of the instances holds focus, the default value is returned to the value corresponding to "Master Mediator."
          */
         internal fun peekGlobalAccessibilityFocusVirtualId(): Int {
             val ordered = AccessibilityMediatorsByInstance.values.flatten()
-            // 1. 如果已有实例持焦，优先返回该实例的 focus id。
-            // 倒序查找：如果有重叠图层（Overlay），优先认为当前焦点在最上层。
+            // 1. If there is an existing instance in focus, return the instance first. focus id。
+            // Reverse search: If there are overlapping layers (Overlay), the current focus is preferentially considered to be at the top.
             val holder = ordered.asReversed().firstOrNull { it.peekAccessibilityFocusVirtualId() != -1 }
             if (holder != null) return holder.peekAccessibilityFocusVirtualId()
 
-            // 2. 如果没有任何实例持焦，返回优先级最高的 Mediator 的状态（通常为 -1）。
+            // 2. If none of the instances are in focus, return the status of the highest priority Mediator (usually -1）。
             return findPrimaryMediator()?.peekAccessibilityFocusVirtualId() ?: -1
         }
 
         /**
-         * 主场景稳定导航后的 ArkTS 延迟刷新：焦点已落在 [targetVirtualId] 且几何有效时跳过整次 notify，
-         * 避免 [accessibilityFocusClear] 后焦点落到宿主原生 FAB。
+         * ArkTS delayed refresh after stable navigation of main scene: focus has fallen on [targetVirtualId] and geometrically valid skip the whole time notify，
+         * avoid [accessibilityFocusClear] Postfocus falls to host nativity FAB。
          */
         internal fun shouldSkipArkTsNotifyPageChangedForStableTarget(targetVirtualId: Int): Boolean {
             if (targetVirtualId <= 0) return false
@@ -587,8 +587,8 @@ internal class SemanticsOwnerListenerImpl(
         }
 
         /**
-         * 弹层 [SemanticsOwner] 移除后：若主场景仍持有打开弹层前的虚拟 id 或栈中有仍存在于树的 id，则恢复焦点；
-         * 否则回退主 root。
+         * shell [SemanticsOwner] After removal: if the main scene still holds the virtual id before the pop-up layer is opened or there is an id in the stack that still exists in the tree, the focus is restored;
+         * Otherwise, go back to the master root。
          */
         internal fun resolveNotifyPageChangedTargetAfterOverlayDismissed(): Int {
             val mediators = AccessibilityMediatorsByInstance.values.flatten()
@@ -630,7 +630,7 @@ internal class SemanticsOwnerListenerImpl(
             AccessibilityMediatorsByInstance.values.flatten().forEach { it.onSemanticsChange() }
         }
 
-        /** 供 Messenger 等调用：当宿主/ArkTS 得知用户关闭无障碍时，可发 setEnabled(false) 以停止后续缓存更新。 */
+        /** Called by Messenger, etc.: When the host/ArkTS knows that the user has closed the accessibility, it can be sent. setEnabled(false) To stop subsequent cache updates. */
         internal fun setAccessibilityEnabledGlobally(
             enabled: Boolean,
             screenReaderEnabled: Boolean = false,
@@ -670,8 +670,8 @@ internal class SemanticsOwnerListenerImpl(
                 return
             }
             markAccessibilitySessionEnabled(true)
-            // 第二道防线：页面 append 发生在 a11y OFF 期间不会创建 Mediator，而本函数只遍历「已有」
-            // 列表，补不出缺失项 → 读屏 / UI Viewer 由关转开后首个 Find* 仍会空手而归（Global Count=0）。
+            // Second line of defense: page append occurs during a11y OFF without creating Mediator, and this function only iterates over "existing"
+            // List, missing items cannot be filled → Screen Reading/ UI Viewer will still return empty-handed after the first Find* is turned from OFF (Global Count=0）。
             ensureMediatorsForKnownOwners()
             AccessibilityMediatorsByInstance.values.flatten().forEach { 
                 it.setAccessibilityEnabled(
@@ -682,14 +682,14 @@ internal class SemanticsOwnerListenerImpl(
                     seniorModeEnabled = seniorModeEnabled
                 )
             }
-            // 同一页面内多个 XComponent 会连续 kotlinPageShow → 多次 setEnabled(true)。
-            // 现由 shouldEmitPageNavigationAccessibilitySignalsToHost 动态判定，不再需要手动触发 reconcile。
+            // Multiple XComponents on the same page will continue kotlinPageShow → multiple times setEnabled(true)。
+            // It is now dynamically determined by shouldEmitPageNavigationAccessibilitySignalsToHost, and no longer needs to be triggered manually reconcile。
         }
 
         /**
-         * 页面回前台时的全局刷新入口。
-         * 旧实现为无条件清焦，容易把恢复焦点重置到宿主默认节点（如 Back）；
-         * 现改为委托各 Mediator 的 onPageShow 逻辑，让其在可用时保留已有焦点并带 requestFocusId 刷新。
+         * Global refresh entry when page returns to foreground.
+         * The old implementation was unconditional defocus, and it was easy to reset the restore focus to the host default node (such as Back）；
+         * Instead, delegate each Mediator's onPageShow logic to keep existing focus and refresh with requestFocusId when available.
          */
         private var lastPageShowFocusRefreshInvokeMs: Long = 0L
 
@@ -752,7 +752,7 @@ internal class SemanticsOwnerListenerImpl(
         }
 
         /**
-         * 多实例去重：记录上次成功触发 notifyNavigationFinished 的时间戳（ms）。
+         * Multi-instance deduplication: Record the timestamp of the last successful trigger of notifyNavigationFinished (ms）。
          */
         @Volatile private var lastNavigationFinishedInvokeMs: Long = 0L
 
@@ -807,7 +807,7 @@ internal class SemanticsOwnerListenerImpl(
         internal val FindAccessibilityNodeInfosById =
             staticCFunction { instanceId: CPointer<ByteVar>?, elementId: Long, mode: UInt, requestId: Int, elementList: ArkUIAccessibilityElementInfoList ->
                 val tid = instanceId?.toKString() ?: "null"
-                // 三方走焦 = FocusMoveSearchWithCondition，回切靠 FindById 拉 parent/childIds，不一定进 FindNextFocus。
+                // Triangular decoking = FocusMoveSearchWithCondition，Backcut depends on FindById to pull parent/childIds, not necessarily into FindNextFocus。
                 kLog.w(
                     "ComposeA11y:",
                     "FindById instanceId=$tid id=$elementId mode=$mode req=$requestId",
@@ -938,13 +938,13 @@ internal class SemanticsOwnerListenerImpl(
         }
 
         /**
-         * Native 回调兜底拉起会话。
+         * Native Callbacks pull up conversations.
          *
-         * - FindById/FindText/FindNext：Inspect 闩（structureQuery），不开 Full session。
-         *   系统无障碍 OFF 时 UI Viewer 仍可读 CMP ElementInfo；避免 Full-enable 与 ArkTS
-         *   setEnabled(false) 竞态把树又清空。
-         * - Execute/FindFocused/Cursor/Clear：同步 Full-enable（焦点/事件热路径）。
-         * - Soft-off（setEnabled(false)）：关 session + Full，保留 Inspect 闩。
+         * - FindById/FindText/FindNext：Inspect StructureQuery, not open Full session。
+         *   UI Viewer can still read CMP ElementInfo when system accessibility is OFF; avoid Full-enable ArkTS
+         *   setEnabled(false) Race empties the tree again.
+         * - Execute/FindFocused/Cursor/Clear：Synchronous Full-enable (focus/event hot path).
+         * - Soft-off（setEnabled(false)）：Close session + Full, keep Inspect latch.
          */
         private fun ensureAccessibilitySessionActive(allowSyncFullEnable: Boolean) {
             if (allowSyncFullEnable) {

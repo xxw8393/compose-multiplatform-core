@@ -17,27 +17,32 @@ package androidx.compose.ui.arkui
 import kotlinx.atomicfu.atomic
 
 /**
- * 与 ArkTS 侧 `` Compose_${index} ``（index 从 0 递增）对齐的 **稳定契约**。
+ * Stable contract aligned with ArkTS `` Compose_${index} ``, where index starts at 0.
  *
- * 修改 [AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID] 或 ArkTS 首包 id 规则时，必须同步：
- * - [androidx.compose.ui.arkui.frame.FrameController]（`isMultiInstance` 将 `Compose_0` 视为非多实例）；
- * - [androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl] 内多表面「页面级」无障碍首焦启发式；
- * - `compose/ui/ui-arkui/.../compose/Compose.ets`、`skiarender/Compose.ets`、`fusionRenderer/Compose.ets` 的注释与常量。
+ * Changing [AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID] or the ArkTS first-id rule
+ * requires the same change in:
+ * - [androidx.compose.ui.arkui.frame.FrameController], where `isMultiInstance` treats
+ *   `Compose_0` as a single instance;
+ * - the page-level accessibility initial-focus heuristic in
+ *   [androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl];
+ * - the comments and constants in `compose/ui/ui-arkui/.../compose/Compose.ets`,
+ *   `skiarender/Compose.ets`, and `fusionRenderer/Compose.ets`.
  *
- * Kotlin（CMP）侧未显式配置 [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id] 时，由
- * [OhosComposeControllerIdAllocator] 在进程内自增分配 `` Compose_0 ``、`` Compose_1 ``、…，仅保证 **CMP 控制器之间**
- * 不重复。若操作系统对多框架做内部 id 映射，应由系统/宿主保证全局唯一；CMP 作为三方框架 **不** 为未知宿主 id 区间做避让。
+ * When [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id] is unset,
+ * [OhosComposeControllerIdAllocator] assigns `` Compose_0 ``, `` Compose_1 ``, and so on.
+ * Those ids are unique only among CMP controllers. If the OS maps ids across frameworks,
+ * the system or host keeps them globally unique. CMP does not reserve unknown host ranges.
  */
 internal object OhosComposeControllerIdContracts {
-    /** ArkTS 每个 `GeneratedIndex` 计数器从 0 递增时，**第一条**自动 id 必须为 `Compose_0`。 */
+    /** First automatic id when an ArkTS `GeneratedIndex` counter starts at 0. Must be `Compose_0`. */
     const val AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID: String = "Compose_0"
 
-    /** 自动 id 前缀；与 ArkTS 模板 `` `Compose_${index}` `` 一致。 */
+    /** Automatic id prefix. Matches the ArkTS template `` `Compose_${index}` ``. */
     const val AUTO_GENERATED_CONTROLLER_ID_PREFIX: String = "Compose_"
 
     /**
-     * 仅接受内部自增分配器可生成的规范格式：`` Compose_0 ``、`` Compose_1 ``、…。
-     * 前导零会被视为非法，避免同一个数字出现多种文本形式。
+     * Accepts only ids the in-process allocator can emit: `` Compose_0 ``, `` Compose_1 ``, ...
+     * Leading zeros are invalid, so one number cannot be written more than one way.
      */
     fun isValidControllerId(id: String): Boolean {
         if (!id.startsWith(AUTO_GENERATED_CONTROLLER_ID_PREFIX)) return false
@@ -54,8 +59,9 @@ internal object OhosComposeControllerIdContracts {
 }
 
 /**
- * 为未手写 [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id] 的 CMP 控制器分配进程内唯一的
- * `` Compose_<n> ``（**n** 从 0 单调递增）；与宿主 ArkUI 命名空间无关。
+ * Assigns a process-unique `` Compose_<n> `` to a CMP controller that does not set
+ * [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id].
+ * **n** starts at 0 and increases. The id is independent of the host ArkUI namespace.
  */
 internal object OhosComposeControllerIdAllocator {
     private val nextSuffix = atomic(0)

@@ -62,7 +62,7 @@ export class ComponentLifecycleImpl implements ComponentLifecycle, ComponentLife
   }
 
   removeObserver(observer: ComponentLifecycleObserver): void {
-    // 参考 Android Lifecycle 生命周期，移除监听时故意不发送销毁事件
+    // Refer to Android Lifecycle lifecycle, deliberately not sending destruction event when removing listening
     // we consciously decided not to send destruction events here in opposition to addObserver.
     // Our reasons for that:
     // 1. These events haven't yet happened at all. In contrast to events in addObservers, that

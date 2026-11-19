@@ -66,7 +66,7 @@ export class DensityManager {
     this.messenger.onReceive("compose.ui:Density.getColorMode", () => this.getColorMode())
     this.messenger.onReceive("compose.ui:Density.updateDpiScale", (scale: string) => this.updateDpiScale(scale))
     this.messenger.onReceive("compose.ui:Density.onConfigurationUpdate", (configStr: string) => {
-      // 收到通知后清空缓存，下次读取时会从 context 重新获取最新值
+      // Empty cache after receiving notification, retrieve latest value from context next time read
       this.lastConfig = null
       return ""
     })

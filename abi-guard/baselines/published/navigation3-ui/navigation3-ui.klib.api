@@ -1,0 +1,320 @@
+// Copyright (c) 2026 Huawei Device Co., Ltd.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <org.jetbrains.androidx.navigation3:navigation3-ui>
+abstract fun interface <#A: kotlin/Any> androidx.navigation3.scene/SceneDecoratorStrategy { // androidx.navigation3.scene/SceneDecoratorStrategy|null[0]
+    abstract fun (androidx.navigation3.scene/SceneDecoratorStrategyScope<#A>).decorateScene(androidx.navigation3.scene/Scene<#A>): androidx.navigation3.scene/Scene<#A> // androidx.navigation3.scene/SceneDecoratorStrategy.decorateScene|decorateScene@androidx.navigation3.scene.SceneDecoratorStrategyScope<1:0>(androidx.navigation3.scene.Scene<1:0>){}[0]
+}
+
+abstract fun interface <#A: kotlin/Any> androidx.navigation3.scene/SceneStrategy { // androidx.navigation3.scene/SceneStrategy|null[0]
+    abstract fun (androidx.navigation3.scene/SceneStrategyScope<#A>).calculateScene(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>): androidx.navigation3.scene/Scene<#A>? // androidx.navigation3.scene/SceneStrategy.calculateScene|calculateScene@androidx.navigation3.scene.SceneStrategyScope<1:0>(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<1:0>>){}[0]
+    open fun then(androidx.navigation3.scene/SceneStrategy<#A>): androidx.navigation3.scene/SceneStrategy<#A> // androidx.navigation3.scene/SceneStrategy.then|then(androidx.navigation3.scene.SceneStrategy<1:0>){}[0]
+}
+
+abstract interface <#A: kotlin/Any> androidx.navigation3.scene/OverlayScene : androidx.navigation3.scene/Scene<#A> { // androidx.navigation3.scene/OverlayScene|null[0]
+    abstract val overlaidEntries // androidx.navigation3.scene/OverlayScene.overlaidEntries|{}overlaidEntries[0]
+        abstract fun <get-overlaidEntries>(): kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>> // androidx.navigation3.scene/OverlayScene.overlaidEntries.<get-overlaidEntries>|<get-overlaidEntries>(){}[0]
+
+    open suspend fun onRemove() // androidx.navigation3.scene/OverlayScene.onRemove|onRemove(){}[0]
+}
+
+abstract interface <#A: kotlin/Any> androidx.navigation3.scene/Scene { // androidx.navigation3.scene/Scene|null[0]
+    abstract val content // androidx.navigation3.scene/Scene.content|{}content[0]
+        abstract fun <get-content>(): kotlin/Function2<androidx.compose.runtime/Composer, kotlin/Int, kotlin/Unit> // androidx.navigation3.scene/Scene.content.<get-content>|<get-content>(){}[0]
+    abstract val entries // androidx.navigation3.scene/Scene.entries|{}entries[0]
+        abstract fun <get-entries>(): kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>> // androidx.navigation3.scene/Scene.entries.<get-entries>|<get-entries>(){}[0]
+    abstract val key // androidx.navigation3.scene/Scene.key|{}key[0]
+        abstract fun <get-key>(): kotlin/Any // androidx.navigation3.scene/Scene.key.<get-key>|<get-key>(){}[0]
+    abstract val previousEntries // androidx.navigation3.scene/Scene.previousEntries|{}previousEntries[0]
+        abstract fun <get-previousEntries>(): kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>> // androidx.navigation3.scene/Scene.previousEntries.<get-previousEntries>|<get-previousEntries>(){}[0]
+    open val metadata // androidx.navigation3.scene/Scene.metadata|{}metadata[0]
+        open fun <get-metadata>(): kotlin.collections/Map<kotlin/String, kotlin/Any> // androidx.navigation3.scene/Scene.metadata.<get-metadata>|<get-metadata>(){}[0]
+}
+
+final class <#A: kotlin/Any> androidx.navigation3.scene/DialogSceneStrategy : androidx.navigation3.scene/SceneStrategy<#A> { // androidx.navigation3.scene/DialogSceneStrategy|null[0]
+    constructor <init>() // androidx.navigation3.scene/DialogSceneStrategy.<init>|<init>(){}[0]
+
+    final fun (androidx.navigation3.scene/SceneStrategyScope<#A>).calculateScene(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>): androidx.navigation3.scene/Scene<#A>? // androidx.navigation3.scene/DialogSceneStrategy.calculateScene|calculateScene@androidx.navigation3.scene.SceneStrategyScope<1:0>(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<1:0>>){}[0]
+
+    final object Companion { // androidx.navigation3.scene/DialogSceneStrategy.Companion|null[0]
+        final fun dialog(androidx.compose.ui.window/DialogProperties = ...): kotlin.collections/Map<kotlin/String, kotlin/Any> // androidx.navigation3.scene/DialogSceneStrategy.Companion.dialog|dialog(androidx.compose.ui.window.DialogProperties){}[0]
+
+        final object DialogKey : androidx.navigation3.runtime/NavMetadataKey<androidx.compose.ui.window/DialogProperties> // androidx.navigation3.scene/DialogSceneStrategy.Companion.DialogKey|null[0]
+    }
+}
+
+final class <#A: kotlin/Any> androidx.navigation3.scene/SceneDecoratorStrategyScope : androidx.navigation3.scene/SceneStrategyScope<#A> { // androidx.navigation3.scene/SceneDecoratorStrategyScope|null[0]
+    constructor <init>() // androidx.navigation3.scene/SceneDecoratorStrategyScope.<init>|<init>(){}[0]
+}
+
+final class <#A: kotlin/Any> androidx.navigation3.scene/SceneInfo : androidx.navigationevent/NavigationEventInfo { // androidx.navigation3.scene/SceneInfo|null[0]
+    constructor <init>(androidx.navigation3.scene/Scene<#A>) // androidx.navigation3.scene/SceneInfo.<init>|<init>(androidx.navigation3.scene.Scene<1:0>){}[0]
+
+    final val scene // androidx.navigation3.scene/SceneInfo.scene|{}scene[0]
+        final fun <get-scene>(): androidx.navigation3.scene/Scene<#A> // androidx.navigation3.scene/SceneInfo.scene.<get-scene>|<get-scene>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.navigation3.scene/SceneInfo.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.navigation3.scene/SceneInfo.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.navigation3.scene/SceneInfo.toString|toString(){}[0]
+}
+
+final class <#A: kotlin/Any> androidx.navigation3.scene/SceneState { // androidx.navigation3.scene/SceneState|null[0]
+    final val currentScene // androidx.navigation3.scene/SceneState.currentScene|{}currentScene[0]
+        final fun <get-currentScene>(): androidx.navigation3.scene/Scene<#A> // androidx.navigation3.scene/SceneState.currentScene.<get-currentScene>|<get-currentScene>(){}[0]
+    final val entries // androidx.navigation3.scene/SceneState.entries|{}entries[0]
+        final fun <get-entries>(): kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>> // androidx.navigation3.scene/SceneState.entries.<get-entries>|<get-entries>(){}[0]
+    final val overlayScenes // androidx.navigation3.scene/SceneState.overlayScenes|{}overlayScenes[0]
+        final fun <get-overlayScenes>(): kotlin.collections/List<androidx.navigation3.scene/OverlayScene<#A>> // androidx.navigation3.scene/SceneState.overlayScenes.<get-overlayScenes>|<get-overlayScenes>(){}[0]
+    final val previousScenes // androidx.navigation3.scene/SceneState.previousScenes|{}previousScenes[0]
+        final fun <get-previousScenes>(): kotlin.collections/List<androidx.navigation3.scene/Scene<#A>> // androidx.navigation3.scene/SceneState.previousScenes.<get-previousScenes>|<get-previousScenes>(){}[0]
+
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.navigation3.scene/SceneState.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.navigation3.scene/SceneState.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.navigation3.scene/SceneState.toString|toString(){}[0]
+}
+
+final class <#A: kotlin/Any> androidx.navigation3.scene/SinglePaneSceneStrategy : androidx.navigation3.scene/SceneStrategy<#A> { // androidx.navigation3.scene/SinglePaneSceneStrategy|null[0]
+    constructor <init>() // androidx.navigation3.scene/SinglePaneSceneStrategy.<init>|<init>(){}[0]
+
+    final fun (androidx.navigation3.scene/SceneStrategyScope<#A>).calculateScene(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>): androidx.navigation3.scene/Scene<#A> // androidx.navigation3.scene/SinglePaneSceneStrategy.calculateScene|calculateScene@androidx.navigation3.scene.SceneStrategyScope<1:0>(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<1:0>>){}[0]
+}
+
+final class <#A: kotlin/Any> androidx.navigation3.splitmode/TwoPaneSceneStrategy : androidx.navigation3.scene/SceneStrategy<#A> { // androidx.navigation3.splitmode/TwoPaneSceneStrategy|null[0]
+    constructor <init>(androidx.navigation3.splitmode/SplitModeConfig, androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, kotlin/Boolean = ..., kotlin/Boolean = ...) // androidx.navigation3.splitmode/TwoPaneSceneStrategy.<init>|<init>(androidx.navigation3.splitmode.SplitModeConfig;androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;kotlin.Boolean;kotlin.Boolean){}[0]
+
+    final fun (androidx.navigation3.scene/SceneStrategyScope<#A>).calculateScene(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>): androidx.navigation3.scene/Scene<#A>? // androidx.navigation3.splitmode/TwoPaneSceneStrategy.calculateScene|calculateScene@androidx.navigation3.scene.SceneStrategyScope<1:0>(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<1:0>>){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.navigation3.splitmode/TwoPaneSceneStrategy.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.navigation3.splitmode/TwoPaneSceneStrategy.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.navigation3.splitmode/TwoPaneSceneStrategy.toString|toString(){}[0]
+}
+
+final class androidx.navigation3.splitmode/SplitDividerColor { // androidx.navigation3.splitmode/SplitDividerColor|null[0]
+    constructor <init>(androidx.compose.ui.graphics/Color? = ..., androidx.compose.ui.graphics/Color? = ...) // androidx.navigation3.splitmode/SplitDividerColor.<init>|<init>(androidx.compose.ui.graphics.Color?;androidx.compose.ui.graphics.Color?){}[0]
+
+    final val dark // androidx.navigation3.splitmode/SplitDividerColor.dark|{}dark[0]
+        final fun <get-dark>(): androidx.compose.ui.graphics/Color? // androidx.navigation3.splitmode/SplitDividerColor.dark.<get-dark>|<get-dark>(){}[0]
+    final val light // androidx.navigation3.splitmode/SplitDividerColor.light|{}light[0]
+        final fun <get-light>(): androidx.compose.ui.graphics/Color? // androidx.navigation3.splitmode/SplitDividerColor.light.<get-light>|<get-light>(){}[0]
+
+    final fun component1(): androidx.compose.ui.graphics/Color? // androidx.navigation3.splitmode/SplitDividerColor.component1|component1(){}[0]
+    final fun component2(): androidx.compose.ui.graphics/Color? // androidx.navigation3.splitmode/SplitDividerColor.component2|component2(){}[0]
+    final fun copy(androidx.compose.ui.graphics/Color? = ..., androidx.compose.ui.graphics/Color? = ...): androidx.navigation3.splitmode/SplitDividerColor // androidx.navigation3.splitmode/SplitDividerColor.copy|copy(androidx.compose.ui.graphics.Color?;androidx.compose.ui.graphics.Color?){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.navigation3.splitmode/SplitDividerColor.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.navigation3.splitmode/SplitDividerColor.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.navigation3.splitmode/SplitDividerColor.toString|toString(){}[0]
+}
+
+final class androidx.navigation3.splitmode/SplitModeConfig { // androidx.navigation3.splitmode/SplitModeConfig|null[0]
+    constructor <init>(kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/String? = ..., kotlin.collections/List<kotlin/String> = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., androidx.navigation3.splitmode/SplitPaneOptions = ..., androidx.navigation3.splitmode/SplitPaneOptions = ..., kotlin/String? = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., androidx.navigation3.splitmode/SplitDividerColor? = ..., kotlin/Int = ..., kotlin/String? = ..., kotlin.collections/List<kotlin/String> = ..., kotlin.collections/List<androidx.navigation3.splitmode/SplitModePagePair> = ...) // androidx.navigation3.splitmode/SplitModeConfig.<init>|<init>(kotlin.Boolean;kotlin.Boolean;kotlin.String?;kotlin.collections.List<kotlin.String>;kotlin.Boolean;kotlin.Boolean;androidx.navigation3.splitmode.SplitPaneOptions;androidx.navigation3.splitmode.SplitPaneOptions;kotlin.String?;kotlin.Boolean;kotlin.Boolean;androidx.navigation3.splitmode.SplitDividerColor?;kotlin.Int;kotlin.String?;kotlin.collections.List<kotlin.String>;kotlin.collections.List<androidx.navigation3.splitmode.SplitModePagePair>){}[0]
+
+    final val disableDivider // androidx.navigation3.splitmode/SplitModeConfig.disableDivider|{}disableDivider[0]
+        final fun <get-disableDivider>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.disableDivider.<get-disableDivider>|<get-disableDivider>(){}[0]
+    final val disablePlaceholder // androidx.navigation3.splitmode/SplitModeConfig.disablePlaceholder|{}disablePlaceholder[0]
+        final fun <get-disablePlaceholder>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.disablePlaceholder.<get-disablePlaceholder>|<get-disablePlaceholder>(){}[0]
+    final val enableReducedContainerSize // androidx.navigation3.splitmode/SplitModeConfig.enableReducedContainerSize|{}enableReducedContainerSize[0]
+        final fun <get-enableReducedContainerSize>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.enableReducedContainerSize.<get-enableReducedContainerSize>|<get-enableReducedContainerSize>(){}[0]
+    final val enableSquareWindowSplit // androidx.navigation3.splitmode/SplitModeConfig.enableSquareWindowSplit|{}enableSquareWindowSplit[0]
+        final fun <get-enableSquareWindowSplit>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.enableSquareWindowSplit.<get-enableSquareWindowSplit>|<get-enableSquareWindowSplit>(){}[0]
+    final val enableWideWindowSplit // androidx.navigation3.splitmode/SplitModeConfig.enableWideWindowSplit|{}enableWideWindowSplit[0]
+        final fun <get-enableWideWindowSplit>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.enableWideWindowSplit.<get-enableWideWindowSplit>|<get-enableWideWindowSplit>(){}[0]
+    final val fullScreenPages // androidx.navigation3.splitmode/SplitModeConfig.fullScreenPages|{}fullScreenPages[0]
+        final fun <get-fullScreenPages>(): kotlin.collections/List<kotlin/String> // androidx.navigation3.splitmode/SplitModeConfig.fullScreenPages.<get-fullScreenPages>|<get-fullScreenPages>(){}[0]
+    final val homeNavigationId // androidx.navigation3.splitmode/SplitModeConfig.homeNavigationId|{}homeNavigationId[0]
+        final fun <get-homeNavigationId>(): kotlin/String? // androidx.navigation3.splitmode/SplitModeConfig.homeNavigationId.<get-homeNavigationId>|<get-homeNavigationId>(){}[0]
+    final val homePage // androidx.navigation3.splitmode/SplitModeConfig.homePage|{}homePage[0]
+        final fun <get-homePage>(): kotlin/String? // androidx.navigation3.splitmode/SplitModeConfig.homePage.<get-homePage>|<get-homePage>(){}[0]
+    final val mode // androidx.navigation3.splitmode/SplitModeConfig.mode|{}mode[0]
+        final fun <get-mode>(): kotlin/Int // androidx.navigation3.splitmode/SplitModeConfig.mode.<get-mode>|<get-mode>(){}[0]
+    final val pagePairs // androidx.navigation3.splitmode/SplitModeConfig.pagePairs|{}pagePairs[0]
+        final fun <get-pagePairs>(): kotlin.collections/List<androidx.navigation3.splitmode/SplitModePagePair> // androidx.navigation3.splitmode/SplitModeConfig.pagePairs.<get-pagePairs>|<get-pagePairs>(){}[0]
+    final val relatedPage // androidx.navigation3.splitmode/SplitModeConfig.relatedPage|{}relatedPage[0]
+        final fun <get-relatedPage>(): kotlin/String? // androidx.navigation3.splitmode/SplitModeConfig.relatedPage.<get-relatedPage>|<get-relatedPage>(){}[0]
+    final val splitDividerColor // androidx.navigation3.splitmode/SplitModeConfig.splitDividerColor|{}splitDividerColor[0]
+        final fun <get-splitDividerColor>(): androidx.navigation3.splitmode/SplitDividerColor? // androidx.navigation3.splitmode/SplitModeConfig.splitDividerColor.<get-splitDividerColor>|<get-splitDividerColor>(){}[0]
+    final val squareSplit // androidx.navigation3.splitmode/SplitModeConfig.squareSplit|{}squareSplit[0]
+        final fun <get-squareSplit>(): androidx.navigation3.splitmode/SplitPaneOptions // androidx.navigation3.splitmode/SplitModeConfig.squareSplit.<get-squareSplit>|<get-squareSplit>(){}[0]
+    final val supportLandscapeFullscreen // androidx.navigation3.splitmode/SplitModeConfig.supportLandscapeFullscreen|{}supportLandscapeFullscreen[0]
+        final fun <get-supportLandscapeFullscreen>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.supportLandscapeFullscreen.<get-supportLandscapeFullscreen>|<get-supportLandscapeFullscreen>(){}[0]
+    final val transPages // androidx.navigation3.splitmode/SplitModeConfig.transPages|{}transPages[0]
+        final fun <get-transPages>(): kotlin.collections/List<kotlin/String> // androidx.navigation3.splitmode/SplitModeConfig.transPages.<get-transPages>|<get-transPages>(){}[0]
+    final val wideSplit // androidx.navigation3.splitmode/SplitModeConfig.wideSplit|{}wideSplit[0]
+        final fun <get-wideSplit>(): androidx.navigation3.splitmode/SplitPaneOptions // androidx.navigation3.splitmode/SplitModeConfig.wideSplit.<get-wideSplit>|<get-wideSplit>(){}[0]
+
+    final fun component1(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.component1|component1(){}[0]
+    final fun component10(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.component10|component10(){}[0]
+    final fun component11(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.component11|component11(){}[0]
+    final fun component12(): androidx.navigation3.splitmode/SplitDividerColor? // androidx.navigation3.splitmode/SplitModeConfig.component12|component12(){}[0]
+    final fun component13(): kotlin/Int // androidx.navigation3.splitmode/SplitModeConfig.component13|component13(){}[0]
+    final fun component14(): kotlin/String? // androidx.navigation3.splitmode/SplitModeConfig.component14|component14(){}[0]
+    final fun component15(): kotlin.collections/List<kotlin/String> // androidx.navigation3.splitmode/SplitModeConfig.component15|component15(){}[0]
+    final fun component16(): kotlin.collections/List<androidx.navigation3.splitmode/SplitModePagePair> // androidx.navigation3.splitmode/SplitModeConfig.component16|component16(){}[0]
+    final fun component2(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.component2|component2(){}[0]
+    final fun component3(): kotlin/String? // androidx.navigation3.splitmode/SplitModeConfig.component3|component3(){}[0]
+    final fun component4(): kotlin.collections/List<kotlin/String> // androidx.navigation3.splitmode/SplitModeConfig.component4|component4(){}[0]
+    final fun component5(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.component5|component5(){}[0]
+    final fun component6(): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.component6|component6(){}[0]
+    final fun component7(): androidx.navigation3.splitmode/SplitPaneOptions // androidx.navigation3.splitmode/SplitModeConfig.component7|component7(){}[0]
+    final fun component8(): androidx.navigation3.splitmode/SplitPaneOptions // androidx.navigation3.splitmode/SplitModeConfig.component8|component8(){}[0]
+    final fun component9(): kotlin/String? // androidx.navigation3.splitmode/SplitModeConfig.component9|component9(){}[0]
+    final fun copy(kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/String? = ..., kotlin.collections/List<kotlin/String> = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., androidx.navigation3.splitmode/SplitPaneOptions = ..., androidx.navigation3.splitmode/SplitPaneOptions = ..., kotlin/String? = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., androidx.navigation3.splitmode/SplitDividerColor? = ..., kotlin/Int = ..., kotlin/String? = ..., kotlin.collections/List<kotlin/String> = ..., kotlin.collections/List<androidx.navigation3.splitmode/SplitModePagePair> = ...): androidx.navigation3.splitmode/SplitModeConfig // androidx.navigation3.splitmode/SplitModeConfig.copy|copy(kotlin.Boolean;kotlin.Boolean;kotlin.String?;kotlin.collections.List<kotlin.String>;kotlin.Boolean;kotlin.Boolean;androidx.navigation3.splitmode.SplitPaneOptions;androidx.navigation3.splitmode.SplitPaneOptions;kotlin.String?;kotlin.Boolean;kotlin.Boolean;androidx.navigation3.splitmode.SplitDividerColor?;kotlin.Int;kotlin.String?;kotlin.collections.List<kotlin.String>;kotlin.collections.List<androidx.navigation3.splitmode.SplitModePagePair>){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.navigation3.splitmode/SplitModeConfig.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.navigation3.splitmode/SplitModeConfig.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.navigation3.splitmode/SplitModeConfig.toString|toString(){}[0]
+
+    final object Companion { // androidx.navigation3.splitmode/SplitModeConfig.Companion|null[0]
+        final const val ASPECT_RATIO_THRESHOLD // androidx.navigation3.splitmode/SplitModeConfig.Companion.ASPECT_RATIO_THRESHOLD|{}ASPECT_RATIO_THRESHOLD[0]
+            final fun <get-ASPECT_RATIO_THRESHOLD>(): kotlin/Float // androidx.navigation3.splitmode/SplitModeConfig.Companion.ASPECT_RATIO_THRESHOLD.<get-ASPECT_RATIO_THRESHOLD>|<get-ASPECT_RATIO_THRESHOLD>(){}[0]
+        final const val MODE_NAVIGATION // androidx.navigation3.splitmode/SplitModeConfig.Companion.MODE_NAVIGATION|{}MODE_NAVIGATION[0]
+            final fun <get-MODE_NAVIGATION>(): kotlin/Int // androidx.navigation3.splitmode/SplitModeConfig.Companion.MODE_NAVIGATION.<get-MODE_NAVIGATION>|<get-MODE_NAVIGATION>(){}[0]
+        final const val MODE_SHOPPING // androidx.navigation3.splitmode/SplitModeConfig.Companion.MODE_SHOPPING|{}MODE_SHOPPING[0]
+            final fun <get-MODE_SHOPPING>(): kotlin/Int // androidx.navigation3.splitmode/SplitModeConfig.Companion.MODE_SHOPPING.<get-MODE_SHOPPING>|<get-MODE_SHOPPING>(){}[0]
+        final const val SPLIT_RATIO // androidx.navigation3.splitmode/SplitModeConfig.Companion.SPLIT_RATIO|{}SPLIT_RATIO[0]
+            final fun <get-SPLIT_RATIO>(): kotlin/Float // androidx.navigation3.splitmode/SplitModeConfig.Companion.SPLIT_RATIO.<get-SPLIT_RATIO>|<get-SPLIT_RATIO>(){}[0]
+
+        final val Disabled // androidx.navigation3.splitmode/SplitModeConfig.Companion.Disabled|{}Disabled[0]
+            final fun <get-Disabled>(): androidx.navigation3.splitmode/SplitModeConfig // androidx.navigation3.splitmode/SplitModeConfig.Companion.Disabled.<get-Disabled>|<get-Disabled>(){}[0]
+        final val HEIGHT_THRESHOLD // androidx.navigation3.splitmode/SplitModeConfig.Companion.HEIGHT_THRESHOLD|{}HEIGHT_THRESHOLD[0]
+            final fun <get-HEIGHT_THRESHOLD>(): androidx.compose.ui.unit/Dp // androidx.navigation3.splitmode/SplitModeConfig.Companion.HEIGHT_THRESHOLD.<get-HEIGHT_THRESHOLD>|<get-HEIGHT_THRESHOLD>(){}[0]
+        final val WIDTH_THRESHOLD // androidx.navigation3.splitmode/SplitModeConfig.Companion.WIDTH_THRESHOLD|{}WIDTH_THRESHOLD[0]
+            final fun <get-WIDTH_THRESHOLD>(): androidx.compose.ui.unit/Dp // androidx.navigation3.splitmode/SplitModeConfig.Companion.WIDTH_THRESHOLD.<get-WIDTH_THRESHOLD>|<get-WIDTH_THRESHOLD>(){}[0]
+    }
+}
+
+final class androidx.navigation3.splitmode/SplitModePagePair { // androidx.navigation3.splitmode/SplitModePagePair|null[0]
+    constructor <init>(kotlin/String, kotlin/String) // androidx.navigation3.splitmode/SplitModePagePair.<init>|<init>(kotlin.String;kotlin.String){}[0]
+
+    final val from // androidx.navigation3.splitmode/SplitModePagePair.from|{}from[0]
+        final fun <get-from>(): kotlin/String // androidx.navigation3.splitmode/SplitModePagePair.from.<get-from>|<get-from>(){}[0]
+    final val to // androidx.navigation3.splitmode/SplitModePagePair.to|{}to[0]
+        final fun <get-to>(): kotlin/String // androidx.navigation3.splitmode/SplitModePagePair.to.<get-to>|<get-to>(){}[0]
+
+    final fun component1(): kotlin/String // androidx.navigation3.splitmode/SplitModePagePair.component1|component1(){}[0]
+    final fun component2(): kotlin/String // androidx.navigation3.splitmode/SplitModePagePair.component2|component2(){}[0]
+    final fun copy(kotlin/String = ..., kotlin/String = ...): androidx.navigation3.splitmode/SplitModePagePair // androidx.navigation3.splitmode/SplitModePagePair.copy|copy(kotlin.String;kotlin.String){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.navigation3.splitmode/SplitModePagePair.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.navigation3.splitmode/SplitModePagePair.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.navigation3.splitmode/SplitModePagePair.toString|toString(){}[0]
+
+    final object Companion { // androidx.navigation3.splitmode/SplitModePagePair.Companion|null[0]
+        final const val WILDCARD // androidx.navigation3.splitmode/SplitModePagePair.Companion.WILDCARD|{}WILDCARD[0]
+            final fun <get-WILDCARD>(): kotlin/String // androidx.navigation3.splitmode/SplitModePagePair.Companion.WILDCARD.<get-WILDCARD>|<get-WILDCARD>(){}[0]
+    }
+}
+
+final class androidx.navigation3.splitmode/SplitPaneOptions { // androidx.navigation3.splitmode/SplitPaneOptions|null[0]
+    constructor <init>(kotlin/Float = ..., kotlin/Boolean = ...) // androidx.navigation3.splitmode/SplitPaneOptions.<init>|<init>(kotlin.Float;kotlin.Boolean){}[0]
+
+    final val isDraggable // androidx.navigation3.splitmode/SplitPaneOptions.isDraggable|{}isDraggable[0]
+        final fun <get-isDraggable>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitPaneOptions.isDraggable.<get-isDraggable>|<get-isDraggable>(){}[0]
+    final val ratio // androidx.navigation3.splitmode/SplitPaneOptions.ratio|{}ratio[0]
+        final fun <get-ratio>(): kotlin/Float // androidx.navigation3.splitmode/SplitPaneOptions.ratio.<get-ratio>|<get-ratio>(){}[0]
+
+    final fun component1(): kotlin/Float // androidx.navigation3.splitmode/SplitPaneOptions.component1|component1(){}[0]
+    final fun component2(): kotlin/Boolean // androidx.navigation3.splitmode/SplitPaneOptions.component2|component2(){}[0]
+    final fun copy(kotlin/Float = ..., kotlin/Boolean = ...): androidx.navigation3.splitmode/SplitPaneOptions // androidx.navigation3.splitmode/SplitPaneOptions.copy|copy(kotlin.Float;kotlin.Boolean){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.navigation3.splitmode/SplitPaneOptions.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.navigation3.splitmode/SplitPaneOptions.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.navigation3.splitmode/SplitPaneOptions.toString|toString(){}[0]
+}
+
+open class <#A: kotlin/Any> androidx.navigation3.scene/SceneStrategyScope { // androidx.navigation3.scene/SceneStrategyScope|null[0]
+    constructor <init>() // androidx.navigation3.scene/SceneStrategyScope.<init>|<init>(){}[0]
+
+    final val onBack // androidx.navigation3.scene/SceneStrategyScope.onBack|{}onBack[0]
+        final fun <get-onBack>(): kotlin/Function0<kotlin/Unit> // androidx.navigation3.scene/SceneStrategyScope.onBack.<get-onBack>|<get-onBack>(){}[0]
+}
+
+final object androidx.navigation3.splitmode/SplitMode { // androidx.navigation3.splitmode/SplitMode|null[0]
+    final val config // androidx.navigation3.splitmode/SplitMode.config|{}config[0]
+        final fun <get-config>(): androidx.navigation3.splitmode/SplitModeConfig // androidx.navigation3.splitmode/SplitMode.config.<get-config>|<get-config>(){}[0]
+    final val isEnabled // androidx.navigation3.splitmode/SplitMode.isEnabled|{}isEnabled[0]
+        final fun <get-isEnabled>(): kotlin/Boolean // androidx.navigation3.splitmode/SplitMode.isEnabled.<get-isEnabled>|<get-isEnabled>(){}[0]
+}
+
+final object androidx.navigation3.splitmode/SplitModeConfigLoader { // androidx.navigation3.splitmode/SplitModeConfigLoader|null[0]
+    final fun loadFromFile(kotlin/String = ...): androidx.navigation3.splitmode/SplitModeConfig? // androidx.navigation3.splitmode/SplitModeConfigLoader.loadFromFile|loadFromFile(kotlin.String){}[0]
+}
+
+final object androidx.navigation3.ui/NavDisplay { // androidx.navigation3.ui/NavDisplay|null[0]
+    final fun popTransitionSpec(kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<*>>, androidx.compose.animation/ContentTransform?>): kotlin.collections/Map<kotlin/String, kotlin/Any> // androidx.navigation3.ui/NavDisplay.popTransitionSpec|popTransitionSpec(kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<*>>,androidx.compose.animation.ContentTransform?>){}[0]
+    final fun predictivePopTransitionSpec(kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<*>>, kotlin/Int, androidx.compose.animation/ContentTransform?>): kotlin.collections/Map<kotlin/String, kotlin/Any> // androidx.navigation3.ui/NavDisplay.predictivePopTransitionSpec|predictivePopTransitionSpec(kotlin.Function2<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<*>>,kotlin.Int,androidx.compose.animation.ContentTransform?>){}[0]
+    final fun transitionSpec(kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<*>>, androidx.compose.animation/ContentTransform?>): kotlin.collections/Map<kotlin/String, kotlin/Any> // androidx.navigation3.ui/NavDisplay.transitionSpec|transitionSpec(kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<*>>,androidx.compose.animation.ContentTransform?>){}[0]
+
+    final object PopTransitionKey : androidx.navigation3.runtime/NavMetadataKey<kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<*>>, androidx.compose.animation/ContentTransform>> // androidx.navigation3.ui/NavDisplay.PopTransitionKey|null[0]
+
+    final object PredictivePopTransitionKey : androidx.navigation3.runtime/NavMetadataKey<kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<*>>, kotlin/Int, androidx.compose.animation/ContentTransform?>> // androidx.navigation3.ui/NavDisplay.PredictivePopTransitionKey|null[0]
+
+    final object TransitionKey : androidx.navigation3.runtime/NavMetadataKey<kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<*>>, androidx.compose.animation/ContentTransform>> // androidx.navigation3.ui/NavDisplay.TransitionKey|null[0]
+}
+
+final val androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy$stableprop // androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy$stableprop|#static{}androidx_navigation3_scene_DialogSceneStrategy$stableprop[0]
+final val androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy_Companion_DialogKey$stableprop // androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy_Companion_DialogKey$stableprop|#static{}androidx_navigation3_scene_DialogSceneStrategy_Companion_DialogKey$stableprop[0]
+final val androidx.navigation3.scene/androidx_navigation3_scene_SceneDecoratorStrategyScope$stableprop // androidx.navigation3.scene/androidx_navigation3_scene_SceneDecoratorStrategyScope$stableprop|#static{}androidx_navigation3_scene_SceneDecoratorStrategyScope$stableprop[0]
+final val androidx.navigation3.scene/androidx_navigation3_scene_SceneInfo$stableprop // androidx.navigation3.scene/androidx_navigation3_scene_SceneInfo$stableprop|#static{}androidx_navigation3_scene_SceneInfo$stableprop[0]
+final val androidx.navigation3.scene/androidx_navigation3_scene_SceneState$stableprop // androidx.navigation3.scene/androidx_navigation3_scene_SceneState$stableprop|#static{}androidx_navigation3_scene_SceneState$stableprop[0]
+final val androidx.navigation3.scene/androidx_navigation3_scene_SceneStrategyScope$stableprop // androidx.navigation3.scene/androidx_navigation3_scene_SceneStrategyScope$stableprop|#static{}androidx_navigation3_scene_SceneStrategyScope$stableprop[0]
+final val androidx.navigation3.scene/androidx_navigation3_scene_SinglePaneSceneStrategy$stableprop // androidx.navigation3.scene/androidx_navigation3_scene_SinglePaneSceneStrategy$stableprop|#static{}androidx_navigation3_scene_SinglePaneSceneStrategy$stableprop[0]
+final val androidx.navigation3.splitmode/LocalRelatedPageKeyResolver // androidx.navigation3.splitmode/LocalRelatedPageKeyResolver|{}LocalRelatedPageKeyResolver[0]
+    final fun <get-LocalRelatedPageKeyResolver>(): androidx.compose.runtime/ProvidableCompositionLocal<kotlin/Function1<kotlin/String, androidx.navigation3.runtime/NavKey?>?> // androidx.navigation3.splitmode/LocalRelatedPageKeyResolver.<get-LocalRelatedPageKeyResolver>|<get-LocalRelatedPageKeyResolver>(){}[0]
+final val androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitDividerColor$stableprop // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitDividerColor$stableprop|#static{}androidx_navigation3_splitmode_SplitDividerColor$stableprop[0]
+final val androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitMode$stableprop // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitMode$stableprop|#static{}androidx_navigation3_splitmode_SplitMode$stableprop[0]
+final val androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfig$stableprop // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfig$stableprop|#static{}androidx_navigation3_splitmode_SplitModeConfig$stableprop[0]
+final val androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfigLoader$stableprop // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfigLoader$stableprop|#static{}androidx_navigation3_splitmode_SplitModeConfigLoader$stableprop[0]
+final val androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModePagePair$stableprop // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModePagePair$stableprop|#static{}androidx_navigation3_splitmode_SplitModePagePair$stableprop[0]
+final val androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitPaneOptions$stableprop // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitPaneOptions$stableprop|#static{}androidx_navigation3_splitmode_SplitPaneOptions$stableprop[0]
+final val androidx.navigation3.splitmode/androidx_navigation3_splitmode_TwoPaneSceneStrategy$stableprop // androidx.navigation3.splitmode/androidx_navigation3_splitmode_TwoPaneSceneStrategy$stableprop|#static{}androidx_navigation3_splitmode_TwoPaneSceneStrategy$stableprop[0]
+final val androidx.navigation3.ui/LocalNavAnimatedContentScope // androidx.navigation3.ui/LocalNavAnimatedContentScope|{}LocalNavAnimatedContentScope[0]
+    final fun <get-LocalNavAnimatedContentScope>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.animation/AnimatedContentScope> // androidx.navigation3.ui/LocalNavAnimatedContentScope.<get-LocalNavAnimatedContentScope>|<get-LocalNavAnimatedContentScope>(){}[0]
+final val androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay$stableprop // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay$stableprop|#static{}androidx_navigation3_ui_NavDisplay$stableprop[0]
+final val androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PopTransitionKey$stableprop // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PopTransitionKey$stableprop|#static{}androidx_navigation3_ui_NavDisplay_PopTransitionKey$stableprop[0]
+final val androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PredictivePopTransitionKey$stableprop // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PredictivePopTransitionKey$stableprop|#static{}androidx_navigation3_ui_NavDisplay_PredictivePopTransitionKey$stableprop[0]
+final val androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_TransitionKey$stableprop // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_TransitionKey$stableprop|#static{}androidx_navigation3_ui_NavDisplay_TransitionKey$stableprop[0]
+
+final fun <#A: kotlin/Any> androidx.navigation3.scene/rememberSceneState(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>, androidx.navigation3.scene/SceneStrategy<#A>, kotlin/Function0<kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int): androidx.navigation3.scene/SceneState<#A> // androidx.navigation3.scene/rememberSceneState|rememberSceneState(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<0:0>>;androidx.navigation3.scene.SceneStrategy<0:0>;kotlin.Function0<kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.scene/rememberSceneState(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>, kotlin.collections/List<androidx.navigation3.scene/SceneStrategy<#A>>, kotlin.collections/List<androidx.navigation3.scene/SceneDecoratorStrategy<#A>>?, androidx.compose.animation/SharedTransitionScope?, kotlin/Function0<kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int): androidx.navigation3.scene/SceneState<#A> // androidx.navigation3.scene/rememberSceneState|rememberSceneState(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<0:0>>;kotlin.collections.List<androidx.navigation3.scene.SceneStrategy<0:0>>;kotlin.collections.List<androidx.navigation3.scene.SceneDecoratorStrategy<0:0>>?;androidx.compose.animation.SharedTransitionScope?;kotlin.Function0<kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.splitmode/rememberSplitModeSceneStrategy(androidx.navigation3.splitmode/SplitModeConfig?, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int): androidx.navigation3.scene/SceneStrategy<#A> // androidx.navigation3.splitmode/rememberSplitModeSceneStrategy|rememberSplitModeSceneStrategy(androidx.navigation3.splitmode.SplitModeConfig?;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.splitmode/rememberSplitModeSceneStrategy(androidx.navigation3.splitmode/SplitModeConfig?, androidx.compose.ui.unit/Dp, androidx.compose.ui.unit/Dp, kotlin/Boolean, kotlin/Boolean, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int): androidx.navigation3.scene/SceneStrategy<#A> // androidx.navigation3.splitmode/rememberSplitModeSceneStrategy|rememberSplitModeSceneStrategy(androidx.navigation3.splitmode.SplitModeConfig?;androidx.compose.ui.unit.Dp;androidx.compose.ui.unit.Dp;kotlin.Boolean;kotlin.Boolean;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/NavDisplay(androidx.navigation3.scene/SceneState<#A>, androidx.navigationevent.compose/NavigationEventState<androidx.navigation3.scene/SceneInfo<#A>>, androidx.compose.ui/Modifier?, androidx.compose.ui/Alignment?, androidx.compose.animation/SizeTransform?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, kotlin/Int, androidx.compose.animation/ContentTransform>?, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int) // androidx.navigation3.ui/NavDisplay|NavDisplay(androidx.navigation3.scene.SceneState<0:0>;androidx.navigationevent.compose.NavigationEventState<androidx.navigation3.scene.SceneInfo<0:0>>;androidx.compose.ui.Modifier?;androidx.compose.ui.Alignment?;androidx.compose.animation.SizeTransform?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function2<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,kotlin.Int,androidx.compose.animation.ContentTransform>?;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/NavDisplay(kotlin.collections/List<#A>, androidx.compose.ui/Modifier?, androidx.compose.ui/Alignment?, kotlin/Function0<kotlin/Unit>?, kotlin.collections/List<androidx.navigation3.runtime/NavEntryDecorator<#A>>?, androidx.navigation3.scene/SceneStrategy<#A>?, androidx.compose.animation/SizeTransform?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, kotlin/Int, androidx.compose.animation/ContentTransform>?, kotlin/Function1<#A, androidx.navigation3.runtime/NavEntry<#A>>, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int, kotlin/Int) // androidx.navigation3.ui/NavDisplay|NavDisplay(kotlin.collections.List<0:0>;androidx.compose.ui.Modifier?;androidx.compose.ui.Alignment?;kotlin.Function0<kotlin.Unit>?;kotlin.collections.List<androidx.navigation3.runtime.NavEntryDecorator<0:0>>?;androidx.navigation3.scene.SceneStrategy<0:0>?;androidx.compose.animation.SizeTransform?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function2<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,kotlin.Int,androidx.compose.animation.ContentTransform>?;kotlin.Function1<0:0,androidx.navigation3.runtime.NavEntry<0:0>>;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/NavDisplay(kotlin.collections/List<#A>, androidx.compose.ui/Modifier?, androidx.compose.ui/Alignment?, kotlin/Function0<kotlin/Unit>?, kotlin.collections/List<androidx.navigation3.runtime/NavEntryDecorator<#A>>?, kotlin.collections/List<androidx.navigation3.scene/SceneStrategy<#A>>?, kotlin.collections/List<androidx.navigation3.scene/SceneDecoratorStrategy<#A>>?, androidx.compose.animation/SharedTransitionScope?, androidx.compose.animation/SizeTransform?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, kotlin/Int, androidx.compose.animation/ContentTransform>?, kotlin/Function1<#A, androidx.navigation3.runtime/NavEntry<#A>>, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int, kotlin/Int) // androidx.navigation3.ui/NavDisplay|NavDisplay(kotlin.collections.List<0:0>;androidx.compose.ui.Modifier?;androidx.compose.ui.Alignment?;kotlin.Function0<kotlin.Unit>?;kotlin.collections.List<androidx.navigation3.runtime.NavEntryDecorator<0:0>>?;kotlin.collections.List<androidx.navigation3.scene.SceneStrategy<0:0>>?;kotlin.collections.List<androidx.navigation3.scene.SceneDecoratorStrategy<0:0>>?;androidx.compose.animation.SharedTransitionScope?;androidx.compose.animation.SizeTransform?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function2<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,kotlin.Int,androidx.compose.animation.ContentTransform>?;kotlin.Function1<0:0,androidx.navigation3.runtime.NavEntry<0:0>>;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/NavDisplay(kotlin.collections/List<#A>, kotlin/String?, androidx.compose.ui/Modifier?, androidx.compose.ui/Alignment?, kotlin/Function0<kotlin/Unit>?, kotlin.collections/List<androidx.navigation3.runtime/NavEntryDecorator<#A>>?, kotlin.collections/List<androidx.navigation3.scene/SceneStrategy<#A>>?, kotlin.collections/List<androidx.navigation3.scene/SceneDecoratorStrategy<#A>>?, androidx.compose.animation/SharedTransitionScope?, androidx.compose.animation/SizeTransform?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, kotlin/Int, androidx.compose.animation/ContentTransform>?, kotlin/Function1<#A, androidx.navigation3.runtime/NavEntry<#A>>, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int, kotlin/Int) // androidx.navigation3.ui/NavDisplay|NavDisplay(kotlin.collections.List<0:0>;kotlin.String?;androidx.compose.ui.Modifier?;androidx.compose.ui.Alignment?;kotlin.Function0<kotlin.Unit>?;kotlin.collections.List<androidx.navigation3.runtime.NavEntryDecorator<0:0>>?;kotlin.collections.List<androidx.navigation3.scene.SceneStrategy<0:0>>?;kotlin.collections.List<androidx.navigation3.scene.SceneDecoratorStrategy<0:0>>?;androidx.compose.animation.SharedTransitionScope?;androidx.compose.animation.SizeTransform?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function2<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,kotlin.Int,androidx.compose.animation.ContentTransform>?;kotlin.Function1<0:0,androidx.navigation3.runtime.NavEntry<0:0>>;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/NavDisplay(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>, androidx.compose.ui/Modifier?, androidx.compose.ui/Alignment?, androidx.navigation3.scene/SceneStrategy<#A>?, androidx.compose.animation/SizeTransform?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, kotlin/Int, androidx.compose.animation/ContentTransform>?, kotlin/Function0<kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int) // androidx.navigation3.ui/NavDisplay|NavDisplay(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<0:0>>;androidx.compose.ui.Modifier?;androidx.compose.ui.Alignment?;androidx.navigation3.scene.SceneStrategy<0:0>?;androidx.compose.animation.SizeTransform?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function2<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,kotlin.Int,androidx.compose.animation.ContentTransform>?;kotlin.Function0<kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/NavDisplay(kotlin.collections/List<androidx.navigation3.runtime/NavEntry<#A>>, androidx.compose.ui/Modifier?, androidx.compose.ui/Alignment?, kotlin.collections/List<androidx.navigation3.scene/SceneStrategy<#A>>?, kotlin.collections/List<androidx.navigation3.scene/SceneDecoratorStrategy<#A>>?, androidx.compose.animation/SharedTransitionScope?, androidx.compose.animation/SizeTransform?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform>?, kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, kotlin/Int, androidx.compose.animation/ContentTransform>?, kotlin/Function0<kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int, kotlin/Int) // androidx.navigation3.ui/NavDisplay|NavDisplay(kotlin.collections.List<androidx.navigation3.runtime.NavEntry<0:0>>;androidx.compose.ui.Modifier?;androidx.compose.ui.Alignment?;kotlin.collections.List<androidx.navigation3.scene.SceneStrategy<0:0>>?;kotlin.collections.List<androidx.navigation3.scene.SceneDecoratorStrategy<0:0>>?;androidx.compose.animation.SharedTransitionScope?;androidx.compose.animation.SizeTransform?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function1<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,androidx.compose.animation.ContentTransform>?;kotlin.Function2<androidx.compose.animation.AnimatedContentTransitionScope<androidx.navigation3.scene.Scene<0:0>>,kotlin.Int,androidx.compose.animation.ContentTransform>?;kotlin.Function0<kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int;kotlin.Int){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/defaultPopTransitionSpec(): kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform> // androidx.navigation3.ui/defaultPopTransitionSpec|defaultPopTransitionSpec(){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/defaultPredictivePopTransitionSpec(): kotlin/Function2<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, kotlin/Int, androidx.compose.animation/ContentTransform> // androidx.navigation3.ui/defaultPredictivePopTransitionSpec|defaultPredictivePopTransitionSpec(){0§<kotlin.Any>}[0]
+final fun <#A: kotlin/Any> androidx.navigation3.ui/defaultTransitionSpec(): kotlin/Function1<androidx.compose.animation/AnimatedContentTransitionScope<androidx.navigation3.scene/Scene<#A>>, androidx.compose.animation/ContentTransform> // androidx.navigation3.ui/defaultTransitionSpec|defaultTransitionSpec(){0§<kotlin.Any>}[0]
+final fun androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy$stableprop_getter(): kotlin/Int // androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy$stableprop_getter|androidx_navigation3_scene_DialogSceneStrategy$stableprop_getter(){}[0]
+final fun androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy_Companion_DialogKey$stableprop_getter(): kotlin/Int // androidx.navigation3.scene/androidx_navigation3_scene_DialogSceneStrategy_Companion_DialogKey$stableprop_getter|androidx_navigation3_scene_DialogSceneStrategy_Companion_DialogKey$stableprop_getter(){}[0]
+final fun androidx.navigation3.scene/androidx_navigation3_scene_SceneDecoratorStrategyScope$stableprop_getter(): kotlin/Int // androidx.navigation3.scene/androidx_navigation3_scene_SceneDecoratorStrategyScope$stableprop_getter|androidx_navigation3_scene_SceneDecoratorStrategyScope$stableprop_getter(){}[0]
+final fun androidx.navigation3.scene/androidx_navigation3_scene_SceneInfo$stableprop_getter(): kotlin/Int // androidx.navigation3.scene/androidx_navigation3_scene_SceneInfo$stableprop_getter|androidx_navigation3_scene_SceneInfo$stableprop_getter(){}[0]
+final fun androidx.navigation3.scene/androidx_navigation3_scene_SceneState$stableprop_getter(): kotlin/Int // androidx.navigation3.scene/androidx_navigation3_scene_SceneState$stableprop_getter|androidx_navigation3_scene_SceneState$stableprop_getter(){}[0]
+final fun androidx.navigation3.scene/androidx_navigation3_scene_SceneStrategyScope$stableprop_getter(): kotlin/Int // androidx.navigation3.scene/androidx_navigation3_scene_SceneStrategyScope$stableprop_getter|androidx_navigation3_scene_SceneStrategyScope$stableprop_getter(){}[0]
+final fun androidx.navigation3.scene/androidx_navigation3_scene_SinglePaneSceneStrategy$stableprop_getter(): kotlin/Int // androidx.navigation3.scene/androidx_navigation3_scene_SinglePaneSceneStrategy$stableprop_getter|androidx_navigation3_scene_SinglePaneSceneStrategy$stableprop_getter(){}[0]
+final fun androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitDividerColor$stableprop_getter(): kotlin/Int // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitDividerColor$stableprop_getter|androidx_navigation3_splitmode_SplitDividerColor$stableprop_getter(){}[0]
+final fun androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitMode$stableprop_getter(): kotlin/Int // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitMode$stableprop_getter|androidx_navigation3_splitmode_SplitMode$stableprop_getter(){}[0]
+final fun androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfig$stableprop_getter(): kotlin/Int // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfig$stableprop_getter|androidx_navigation3_splitmode_SplitModeConfig$stableprop_getter(){}[0]
+final fun androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfigLoader$stableprop_getter(): kotlin/Int // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModeConfigLoader$stableprop_getter|androidx_navigation3_splitmode_SplitModeConfigLoader$stableprop_getter(){}[0]
+final fun androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModePagePair$stableprop_getter(): kotlin/Int // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitModePagePair$stableprop_getter|androidx_navigation3_splitmode_SplitModePagePair$stableprop_getter(){}[0]
+final fun androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitPaneOptions$stableprop_getter(): kotlin/Int // androidx.navigation3.splitmode/androidx_navigation3_splitmode_SplitPaneOptions$stableprop_getter|androidx_navigation3_splitmode_SplitPaneOptions$stableprop_getter(){}[0]
+final fun androidx.navigation3.splitmode/androidx_navigation3_splitmode_TwoPaneSceneStrategy$stableprop_getter(): kotlin/Int // androidx.navigation3.splitmode/androidx_navigation3_splitmode_TwoPaneSceneStrategy$stableprop_getter|androidx_navigation3_splitmode_TwoPaneSceneStrategy$stableprop_getter(){}[0]
+final fun androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay$stableprop_getter(): kotlin/Int // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay$stableprop_getter|androidx_navigation3_ui_NavDisplay$stableprop_getter(){}[0]
+final fun androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PopTransitionKey$stableprop_getter(): kotlin/Int // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PopTransitionKey$stableprop_getter|androidx_navigation3_ui_NavDisplay_PopTransitionKey$stableprop_getter(){}[0]
+final fun androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PredictivePopTransitionKey$stableprop_getter(): kotlin/Int // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_PredictivePopTransitionKey$stableprop_getter|androidx_navigation3_ui_NavDisplay_PredictivePopTransitionKey$stableprop_getter(){}[0]
+final fun androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_TransitionKey$stableprop_getter(): kotlin/Int // androidx.navigation3.ui/androidx_navigation3_ui_NavDisplay_TransitionKey$stableprop_getter|androidx_navigation3_ui_NavDisplay_TransitionKey$stableprop_getter(){}[0]

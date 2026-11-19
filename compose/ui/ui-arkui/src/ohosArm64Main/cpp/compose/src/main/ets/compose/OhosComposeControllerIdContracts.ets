@@ -15,19 +15,19 @@
  */
 
 /**
- * Kotlin 镜像：`androidx.compose.ui.arkui.OhosComposeControllerIdContracts`。
+ * Kotlin Mirrors:`androidx.compose.ui.arkui.OhosComposeControllerIdContracts`。
  *
- * **稳定契约（勿随意改首包 id 规则）**
- * - 默认 id 来自 Kotlin Controller 的进程级分配器，避免多个 HAR 或渲染入口的模块计数器相互冲突。
- * - 仅当 Controller 尚未提供 id 时，才使用本文件的兜底分配器；首次返回必须为 `OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID`。
- * - Kotlin [FrameController] 将 `Compose_0` 视为「非多实例」主表面；无障碍多表面首焦启发式亦优先该 id。
- * 若改名或改计数起点，必须同步修改 Kotlin `OhosComposeControllerIdContracts.kt` 与 `FrameController` / `SemanticsOwnerListenerImpl`。
+ * **Stability contract (do not change the initial package id rule)**
+ * - The default id comes from the Kotlin Controller's process-level allocator to avoid module counters conflicting across multiple HARs or render entries.
+ * - Use the bottom allocator of this file only if Controller has not provided id; first return must be `OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID`。
+ * - Kotlin [FrameController] will `Compose_0` Treat as a "non-multi-instance" primary surface; the barrier-free multi-surface first focus heuristic also takes precedence over the id。
+ * If the name is changed or the counting starting point is changed, the modification must be carried out simultaneously Kotlin `OhosComposeControllerIdContracts.kt` and `FrameController` / `SemanticsOwnerListenerImpl`。
  */
 
-/** 与 Kotlin `OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID` 一致。 */
+/** and Kotlin `OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID` The same. */
 export const OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID: string = 'Compose_0';
 
-/** 自动 id 前缀；模板为 `${OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX}${index}`。 */
+/** automatic id prefix; template is `${OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX}${index}`。 */
 export const OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX: string = 'Compose_';
 
 let fallbackGeneratedIndex = 0;

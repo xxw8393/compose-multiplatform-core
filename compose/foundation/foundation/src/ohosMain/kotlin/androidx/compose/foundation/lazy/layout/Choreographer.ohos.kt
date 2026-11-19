@@ -22,22 +22,22 @@ import androidx.compose.runtime.staticCompositionLocalOf
 val LocalChoreographer = staticCompositionLocalOf<Choreographer> { AbsentChoreographer }
 
 /**
- * 简单版单线程的Choreographer,只在主线程使用,未实现线程安全
+ * Simple version of single-threadedChoreographer,Used only in the main thread,Thread safety is not implemented
  * */
 open class Choreographer {
 
     /**
-     * 绘制时间戳
+     * Draw Timestamp
      * */
     private var drawingTimeNs = 0L
 
     /**
-     * 获取绘制时间戳,单位ns
+     * Get drawing timestamp,unitns
      * */
     open fun getDrawingTimeNs(): Long = drawingTimeNs
 
     /**
-     * 触发Draw的时间
+     * Time to trigger Draw
      * */
     open fun onDraw(timestamp: Long) {
         drawingTimeNs = timestamp

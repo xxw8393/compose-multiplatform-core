@@ -27,7 +27,7 @@ import androidx.compose.ui.platform.SlowFrameThresholdMode
 //import androidx.compose.ui.scene.SingleLayerComposeScene
 
 /**
- * ComposeArkViewController 的配置类，负责配置 ComposeArkViewController 以及从其中接受一些信息
+ * ComposeArkViewController The configuration class of the, responsible for configuring CompositeArkViewController and accepting some information from it ComposeArkViewController
  *
  * @author gavinbaoliu
  * @since 2024/5/9
@@ -35,22 +35,22 @@ import androidx.compose.ui.platform.SlowFrameThresholdMode
 class ComposeArkUIViewControllerConfiguration {
 
     /**
-     * 是否使用平台化的 Layer
+     * Do you use platform-based Layer
      *
-     * 如果为 true 则使用 [SingleLayerComposeScene] 构建 Scene，调用平台化能力构建新的 Layer
-     * 如果为 false 则使用 [MultiLayerComposeScene] 构建 Scene，其内部实现了多 Layer 的能力
+     * If true, use [SingleLayerComposeScene] Build Scenes, call platformization capabilities to build new ones Layer
+     * If false, use [MultiLayerComposeScene] Build Scene with multi-layer capabilities built in
      */
     @ExperimentalComposeApi
     internal var platformLayers: Boolean = false
 
     /**
-     * 抑制内存回收
+     * Suppress memory reclamation
      */
     @ExperimentalComposeApi
     var internalStartGCSuppressor: () -> Unit = { OhosGcCoordinator.startSuppress() }
 
     /**
-     * 取消抑制内存回收
+     * Unsuppress Memory Reclamation
      */
     @ExperimentalComposeApi
     var internalStopGCSuppressor: () -> Unit = { OhosGcCoordinator.stopSuppress() }
@@ -58,10 +58,10 @@ class ComposeArkUIViewControllerConfiguration {
     /**
      * Set a unique identifier for the controller, used for log differentiation and multi-instance management.
      *
-     * 默认留空：在 [ComposeArkUIViewContainer] 初始化时由 [OhosComposeControllerIdAllocator] 分配
-     * `` Compose_0 ``、`` Compose_1 ``、…（进程内单调递增，与先前「默认首实例 Compose_0」兼容）。
-     * 也可显式设置未占用的规范 id `` Compose_<n> ``。非法或已被存活实例占用的显式 id 会被忽略，框架改用
-     * 同一个进程级自增分配器生成实际 id，并将结果回写到本配置。
+     * Default blank: in [ComposeArkUIViewContainer] Initialized by [OhosComposeControllerIdAllocator] allocation
+     * `` Compose_0 ``、`` Compose_1 ``、…（In-process monotonic increment, compatible with previous default first instance Composite_0). Compose_0
+     * You can also explicitly set unoccupied specifications id `` Compose_<n> ``。Explicit ids that are illegal or already occupied by surviving instances are ignored by the framework instead
+     * The same process-level auto-incrementing allocator generates the actual id and writes the result back to this configuration.
      */
     var id: String = ""
 

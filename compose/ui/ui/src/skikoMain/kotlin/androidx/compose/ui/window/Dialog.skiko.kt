@@ -177,11 +177,11 @@ actual fun Dialog(
     properties: DialogProperties,
     content: @Composable () -> Unit
 ) {
-    val override = LocalDialogOverride.current
-    if (override != null) {
-        override.Dialog(onDismissRequest, properties, content)
-        return
-    }
+    // val override = LocalDialogOverride.current
+    // if (override != null) {
+    //     override.Dialog(onDismissRequest, properties, content)
+    //     return
+    // }
 
     val currentOnDismissRequest by rememberUpdatedState(onDismissRequest)
     val compositeKey = currentCompositeKeyHashCode

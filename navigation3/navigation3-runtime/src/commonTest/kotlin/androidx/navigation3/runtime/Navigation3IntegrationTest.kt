@@ -21,18 +21,18 @@ import kotlin.test.Test
 import kotlinx.serialization.Serializable
 
 /**
- * Navigation3 集成测试
+ * Navigation3 integration test
  *
- * 验证 Navigation3 核心 API 在 HarmonyOS 平台的功能：
- * - NavBackStack: 导航回退栈管理
- * - NavKey: 类型安全的导航键
- * - entryProvider: 导航条目提供者
+ * Checks the Navigation3 core API on HarmonyOS:
+ * - NavBackStack: back-stack management
+ * - NavKey: type-safe navigation keys
+ * - entryProvider: navigation entry provider
  *
- * **验证: 需求 8.4** - 在示例应用中测试 NavBackStack、NavDisplay 等核心 API
+ * **Check: requirement 8.4** - exercise NavBackStack, NavDisplay, and the other core APIs in the sample app
  */
 class Navigation3IntegrationTest {
 
-    // 定义测试用的 NavKey 实现
+    // NavKey implementation used by these tests
     @Serializable
     sealed interface TestScreen : NavKey
 
@@ -46,103 +46,103 @@ class Navigation3IntegrationTest {
     data class SettingsScreen(val section: String = "general") : TestScreen
 
     /**
-     * 测试 NavBackStack 基本操作
+     * NavBackStack basic operations
      */
     @Test
     fun navBackStack_basicOperations() {
-        // 创建初始栈
+        // Create the initial stack
         val backStack = NavBackStack<TestScreen>(HomeScreen)
 
-        // 验证初始状态
+        // Check the initial state
         assertThat(backStack.size).isEqualTo(1)
         assertThat(backStack.last()).isEqualTo(HomeScreen)
 
-        // 添加新页面
-        backStack.add(DetailScreen("item_1", "测试详情"))
+        // Add a new screen
+        backStack.add(DetailScreen("item_1", "Test details"))
         assertThat(backStack.size).isEqualTo(2)
-        assertThat(backStack.last()).isEqualTo(DetailScreen("item_1", "测试详情"))
+        assertThat(backStack.last()).isEqualTo(DetailScreen("item_1", "Test details"))
 
-        // 添加设置页面
+        // Add the settings screen
         backStack.add(SettingsScreen("privacy"))
         assertThat(backStack.size).isEqualTo(3)
         assertThat(backStack.last()).isEqualTo(SettingsScreen("privacy"))
 
-        // 返回操作
+        // Go back
         backStack.removeLast()
         assertThat(backStack.size).isEqualTo(2)
-        assertThat(backStack.last()).isEqualTo(DetailScreen("item_1", "测试详情"))
+        assertThat(backStack.last()).isEqualTo(DetailScreen("item_1", "Test details"))
 
-        // 再次返回
+        // Go back again
         backStack.removeLast()
         assertThat(backStack.size).isEqualTo(1)
         assertThat(backStack.last()).isEqualTo(HomeScreen)
     }
 
     /**
-     * 测试 NavBackStack 使用 += 操作符
+     * NavBackStack += operator
      */
     @Test
     fun navBackStack_plusAssignOperator() {
         val backStack = NavBackStack<TestScreen>(HomeScreen)
 
-        // 使用 += 添加
-        backStack += DetailScreen("item_2", "另一个详情")
+        // Add with +=
+        backStack += DetailScreen("item_2", "Another detail")
         assertThat(backStack.size).isEqualTo(2)
-        assertThat(backStack.last()).isEqualTo(DetailScreen("item_2", "另一个详情"))
+        assertThat(backStack.last()).isEqualTo(DetailScreen("item_2", "Another detail"))
     }
 
     /**
-     * 测试 NavBackStack 多元素初始化
+     * NavBackStack initialized with several entries
      */
     @Test
     fun navBackStack_multipleElementsInitialization() {
         val backStack = NavBackStack(
             HomeScreen,
-            DetailScreen("item_1", "详情1"),
+            DetailScreen("item_1", "Detail 1"),
             SettingsScreen("general")
         )
 
         assertThat(backStack.size).isEqualTo(3)
         assertThat(backStack[0]).isEqualTo(HomeScreen)
-        assertThat(backStack[1]).isEqualTo(DetailScreen("item_1", "详情1"))
+        assertThat(backStack[1]).isEqualTo(DetailScreen("item_1", "Detail 1"))
         assertThat(backStack[2]).isEqualTo(SettingsScreen("general"))
     }
 
     /**
-     * 测试 entryProvider 基本功能
+     * entryProvider basic behavior
      */
     @Test
     fun entryProvider_basicFunctionality() {
         val provider = entryProvider<TestScreen> {
             entry<HomeScreen> { key ->
-                // HomeScreen 内容
+                // HomeScreen content
             }
             entry<DetailScreen> { key ->
-                // DetailScreen 内容
+                // DetailScreen content
             }
             entry<SettingsScreen> { key ->
-                // 设置页面内容
+                // Settings screen content
             }
         }
 
-        // 获取 HomeScreen 的 entry
+        // Resolve the HomeScreen entry
         val homeEntry = provider(HomeScreen)
         assertThat(homeEntry.contentKey).isEqualTo(HomeScreen.toString())
 
-        // 获取 DetailScreen 的 entry
-        val detail = DetailScreen("test_id", "测试标题")
+        // Resolve the DetailScreen entry
+        val detail = DetailScreen("test_id", "Test title")
         val detailEntry = provider(detail)
         assertThat(detailEntry.contentKey).isEqualTo(detail.toString())
     }
 
     /**
-     * 测试 NavKey 数据类的相等性
+     * NavKey data-class equality
      */
     @Test
     fun navKey_equality() {
-        val detail1 = DetailScreen("item_1", "标题")
-        val detail2 = DetailScreen("item_1", "标题")
-        val detail3 = DetailScreen("item_2", "标题")
+        val detail1 = DetailScreen("item_1", "Title")
+        val detail2 = DetailScreen("item_1", "Title")
+        val detail3 = DetailScreen("item_2", "Title")
 
         assertThat(detail1).isEqualTo(detail2)
         assertThat(detail1).isNotEqualTo(detail3)
@@ -156,60 +156,60 @@ class Navigation3IntegrationTest {
     }
 
     /**
-     * 测试 NavBackStack 作为 MutableList 的功能
+     * NavBackStack as a MutableList
      */
     @Test
     fun navBackStack_mutableListOperations() {
         val backStack = NavBackStack<TestScreen>(HomeScreen)
 
-        // 测试 contains
+        // contains
         assertThat(backStack.contains(HomeScreen)).isTrue()
         assertThat(backStack.contains(DetailScreen("x", "y"))).isFalse()
 
-        // 测试 indexOf
-        backStack.add(DetailScreen("item_1", "详情"))
+        // indexOf
+        backStack.add(DetailScreen("item_1", "Detail"))
         assertThat(backStack.indexOf(HomeScreen)).isEqualTo(0)
-        assertThat(backStack.indexOf(DetailScreen("item_1", "详情"))).isEqualTo(1)
+        assertThat(backStack.indexOf(DetailScreen("item_1", "Detail"))).isEqualTo(1)
 
-        // 测试 isEmpty
+        // isEmpty
         assertThat(backStack.isEmpty()).isFalse()
 
-        // 测试 clear
+        // clear
         backStack.clear()
         assertThat(backStack.isEmpty()).isTrue()
     }
 
     /**
-     * 测试导航场景：典型的应用导航流程
+     * Navigation scenario: a typical app flow
      */
     @Test
     fun navigationScenario_typicalAppFlow() {
         val backStack = NavBackStack<TestScreen>(HomeScreen)
 
-        // 模拟用户导航流程
-        // 1. 从首页进入详情页
-        backStack.add(DetailScreen("product_123", "商品详情"))
+        // Simulate the user flow
+        // 1. Open a detail screen from home
+        backStack.add(DetailScreen("product_123", "Product details"))
         assertThat(backStack.size).isEqualTo(2)
 
-        // 2. 从详情页进入设置页
+        // 2. Open settings from the detail screen
         backStack.add(SettingsScreen("notifications"))
         assertThat(backStack.size).isEqualTo(3)
 
-        // 3. 在设置页切换到隐私设置
+        // 3. Switch to privacy settings
         backStack.add(SettingsScreen("privacy"))
         assertThat(backStack.size).isEqualTo(4)
 
-        // 4. 用户按返回键
+        // 4. Press back
         backStack.removeLast()
         assertThat(backStack.size).isEqualTo(3)
         assertThat(backStack.last()).isEqualTo(SettingsScreen("notifications"))
 
-        // 5. 继续返回
+        // 5. Press back again
         backStack.removeLast()
         assertThat(backStack.size).isEqualTo(2)
-        assertThat(backStack.last()).isEqualTo(DetailScreen("product_123", "商品详情"))
+        assertThat(backStack.last()).isEqualTo(DetailScreen("product_123", "Product details"))
 
-        // 6. 返回首页
+        // 6. Return home
         backStack.removeLast()
         assertThat(backStack.size).isEqualTo(1)
         assertThat(backStack.last()).isEqualTo(HomeScreen)

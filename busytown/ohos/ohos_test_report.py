@@ -224,7 +224,7 @@ def _failure_excerpt(case: OhosTestCaseResult, max_chars: int = 600) -> str:
         if _ANSI_ESCAPE.sub("", line).strip()
     ]
     if not lines:
-        return "未记录失败原因，请查看对应 case 日志"
+        return "No failure reason recorded. See the case log"
     root_cause_lines = [
         line
         for line in lines
@@ -307,17 +307,17 @@ def _write_summary_text(
     totals = _totals(cases)
     failures = _failed_cases(cases)
     lines = [
-        "Compose OHOS 测试报告",
-        f"生成时间: {generated_at}",
+        "Compose OHOS test report",
+        f"Generated at: {generated_at}",
         (
-            "结果: "
+            "Result: "
             + ("FAIL" if totals["failed"] else "PASS")
             + f"  total={totals['total']} pass={totals['passed']} "
             + f"fail={totals['failed']} skip={totals['skipped']} "
             + f"duration={totals['durationSec']:.3f}s"
         ),
         "",
-        "失败定位:",
+        "Failure location:",
     ]
     if failures:
         for index, case in enumerate(failures, start=1):
@@ -335,14 +335,14 @@ def _write_summary_text(
                 [
                     f"{index}. {case.name}",
                     failure_meta,
-                    f"   原因: {_failure_excerpt(case)}",
-                    f"   case 日志: {case.log_file}",
+                    f"   Reason: {_failure_excerpt(case)}",
+                    f"   Case log: {case.log_file}",
                 ]
             )
-        lines.extend(["", "失败详情: failures.txt"])
+        lines.extend(["", "Failure details: failures.txt"])
     else:
-        lines.append("无")
-    lines.extend(["", "产物与来源:"])
+        lines.append("None")
+    lines.extend(["", "Artifacts and sources:"])
     if artifacts:
         for artifact in artifacts:
             lines.append(
@@ -350,7 +350,7 @@ def _write_summary_text(
                 f"sizeBytes={artifact.size_bytes}"
             )
     else:
-        lines.append("无")
+        lines.append("None")
     if provenance:
         safe_provenance = json.dumps(
             _redact_json_value(provenance),
@@ -358,7 +358,7 @@ def _write_summary_text(
             sort_keys=True,
         )
         lines.append(f"- provenance={safe_provenance}")
-    lines.extend(["", "用例:"])
+    lines.extend(["", "Cases:"])
     for case in cases:
         line = (
             f"- {case.normalized_status()} {case.name} "
@@ -381,12 +381,12 @@ def _write_summary_text(
 def _write_failures_text(report_dir: Path, generated_at: str, cases: List[OhosTestCaseResult]) -> None:
     failures = _failed_cases(cases)
     lines = [
-        "Compose OHOS 失败详情",
-        f"生成时间: {generated_at}",
-        f"失败数: {len(failures)}",
+        "Compose OHOS failure details",
+        f"Generated at: {generated_at}",
+        f"Failure count: {len(failures)}",
     ]
     if not failures:
-        lines.extend(["", "无失败"])
+        lines.extend(["", "No failures"])
     for index, case in enumerate(failures, start=1):
         failure_context = _ANSI_ESCAPE.sub("", _redacted_failure_message(case)).strip()
         block = [
@@ -406,10 +406,10 @@ def _write_failures_text(report_dir: Path, generated_at: str, cases: List[OhosTe
             block.append(f"failedTestCount={case.failed_test_count}")
         block.extend(
             [
-                "根因摘要:",
+                "Root-cause summary:",
                 _failure_excerpt(case),
-                "报告保留上下文:",
-                failure_context or "未记录失败原因，请查看对应 case 日志",
+                "Context kept in the report:",
+                failure_context or "No failure reason recorded. See the case log",
             ]
         )
         lines.extend(block)

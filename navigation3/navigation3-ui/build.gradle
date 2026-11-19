@@ -20,6 +20,7 @@
  * Please use the task when creating a new project, rather than copying an existing project and
  * modifying its settings.
  */
+
 import androidx.build.SoftwareType
 import androidx.build.PlatformIdentifier
 import org.jetbrains.kotlin.gradle.plugin.KotlinPlatformType
@@ -54,7 +55,6 @@ androidXMultiplatform {
         findByName("ohosX64Main")?.kotlin?.srcDir("src/ohosArm64Main/kotlin")
 
         def navigation3Version = project.redirectVersions.get('androidx.navigation3')
-        def navigationEventVersion = project.redirectVersions.get('androidx.navigationevent')
 
         commonMain.dependencies {
             //region ohos

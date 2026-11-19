@@ -32,14 +32,14 @@ import kotlinx.serialization.modules.subclass
 /**
  * Property-based test for NavBackStack serialization round-trip consistency.
  *
- * **Feature: navigation3-migration, Property 1: 序列化往返一致性**
+ * **Feature: navigation3-migration, Property 1: Serialization roundtrip consistency**
  * **Validates: Requirements 4.5**
  *
- * 对于任意有效的 NavBackStack 状态，序列化后再反序列化应该产生等价的对象。
+ * For any valid NavBackStack state, serializing and then deserializing should result in an equivalent object.
  */
 class NavBackStackSerializerPropertyTest {
 
-    // 定义测试用的 NavKey 实现
+    // NavKey implementation used by these tests
     @Serializable
     sealed interface TestNavKey : NavKey
 
@@ -55,7 +55,7 @@ class NavBackStackSerializerPropertyTest {
     @Serializable
     data class ProfileKey(val userId: Long, val name: String, val tags: List<String>) : TestNavKey
 
-    // 配置 JSON 序列化器，支持多态
+    // Configure JSON serializer to support polymorphism
     private val json = Json {
         serializersModule = SerializersModule {
             polymorphic(TestNavKey::class) {
@@ -70,7 +70,7 @@ class NavBackStackSerializerPropertyTest {
     private val serializer = NavBackStackSerializer<TestNavKey>()
 
     /**
-     * 生成随机的 TestNavKey
+     * generate a random TestNavKey
      */
     private fun generateRandomNavKey(random: Random): TestNavKey {
         return when (random.nextInt(4)) {
@@ -92,7 +92,7 @@ class NavBackStackSerializerPropertyTest {
     }
 
     /**
-     * 生成随机的 NavBackStack
+     * generate a random NavBackStack
      */
     private fun generateRandomNavBackStack(random: Random, size: Int): NavBackStack<TestNavKey> {
         val keys = List(size) { generateRandomNavKey(random) }
@@ -100,30 +100,30 @@ class NavBackStackSerializerPropertyTest {
     }
 
     /**
-     * Property 1: 序列化往返一致性
+     * Property 1: Serialization roundtrip consistency
      *
-     * 对于任意有效的 NavBackStack 状态，序列化后再反序列化应该产生等价的对象。
+     * For any valid NavBackStack state, serializing and then deserializing should result in an equivalent object.
      *
-     * **Feature: navigation3-migration, Property 1: 序列化往返一致性**
+     * **Feature: navigation3-migration, Property 1: Serialization roundtrip consistency**
      * **Validates: Requirements 4.5**
      */
     @Test
     fun property_serializationRoundTrip_preservesEquality() {
-        val random = Random(42) // 使用固定种子以便复现
+        val random = Random(42) // Use fixed seeds for reproduction
         val iterations = 100
 
         repeat(iterations) { iteration ->
-            // 生成随机大小的 NavBackStack (0-10 个元素)
+            // Generate random-sized NavBackStack (0-10 elements)
             val stackSize = random.nextInt(11)
             val originalStack = generateRandomNavBackStack(random, stackSize)
 
-            // 序列化
+            // serialize
             val serialized = json.encodeToString(serializer, originalStack)
 
-            // 反序列化
+            // deserialization
             val deserializedStack = json.decodeFromString(serializer, serialized)
 
-            // 验证往返一致性
+            // Verify roundtrip consistency
             assertThat(deserializedStack.size)
                 .isEqualTo(originalStack.size)
 
@@ -135,7 +135,7 @@ class NavBackStackSerializerPropertyTest {
     }
 
     /**
-     * 测试空栈的序列化往返
+     * Serializing roundtrips to test empty stacks
      */
     @Test
     fun property_emptyStack_serializationRoundTrip() {
@@ -149,7 +149,7 @@ class NavBackStackSerializerPropertyTest {
     }
 
     /**
-     * 测试单元素栈的序列化往返
+     * Serializing roundtrips to test single-element stacks
      */
     @Test
     fun property_singleElementStack_serializationRoundTrip() {
@@ -169,7 +169,7 @@ class NavBackStackSerializerPropertyTest {
     }
 
     /**
-     * 测试包含复杂嵌套数据的 NavKey 序列化往返
+     * Testing NavKey Serialization Round Trip with Complex Nested Data
      */
     @Test
     fun property_complexNestedData_serializationRoundTrip() {
@@ -177,7 +177,7 @@ class NavBackStackSerializerPropertyTest {
         val iterations = 100
 
         repeat(iterations) {
-            // 生成包含复杂数据的 ProfileKey
+            // Generating complex data ProfileKey
             val profileKey: TestNavKey = ProfileKey(
                 userId = random.nextLong(Long.MAX_VALUE),
                 name = "User_${random.nextInt(10000)}_${random.nextInt(10000)}",
@@ -194,7 +194,7 @@ class NavBackStackSerializerPropertyTest {
     }
 
     /**
-     * 测试多次序列化往返的幂等性
+     * Testing idempotencies of multiple serialized roundtrips
      */
     @Test
     fun property_multipleRoundTrips_idempotent() {
@@ -205,24 +205,24 @@ class NavBackStackSerializerPropertyTest {
             val stackSize = random.nextInt(5) + 1
             val originalStack = generateRandomNavBackStack(random, stackSize)
 
-            // 第一次往返
+            // First round trip
             val serialized1 = json.encodeToString(serializer, originalStack)
             val deserialized1 = json.decodeFromString(serializer, serialized1)
 
-            // 第二次往返
+            // Second round trip
             val serialized2 = json.encodeToString(serializer, deserialized1)
             val deserialized2 = json.decodeFromString(serializer, serialized2)
 
-            // 第三次往返
+            // Third round trip
             val serialized3 = json.encodeToString(serializer, deserialized2)
             val deserialized3 = json.decodeFromString(serializer, serialized3)
 
-            // 验证所有结果相等
+            // Verify that all results are equal
             assertThat(deserialized1.toList()).isEqualTo(originalStack.toList())
             assertThat(deserialized2.toList()).isEqualTo(originalStack.toList())
             assertThat(deserialized3.toList()).isEqualTo(originalStack.toList())
 
-            // 验证序列化结果也相等
+            // Verify that serialization results are also equal
             assertThat(serialized2).isEqualTo(serialized1)
             assertThat(serialized3).isEqualTo(serialized1)
         }

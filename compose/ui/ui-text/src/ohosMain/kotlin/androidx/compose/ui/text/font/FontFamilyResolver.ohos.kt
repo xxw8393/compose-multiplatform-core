@@ -14,8 +14,8 @@ internal actual fun createPlatformResolveInterceptor(): PlatformResolveIntercept
 }
 
 /**
- * OHOS [Configuration.fontWeightScale]: multiplicative factor around **1.0 = 标准**.
- * Typical device range **0.75 (最细) … 1.5 (最粗)** — values **below 1.0 thin** glyphs, above 1.0 bolden.
+ * OHOS [Configuration.fontWeightScale]: multiplicative factor around **1.0 = standard**.
+ * Typical device range **0.75 (finest) … 1.5 (thickest)** — values **below 1.0 thin** glyphs, above 1.0 bolden.
  * Same layering as [IOSResolveInterceptor] (single intercept point); not iOS +200 semantics.
  */
 @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)

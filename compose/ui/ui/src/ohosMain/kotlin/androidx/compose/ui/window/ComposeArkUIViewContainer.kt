@@ -50,6 +50,7 @@ import androidx.compose.ui.arkui.mediaquery.LocalMediaQueryManager
 import androidx.compose.ui.arkui.mediaquery.MediaQueryManager
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
+import androidx.compose.ui.asComposeSystemTheme
 import androidx.compose.ui.backhandler.PlatformBackHandlerDispatcherProviderRegistry
 import androidx.compose.ui.extention.DelicateComposeApi
 import androidx.compose.ui.geometry.Offset
@@ -645,7 +646,7 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Task switcher path: user changes 辅助功能→字体粗细 in Settings while our page is inactive. ArkTS
+     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is inactive.
      * chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
      * [onConfigurationUpdate] so [DensityManager]'s cache and [fontWeightScaleState] stay stale.
      */
@@ -1443,7 +1444,7 @@ internal fun ProvideContainerCompositionLocals(
             LocalForeInteropContainer provides requiredForeRootView,
             LocalTouchableInteropContainer provides requiredTouchableRootView,
             LocalArkUIInteropContext provides interopContext,
-            LocalSystemTheme provides systemThemeState.value,
+            LocalSystemTheme provides systemThemeState.value.asComposeSystemTheme(),
             LocalDeviceInfoManager provides deviceInfoManager,
             LocalFontFamilyResolver provides fontFamilyResolver,
             LocalHapticFeedback provides hapticFeedback,

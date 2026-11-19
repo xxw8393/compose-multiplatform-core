@@ -27,7 +27,8 @@ export { ComposeNodeController, RenderFrameManager, ComposeChildRenderNode, Node
 
 export { PreCompose, DisposePreCompose, getPreComposedEntry } from './src/main/ets/compose/PreCompose'
 
-export { ArkUIViewController, LifecycleLimitHandle } from 'libcompose_arkui_utils.so'
+export { ArkUIViewController } from 'libcompose_arkui_utils.so'
+// export { LifecycleLimitHandle } from 'libcompose_arkui_utils.so'
 
 export { forwardHostKeyEvent } from './src/main/ets/compose/input/InputFallbackDispatcher'
 

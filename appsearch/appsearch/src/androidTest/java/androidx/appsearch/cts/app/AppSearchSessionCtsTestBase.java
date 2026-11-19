@@ -5646,7 +5646,7 @@ public abstract class AppSearchSessionCtsTestBase {
         checkIsBatchResultSuccess(mDb1.putAsync(
                 new PutDocumentsRequest.Builder().addGenericDocuments(inEmail1).build()));
 
-        // Query for "他" (He)
+        // Query for "他" (he)
         SearchResults searchResults = mDb1.search("他", new SearchSpec.Builder()
                 .setTermMatch(SearchSpec.TERM_MATCH_PREFIX)
                 .build());

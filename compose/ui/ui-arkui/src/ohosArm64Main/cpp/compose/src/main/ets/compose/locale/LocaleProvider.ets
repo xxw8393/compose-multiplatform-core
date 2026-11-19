@@ -376,44 +376,15 @@ export function initLocaleAndStringProviders(
     return '';
   };
 
-  /**
-   * The preferred-language entry's own region is only the language-variant default (adding
-   * "English" on HarmonyOS yields en-US), not the user's "country/region" setting: language
-   * English + region United Kingdom must resolve to en-GB. Keep the entry's language/script
-   * and re-derive the region from the system region setting; keep the entry as is when the
-   * setting is unavailable (older API levels / test doubles without the read).
-   */
-  const synthesizeTagWithSystemRegion = (tag: string): string => {
-    try {
-      if (systemRegionRead !== undefined) {
-        const sysRegion = systemRegionRead();
-        if (sysRegion) {
-          const parsed = new Intl.Locale(tag);
-          let composed = parsed.language;
-          if (parsed.script) {
-            composed += `-${parsed.script}`;
-          }
-          return `${composed}-${sysRegion}`;
-        }
-      }
-    } catch (e) {
-      ComposeLogger.w(TAG, `synthesizeTagWithSystemRegion failed for ${tag} - ${e}`);
-    }
-    return tag;
-  };
-
   const readSystemLanguageTag = (): string => {
     // System language comes from the preferred language list (the same source 1.9.2 used for
     // getPreferredLanguages): entries carry a region (en -> en-US). The system locale
     // (language + region settings) may have none (en -> en-Latn), which loses the region.
-    // The entry's own region is replaced by the system region setting (see
-    // synthesizeTagWithSystemRegion): en-US in the list + region United Kingdom resolves
-    // to en-GB instead of the entry's default US.
     try {
       if (preferredLanguageListRead !== undefined) {
         const languages = preferredLanguageListRead();
         if (languages && languages.length > 0 && languages[0]) {
-          return synthesizeTagWithSystemRegion(languages[0]);
+          return languages[0];
         }
       }
     } catch (e) {

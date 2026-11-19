@@ -99,8 +99,8 @@ import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_SEARCH_MODE_PREFETCH_PREDECESSO
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_SEARCH_MODE_PREFETCH_SIBLINGS
 
 /**
- * 与 0abbe66 一致：转场时 [AccessibilityMediator.createNodeInfo] 失败时仍须用占位 element 走 NDK，
- * 否则整段无 [OH_ArkUI_SendAccessibilityAsyncEvent]。
+ * Consistent with 0abbe66: transition time [AccessibilityMediator.createNodeInfo] When failing, you must still use the placeholder element to walk. NDK，
+ * Otherwise, the whole paragraph is blank [OH_ArkUI_SendAccessibilityAsyncEvent]。
  */
 private fun isStructuralAccessibilityBroadcast(eventType: platform.arkui.ArkUI_AccessibilityEventType): Boolean {
     return eventType == ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_OPEN ||
@@ -110,9 +110,9 @@ private fun isStructuralAccessibilityBroadcast(eventType: platform.arkui.ArkUI_A
 }
 
 /**
- * [sendEvent] 占位 [ArkUIAccessibilityElementInfo] 不经 [AccessibilityMediator.createNodeInfo] 时仍须补齐 CAPI
- * [setAccessibilityLevel] / [setHitTestBehavior]，与 [SemanticsNode.populateArkUIAccessibilityElementInfo] 中
- * sandwich 穿透策略一致，避免仅真实节点可穿透、占位节点默认挡无障碍命中。
+ * [sendEvent] placeholder [ArkUIAccessibilityElementInfo] without [AccessibilityMediator.createNodeInfo] Time still needs to be filled CAPI
+ * [setAccessibilityLevel] / [setHitTestBehavior]，and [SemanticsNode.populateArkUIAccessibilityElementInfo] centre
+ * sandwich The penetration strategy is consistent, avoiding that only real nodes can penetrate and placeholder nodes default to barrier-free hits.
  */
 private fun ArkUIAccessibilityElementInfo.applySyntheticA11yHitAttrs(
     accessibilityLevel: String = "no",
@@ -123,9 +123,9 @@ private fun ArkUIAccessibilityElementInfo.applySyntheticA11yHitAttrs(
 }
 
 /**
- * 无障碍桥里常见的「语义 virtualId + 毫秒时间锚」哨兵（未激活：id 为 [UNSET] 或 atMs==0），
- * 便于 [AccessibilityMediator.requestIdentityRefresh]、[clearStaleLocalAccessibilityFocusForInactiveEmbed] 等统一 [clear]，
- * 避免多对 `private var … = -1` / `0L` 散落重复赋值。
+ * Common "semantic virtualId + millisecond time anchor" sentinel in barrier-free bridge (inactive: id is [UNSET] or atMs==0），
+ * facilitate [AccessibilityMediator.requestIdentityRefresh]、[clearStaleLocalAccessibilityFocusForInactiveEmbed] and other unified [clear]，
+ * Avoid multiple pairs `private var … = -1` / `0L` Scattered duplicate assignments.
  */
 private class A11yVirtualIdMillisAnchor {
     var virtualId: Int = UNSET
@@ -141,7 +141,7 @@ private class A11yVirtualIdMillisAnchor {
         atMs = timeMs
     }
 
-    /** 与历史判断一致：时间锚已写入（用于 dt 比较前）。 */
+    /** Consistent with historical judgment: time anchor written (before dt comparison). */
     fun hasTimestampAnchor(): Boolean = atMs > 0L
 
     companion object {
@@ -150,7 +150,7 @@ private class A11yVirtualIdMillisAnchor {
 }
 
 /**
- * OHOS XComponent 无障碍桥接
+ * OHOS XComponent Barrier-free bridging
  */
 internal class AccessibilityMediator(
     internal val semanticsOwner: SemanticsOwner,
@@ -171,15 +171,15 @@ internal class AccessibilityMediator(
     private val harmonyApiVersion: Int by lazy { androidx_compose_ui_arkui_utils_getHarmonyApiVersion() }
 
     /**
-     * API 24+ Slider：rangeInfo 与 accessibilityText 分离、同步 override、原子节点导出；
-     * 调值播报走 TEXT_UPDATE(16)+setRangeInfo，非 ELEMENT_INFO_CHANGE。API ≤23 保持历史行为。
+     * API 24+ Slider：rangeInfo Separation from accessibilityText, synchronous override, atomic node export;
+     * Adjust the value and announce it TEXT_UPDATE(16)+setRangeInfo，Not ELEMENT_INFO_CHANGE. API ≤23 Maintain historical behavior.
      */
     private val useApi24SliderRangeInfoPath: Boolean
         get() = harmonyApiVersion >= COMPOSE_A11Y_SLIDER_RANGE_INFO_PATH_MIN_API
 
     /**
-     * API 22 及以下：hide 时仅 focusable=false 不足，探索仍可能命中 level=yes / hitTest=Block。
-     * API 23+ 保持历史 focusable-only，避免与当时混排/穿透等取舍冲突。
+     * API 22 and below: only when hide focusable=false Not enough, exploration may still hit level=yes / hitTest=Block。
+     * API 23+ Maintain historical focusable-only to avoid conflict with trade-offs such as mixed row/penetration at that time.
      */
     private val suppressHideFromAccessibilityExplorationHit: Boolean
         get() = harmonyApiVersion < COMPOSE_A11Y_HIDE_FROM_A11Y_EXPLORATION_SUPPRESS_MIN_API
@@ -211,8 +211,8 @@ internal class AccessibilityMediator(
      * Inspect latch: allow FindById/FindText/FindNext structure dump without Full a11y session
      * (no focus events / sync). UI Viewer / hidumper need this while system a11y is OFF.
      *
-     * 默认由 [accessibilityInspectLatchUnattended] 预开，避免「ArkTS soft-off 早于 Mediator 创建
-     * 且系统 a11y OFF 时不再下发 Find*」导致闩永远不开、UI Viewer 读不到树。
+     * Default By [accessibilityInspectLatchUnattended] Pre-open to avoid "ArkTS soft-off created earlier than Mediator
+     * And the system will not be issued when a11y OFF Find*"cause the latch will never open, UI Viewer can't read the tree.
      */
     @Volatile
     private var structureQueryEnabled = accessibilityInspectLatchUnattended
@@ -253,20 +253,20 @@ internal class AccessibilityMediator(
     // Cache for navigation sequences to ensure stability during swipes
     private var sortedNodesPool: List<SemanticsNodeWithAdjustedBounds>? = null
     /**
-     * 与 [sortedNodesPool] 同源同失效契约，但保留 bound ExportTree 占位（不可聚焦也算一项），
-     * 仅供 [shouldHandoffForBoundExportTree] 判断“视觉相邻的两个可聚焦节点之间是否夹着原生子树”。
-     * 主序列重建或失效（`sortedNodesPool = null`）时必须一并丢弃，见 [getNodesInVisualOrder]。
+     * and [sortedNodesPool] Same origin as invalid contract, but keep bound ExportTree placeholder (not focus is also a),
+     * only for [shouldHandoffForBoundExportTree] Determine if there is a native subtree between two focusable nodes that are visually adjacent.
+     * the mast sequence is reconstructed or fail (`sortedNodesPool = null`）When must be discarded, see [getNodesInVisualOrder]。
      */
     private var sortedNodesPoolWithBoundSlots: List<SemanticsNodeWithAdjustedBounds>? = null
     private var navigationProtectionJob: kotlinx.coroutines.Job? = null
     private var stableScanJob: kotlinx.coroutines.Job? = null
-    /** 旋转后坐标刷新任务：独立于 accessibilityJob，不被 onSemanticsChange 取消。*/
+    /** Coordinate refresh task after rotation: independent of accessibilityJob, not canceled by onSemanticsChange.*/
     private var coordinateRefreshJob: kotlinx.coroutines.Job? = null
-    /** 旋转后焦点恢复任务（含双脉冲），每次旋转先 cancel 再重启，防止多次快速旋转时旧 Pulse 2 覆盖新焦点。 */
+    /** Focus recovery task after rotation (including double pulse), cancel and restart for each rotation to prevent the old Pulse 2 from overwriting the new focus during multiple rapid rotations. */
     private var rotationFocusJob: kotlinx.coroutines.Job? = null
     /**
-     * 通用焦点锁：[focusLockUntilMs] 内，系统对非 [focusLockTargetId] 节点的 GAIN 请求会被拦截。
-     * 旋转时设置，覆盖整个双脉冲恢复窗口（~1500ms）；时间到期后自动失效，无需手动清除。
+     * General Focus Lock:[focusLockUntilMs] Inside, the system to the [focusLockTargetId] GAIN requests from the node are intercepted.
+     * Set while rotating to cover the entire double pulse recovery window (~1500ms); automatically expires after the time expires without manual clearing.
      */
     private var focusLockTargetId: Int = -1
     private var focusLockUntilMs: Long = 0L
@@ -278,91 +278,91 @@ internal class AccessibilityMediator(
     private var windowOffset: IntOffset = IntOffset.Zero
 
     /**
-     * Sticky Bounds 机制：为当前焦点节点缓存最后一次有效（>1px）的 adjustedBounds。
-     * 当 LazyGrid 双指滚动竞态（FOCUSED 发出时有效，8ms 后 ArkUI 回查时已 0x0）时，
-     * 在 [STICKY_FOCUS_BOUNDS_GRACE_MS] 窗口内返回缓存坐标，阻止 ArkUI 触发内置 DFS 恢复（→ Title）。
-     * Grace period 结束后 [findNearestVisibleAlternativeInTree] 在下一帧 checkForSemanticsChanges 接管。
+     * Sticky Bounds Mechanism: Cache the last valid (>1px) adjustedBounds。
+     * When LazyGrid is in a two-finger rolling race (valid when FOCUSED is issued and 0x0 when ArkUI checks back after 8ms),
+     * in [STICKY_FOCUS_BOUNDS_GRACE_MS] Window to prevent ArkUI from triggering a built-in DFS restore (→ Title）。
+     * Grace period after the [findNearestVisibleAlternativeInTree] In the next frame checkForSemanticsChanges to take over.
      */
     private var stickyFocusBounds: androidx.compose.ui.geometry.Rect? = null
     private var stickyFocusBoundsId: Int = -1
     private var stickyFocusBoundsCachedAtMs: Long = 0L
-    /** 记录最近一次“当前焦点被 CLEAR”的 id/时间，用于识别 ArkUI 将下一焦点错误回退到顶部标题。 */
+    /** Record the id/time of the last time the current focus was CLEAR, which is used to identify the ArkUI error in returning the next focus to the top title. */
     private var lastClearedFocusedIdForSequentialTraversal: Int = -1
     private var lastClearedFocusedAtMs: Long = 0L
-    /** 记录最近一次“非当前焦点的辅助 CLEAR”的 id/时间（宿主可能先清邻项再改派 GAIN）。 */
+    /** Record id/time of last Secondary CLEAR not in current focus (host may clear neighbors before reassigning GAIN）。 */
     private var lastAuxiliaryClearedIdForSequentialTraversal: Int = -1
     private var lastAuxiliaryClearedAtMs: Long = 0L
-    /** 最近一次显式用户动作（点击/长按）目标，用于区分“用户主动切出”与“顺序导航误跳出”。 */
+    /** The last explicit user action (click/hold) target is used to distinguish "user active cut-out" from "sequential navigation error jump out". */
     private var lastExplicitUserActionTargetId: Int = -1
     private var lastExplicitUserActionAtMs: Long = 0L
-    /** 最近一次发生 override 的时间戳。 */
+    /** The timestamp of the last override that occurred. */
     private var lastGainOverrideAtMs: Long = 0L
-    /** 最近一次 override 到的内部 effective id；用于连续 override 时按内部序列一步推进，避免跳项。 */
+    /** Internal effective id of last override to; used to advance in an internal sequence for consecutive overrides to avoid skipping items. */
     private var lastGainOverrideEffectiveId: Int = -1
     /**
-     * 任意 [requestFocusId] 下最近一次成功发往宿主的语义根 [PAGE_CONTENT_UPDATE] 时间；
-     * 用于 [checkForSemanticsChanges] null 分支挡掉紧随 [requestIdentityRefresh] 的重复 32+2048（1.log ~692ms）。
+     * arbitrarily [requestFocusId] The next most recent successful semantic root sent to the host [PAGE_CONTENT_UPDATE] Time;
+     * use for [checkForSemanticsChanges] null Branches, block, follow [requestIdentityRefresh] repeating 32+2048（1.log ~692ms）。
      */
     private var lastRootPageContentUpdateSentAtMs: Long = 0L
-    /** 宿主 CLEAR 后若立刻回灌同 id GAIN，使用一次性令牌抑制，避免 UI 上外部蓝框与 Compose 绿框并存。 */
+    /** If the host refills the same id GAIN immediately after CLEAR, use one-time token suppression to avoid coexistence of external blue box and Compose green box on UI. */
     private var lastHostClearActionElementId: Int = -1
     /**
-     * [requestIdentityRefresh] 之后、本帧 Initial 之前被 [suppressStaleRegainAfterClear] 吞掉的 GAIN virtualId；
-     * 宿主可能已对其中若干节点（含 title）做过朗读/对焦尝试，Initial 轻量路径若再对**同一** candidate 补发
-     * [ACCESSIBILITY_FOCUSED] 易叠读。用集合而非单 id：多轮 CLEAR/GAIN 会覆盖记录导致 candidate 与单 id 对不上。
+     * [requestIdentityRefresh] After this frame Initial [suppressStaleRegainAfterClear] swallowed GAIN virtualId；
+     * The host may have made reading/focusing attempts on several nodes (including title). If the Initial lightweight path is reissued to ** the same ** candidate,
+     * [ACCESSIBILITY_FOCUSED] Easy to overlap. Use sets instead of single ids: Multiple rounds of CLEAR/GAIN will overwrite records causing candidates to misalign with single ids.
      */
     private val hostStaleRegainSuppressedIdsThisRefresh: MutableSet<Int> = linkedSetOf()
     /**
-     * [COMPOSE_A11Y_SUPPRESS_HOST_GAIN_REPLAY_MS_AFTER_STALE_SUPPRESS]：[suppressStaleRegainAfterClear] 在「真清当前焦」条件下
-     * 立锚；宿主清掉 CLEAR 令牌后仍可能在数百 ms 内再派同 id GAIN（1.log 第二遍 title），窗口内且无新 CLEAR 令牌时继续吞。
+     * [COMPOSE_A11Y_SUPPRESS_HOST_GAIN_REPLAY_MS_AFTER_STALE_SUPPRESS]：[suppressStaleRegainAfterClear] Under the condition of "true clarity and current focus"
+     * Set anchor; after clearing CLEAR token, host may still send the same id GAIN within hundreds of ms (1.log second pass title), and continue to swallow when there is no new CLEAR token in window.
      */
     private val staleRegainReplayGuard = A11yVirtualIdMillisAnchor()
     /**
-     * [COMPOSE_A11Y_SUPPRESS_HOST_DUPLICATE_GAIN_SAME_REQUESTED_ID_MS]：宿主 GAIN 全路径发出 FOCUSED 后对同请求 id 的再派锚；
-     * 不依赖 [staleRegainReplayGuard] 是否已立（replay 锚可能未立）。
+     * [COMPOSE_A11Y_SUPPRESS_HOST_DUPLICATE_GAIN_SAME_REQUESTED_ID_MS]：After the host GAIN sends FOCUSED in the whole path, it sends anchor again to the same request id;
+     * independent of [staleRegainReplayGuard] Whether it has been erected (replay anchor may not be erected).
      */
     private val hostExecutedGainBroadcastDedup = A11yVirtualIdMillisAnchor()
-    /** overlay 关闭后刚恢复到父页的焦点锚点，用于短窗口内抵御宿主回退到 Back。 */
+    /** overlay Focus anchor point just restored to parent page after closing, used to resist host fallback in short window Back。 */
     private var lastOverlayDismissRestoredFocusId: Int = -1
     private var lastOverlayDismissRestoredAtMs: Long = 0L
-    /** 最近一次 overlay restore guard 纠偏 GAIN 的时间；用于“持续风暴可续期，静默后尽快退出”。 */
+    /** The time of the last overlay restore guard correction GAIN; used for "continuous storm renewable, exit as soon as possible after silence". */
     private var lastOverlayDismissGuardOverrideAtMs: Long = 0L
-    /** 最近一次向宿主补发 2048(requestFocus) 的时间；与 FOCUSED/32768 解耦，避免节流时宿主仍停在 Back 而点击被纠偏到锚点。 */
+    /** Last reissue to host 2048(requestFocus) Time; decoupled from FOCUSED/32768 to avoid throttling when the host is still parked at Back and the click is corrected to the anchor point. */
     private var lastOverlayDismissPageContentReanchorSentAtMs: Long = 0L
-    /** overlay restore guard 在 GAIN 纠偏后发放的一次性 click 防误触令牌。 */
+    /** overlay restore guard One-time click protection token issued after GAIN correction. */
     private var pendingOverlayDismissGuardClickRequestedId: Int = -1
     private var pendingOverlayDismissGuardClickAnchorId: Int = -1
-    /** page show 恢复后的一次性 gain 保护：防宿主首次自动回退到 Back。 */
+    /** page show One-time gain protection after recovery: prevent the host from automatically falling back to the first time Back。 */
     private var pendingPageShowGainGuardAnchorId: Int = -1
     private var pendingPageShowGainGuardAtMs: Long = 0L
-    /** pageShow 无可恢复焦点时，记录一次自动落焦 id，用于忽略其后的被动 CLEAR。 */
+    /** pageShow No focus recovery, record an automatic focus id, used to ignore the subsequent passive CLEAR。 */
     private var pendingPageShowAutoFocusedIdForClearSuppress: Int = -1
     private var pendingPageShowAwaitingAutoFocusSeed: Boolean = false
-    /** 最近一次成功发送给宿主的 ACCESSIBILITY_FOCUSED 节点，用于全局去重同节点重复播报。 */
+    /** The ACCESSIBILITY_FOCUSED node that was successfully sent to the host last time is used for global de-duplication of the same node's repeated broadcast. */
     private var lastSentAccessibilityFocusedEventId: Int = -1
-    /** 最近一次向宿主成功发送 ACCESSIBILITY_FOCUSED 开口播报事件的绝对物理时间戳（ms），用于 2500ms 内强效去重。 */
+    /** Absolute physical timestamp (ms) of the most recent successful ACCESSIBILITY_FOCUSED Open-mouth Broadcast event sent to the host, used for robust deduplication within 2500 ms. */
     private var lastSentAccessibilityFocusedEventTimeMs: Long = 0L
-    /** 最近一次物理切屏后的强类型物理横竖屏状态。用于在 onOrientationChanged 入口进行根源去重，吞掉系统的冗余确认通知。 */
+    /** Strongly-typed physical horizontal/vertical screen status after the latest physical screen switching. Used to remove root cause duplication at onOrientationChanged entry and swallow system redundancy confirmation notification. */
     private var lastPhysicalOrientation: androidx.compose.ui.platform.InterfaceOrientation? = null
 
     /**
-     * 与 [lastCoalescedAccessibilityFocusedVirtualId] 配对：仅在 [requestIdentityRefresh] 成功体中递增；
-     * [lastCoalesced*] 在成功 FOCUSED 时更新；宿主 CLEAR 时置 [pendingAllowOneFocusedAfterHostClearVirtualId]。
-     * [shouldSuppressCoalescedRepeatFocused]：同一 broadcast key 下若与上次已发出的 FOCUSED 同 id，则抑制；
-     * 但若本次 id 等于 pending（宿主刚对当前节点 CLEAR），则消费 pending 并放行一次，以便新一轮 CLEAR→GAIN 仍能同步 Kit。
+     * and [lastCoalescedAccessibilityFocusedVirtualId] Pairing: Only in [requestIdentityRefresh] Success in the body;
+     * [lastCoalesced*] Updated on successful FOCUSED; set when host CLEAR [pendingAllowOneFocusedAfterHostClearVirtualId]。
+     * [shouldSuppressCoalescedRepeatFocused]：Under the same broadcast key, if the ID is the same as that of FOCUSED issued last time, it is suppressed;
+     * But if the id is equal to the pending (host just for the current node CLEAR), the consumption of pending and release time, so that a new round of CLEAR-> GAIN can still synchronization Kit。
      */
     private var accessibilityFocusedBroadcastCoalesceKey: Int = 0
     private var lastCoalescedAccessibilityFocusedVirtualId: Int = -1
     private var lastCoalescedAccessibilityFocusedBroadcastKey: Int = -1
-    /** 宿主 [CLEAR_ACCESSIBILITY_FOCUS] 清掉当前焦后，允许下一次同 id [FOCUSED] 通过 coalesce（避免 Kit 与内部不同步）。 */
+    /** host [CLEAR_ACCESSIBILITY_FOCUS] Clear off after the current focal, allow the next time id [FOCUSED] Through coalesce (avoid Kit and internal out of sync). */
     private var pendingAllowOneFocusedAfterHostClearVirtualId: Int = -1
     /**
-     * 成功发往宿主后的同 virtualId [ACCESSIBILITY_FOCUSED] 短时节流锚点；
-     * CLEAR 后 [accessibilityFocusedId] 常为 -1，仅靠 [COMPOSE_A11Y_DEBOUNCE_DUPLICATE_FOCUSED_EVENT] 挡不住风暴（1.log）。
+     * After successfully sending to the host virtualId [ACCESSIBILITY_FOCUSED] Short-term throttle anchor point;
+     * CLEAR after [accessibilityFocusedId] Often-1, only [COMPOSE_A11Y_DEBOUNCE_DUPLICATE_FOCUSED_EVENT] Can't stop the storm (1.log）。
      */
-    /** [COMPOSE_A11Y_THROTTLE_REPEAT_FOCUSED_SAME_ID_MS]：同 id FOCUSED 短时节流锚。 */
+    /** [COMPOSE_A11Y_THROTTLE_REPEAT_FOCUSED_SAME_ID_MS]：id FOCUSED Short-term throttle anchor. */
     private val throttledAccessibilityFocusedEmit = A11yVirtualIdMillisAnchor()
-    /** [COMPOSE_A11Y_SAME_VIRTUAL_ID_FOCUSED_GLOBAL_COOLDOWN_MS]：全局同 id FOCUSED 冷却锚。 */
+    /** [COMPOSE_A11Y_SAME_VIRTUAL_ID_FOCUSED_GLOBAL_COOLDOWN_MS]：Global Same id FOCUSED Cooling Anchor. */
     private val globalSameVirtualIdFocusedCooldown = A11yVirtualIdMillisAnchor()
 
     private var tempChildIds = LongArray(16)
@@ -371,13 +371,13 @@ internal class AccessibilityMediator(
     private var _previousSemanticsNodes: Map<Int, SemanticsNodeWithAdjustedBounds>? = null
 
     /**
-     * 最近一次 transient-only Snackbar 插入帧的语义 id（与 [addedIds] 一致）。
-     * 退场时 [_previousSemanticsNodes] 里存的是活 [SemanticsNode]，unmergedConfig 可能已先于 key 消失而被清空，
-     * 不能只靠 [removedSubtreeContainedTransientSnackBarHost]；dismiss 用 [removedIds] 与此集合求交即可。
+     * Semantic id of last transient-only Snackbar inserted frame (with [addedIds] is consistent).
+     * exit [_previousSemanticsNodes] What's in there is alive [SemanticsNode]，unmergedConfig may have been cleared before the key disappeared,
+     * cannot rely solely on [removedSubtreeContainedTransientSnackBarHost]；dismiss use [removedIds] Intersection with this set is sufficient.
      */
     private val transientSnackBarTrackedSemanticsIds = mutableSetOf<Int>()
 
-    /** 与 [COMPOSE_A11Y_BOUNDS_DIAG] 配合：连续 findNodeById / createNodeInfo 时对比 setScreenRect 是否变化（RECT_CHANGED_AFTER_PREV）。 */
+    /** and [COMPOSE_A11Y_BOUNDS_DIAG] Match: continuous findNodeById / createNodeInfo when comparing setScreenRect whether change (RECT_CHANGED_AFTER_PREV）。 */
     private var lastBoundsDiagFocusId: Int = -1
     private var lastBoundsDiagSetScreenRect: androidx.compose.ui.unit.IntRect? = null
     
@@ -385,16 +385,16 @@ internal class AccessibilityMediator(
     @Volatile
     private var isCurrentlyLandscape: Boolean = false
 
-    /** [onLayoutChange] 触发的 PAGE_CONTENT 节流，避免滚动/动画每帧推 NDK。 */
+    /** [onLayoutChange] Trigger PAGE_CONTENT throttle to avoid scrolling/animating push per frame NDK。 */
     private var lastLayoutDrivenPageContentSentAtMs: Long = 0L
 
-    /** 抑制 Click 后引起的本地动画变化触发整页 ContentUpdate（防抢焦） */
+    /** Suppress local animation changes after clicking to trigger full-page ContentUpdate */
     private var temporarilySuppressRootPageContentUpdateUntilMs: Long = 0L
 
-    /** 暂存 click 等待重绘后再发送的 CLICKED 事件，防系统立刻抓取旧树读反状态 */
+    /** click temporarily stores CLICKED events sent after waiting for redrawing to prevent the system from immediately grabbing the old tree and reading the reverse state */
     private val pendingClickedElementIds = mutableSetOf<Int>()
 
-    /** [notifyNavigationFinished]/[restoreAccessibilityFocusAfterOverlayDismiss]/GAIN 等刚写入 [accessibilityFocusedId] 的时刻，用于 STICKY 对首帧 0×0 宽容，避免立刻 CLEAR 与导航落地打架。 */
+    /** [notifyNavigationFinished]/[restoreAccessibilityFocusAfterOverlayDismiss]/GAIN Just wait to write [accessibilityFocusedId] The moment is used for STICKY to tolerate the first frame 0×0, avoiding the fight between CLEAR and navigation landing immediately. */
     private var lastInternalFocusAssignmentTimeMs: Long = 0L
 
     /**
@@ -482,12 +482,12 @@ internal class AccessibilityMediator(
     // Extension properties for SemanticsNode - accessible in instance methods
     private val SemanticsNode.isEnabled get() = !config.contains(SemanticsProperties.Disabled)
     /**
-     * 几何/图层意义上的「无障碍树是否导出该节点」。
-     * [SemanticsProperties.HideFromAccessibility] **不**参与此处：它只应对读屏/焦点等「服务侧」生效，
-     * 若并入 visible=false，会与 [SemanticsProperties.InvisibleToUser] 混淆，导致 DevEco Layout Inspector
-     * 等依赖无障碍元素树的工具无法选中、子列表被 [fillChildList] 裁掉。
-     * Hide 的读屏行为见 [SemanticsNode.isFocusableForAccessibility]、[populateArkUIAccessibilityElementInfo]
-     * 内 focusable（hide 时 false）；API 22 及以下另设 level=no、hitTest=None（[suppressHideFromAccessibilityExplorationHit]）。
+     * Geometry/layer sense "Whether the accessibility tree exports this node."
+     * [SemanticsProperties.HideFromAccessibility] **NOT ** Involved here: It should only be in effect for the "service side" such as screen reading/focus.
+     * If incorporated visible=false，with [SemanticsProperties.InvisibleToUser] Confusion leading to DevEco Layout Inspector
+     * Tools that rely on accessible element trees cannot be selected, sublists are [fillChildList] Cut it off.
+     * Hide The screen reading behavior of the [SemanticsNode.isFocusableForAccessibility]、[populateArkUIAccessibilityElementInfo]
+     * Internal focusable (false when hide);API 22 and below set separately level=no、hitTest=None（[suppressHideFromAccessibilityExplorationHit]）。
      */
     private val SemanticsNode.isVisible: Boolean get() {
         if (config.contains(SemanticsProperties.InvisibleToUser)) return false
@@ -643,9 +643,9 @@ internal class AccessibilityMediator(
         val composeId = hostArkUIViewControllerId
         val boundIds = AccessibilityExportTreeBindingManager.boundBindIds(composeId)
         if (boundIds.isEmpty()) return false
-        // 判据必须落在“与导航候选同源、且包含 bound 占位”的序列上：
-        // _allSemanticsNodes 是 hierarchicalTraversal 的 BFS 层序，与视觉邻接无关
-        // （跨 Compose 子树时 A/B 在层序里相邻、占位却先于它们出队），会漏判或误判转交。
+        // The criterion must fall on a sequence that is "homologous to the navigation candidate and contains a bound placeholder":
+        // _allSemanticsNodes is the BFS sequence of the hierarchicalTraversal, independent of visual contiguity
+        // （Across the Compose subtree when A/B adjacent in the sequence, the placeholder is out of the queue before them), will miss or misjudgment.
         val rootId = semanticsOwner.rootSemanticsNode.id
         val ordered = (if (useVisualSpatialOrder) {
             getNodesInVisualOrder(rootId, boundIds)
@@ -661,9 +661,9 @@ internal class AccessibilityMediator(
     }
 
     private fun getSemanticsNode(id: Int): SemanticsNodeWithAdjustedBounds? {
-        // 滚动/布局常只局部更新 map（见 onLayoutChange），或未置 invalidated。
-        // 缓存里的 adjustedBounds 可能与 live boundsInWindow 脱节（adjusted 仍非空、win 已 0×0），
-        // 宿主 FocusMove 会按陈旧矩形 GAIN 到屏外节点 → 绿框/朗读错位。命中缓存时一律按 live 节点重算裁剪矩形。
+        // Scrolling/layout often only local update map (see onLayoutChange), or not invalidated。
+        // The cache of adjustdBounds may be disconnected from the live boundsInWindow (adjusted is not empty, win has adjustedBounds 0×0），
+        // The host FocusMove will move the old rectangle GAIN to the off-screen node → green box/read dislocation. When it hits the cache, it will recalculate the clipping rectangle according to the live node.
         if (!currentSemanticsNodesInvalidated) {
             _allSemanticsNodes?.get(id)?.let { cached ->
                 val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
@@ -673,7 +673,7 @@ internal class AccessibilityMediator(
                 return fresh
             }
         } else {
-            // dirty：走 allSemanticsNodes 重建（未超 cap 时写入 _allSemanticsNodes）
+            // dirty：Rebuild all SemanticsNodes (write if cap is not exceeded allSemanticsNodes _allSemanticsNodes）
             allSemanticsNodes[id]?.let { return it }
         }
         val primary = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = false)
@@ -684,8 +684,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 排查「二级页 Back 等 id 聚焦失败」：区分缓存未命中、仅未 layout（unplaced）、遍历树中不存在。
-     * 开关 [COMPOSE_A11Y_FOCUS_LOOKUP_DIAG]；release 请置 false 以便 DCE。
+     * Troubleshoot "L2 Page Back and Other ID Focus Failures": Distinguish between cache misses, only not laid out (unplaced), and non-existent in the traversal tree. layout
+     * switch [COMPOSE_A11Y_FOCUS_LOOKUP_DIAG]；release Set false to DCE。
      */
     private fun logFocusTargetResolution(context: String, requestedId: Int) {
         if (!COMPOSE_A11Y_FOCUS_LOOKUP_DIAG) return
@@ -739,8 +739,8 @@ internal class AccessibilityMediator(
         if (boundSlots.isEmpty()) {
             sortedNodesPool?.let { return it }
         } else {
-            // 主缓存已被失效（`sortedNodesPool = null`）说明语义树变了：含占位序同源过期，
-            // 否则这里会命中上一棵树留下的序列。所有清空点仍只写主缓存，故在此惰性对齐。
+            // Main cache has been invalidated (`sortedNodesPool = null`）Description semantic tree changed: with placeholder homology expired,
+            // Otherwise, it will hit the sequence left by the previous tree. All empty points are still written only to the main cache, so they are aligned lazily here.
             if (sortedNodesPool == null) sortedNodesPoolWithBoundSlots = null
             sortedNodesPoolWithBoundSlots?.let { return it }
         }
@@ -758,9 +758,9 @@ internal class AccessibilityMediator(
                 if (!n.isVisible) return
                 val wrapper = getSemanticsNode(n.id) ?: return
                 if (boundSlots.isNotEmpty() && n.id in boundSlots) {
-                    // bound ExportTree 占位：自身不可聚焦，但必须按视觉位置留在判据序列里，
-                    // 否则 flatten 会把它连同原生子树一起丢弃（现状即如此），
-                    // [shouldHandoffForBoundExportTree] 在序列上就看不见“跨过原生子树”。
+                    // bound ExportTree Occupancy: it cannot be focused on itself, but it must be left in the criterion sequence according to visual position.
+                    // Otherwise flatten will discard it along with the original subtree (as it is),
+                    // [shouldHandoffForBoundExportTree] There is no "crossing the original subtree" in the sequence.
                     resultIds.add(n.id)
                     return
                 }
@@ -813,7 +813,7 @@ internal class AccessibilityMediator(
         return result.also {
             if (boundSlots.isEmpty()) {
                 sortedNodesPool = it
-                // 主序列重建 == 语义树已变，含占位序必然过期。
+                // Main sequence reconstruction == The semantic tree has changed, and the placeholder must expire.
                 sortedNodesPoolWithBoundSlots = null
             } else {
                 sortedNodesPoolWithBoundSlots = it
@@ -866,9 +866,9 @@ internal class AccessibilityMediator(
     operator fun contains(elementId: Int): Boolean = getSemanticsNode(elementId) != null
 
     /**
-     * 用户或系统通过 NDK [executeAccessibilityAction] 改变无障碍焦点时，取消「导航落地纠偏」协程，
-     * 否则 [navigationProtectionJob] 仍持有 [pendingInitialFocusId]，约 1s 内会把焦点从用户新位置强行拉回，
-     * 日志表现为两个虚拟 id 交替 [findNodeById]（焦点乱跳）。
+     * Users or systems through NDK [executeAccessibilityAction] When changing the accessibility focus, cancel the "navigation landing correction" coordination
+     * or else [navigationProtectionJob] still holds [pendingInitialFocusId]，Forcing the focus back from the user's new position in about 1s
+     * The log appears as two virtual ids alternating [findNodeById]（focus).
      */
     private fun cancelNavigationLandingProtection(reason: String) {
         if (navigationProtectionJob == null && pendingInitialFocusId == -1) return
@@ -893,9 +893,9 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 多实例 / 非向宿主发导航信号的嵌入层：早退路径里若不清理 [accessibilityFocusedId]，
-     * [populateArkUIAccessibilityElementInfo] 仍会对旧 id 置 `hasAccessibilityFocus=true`（绿框），
-     * 与宿主前台焦点（蓝框）并存。此处仅清本地状态，不向宿主补发 CLEAR/FOCUSED。
+     * Multiple instances/embedded layers that do not send navigation signals to the host: if not cleaned up in the early departure path [accessibilityFocusedId]，
+     * [populateArkUIAccessibilityElementInfo] The old id will still be set `hasAccessibilityFocus=true`（Green box),
+     * Coexists with the host foreground focus (blue box). Only local state is cleared here, no reissue to the host CLEAR/FOCUSED。
      */
     private fun clearStaleLocalAccessibilityFocusForInactiveEmbed(reason: String) {
         if (accessibilityFocusedId <= 0 &&
@@ -923,9 +923,9 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 判定 STICKY 焦点是否仍有几何意义：[adjustedBounds] 为 0×0 时回退当前根容器内的裁剪坐标，
-     * 与历史 [effectiveArkUiScreenRect] 一致；二者皆空则不可再作为「当前焦点」回答 ArkUI，否则绿框锚在空矩形上，
-     * 且与 ArkTS [flushPageUpdateEvent] / requestFocus 不同步，表现为焦点乱跳。
+     * Determine if STICKY focus is still geometrically significant:[adjustedBounds] is 0×0, rolls back the clipping coordinates in the current root container,
+     * and historical [effectiveArkUiScreenRect] Consistent; if both are empty, you can no longer answer ArkUI as "current focus", otherwise the green box is anchored on the empty rectangle,
+     * and with ArkTS [flushPageUpdateEvent] / requestFocus Out of sync, manifested as focus jumping.
      */
     private fun SemanticsNodeWithAdjustedBounds.effectiveRectForAccessibilityFocusSticky(): IntRect {
         val adj = adjustedBounds.roundToIntRect()
@@ -941,7 +941,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 供 [SemanticsOwnerListenerImpl] 在多 [SemanticsOwner] 时记录/恢复 overlay 关闭前的无障碍焦点。
+     * supply [SemanticsOwnerListenerImpl] in multiple [SemanticsOwner] Record/restore accessibility focus before overlay closure.
      */
     internal fun peekAccessibilityFocusVirtualId(): Int = accessibilityFocusedId
 
@@ -1001,13 +1001,13 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * [restoreAccessibilityFocusAfterOverlayDismiss] 已向宿主发过 2048/32768/FOCUS_NODE；
-     * 弹层撤掉后宿主仍可能对 DFS 靠前的节点（如 Back）连发 GAIN；[maybeOverrideGainFocusTargetAfterOverlayDismiss] 会把
-     * **requested** 纠偏到锚点 **effective**。若此时内部 [accessibilityFocusedId] 已是锚点，再走「对齐宿主」补发
-     * 在「宿主请求的 id 与 effective 相同」时可能重复朗读，故在短窗口内可跳过。
+     * [restoreAccessibilityFocusAfterOverlayDismiss] has been sent to the host 2048/32768/FOCUS_NODE；
+     * After the bullet layer is removed, the host may still send multiple shots to the nodes in front of DFS (such as Back). GAIN；[maybeOverrideGainFocusTargetAfterOverlayDismiss] will
+     * **requested** Correction to anchor point **effective**. If this time inside [accessibilityFocusedId] It is already an anchor point, and then go to "Align Host" to reissue
+     * When the id of the host request is the same as the effective, it may be repeated, so it can be skipped in a short window.
      *
-     * 当 **requested != effective**（典型：宿主仍对 Back 发 GAIN、effective 已是弹层前按钮）时，
-     * 仅对 **2048(requestFocus)** 做短间隔节流；FOCUSED/32768/announce 仍补发，避免「框/朗读=Back、双击走锚点」错位。
+     * when **requested != effective**（Typical: when the host still issues GAIN to Back, effective is already the button before the bullet layer),
+     * only for **2048(requestFocus)** Do short interval throttling;FOCUSED/32768/announce still reissue, avoid "box/read aloud=Back、Double-click anchor point dislocation.
      */
     private fun shouldSuppressRedundantHostReanchorAfterOverlayRestore(
         requestedElementId: Int,
@@ -1077,7 +1077,7 @@ internal class AccessibilityMediator(
             return requestedElementId
         }
         if (accessibilityFocusedId != anchorId) {
-            // 焦点已脱离 anchor，视为真实用户导航，消费掉旧令牌。
+            // Focus has moved away from anchor and is seen as real user navigation, consuming old tokens.
             pendingOverlayDismissGuardClickRequestedId = -1
             pendingOverlayDismissGuardClickAnchorId = -1
             return requestedElementId
@@ -1102,8 +1102,8 @@ internal class AccessibilityMediator(
 
 
     /**
-     * 导航稳定后的延迟 [COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED]：若读屏焦点已在 [targetVirtualId] 且节点可聚焦、
-     * 有几何意义，则无需 ArkTS [flushPageUpdateEvent]（尤其避免先发 [accessibilityFocusClear] 后被宿主 FAB 填空）。
+     * Delay after navigation stabilization [COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED]：If the focus is already on the screen [targetVirtualId] and nodes can be focused,
+     * Geometrically significant, then not necessary ArkTS [flushPageUpdateEvent]（Especially avoid starting first [accessibilityFocusClear] (This is followed by the host FAB).
      */
     internal fun shouldSkipArkTsPageNotifyForStableNavigationTarget(targetVirtualId: Int): Boolean {
         if (targetVirtualId <= 0) return false
@@ -1114,8 +1114,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Dialog/Popup 等 overlay 移除后：若 [virtualId] 仍在本语义树内，写回 [accessibilityFocusedId] 并通知 Kit，
-     * 否则主场景子树未变时 diff 路径不会触发落焦，读屏会落到 DFS 序靠前的节点（如 TopBar「返回」）。
+     * Dialog/Popup After the overlay is removed: [virtualId] Still in this semantic tree, write back [accessibilityFocusedId] and notify Kit，
+     * Otherwise, the diff path will not trigger focus drop when the main scene subtree is unchanged, and the screen reading will fall to the node at the top of DFS order (such as TopBar "Back").
      */
     internal fun restoreAccessibilityFocusAfterOverlayDismiss(virtualId: Int) {
         if (!accessibilityEnabled) return
@@ -1142,40 +1142,40 @@ internal class AccessibilityMediator(
         lastOverlayDismissRestoredFocusId = virtualId
         lastOverlayDismissRestoredAtMs = nowMs
         lastOverlayDismissGuardOverrideAtMs = lastOverlayDismissRestoredAtMs
-        // 与 restore 内已发的 2048 对齐，短窗内宿主再 GAIN(Back) 时跳过重复 2048，但仍可补 FOCUSED/读屏对齐。
+        // Aligned with the 2048 sent in the restore, the host again in the short window GAIN(Back) Skip repeat 2048, but still can fill FOCUSED/read screen alignment.
         lastOverlayDismissPageContentReanchorSentAtMs = lastOverlayDismissRestoredAtMs
         forceRestoreAccessibilityFocusSignals(focusedId = virtualId, pageUpdateNodeId = semanticsOwner.rootSemanticsNode.id)
     }
 
     /**
-     * 强制将无障碍焦点锚定到 [focusedId] 并触发 TTS 播报的 5 步信号组合拳。
-     * 适用于旋转恢复、overlay dismiss 等需要主动抢回焦点的场景。
+     * Force the accessible focus to be anchored to [focusedId] And trigger the 5-step signal combination punch broadcast by TTS.
+     * Suitable for rotation recovery, overlay dismiss and other scenes that need to actively grab the focus.
      *
-     * @param focusedId 目标焦点节点 virtualId。
-     * @param pageUpdateNodeId PAGE_CONTENT_UPDATE 的发送节点。
-     *   - overlay dismiss：传 rootId（整页结构发生变化，全页刷新合理）。
-     *   - 旋转恢复：传 focusedId（只刷新目标节点，避免全页重扫触发系统落焦到 DFS 第一项）。
+     * @param focusedId target focus node virtualId。
+     * @param pageUpdateNodeId PAGE_CONTENT_UPDATE The sending node.
+     *   - overlay dismiss：The rootId (the whole page structure changes, the whole page refresh is reasonable).
+     *   - Rotation recovery: pass focusedId (only refresh target node, avoid full page rescan triggering system focus to DFS first item).
      */
     private fun forceRestoreAccessibilityFocusSignals(
         focusedId: Int,
         pageUpdateNodeId: Int = focusedId,
     ) {
-        // 1. 标记为活跃元素，向 ArkUI 暗示此节点是新焦点目标。
+        // 1. Mark as an active element, implying to ArkUI that this node is the new focus target.
         sendEvent(focusedId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_SELECTED)
-        // 2. HOVER_ENTER/FOCUSED_INPUT (0x80)：强制重置 ArkUI C++ 引擎的遍历游标。
+        // 2. HOVER_ENTER/FOCUSED_INPUT (0x80)：Forcefully resets the traversal cursor of the ArkUI C++ engine.
         @Suppress("UNCHECKED_CAST")
         sendEvent(focusedId, 0x00000080u as platform.arkui.ArkUI_AccessibilityEventType)
-        // 3. PAGE_CONTENT_UPDATE + requestFocusId：引导系统焦点重置逻辑。
+        // 3. PAGE_CONTENT_UPDATE + requestFocusId：Boot the system focus reset logic.
         sendEvent(pageUpdateNodeId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = focusedId)
-        // 4. ACCESSIBILITY_FOCUSED：触发 TTS 播报，确保读屏立刻朗读正确节点。
+        // 4. ACCESSIBILITY_FOCUSED：Trigger TTS announcement to ensure that the screen reads the correct node immediately.
         sendEvent(focusedId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED)
-        // 5. FOCUS_NODE_UPDATE：深度同步物理坐标，确保黄色高亮边框稳固贴合到新位置。
+        // 5. FOCUS_NODE_UPDATE：Depth syncs physical coordinates to ensure that the yellow highlighted border fits firmly into the new position.
         sendEvent(focusedId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_FOCUS_NODE_UPDATE)
     }
 
     /**
-     * 在从列表移除 overlay [SemanticsOwner] 之前调用：对 overlay 根发 [PAGE_OPEN] 的配对 [PAGE_CLOSE]，
-     * 避免 dispose 里再发 PAGE_STATE 导致 Kit 在子树已撤后仍查 id → -10002。
+     * Remove from list overlay [SemanticsOwner] Previous call: root for overlay [PAGE_OPEN] pairing [PAGE_CLOSE]，
+     * Avoid re-posting PAGE_STATE in dispose, which causes Kit to check after subtree has been removed id → -10002。
      */
     internal fun emitOverlayPageCloseBeforeUnregister() {
         if (!accessibilityEnabled) return
@@ -1221,14 +1221,14 @@ internal class AccessibilityMediator(
         notePendingStaleA11yVirtualIdForHostKitSync(virtualId)
     }
 
-    /** 供宿主 notifyPageChanged 等路径消费一次（多 Mediator 时可扩展为合并）。 */
+    /** For host notifyPageChanged and other paths to consume once (can be extended to merge if there are multiple Mediators). */
     internal fun consumePendingStaleA11yVirtualIdForHostKitSync(): Int {
         val v = pendingStaleA11yVirtualIdForHostKitSync
         pendingStaleA11yVirtualIdForHostKitSync = -1
         return v
     }
 
-    /** 弹层 Owner 销毁时把虚拟 id 记入 pending，供 ArkTS 侧 stale 链对齐。 */
+    /** When the shell Owner destroys, the virtual id is recorded in pending for alignment of the ArkTS side stair chain. stale */
     internal fun markVirtualIdStaleForHostKitSync(virtualId: Int) {
         if (virtualId > 0) noteAccessibilityVirtualIdBecameStale(virtualId)
     }
@@ -1259,9 +1259,9 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 路由稳定扫描落地 id：在 [findInitialFocusCandidate] 给出 [dfsCandidateId]（常为 DFS/视觉序首个可聚焦内容区）
-     * 之前，若读屏已通过 GAIN 把 [accessibilityFocusedId] 落在仍存在于树内、可聚焦且有几何意义的节点上（如 TopBar 标题），
-     * 则优先保留该 id，避免 [notifyNavigationFinished] 延迟脉冲把焦点从 10 抢回 103。
+     * Route stability scan landing id: in [findInitialFocusCandidate] given [dfsCandidateId]（Often DFS/First Focusable Content Area of Visual Sequence)
+     * Before, if the screen has been read through GAIN [accessibilityFocusedId] falls on nodes that are still in the tree, focusable, and geometrically significant (such as the TopBar title),
+     * Keep the ID and avoid it [notifyNavigationFinished] Delayed pulse takes focus back from 10. 103。
      */
     private fun resolveStableLandingFocusIdPreferCurrent(dfsCandidateId: Int): Int {
         if (dfsCandidateId <= 0) return dfsCandidateId
@@ -1309,8 +1309,8 @@ internal class AccessibilityMediator(
         get() = accessibilityEnabled || structureQueryEnabled
 
     /**
-     * a11y OFF 但结构查询闩已开：Provider `Find*` 可读树，事件/焦点热路径保持关闭。
-     * 供注册侧判定「UI Viewer 应可见」（现场区分「闩未开」与「查询未到达 Provider」）。
+     * a11y OFF But the structural query latch is open:Provider `Find*` Readable tree, event/focus hot path remains closed.
+     * For the registration side to determine "UI Viewer should be visible"(on-site distinction between "latch not open" and "query not arrived" Provider」）。
      */
     internal val isInspectLatchOnly: Boolean
         get() = structureQueryEnabled && !accessibilityEnabled
@@ -1338,7 +1338,7 @@ internal class AccessibilityMediator(
         touchMode: Int = 0,
         seniorModeEnabled: Boolean = false
     ) {
-        // 同步底层状态到 LocalAccessibilityManager.current
+        // synchronization of the underlying state LocalAccessibilityManager.current
         (accessibilityManager as? OHOSAccessibilityManager)?.apply {
             this.isScreenReaderEnabled = screenReaderEnabled
             this.isAnimationReduceEnabled = animationReduceEnabled
@@ -1484,8 +1484,8 @@ internal class AccessibilityMediator(
             return false
         }
 
-        // Sticky focus: 节点仍在树中且有效面积非 0 时才维持；否则清内存焦点，避免 0×0 仍 STICKY 与宿主 requestFocus 打架。
-        // 未 placement（isPlaced=false）的 Lazy 子项仍可能被读出非零 rect，但宿主随后 FindNodeById 常 -10002；见 BOUNDS_DIAG。
+        // Sticky focus: The node is maintained only when it is still in the tree and its effective area is not 0; otherwise, the memory focus is cleared to avoid 0×0 STICKY fighting with the host requestFocus.
+        // not placement（isPlaced=false）Lazy subterms of may still be read non-zero rect, but the host then FindNodeById often-10002; see BOUNDS_DIAG。
         if (type == ARKUI_ACCESSIBILITY_NATIVE_FOCUS_TYPE_ACCESSIBILITY && accessibilityFocusedId != -1) {
             val targetId = accessibilityFocusedId
             val node = getSemanticsNode(targetId)
@@ -1599,8 +1599,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 仅诊断：记录“刚 CLEAR 当前焦点后下一次 GAIN 回到顶部”的异常序列，不修改焦点目标。
-     * 用户反馈强制重写目标会带来副作用，因此这里保持 ArkUI 原始目标，仅输出可复现上下文用于根因定位。
+     * Diagnosis only: Record the abnormal sequence of "GAIN back to top next time after CLEAR current focus" without modifying the focus target.
+     * User feedback that forced rewriting of goals can have side effects, so the original ArkUI goals are kept here, and only the reproducible context is output for root cause positioning.
      */
     private fun logUnexpectedGainFallbackAfterClear(requestedElementId: Int) {
         if (!COMPOSE_A11Y_ENSURE_VISIBLE_DIAG) return
@@ -1625,8 +1625,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 宿主在 CLEAR(当前 item) 后若把 GAIN 落到不同滚动容器（常见：从内层 Lazy 跳到外层顶部文本），
-     * 将目标纠偏到被 CLEAR 项同容器内的相邻项，避免读屏焦点“外跳”。
+     * the host CLEAR(at present item) If you later drop GAIN into a different scrolling container (common: jumping from Lazy in the inner layer to the top text in the outer layer),
+     * Correct the target to the adjacent item in the same container as the CLEAR item, and avoid the focus of reading screen "jumping out".
      */
     private fun maybeOverrideGainFocusTargetAfterClear(requestedElementId: Int): Int {
         if (!COMPOSE_A11Y_GAIN_FOCUS_KEEP_WITHIN_SCROLL_CONTAINER_AFTER_CLEAR) return requestedElementId
@@ -1647,7 +1647,7 @@ internal class AccessibilityMediator(
                 cfg.getOrNull(SemanticsProperties.Selected) != null ||
                 uncfg.getOrNull(SemanticsProperties.Selected) != null
         }
-        // 用户直接点外部可交互控件时应允许切出，不应用“顺序导航防外跳”纠偏。
+        // When the user directly points external interactive controls, it shall be allowed to cut out, and the correction of "sequential navigation anti-jump" shall not be applied.
         if (isDirectActionableTarget(requestedElementId)) return requestedElementId
         val explicitActionFresh =
             lastExplicitUserActionTargetId > 0 &&
@@ -1716,7 +1716,7 @@ internal class AccessibilityMediator(
         
         val requestedScrollableAncestor =
             requestedNode?.let { collectScrollableAncestorsInnermostFirst(it).firstOrNull() }
-        // 若 requested 仍在同内层容器，视为正常切焦点，不介入。
+        // If requested is still in the same inner container, it is regarded as normal focus and does not intervene.
         if (requestedScrollableAncestor == clearedScrollableAncestor) return requestedElementId
         val stableFocusedId =
             accessibilityFocusedId.takeIf { focusedId ->
@@ -1802,7 +1802,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 当 GAIN 被从外层 requested 改写到内部 effective 时，补一条 announce，避免「焦点框在内层但读到外层文案」。
+     * When GAIN is rewritten from outer requested to inner effective, add an announce to avoid "focus box in inner layer but reading outer copy".
      */
     private fun maybeAnnounceForOverriddenGain(requestedElementId: Int, effectiveElementId: Int) {
         if (!COMPOSE_A11Y_ANNOUNCE_ON_GAIN_OVERRIDE) return
@@ -1901,12 +1901,12 @@ internal class AccessibilityMediator(
                 sortedNodesPool = null
                 return false
             }
-            // 在读屏真正 GAIN 下一项之前先按「下一项」几何 ScrollBy，减轻 Lazy 未 placed / 绿框滞后（依赖 Kit 先 findNext 再 execute）。
+            // Before reading the next item of real GAIN on the screen, press "Next Item" geometric ScrollBy to reduce Lazy unplaced/green box lag (dependent on Kit findNext first and then execute）。
             if (COMPOSE_A11Y_HOTPATH_TRACE) {
                 kLog.d("ComposeA11y:", "findNext: triggering prefetch for nextId=$nextId before returning")
             }
             tryPrefetchEnsureVisibleForLinearNeighbor(nextId)
-            // 避免仍走 [_allSemanticsNodes] 命中滚动前的快照；直接按 id 重查几何供 createNodeInfo。
+            // Avoid walking [_allSemanticsNodes] hit snapshot before scrolling; directly recheck geometry by id createNodeInfo。
             val freshWrapper =
                 semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(nextId, allowUnplaced = true) ?: nextNode
             return createNodeInfo(nextId, info, freshWrapper)
@@ -2079,7 +2079,7 @@ internal class AccessibilityMediator(
                     }
                     if (success) {
                         applyUserActionFocusProtection(elementId)
-                        // Switch/Checkbox 等会触发语义重算 + 根级 PAGE_CONTENT；若不带 requestFocusId，ArkUI 常把焦点挪到 DFS 靠前的 TopBar「返回」。
+                        // Switch/Checkbox Wait triggers semantic recalculation + root PAGE_CONTENT; without requestFocusId, ArkUI often moves focus to TopBar "Back" in front of DFS.
                         val role = config.getOrNull(SemanticsProperties.Role) ?: unmergedConfig.getOrNull(SemanticsProperties.Role)
                         val isToggleLike =
                             config.contains(SemanticsProperties.ToggleableState) ||
@@ -2089,7 +2089,7 @@ internal class AccessibilityMediator(
                                 role == Role.Checkbox || role == Role.Switch || role == Role.RadioButton
 
                         if (isToggleLike) {
-                            // 延时上报 CLICKED，等待语义树更新完成。否则 ArkUI 会在收到 CLICKED 后马上 mode=8 查树，读到旧状态导致播报反了。
+                            // Delay reporting CLICKED until the semantic tree update is complete. Otherwise ArkUI will immediately report CLICKED. mode=8 Check the tree and read that the old state caused the broadcast to be reversed.
                             pendingClickedElementIds.add(elementId)
                             coroutineScope.launch {
                                 delay(A11Y_TIME_TINY_MS)
@@ -2114,8 +2114,8 @@ internal class AccessibilityMediator(
                     success
                 }
                 ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_GAIN_ACCESSIBILITY_FOCUS -> {
-                    // P0: 拒绝不可见节点。必须用 live 裁剪矩形：缓存 adjusted 可能仍非空而 win 已 0×0
-                    //（例如 CLEAR 可见 Tab 后 GAIN 到屏外 Lazy 项 → 朗读与绿框错位）。
+                    // P0: Reject invisible nodes. Rectangle must be clipped with live: cache adjusted may still not be empty but win has been 0×0
+                    //（For example, CLEAR can be seen after Tab GAIN to off-screen Lazy item → read aloud with green box dislocation).
                     val liveClipped = node.semanticsNode.toSemanticsNodeWithAdjustedBounds().adjustedBounds
                     if (liveClipped.width <= 0f || liveClipped.height <= 0f) {
                         kLog.w(
@@ -2127,7 +2127,7 @@ internal class AccessibilityMediator(
                         return false
                     }
 
-                    // 通用焦点锁：旋转恢复窗口内阻断系统对非目标节点的 GAIN 请求。
+                    // Universal Focus Lock: Blocks GAIN requests from the system to non-target nodes within the rotation recovery window.
                     val nowLock = nowMs
                     if (focusLockTargetId > 0 &&
                         nowLock < focusLockUntilMs &&
@@ -2145,7 +2145,7 @@ internal class AccessibilityMediator(
                             (nowMs) - lastExplicitUserActionAtMs <=
                             COMPOSE_A11Y_GAIN_FOCUS_EXPLICIT_ACTION_BYPASS_WINDOW_MS &&
                             lastExplicitUserActionTargetId == elementId
-                    // 一次性 CLEAR 令牌：仅拦截“同 id 立刻回灌”的第一跳，不用时间窗口。
+                    // One-time CLEAR token: Intercepts only the first hop of "same id immediate recharge" without time window.
                     if (lastHostClearActionElementId > 0 && elementId != lastHostClearActionElementId) {
                         lastHostClearActionElementId = -1
                     }
@@ -2217,7 +2217,7 @@ internal class AccessibilityMediator(
                         if (COMPOSE_A11Y_SKIP_INITIAL_FOCUSED_WHEN_STALE_REGAIN_SUPPRESSED) {
                             hostStaleRegainSuppressedIdsThisRefresh.add(elementId)
                         }
-                        // 仅当本轮 CLEAR 曾清掉「当前焦点」时记锚：避免无真落焦的 stale（1.log ~366）挡住稍后第一次真 GAIN（~607）。
+                        // Anchor only if the current CLEAR has cleared the "current focus": Avoid stales (1.log ~366) without true focus blocking the first true focus later GAIN（~607）。
                         if (lastClearedFocusedIdForSequentialTraversal == elementId) {
                             staleRegainReplayGuard.record(
                                 elementId,
@@ -2302,8 +2302,8 @@ internal class AccessibilityMediator(
                                 requestFocusId = effectiveElementId
                             )
                         }
-                        // 先通知 FOCUSED，再在 maybeEnsureVisibleAfterGainAccessibilityFocus 中执行落焦后补滚，
-                        // 避免「预滚动发生在下一次落焦准备阶段」导致焦点框仍按旧坐标落下。
+                        // First notify FOCUSED, then perform the roll after defocus in maybeEnsureVisibleAfterGainAccessibility Focus. maybeEnsureVisibleAfterGainAccessibilityFocus
+                        // Avoid "Pre-scrolling occurs in preparation for next defocusing" which causes the focus box to fall at the old coordinates.
                         sendEvent(effectiveElementId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED)
                         recordHostExecutedGainBroadcastDedupAnchor(elementId)
                         maybeAnnounceForOverriddenGain(elementId, effectiveElementId)
@@ -2343,7 +2343,7 @@ internal class AccessibilityMediator(
                                         "${nowMsReanchor - lastOverlayDismissPageContentReanchorSentAtMs}",
                                 )
                             }
-                            // 轻量对齐：节流 2048 时仍发，避免宿主 traversal/朗读停在 requested(Back) 而 CLICK 走纠偏锚点。
+                            // Lightweight alignment: throttle 2048 when still issued, avoid host traversal/reading stopped requested(Back) CLICK takes the correction anchor.
                             sendEvent(effectiveElementId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED)
                             recordHostExecutedGainBroadcastDedupAnchor(elementId)
                             sendEvent(effectiveElementId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_FOCUS_NODE_UPDATE)
@@ -2394,8 +2394,8 @@ internal class AccessibilityMediator(
                         return true
                     }
 
-                    // focusLock 双向守卫：旋转恢复窗口内，若系统对锁目标节点发起 CLEAR，假装成功但不实际清焦。
-                    // 配合 GAIN(10) 的阻断，形成完整的"双向锁"，确保焦点始终钉在目标节点上直到窗口自动到期。
+                    // focusLock Two-way Guard: Within the rotation recovery window, if the system initiates CLEAR on the lock target node, it pretends to succeed but does not actually clear the focus.
+                    // coordinate GAIN(10) blocking, forming a complete"reversible lock"，Make sure focus remains pinned to the target node until the window expires automatically.
                     val nowClearLock = clearNowMs
                     if (focusLockTargetId > 0 &&
                         nowClearLock < focusLockUntilMs &&
@@ -2405,7 +2405,7 @@ internal class AccessibilityMediator(
                             kLog.w("ComposeA11y:", "executeAction CLEAR_FOCUS suppressed by focusLock: " +
                                 "elementId=$elementId == lockTarget=$focusLockTargetId remainMs=${focusLockUntilMs - nowClearLock}")
                         }
-                        return true // 假装 CLEAR 成功，但不实际清零 accessibilityFocusedId
+                        return true // Pretends CLEAR success, but does not actually clear accessibilityFocusedId
                     }
 
                     lastHostClearActionElementId = elementId
@@ -2418,7 +2418,7 @@ internal class AccessibilityMediator(
                         return true // Pretend we did it, but keep the focus
                     }
 
-                    // 1.log：GAIN(新) 后常跟 CLEAR(64)，且 cleared id 多为「邻项」而非当前 accessibilityFocusedId，须在 != 时也预滚。
+                    // 1.log：GAIN(new) back heel CLEAR(64)，And the cleared id is "adjacent" rather than the current accessibilityFocusedId, must be in != When the roll.
                     if (COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_LINEAR_NEIGHBOR &&
                         COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS &&
                         !isNavigationPending
@@ -2436,7 +2436,7 @@ internal class AccessibilityMediator(
                         if (COMPOSE_A11Y_ENSURE_VISIBLE_DIAG) {
                             kLog.w("ComposeA11y:", "clearTrace id=$elementId")
                         }
-                        // 不在此清 post-clear 闩锁：宿主对 title 连发 CLEAR 时若每轮都清闩，每轮 GAIN 又会放行一次 FOCUSED。
+                        // Do not clear post-clear latch here: If the host clears the latch every time the title is repeated, it will be released once per GAIN FOCUSED。
                         if (COMPOSE_A11Y_COALESCE_REPEAT_FOCUSED_SAME_BROADCAST_KEY) {
                             pendingAllowOneFocusedAfterHostClearVirtualId = elementId
                         }
@@ -2447,14 +2447,14 @@ internal class AccessibilityMediator(
                         accessibilityFocusedId == -1 &&
                         elementId > 0
                     ) {
-                        // 内部已无当前焦（如 stale GAIN 已吞），宿主仍对同一 split 清焦：补置 pending，
-                        // 与 [shouldSuppressCoalescedRepeatFocused] / 节流 bypass 对齐，避免连发 FOCUSED 仍被当成全新。
+                        // There is no current focus inside (such as stale GAIN has been swallowed), the host is still focusing on the same split: complement pending，
+                        // and [shouldSuppressCoalescedRepeatFocused] / Throttle bypass alignment to avoid repeated FOCUSED still treated as brand new.
                         pendingAllowOneFocusedAfterHostClearVirtualId = elementId
                     }
                     true
                 }
                 ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD -> {
-                    // Slider：ArkUI 无独立 SET_PROGRESS，仅 SCROLL_*；须与 populate 中 setScrollable+range 一致，读屏才会单指竖滑调值。
+                    // Slider：ArkUI No independent SET_PROGRESS, only ScroLL_*; must be consistent with setScrollable+range in populate, reading screen will only single finger vertical slide adjustment value.
                     if (rangeInfo != null && setProgressAction != null && rangeInfo !== ProgressBarRangeInfo.Indeterminate) {
                         return executeSetProgressAction(elementId, actionArguments, forward = true)
                     }
@@ -2614,7 +2614,7 @@ internal class AccessibilityMediator(
         }
     }
 
-    /** ArkUI / 文档里 action 参数 key 存在多种拼写，与系统读屏对齐解析。 */
+    /** ArkUI / There are multiple spellings of action parameter key in the document, which is aligned with the system screen reading analysis. */
     private fun accessibilityArgInt(
         arguments: ArkUIAccessibilityActionArguments,
         vararg keys: String,
@@ -2639,8 +2639,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Host FindPrev 常在跨行时先对滚动祖先发 SCROLL_BACKWARD；失败则整次走焦中止（1.log：id=17 action=512）。
-     * 常开 WARN 区分：无 ScrollBy / range 顶死 / invoke 返回 false。
+     * Host FindPrev SCROLL_BACKWARD is often issued to the scrolling ancestor first when crossing lines; if it fails, the whole focus is aborted (1.log：id=17 action=512）。
+     * normally open WARN distinction: none ScrollBy / range top dead/ invoke return false。
      */
     private fun logScrollActionFailure(
         elementId: Int,
@@ -2680,10 +2680,10 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 重点保护：用户显式执行无障碍操作（点击、长滑、调值等）后，
-     * 我们不仅要抑制根级 PAGE_CONTENT，还要显式记录一次“内部焦点赋值”，激活 STICKY_FOCUS_BOUNDS 保护。
-     * 这样即使组件在操作后因为动画/重绘导致 bounds 瞬间变为 0x0，findNodeById 依然能向宿主返回缓存坐标，
-     * 防止宿主因读不到坐标而将焦点回退到顶部「返回」。
+     * Key protection: After the user explicitly performs barrier-free operations (click, long slide, value adjustment, etc.),
+     * Not only do we suppress root-level PAGE_CONTENT, but we also explicitly record an "internal focus assignment" that activates the STICKY_FOCUS_BOUNDS protection.
+     * thus, even if that bound of the component is instantly changed to 0x0 due to animation/redrawing aft the operation, the findNodeById can still return the cached coordinates to the host, bounds
+     * Prevents the host from returning the focus to the top "back" because the coordinates cannot be read.
      */
     private fun applyUserActionFocusProtection(targetId: Int, updateFocusedId: Boolean = true) {
         val now = nowMs
@@ -2698,8 +2698,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 读屏「上下滑动」常映射为 SCROLL_FORWARD/BACKWARD；TextField 无 ScrollBy，需用 SetSelection 按字符移动光标
-     * （对齐 TalkBack 对编辑框的 traverse 体验，见 AndroidComposeViewAccessibilityDelegateCompat）。
+     * Screen Reading "Swipe Up and Down" is often mapped to SCROLL_FORWARD/BACKWARD;TextField has no ScrollBy, so SetSelection is needed to move the cursor by character
+     * （Align TalkBack's traverse experience with the edit box, see AndroidComposeViewAccessibilityDelegateCompat）。
      */
     private fun tryMoveEditableCursorOnVerticalScroll(elementId: Int, forward: Boolean): Boolean {
         if (!accessibilityEnabled) return false
@@ -2806,8 +2806,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * SetProgress 成功后由本节点同步发事件：API 24+ 用目标值覆盖 rangeInfo 发 TEXT_UPDATE（对齐原生 Slider
-     * 无 accessibilityText 时仅 event:16 + rangeInfo →「百分之 N」）；API 23 及以下保持历史同步 TEXT_UPDATE。
+     * SetProgress If successful, the node sends the event synchronously: API 24+ sends TEXT_UPDATE (aligned to native) by overriding rangeInfo with the target value Slider
+     * No accessibilityText only event:16 + rangeInfo → "N percent");API 23 and below keep history synchronized TEXT_UPDATE。
      */
     private fun notifyAdjustableProgressChanged(elementId: Int, progressCurrent: Float) {
         if (COMPOSE_A11Y_HOTPATH_TRACE) {
@@ -2844,7 +2844,7 @@ internal class AccessibilityMediator(
                     ?: unmergedConfig.getOrNull(SemanticsActions.SetProgress)
                     ?: return false
 
-            // Try to get progress value from arguments (若系统直接传目标值)
+            // Try to get progress value from arguments (If the system directly to the target value)
             val progressStr = actionArguments["progress"]
             if (progressStr != null) {
                 val progress = progressStr.toDoubleOrNull() ?: return false
@@ -2879,10 +2879,10 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 同一 [accessibilityFocusedBroadcastCoalesceKey] 下对同 virtualId 的重复 [ACCESSIBILITY_FOCUSED] 抑制。
-     * 与上次已成功发出的 FOCUSED（[lastCoalesced*]）同 id、同 [accessibilityFocusedBroadcastCoalesceKey] 时返回 true。
-     * 若 [pendingAllowOneFocusedAfterHostClearVirtualId] 等于本次 id（宿主刚 CLEAR 当前焦点），消费 pending 并返回 false，
-     * 避免仅按「与上次同 id」抑制时，把宿主新一轮 CLEAR 后仍需同步的首包 FOCUSED 误挡；无 pending 的重复 GAIN 仍被抑制。
+     * same [accessibilityFocusedBroadcastCoalesceKey] Duplicate with virtualId under [ACCESSIBILITY_FOCUSED] Suppress.
+     * and the last successfully issued FOCUSED（[lastCoalesced*]）Same ID, same [accessibilityFocusedBroadcastCoalesceKey] returned when true。
+     * if [pendingAllowOneFocusedAfterHostClearVirtualId] Is equal to the id (host just CLEAR the current focus), pending and return consumption false，
+     * Avoid mis-blocking the first FOCUSED package that still needs to be synchronized after a new round of CLEAR of the host when only pressing "Same as Last ID" to suppress; repeat GAIN without pending will still be suppressed.
      */
     private fun shouldSuppressCoalescedRepeatFocused(elementId: Int): Boolean {
         if (!COMPOSE_A11Y_COALESCE_REPEAT_FOCUSED_SAME_BROADCAST_KEY) return false
@@ -2899,10 +2899,10 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 无副作用、不消费 [pendingAllowOneFocusedAfterHostClearVirtualId]。
-     * 与 [shouldSuppressCoalescedRepeatFocused] 在「同 coalesce、同 id、且无 pending 放行」时等价，用于在仍须发
-     * [PAGE_CONTENT_UPDATE] 时把 [requestFocusId] 置为 -1，避免宿主按 2048 的 requestFocus 再次对焦/朗读 title
-     *（1.log：已 skip restore FOCUSED 后仍带 keepFocusId 发 root 2048）。
+     * No side effect, no consumption [pendingAllowOneFocusedAfterHostClearVirtualId]。
+     * and [shouldSuppressCoalescedRepeatFocused] Equivalent when "same as coalesce, same id, and no pending release," used in the return of hair
+     * [PAGE_CONTENT_UPDATE] when the [requestFocusId] Set to-1, to prevent the host from focusing/speaking again by pressing 2048 "s requestFocus title
+     *（1.log：Send with keepFocusId after skip restore FOCUSED root 2048）。
      */
     private fun isRedundantPageContentRequestFocusForCoalescedRestore(elementId: Int): Boolean {
         if (!COMPOSE_A11Y_COALESCE_REPEAT_FOCUSED_SAME_BROADCAST_KEY) return false
@@ -2938,8 +2938,8 @@ internal class AccessibilityMediator(
             // kLog.d("ComposeA11y:", "sendEvent Suppressed (Native Focus Active): type=$eventType id=$elementId")
             return
         }
-        // 必须在 [shouldSuppressCoalescedRepeatFocused] 之前快照：该函数会消费 [pendingAllowOneFocusedAfterHostClearVirtualId]，
-        // 否则节流里再读 pending 恒为 false，宿主 CLEAR 后该放行的一包也会被短时节流误挡（或反复误判）。
+        // must [shouldSuppressCoalescedRepeatFocused] Previous snapshot: This function consumes [pendingAllowOneFocusedAfterHostClearVirtualId]，
+        // Otherwise, pending is always false, and the released packet after host CLEAR will also be blocked by short-term throttling (or repeated misjudgment).
         val pendingHostClearResyncThisSend =
             eventType == ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED &&
                 elementId > 0 &&
@@ -3035,7 +3035,7 @@ internal class AccessibilityMediator(
             }
             trackFocusedEventDispatch(eventType, elementId)
         } else if (eventType == ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED) {
-            // Enhanced dead-node focus clear:补齐基本属性确保引擎接受此事件
+            // Enhanced dead-node focus clear:Complete the basic attributes to ensure that the engine accepts this event
             elementInfo.setElementId(elementId)
             elementInfo.setParentId(HOST_VIEW_PARENT_ID)
             elementInfo.setScreenRect(androidx.compose.ui.unit.IntRect(0, 0, 1, 1))
@@ -3063,7 +3063,7 @@ internal class AccessibilityMediator(
             trackFocusedEventDispatch(eventType, elementId)
             // kLog.d("ComposeA11y:", "sendEvent cleared focus (id=-1)")
         } else if (isStructuralAccessibilityBroadcast(eventType)) {
-            // 与 0abbe66 一致：占位 element 仍走 NDK；carrierId 用原 id（若 >=0）否则语义根，避免转场时整段无 SendAccessibilityAsync
+            // Consistent with 0abbe66: placeholder element still goes NDK;carrierId uses original id (if >=0）Otherwise, the semantic root, avoid the transition when the whole segment is not SendAccessibilityAsync
             val rootSemanticId = semanticsOwner.rootSemanticsNode.id
             val carrierId = if (elementId >= 0) elementId else rootSemanticId
             elementInfo.setElementId(carrierId)
@@ -3102,8 +3102,8 @@ internal class AccessibilityMediator(
                     ) {
                         pendingAllowOneFocusedAfterHostClearVirtualId = -1
                     }
-                    // 不在「换 id」时 bump key：diff/子树 2048 会对其它 virtualId 补发 FOCUSED，会把 key 顶上去，
-                    // 宿主对 title 的 CLEAR→GAIN 风暴里对 10 的重复 FOCUSED 就无法与上一轮对上。
+                    // If you don't change id, bump key: diff/subtree 2048 will issue FOCUSED to other virtualIDs, and will top the key.
+                    // A repeat of FOCUSED on 10 in the Storm will not match the previous round. title CLEAR GAIN
                     lastCoalescedAccessibilityFocusedVirtualId = elementId
                     lastCoalescedAccessibilityFocusedBroadcastKey = accessibilityFocusedBroadcastCoalesceKey
                 }
@@ -3221,8 +3221,8 @@ internal class AccessibilityMediator(
         info.setElementId(virtualViewId)
         info.setParentId(parentId)
 
-        // Sticky Bounds: 为焦点节点维护最后一次有效 bounds，避免 LazyGrid/LazyList 竞态导致
-        // ArkUI 在 FOCUSED 事件后回查时拿到 0x0 坐标并触发内置焦点恢复（默认落到 Title）。
+        // Sticky Bounds: Maintain last valid bounds for focal nodes to avoid LazyGrid/LazyList races resulting in
+        // ArkUI Get 0x0 coordinates when looking back after FOCUSED event and trigger built-in focus restoration (default to Title）。
         // 恢复 1.9.2（74a10a190e8）的终点 live 重算：缓存 adjustedBounds 在动画 motion-defer /
         // 纯位移布局（语义不变）后会过期（探针包 -12 实证：切全屏后 78 节点中 66 个报出分栏旧坐标）。
         // createNodeInfo 是全部查询路径（递归预取/FindByText/单点/FindNext/sendEvent）的公共出口，
@@ -3278,8 +3278,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 对比上报给 ArkUI 的 [setScreenRect]（touch/root 语义矩形）与 [SemanticsNode.boundsInWindow]，
-     * 用于判断焦点绿框偏移是坐标系问题还是纯布局滞后；转场后多次 findNodeById 会打出 RECT_CHANGED。
+     * compared to what was reported to ArkUI. [setScreenRect]（touch/root semantic rectangle) and [SemanticsNode.boundsInWindow]，
+     * Used to determine whether the focus green box offset is a coordinate system problem or a pure layout lag; findNodeById will be displayed after multiple transitions RECT_CHANGED。
      */
     private fun logAccessibilityBoundsDiagnostics(
         virtualViewId: Int,
@@ -3311,8 +3311,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * [RootNodeOwner] 上报的 [layoutSemanticsId] 为发生 layout 的 [androidx.compose.ui.node.LayoutNode.semanticsId]。
-     * 若该节点是当前焦点在语义树上的祖先、或焦点子树内的节点，则推送一次 [PAGE_CONTENT_UPDATE] 刷新绿框矩形。
+     * [RootNodeOwner] reported [layoutSemanticsId] For the layout [androidx.compose.ui.node.LayoutNode.semanticsId]。
+     * If the node is an ancestor of the current focus on the semantic tree or a node in the focus subtree, push once. [PAGE_CONTENT_UPDATE] Refreshes the green-framed rectangle.
      */
     private fun shouldLayoutChangeRefreshAccessibilityBounds(layoutSemanticsId: Int): Boolean {
         val fid = accessibilityFocusedId
@@ -3357,9 +3357,9 @@ internal class AccessibilityMediator(
         // Do not use DEBOUNCE return here.
         navigationProtectionJob?.cancel()
 
-        // 多实例：各 XComponent 的 onNavigationStable 都会调到本实例；
-        // 现由 setActiveNavigationMediator 动态声明当前实例为“授权发射者”，
-        // 避免多个主场景同时发信号导致的播报冲突。
+        // Multiple instances: onNavigationStable of each XComponent will be adjusted to this instance;
+        // The current instance is now dynamically declared by setActiveNavigationMediator as "Authorized Emitter"
+        // Avoid broadcast conflicts caused by simultaneous signaling of multiple main scenes.
         SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.setActiveNavigationMediator(this)
         
         val rootId = semanticsOwner.rootSemanticsNode.id
@@ -3369,8 +3369,8 @@ internal class AccessibilityMediator(
             }
             logFocusTargetResolution("notifyNavigationFinished_at_start", targetId)
 
-            // 勿在此处写 accessibilityFocusedId=targetId：首帧目标常为 Lazy/转场 0×0，会抢走读屏已落在 TopBar(10) 的焦点，
-            // 随后 findFocused STICKY 又因 0×0 清焦点，形成 10↔103 乱跳。落地前保持用户/系统当前焦点，仅在延迟后同步。
+            // Do not write here accessibilityFocusedId=targetId：The target of the first frame is often Lazy/Transition 0×0, which will steal the reading screen and fall in. TopBar(10) Focus,
+            // Then findFocused STICKY clears focus again due to 0×0, forming 10 103 jumps. Keep user/system current focus before landing, synchronize only after delay.
             isNavigationPending = true
             requestId++
             
@@ -3379,7 +3379,7 @@ internal class AccessibilityMediator(
                     kLog.d("ComposeA11y:", "navigation stabilizer window OPEN (targetId=$targetId)")
                 }
                 
-                // 单条根级刷新即可让 ArkUI 重查树；勿沿 sendPathUpdate 对链上每个 id 各发一条 PAGE_CONTENT（会触发读屏连扫与焦点拉锯）。
+                // A single root level refresh will cause ArkUI to revisit the tree; do not send a PAGE_CONTENT for each id along the sendPathUpdate pair chain (this will trigger a continuous scan and focus seesaw).
                 sendPathUpdate(targetId)
                 
                 // Wait for tree to stabilize and animations (alpha transitions) to reveal content
@@ -3476,10 +3476,10 @@ internal class AccessibilityMediator(
         val canScrollBackwardAction =
             (vRangeForActions != null && vRangeForActions.value() > 0f) ||
                 (hRangeForActions != null && hRangeForActions.value() > 0f)
-        // PageUp/PageDown 不要求 ScrollAxisRange：分页组件常只声明 pageUp/pageDown 而不提供
-        // 范围（上游同口径，见 AndroidAccessibilityTest#pagerActionsWithoutRole_shouldSetPagerActions）。
-        // 只有 ScrollBy 需要范围求方向与边界；完全无范围时由分页动作自证可前进/后退，
-        // 否则执行层（SCROLL_* 的 pageDown/pageUp 兜底分支）会支持而导出层却隐藏动作。
+        // PageUp/PageDown ScrollAxisRange is not required: Pagination components often only declare pageUp/pageDown without providing
+        // Range (same caliber upstream, see AndroidAccessibilityTest#pagerActionsWithoutRole_shouldSetPagerActions）。
+        // Only ScrollBy requires range to find direction and boundary; when there is no range at all, it can be advanced/retreated by paging action.
+        // Otherwise the execution layer (pageDown/pageUp bottom branch of SCROLL_*) will support and the export layer will hide actions.
         val hasAnyScrollRange = vRangeForActions != null || hRangeForActions != null
         val hasScrollByAction =
             config.contains(SemanticsActions.ScrollBy) ||
@@ -3560,7 +3560,7 @@ internal class AccessibilityMediator(
             }
             role == Role.Image -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_IMAGE
             
-            // 可点击 + 文本：与鸿蒙「Text」类更一致，且避免仅因 OnClick 落到 Button；显式 Role.Button 已在 Tier 2
+            // Clickable + Text: More consistent with Hongmeng "Text" class, and avoid falling to Button just because OnClick; explicit Role.Button is already in Tier 2
             hasOnClick &&
                 (unmergedConfig.contains(SemanticsProperties.Text) || config.contains(SemanticsProperties.Text)) -> {
                 ARKUI_ACCESSIBILITY_COMPONENT_TYPE_TEXT
@@ -3622,8 +3622,8 @@ internal class AccessibilityMediator(
         // Rule: Structural containers and the Root node should be "no" + "Transparent" to allow 
         // accessibility hits to reach native ArkUI components in the background.
         // Atomic interactive nodes (Text, Buttons, etc.) should be "yes" + "Block" to capture focus.
-        // HideFromAccessibility：API 22 及以下除 focusable=false 外须 level=no + hitTest=None，否则仍可能落焦；
-        // API 23+ 保持历史 focusable-only。
+        // HideFromAccessibility：API 22 and below focusable=false external palpus level=no + hitTest=None，Otherwise, it is still possible to decoke;
+        // API 23+ maintain historical focusable-only。
         val level = when {
             hidesFromAccessibility && suppressHideFromAccessibilityExplorationHit -> "no"
             unmergedConfig.contains(SemanticsProperties.Heading) || config.contains(SemanticsProperties.Heading) -> "1"
@@ -3649,7 +3649,7 @@ internal class AccessibilityMediator(
 
 
         // Only mark as A11yGroup if it has meaningful focusable children or is a semantic container itself.
-        // Material3 Surface 等非交互容器使用 isContainer（IsTraversalGroup 新 API 尚未全覆盖）。
+        // Material3 Surface Non-interactive containers such as IsTraversalGroup use isContainer (IsTraversalGroup's new API is not yet fully covered).
         val isTraversalGroup =
             unmergedConfig.getOrNull(SemanticsProperties.IsTraversalGroup) == true ||
                 config.getOrNull(SemanticsProperties.IsTraversalGroup) == true
@@ -3658,7 +3658,7 @@ internal class AccessibilityMediator(
                 config.getOrNull(SemanticsProperties.IsContainer) == true
 
         val isAdjustableProgressNode = isAdjustableProgressSemantics(config, unmergedConfig)
-        // API 24+ Slider：label 进 accessibilityText，数值走 rangeInfo（避免 mergeDescendants 的 allContentText 拼入 stale StateDescription）。
+        // API 24+ Slider：label Enter accessibilityText, value goes rangeInfo (avoid mergeDescendants allContentText spelling stale StateDescription）。
         val useSliderRangeTextSplit =
             useApi24SliderRangeInfoPath &&
                 (isAdjustableProgressNode || rangeInfoCurrentOverride != null)
@@ -3717,7 +3717,7 @@ internal class AccessibilityMediator(
              config.isMergingSemanticsOfDescendants) &&
                 (hasChildren || isFocusableForAccessibility) &&
                 (hasInformativeContent || isActionable || role != null)
-        // Material3 Slider 的 progressSemantics(mergeDescendants) 会误标 group；读屏对 group 只播 label 不播 rangeInfo。
+        // Material3 Slider of progressSemantics(mergeDescendants) mislabel group; read screen for group only label not broadcast rangeInfo。
         val exportAsAtomicSlider = isAdjustableProgressNode && useSliderRangeTextSplit
         val exportChildIds = if (exportAsAtomicSlider) LongArray(0) else childIds
         info.setAccessibilityGroup(if (exportAsAtomicSlider) false else isA11yGroup)
@@ -3725,15 +3725,15 @@ internal class AccessibilityMediator(
         info.setChildNodeIds(exportChildIds.size, exportChildIds)
 
         val finalAccessibilityText = when {
-            // 原生 Slider 不设 accessibilityText，读屏靠 componentType+rangeInfo 播「百分之 N」；
-            // accessibilityText 优先级更高，设了 label 会压住 rangeInfo（third_guide 朗读优先级）。
+            // Native Slider does not set accessibilityText, reading screen depends on componentType+rangeInfo broadcast "percent N」；
+            // accessibilityText The priority is higher, and setting label will override rangeInfo (third_guide reading priority).
             exportAsAtomicSlider -> null
             useSliderRangeTextSplit -> sliderLabelOnly ?: combinedDescription
             else -> textVal ?: combinedDescription
         }
         
         info.setAccessibilityText(finalAccessibilityText)
-        // API 24+ Slider：数值走 rangeInfo；contents 置空。label 进 accessibilityDescription。
+        // API 24+ Slider：value rangeInfo;contents blank. label in accessibilityDescription。
         info.setContents(if (useSliderRangeTextSplit) null else textVal)
         
         info.setCheckable(isCheckable)
@@ -3794,9 +3794,9 @@ internal class AccessibilityMediator(
             info.setSelectedTextStart(it.start)
             info.setSelectedTextEnd(it.end)
         }
-        // 与原生可调进度条一致：有滚动轴即标 scrollable（1.9 同构）。
-        // 勿按 canScroll* 收窄：双指滚屏后 range 瞬时边沿会导致 setScrollable 翻转，宿主丢焦/无法续切。
-        // 顶边交出 Title 只靠下方「不导出 SCROLL_BACKWARD action」，不靠关掉 scrollable。
+        // Consistent with native adjustable progress bar: scroll axis is labeled scrollable (1.9 isomorphism).
+        // Do not press canScroll* to narrow down: the instantaneous edge of range after two-finger scrolling will cause setScrollable to flip, and the host will lose focus/cannot continue to cut.
+        // The top side submits the Title only below "Do not export SCROLL_BACKWARD action", not close scrollable。
         info.setScrollable(
             config.contains(SemanticsProperties.VerticalScrollAxisRange) ||
                 config.contains(SemanticsProperties.HorizontalScrollAxisRange) ||
@@ -3808,7 +3808,7 @@ internal class AccessibilityMediator(
         if (!unmergedConfig.isMergingSemanticsOfDescendants || replacedChildren.isEmpty() || exportAsAtomicSlider) {
             // Avoid double-reading: Only set description if it's not already identical to the main text.
             // For images, main text is the description, so we skip this to prevent the OS from reading it twice.
-            // Progress/Slider：强制 set description，便于 ArkUI 走 rangeInfo 播报（尤其 mergeDescendants 场景）。
+            // Progress/Slider：Force set description to facilitate ArkUI rangeInfo broadcast (especially mergeDescendants scene).
             if (combinedDescription != finalAccessibilityText
             || type == ARKUI_ACCESSIBILITY_COMPONENT_TYPE_PROGRESS
             || (type == ARKUI_ACCESSIBILITY_COMPONENT_TYPE_SLIDER && exportAsAtomicSlider)) {
@@ -3917,8 +3917,8 @@ internal class AccessibilityMediator(
         // ANNOUNCE_FOR_ACCESSIBILITY event. No additional metadata needed per-node here.
         // LiveRegion support: announcements are handled proactively in checkForSemanticsChanges
         // via ANNOUNCE_FOR_ACCESSIBILITY event. No per-node metadata needed here.
-        // HideFromAccessibility：仍导出完整元素树（visible/childIds）供 Inspector；读屏侧 focusable=false。
-        // API 22 及以下另由 level/hitTest 阻断探索命中；API 23+ 保持历史 focusable-only。
+        // HideFromAccessibility：still export complete element tree (visible/childIds) for Inspector; read screen side focusable=false。
+        // API 22 and below are blocked by level/hitTest; API 23 + keeps history focusable-only。
         val isExportTreePlaceholder = exportTreeTokenOrNull() != null
         val debugFocusableExportSlot =
             AccessibilityExportTreeBindingManager.isDebugFocusablePlaceholder(
@@ -3984,7 +3984,7 @@ internal class AccessibilityMediator(
                 actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SET_CURSOR_POSITION to it.label)
             }
         }
-        // Material Slider 通常只有 SetProgress + range，无 ScrollBy；仍须声明 SCROLL_*，读屏才会把竖滑映射到与 execute 一致的调值。
+        // Material Slider Usually only SetProgress + range, no ScrollBy; still must declare SCROLL_*, the screen reading will map the vertical slide to the same value as execute.
         if (isAdjustableProgressNode && isEnabled) {
             if (actions.none { it.first == ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD }) {
                 actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD to null)
@@ -4114,10 +4114,10 @@ internal class AccessibilityMediator(
             _previousSemanticsNodes = snapshot
             currentSemanticsNodesInvalidated = false
 
-            // isStableScanning=true 表示正处于 stableScanJob 中间迭代轮（尚未确定赢家）。
-            // 此时仅同步快照，绝不发任何 FOCUSED/PAGE_CONTENT_UPDATE 事件，
-            // 否则 ArkUI 的 GAIN action 写入的 accessibilityFocusedId（可能是另一实例的 title）
-            // 会被反复确认，造成多实例焦点振荡。最终调用时 isStableScanning 会被暂时重置为 false。
+            // isStableScanning=true Indicates that you are in the middle iteration round of stableScanJob (winner not yet determined).
+            // At this point only snapshots are synchronized and no FOCUSED/PAGE_CONTENT_UPDATE events are ever issued,
+            // Otherwise, the accessibilityFocusedId written by the GAIN action of ArkUI (which may be another instance) title）
+            // will be confirmed repeatedly, causing multi-instance focus oscillation. isStableScanning will be temporarily reset to false。
             if (isStableScanning) {
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                     kLog.d("ComposeA11y:", "checkForSemanticsChanges [null branch, isStableScanning=true]: snapshot synced, skipping focus events")
@@ -4125,11 +4125,11 @@ internal class AccessibilityMediator(
                 return
             }
 
-            // 如果不是落焦赢家，仅静默同步快照，绝不发送 PAGE_CONTENT_UPDATE / FOCUSED 事件。
-            // 否则在多实例页面加载时，多个实例轮流发送 2048 事件会导致读屏焦点频繁跳变。
-            // P0 FIX: Overlay (Dialog/Popup) 必须允许触发首帧落焦，即便它不是全局 structural winner。
-            // P1 FIX: 旋转等导致的缓存失效场景，若当前已持有焦点，必须允许通过以执行“坐标修正”落焦。
-            // P2 FIX: 多实例内部跳转场景，若当前正处于导航挂起状态，必须允许通过。
+            // If it is not a focus drop winner, only silence the sync snapshot and never send PAGE_CONTENT_UPDATE / FOCUSED events.
+            // Otherwise, when multi-instance pages are loaded, multiple instances send 2048 events in turn, which will cause the focus of the screen to jump frequently.
+            // P0 FIX: Overlay (Dialog/Popup) First frame defocusing must be allowed to trigger, even if it is not global structural winner。
+            // P1 FIX: Cache invalidation scenes caused by rotation, etc., must be allowed to pass through to perform "coordinate correction" defocusing if currently in focus.
+            // P2 FIX: Multi-instance internal jump scene. If navigation is currently suspended, it must be allowed to pass.
             val isWinner = SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)
             if (!isWinner && !isOverlayMediator && accessibilityFocusedId == -1 && !isNavigationPending) {
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -4174,9 +4174,9 @@ internal class AccessibilityMediator(
                         requestFocusId = nullBranchPageContentRequestFocusId,
                     )
                 } else if (keepFocusId > 0) {
-                    // P0 FIX: 临时清零 accessibilityFocusedId，使 createNodeInfo 生成 action:{64}。
-                    // 若保留 accessibilityFocusedId=keepFocusId，PAGE_CONTENT_UPDATE 里的节点信息会携带
-                    // hasAccessibilityFocus:true, action:{128}，读屏软件收到后在旋转期间会触发强制重置。
+                    // P0 FIX: Temporarily clear accessibilityFocusedId to generate createNodeInfo action:{64}。
+                    // If retained accessibilityFocusedId=keepFocusId，PAGE_CONTENT_UPDATE The node information in the
+                    // hasAccessibilityFocus:true, action:{128}，The screen reader software triggers a forced reset during rotation upon receipt.
                     val savedForPageContent = accessibilityFocusedId
                     accessibilityFocusedId = -1
                     sendEvent(
@@ -4195,8 +4195,8 @@ internal class AccessibilityMediator(
             }
 
             if (keepFocusId > 0 && SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)) {
-                // 宿主已在 GAIN 风暴中落焦时，首帧 null 分支再发一次 FOCUSED 会叠读 title（1.log ~607）。
-                // P0 FIX: 旋转等大面积重排时，强行拉回焦点。
+                // When the host has been defocused in GAIN storm, the null branch of the first frame will be read repeatedly if FOCUSED is issued again. title（1.log ~607）。
+                // P0 FIX: When rotating and rearranging a large area, forcibly pull back the focus.
                 if (isLikelyLayoutTransient || !shouldSuppressCoalescedRepeatFocused(keepFocusId)) {
                     // P0 FIX: Temporarily unset focus ID to bypass ArkUI native redundant event filter!
                     val savedFocusId = accessibilityFocusedId
@@ -4214,8 +4214,8 @@ internal class AccessibilityMediator(
                     )
                 }
             } else if (hadFocusBeforeRebuild && keepFocusId == -1) {
-                // 旧焦点已失效（非布局剧变，且确实不在新快照中）：
-                // 清除失效的旧 ID，触发初始候选搜索，避免焦点居无所之地职接丢失。
+                // The old focus has expired (not a layout upheaval, and indeed not in the new snapshot):
+                // Clear old IDs that are no longer valid, trigger initial candidate searches, and avoid loss of connections where focus is lost.
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                     kLog.d("ComposeA11y:", "Config rebuild: old focusId=$accessibilityFocusedId not in new snapshot, triggering initial focus search")
                 }
@@ -4252,8 +4252,8 @@ internal class AccessibilityMediator(
                     } else {
                         // Path Anchor: Ensure ArkUI knows the path from root to candidate
                         sendPathUpdate(candidate.id)
-                        // null 分支若已发或未发但短时内刚有过根 2048（suppress），均不再发第二次 PAGE_STATE(32)；
-                        // suppress 时根 2048 已由 requestIdentityRefresh 发过，再发根 2048(requestFocus) 易叠读 title。
+                        // null If the branch has been issued or not issued but has just passed the root 2048 (suppress) in a short time, it will not issue a second time. PAGE_STATE(32)；
+                        // suppress Time root 2048 has been sent by requestIdentityRefresh, and then root 2048(requestFocus) easy to read title。
                         if (suppressRedundantNullBranchStructuralAndPageContent &&
                             COMPOSE_A11Y_INITIAL_FOCUS_LIGHTWEIGHT_AFTER_REDUNDANT_NULL_SUPPRESS
                         ) {
@@ -4329,7 +4329,7 @@ internal class AccessibilityMediator(
         val previousSemanticsSnapshot = _previousSemanticsNodes!!
         val addedIds = newTree.keys - previousSemanticsSnapshot.keys
         val removedIds = previousSemanticsSnapshot.keys - newTree.keys
-        // 必须在 PaneTitle 判定**之前**登记：若后续因 PaneTitle/路由提前 return，仍保留 tracked 供 dismiss 帧求交。
+        // Must be registered ** before ** PaneTitle determination: if PaneTitle/route returns in advance, tracked is still reserved for miss frame intersection. dismiss
         val snackBarAnnounceInsertPreNav =
             COMPOSE_A11Y_TRANSIENT_PANE_ANNOUNCE_ONLY &&
                 removedIds.isEmpty() &&
@@ -4341,7 +4341,7 @@ internal class AccessibilityMediator(
         val snackbarTrackedIdsAtFrameStart = transientSnackBarTrackedSemanticsIds.toSet()
         val transientSnackBarSubtreeRemovedForPaneTitle =
             removedIds.any { it in snackbarTrackedIdsAtFrameStart }
-        /** 本帧移除的语义 id 是否全部属于此前登记的 Snackbar 子树（用于实验性抑制根级 2048）。 */
+        /** Whether all the semantic ids removed in this frame belong to the previously registered Snackbar subtree (for experimental suppression of root level 2048）。 */
         val transientSnackBarTrackedSubtreeRemovalOnly =
             COMPOSE_A11Y_TRANSIENT_SNACKBAR_DISMISS_SUPPRESS_ROOT_PAGE_CONTENT &&
                 COMPOSE_A11Y_TRANSIENT_PANE_ANNOUNCE_ONLY &&
@@ -4380,12 +4380,12 @@ internal class AccessibilityMediator(
             // falsely detected as page navigation, resetting focus to the default first item.
             // IsRouteNode covers all Compose Navigation cases; PaneTitle covers manually annotated screens.
             //
-            // Snackbar 消失时移除 transient 子树，树上其它带 PaneTitle 的节点（如本地化「提醒」）会与
-            // [previousPaneTitle] 形成假差异，误触整段导航 stable scan → 焦点落到 TopBar Back。
+            // Snackbar Remove the transient subtree when it disappears, and other nodes with PaneTitle on the tree (such as localized Reminder) will be associated with
+            // [previousPaneTitle] False differences are formed, and the whole navigation is touched by mistake. stable scan → focus falls to TopBar Back。
             //
-            // 退场可能分两帧：先出现 PaneTitle/合并语义抖动而 **removedIds 仍为空**（prev/new 同 key 数），
-            // 此时 tracked 仍非空；仅靠 removedIds∩tracked 不足以 skip。此处已在 route 未变的 else 分支内，
-            // 在「仍有登记的 Snackbar 子树且无增删 key」时暂时屏蔽 PaneTitle 回退。
+            // Exit may be divided into two frames: PaneTitle/merge semantic jitter appears first and **removedIds is still empty **(prev/new with key number),
+            // tracked is still not empty; removedIds <$tracked alone is not enough to skip. This is already in the unchanged else branch of route,
+            // Temporarily block PaneTitle fallback when "there are still registered Snackbar subtrees and no addition or deletion keys."
             val skipPaneTitleDueToTrackedSnackBarIdleChurn =
                 snackbarTrackedIdsAtFrameStart.isNotEmpty() &&
                     removedIds.isEmpty() &&
@@ -4410,7 +4410,7 @@ internal class AccessibilityMediator(
                 
                 for (id in newTree.keys) {
                     val node = newTree[id]?.semanticsNode ?: continue
-                    // SnackbarHost 等：PaneTitle + LiveRegion 且非 Dialog，不得触发「整页路由」判定。
+                    // SnackbarHost Etc.: PaneTitle + LiveRegion and not Dialog, must not trigger a Full Page Route predicate.
                     if (isTransientAnnouncementSurface(node)) continue
                     val currentPaneTitle = node.unmergedConfig.getOrNull(SemanticsProperties.PaneTitle)
                     val prevTitle = previousPaneTitle
@@ -4435,7 +4435,7 @@ internal class AccessibilityMediator(
             }
         }
 
-        // 在 PaneTitle / 路由判定之后再 prune，避免同一轮或紧挨着的两次 check 中先 removeAll 导致 dismiss 帧 tracked 已空。
+        // After PaneTitle /routing decision prune again, avoid the same round or next to the two check first removeAll lead to dismiss frame tracked is empty.
         if (removedIds.isNotEmpty()) {
             transientSnackBarTrackedSemanticsIds.removeAll(removedIds)
         }
@@ -4447,7 +4447,7 @@ internal class AccessibilityMediator(
                 kLog.d("ComposeA11y:", "Navigation detected, currentFocusId=$oldFocusId, isNavigationPending=$isNavigationPending")
             }
 
-            // 仅在 oldRouteSigs 不为空（即非冷启动/首次加载路由）时夺权，防止多实例初次加载时轮流夺权导致抢焦点
+            // Only seize if oldRouteSigs is not null (i.e. not cold start/first load route) to prevent multiple instances from seizing focus by taking turns on initial load
             if (oldRouteSigs.isNotEmpty()) {
                 SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.setActiveNavigationMediator(this)
             }
@@ -4494,7 +4494,7 @@ internal class AccessibilityMediator(
                 return
             }
 
-            // 页面跳转判定：只发一次 PAGE_STATE_UPDATE
+            // Page jump judgment: only sent once PAGE_STATE_UPDATE
             sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_STATE_UPDATE)
             
             // OR we just landed a focus (within 1s), SUPPRESS the reset signals 
@@ -4597,9 +4597,9 @@ internal class AccessibilityMediator(
                                 onNavigationStable.invoke(targetFocusId)
                             }
                             
-                            // Final push: 只有当前 mediator 被授权为「导航发射者」时，才执行 forceInitialFocus。
-                            // 多实例场景中非活跃 mediator 仅做快照同步，不发 FOCUSED 事件，
-                            // 从而消除 N 个实例轮流抢焦点的震荡问题。
+                            // Final push: Executes only if the current mediator is authorized as "Navigation Transmitter" forceInitialFocus。
+                            // inactive mediator in multi-instance scenario only do snapshot synchronization, no FOCUSED event
+                            // Therefore, the oscillation problem that N instances take turns to grab the focus is eliminated.
                             isStableScanning = false
                             val shouldEmitRoot = SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this@AccessibilityMediator)
                             if (shouldEmitRoot) {
@@ -4612,7 +4612,7 @@ internal class AccessibilityMediator(
                                     kLog.d("ComposeA11y:", "stableScan: non-authorized instance, syncing snapshot only")
                                 }
                                 clearStaleLocalAccessibilityFocusForInactiveEmbed("stable_scan_non_navigation_winner")
-                                // 仅同步快照，不触发落焦
+                                // Sync snapshots only, no trigger defocusing
                                 checkForSemanticsChanges(forceInitialFocus = false)
                             }
                             break
@@ -4683,8 +4683,8 @@ internal class AccessibilityMediator(
                 break
             }
         }
-        // 增量变更：只发**一次**根级 PAGE_CONTENT，避免对每个 changedRoot 各发一条导致 NDK/读屏在短窗口内收到几十条相同语义更新（日志里同 id 连发）。
-        // 带上当前读屏焦点 requestFocusId，避免宿主在「整页内容更新」后默认把焦点落到 DFS 序靠前的 TopBar Back。
+        // Incremental changes: only send ** once ** PAGE_CONTENT at root level, avoid sending one for each changedRoot, resulting in NDK/reading screen receiving dozens of same semantic updates in a short window (the same id is repeated in the log).
+        // Bring the current screen reading focus requestFocusId to prevent the host from defaulting to focus on the top DFS after "Whole Page Content Update" TopBar Back。
         if (changedRoots.isNotEmpty()) {
             val now = nowMs
             val dtMsSinceLayoutChange = now - lastLayoutActivityTimeMs
@@ -4745,8 +4745,8 @@ internal class AccessibilityMediator(
                 if (COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG) {
                     kLog.d("ComposeA11y:", "PAGE_CONTENT_DIAG emit branch=post_click_suppress_window PAGE_CONTENT id=$keepFocusId")
                 }
-                // 重点修复：用户刚点击过组件（如双击 Switch），本地重绘引起的 changedRoots 极易触发 ArkUI 的整页焦点清除机制（自动聚焦 TopBar Back）。
-                // 为了保住焦点，在保护期内拦截对长辈节点的广播，直接只向当前焦点发送更新即可。
+                // Key fixes: changedRoots caused by local redrawing can easily trigger ArkUI's whole page focus clearing mechanism (autofocus) when the user just clicked on the component (such as double-clicking Switch) TopBar Back）。
+                // In order to keep the focus, the broadcast to the elder node is intercepted during the protection period, and only the update is sent to the current focus directly.
                 // CRITICAL: Update cache BEFORE sending events
                 adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
@@ -4758,7 +4758,7 @@ internal class AccessibilityMediator(
                 if (COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG) {
                     kLog.d("ComposeA11y:", "PAGE_CONTENT_DIAG emit branch=pure_geometry PAGE_CONTENT id=$keepFocusId")
                 }
-                // 纯边界微调，完全不向长辈节点派发 PAGE_CONTENT
+                // Pure boundary fine-tuning, no distribution to elders at all PAGE_CONTENT
                 // CRITICAL: Update cache BEFORE sending events
                 adoptSemanticsNodesSnapshot(newTree)
                 _previousSemanticsNodes = newTree
@@ -4803,14 +4803,14 @@ internal class AccessibilityMediator(
                             kLog.d(
                                 "ComposeA11y:",
                                 "PAGE_CONTENT_DIAG emit branch=scrolled_off_nearest_subtree_only " +
-                                    "PAGE_CONTENT id=$nearId requestFocusId=$nearId + FOCUSED (no root 2048; 1.log root+requestFocus 后与宿主异步 CLEAR 1373 打架 → GAIN title)",
+                                    "PAGE_CONTENT id=$nearId requestFocusId=$nearId + FOCUSED (no root 2048; 1.log root+requestFocus then races the host async CLEAR 1373 → GAIN title)",
                             )
                         }
                         accessibilityFocusedId = nearId
                         sendEvent(nearId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = nearId)
                         sendEvent(nearId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED)
                         markInternalAccessibilityFocusAssigned()
-                        // 与 GAIN_ACCESSIBILITY_FOCUS 一致：Lazy 大滑后布局/clip 仍收敛，仅 FOCUSED 时宿主 rect 易滞后（绿框与节点错位）。
+                        // Consistent with GAIN_ACCESSIBILITY_FOCUS: layout/clip still converges after Lazy big slide, and host rect is easy to lag only when FOCUSED (green box is misaligned with node).
                         if (COMPOSE_A11Y_GAIN_FOCUSED_BOUNDS_REFRESH && !isNavigationPending) {
                             sendFocusNodeUpdateForAccessibilityBounds(nearId)
                         }
@@ -4826,9 +4826,9 @@ internal class AccessibilityMediator(
                         }
                     }
                 } else {
-                    // LazyGrid 双指大滑：本帧 diff 里当前读屏 id 可能已在 removedIds（池化回收）中，不再出现在 newTree。
-                    // 若仍走 normal_root_incremental，会对 root 发 requestFocusId=已删除 id（1.log: 1060），宿主随后
-                    // CLEAR/重查失败，再 DFS 到 title。此处只同步缓存，不发增量 2048，交给下方 focus_lost 恢复链。
+                    // LazyGrid Two-finger swipe: the current screen reading id in the diff of this frame may already be in removedIds (pooled recycling) and no longer appear in newTree。
+                    // If still go normal_root_incremental, to root requestFocusId=deleted id (1.log: 1060), host then
+                    // CLEAR/Failed to check again, DFS to title again. Here, only the cache is synchronized, and the increment of 2048 is not sent. It is handed over to the focus_lost recovery chain below.
                     val focusedIdStillInNewTree = keepFocusId <= 0 || keepFocusId in newTree
                     if (!focusedIdStillInNewTree) {
                         if (COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG) {
@@ -4867,8 +4867,8 @@ internal class AccessibilityMediator(
                                     "changedRoots=${changedRoots.size} heavy=$changedRootsHeavy",
                             )
                         }
-                        // 1.log：root 2048(-1)+子树 2048+FOCUSED 后仍 CLEAR(103)→GAIN(10)。根级整页刷新与对焦点再发 FOCUSED
-                        // 会诱发宿主重算焦点；仅子树 2048 一条与 transient tracked snackbar dismiss 一致。
+                        // 1.log：root 2048(-1)+Subtree still after 2048+FOCUSED CLEAR(103)→GAIN(10)。Root level full page refresh and focus point reissue FOCUSED
+                        // Causes the host to recalculate the focus; only subtree 2048 is consistent with transient tracked snackbar dismiss.
                         adoptSemanticsNodesSnapshot(newTree)
                         _previousSemanticsNodes = newTree
                         currentSemanticsNodesInvalidated = false
@@ -4884,7 +4884,7 @@ internal class AccessibilityMediator(
                             kLog.d(
                                 "ComposeA11y:",
                                 "PAGE_CONTENT_DIAG emit branch=normal_root_incremental root PAGE_CONTENT " +
-                                    "requestFocusId=$keepFocusId (changedRoots驱动：子树内容/几何/合并边界变化)",
+                                    "requestFocusId=$keepFocusId (driven by changedRoots: subtree content, geometry, or merged bounds changed)",
                             )
                         }
                         // Normal path: focused node has valid bounds, assert focus normally.
@@ -4932,7 +4932,7 @@ internal class AccessibilityMediator(
             if (COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG) {
                 kLog.d(
                     "ComposeA11y:",
-                    "PAGE_CONTENT_DIAG skip_incremental changedRoots empty (无 diffSemanticsTrees 根变更，不发根级 2048)，同步缓存状态",
+                    "PAGE_CONTENT_DIAG skip_incremental changedRoots empty (no diffSemanticsTrees root change, so no root-level 2048); sync the cached state",
                 )
             }
             adoptSemanticsNodesSnapshot(newTree)
@@ -4989,9 +4989,9 @@ internal class AccessibilityMediator(
                 anchor?.semanticsNode ?: spatial?.semanticsNode
                     ?: findInitialFocusCandidate(semanticsOwner.rootSemanticsNode)
 
-            // Lazy 池化：旧焦点 id 在 removedIds 中、非整页路由时，原先先 _allSemanticsNodes=null 再 sendPathUpdate/
-            // sendFullPageRefreshEvents 会导致 getSemanticsNode(候选) 失败 → sendPathUpdate 再发一条无 request 的 root 2048，
-            // 且宿主在布局未稳时查候选 id 报 -10002，最终 GAIN title（1.log 11:46:20）。
+            // Lazy Pooling: When the old focus id is in removedIds and is not a full-page route, the original _allSemanticsNodes=null again sendPathUpdate/
+            // sendFullPageRefreshEvents can lead to getSemanticsNode(candidate) Failure-> sendPathUpdate to send a no request root 2048，
+            // And the host in the layout is not stable to check candidate id-10002, finally GAIN title（1.log 11:46:20）。
             val lazySoftRecovery =
                 candidate != null &&
                     !pageNavigationDetected &&
@@ -5009,7 +5009,7 @@ internal class AccessibilityMediator(
                 _previousSemanticsNodes = newTree
                 currentSemanticsNodesInvalidated = false
                 accessibilityFocusedId = -1
-                // 组合拳信号 1-5：128(Clear) -> FOCUSED(-1) -> PAGE_CONTENT(Structural) -> FOCUSED(id) -> FocusNodeUpdate(Bounds)
+                // combination punch signal 1-5：128(Clear) -> FOCUSED(-1) -> PAGE_CONTENT(Structural) -> FOCUSED(id) -> FocusNodeUpdate(Bounds)
                 sendEvent(oldFocusedId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED)
                 sendEvent(-1, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUSED)
                 sendEvent(candidate.id, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = candidate.id)
@@ -5072,7 +5072,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 下拉/弹层内节点被移除后，沿旧树父链在新树中找最近仍存在的可聚焦祖先（如 Dropdown 锚点）。
+     * After the drop down/pop-up layer nodes are removed, follow the parent chain of the old tree to find the most recent focusable ancestor (such as Dropdown anchor point) that still exists in the new tree.
      */
     private fun findFocusAnchorAfterNodeRemoved(
         lost: SemanticsNodeWithAdjustedBounds,
@@ -5109,7 +5109,7 @@ internal class AccessibilityMediator(
         return pickFocusRecoveryFromCandidates(candidates.toList(), lostFocusId, oldNode, oldMap)
     }
 
-    /** 在 [linearFocusableNodesForNavigation] 队列里找与 [anchorCenter] 最近的、几何有效的下标（旧 id 已回收或 0×0 不在队列时用）。 */
+    /** in [linearFocusableNodesForNavigation] Look for and in the queue [anchorCenter] The nearest geometrically valid subscript (used when the old id is recycled or 0×0 is not in queue). */
     private fun linearAnchorIndexNearestToCenter(
         linear: List<SemanticsNodeWithAdjustedBounds>,
         anchorCenter: androidx.compose.ui.geometry.Offset,
@@ -5130,9 +5130,9 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 纯欧氏最小距离在 Lazy 里常有多项几乎等距；此前用 minDist×ratio+12 万平方像素带宽并「仅下标≥锚点 + 同距取最大下标」，
-     * 会把几何更近的上一项排除掉，1.log 表现为双指滑一屏焦点在读屏序上**多跳一项（往后）**。
-     * 现改为：仅在 [minDist + 窄附加带宽] 内按 |线性下标−锚点| 选最贴近原槽位者；带宽外仍严格最小距离。
+     * The pure Euclidean minimum distance is often multi-term almost equidistant in Lazy; previously minDist×ratio+120,000 square pixel bandwidth and "only subscript ≥ anchor point + maximum subscript at the same distance"
+     * The geometrically closer previous item will be excluded. 1.log is displayed as a double-finger slide with one screen focus on the reading screen sequence ** jumping one item more (backward)**。
+     * Within [minDist + a narrow extra band], pick the candidate whose |linear index − anchor| is closest to the original slot; outside the band, keep the strict minimum distance.
      */
     private fun pickFocusRecoveryFromCandidates(
         candidates: List<SemanticsNodeWithAdjustedBounds>,
@@ -5189,9 +5189,9 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 焦点节点因滚动导致 adjustedBounds=0x0 时，在同一滚动容器内寻找坐标有效的最近可聚焦替代节点。
-     * 优先在同容器内按空间最近排序，找不到则回退到全树任意可见可聚焦节点。
-     * 利用旧快照 [oldMap] 中该节点的上一次有效坐标进行空间距离计算。
+     * Focus node caused by scrolling adjustedBounds=0x0 Find the nearest focusable replacement node with valid coordinates in the same rolling container.
+     * Prioritize sorting by spatial nearest in the same container, if not found, fall back to any visible focusable node in the whole tree.
+     * Leveraging old snapshots [oldMap] The last valid coordinates of the node in the space distance calculation.
      */
     private fun findNearestVisibleAlternativeInTree(
         newTree: Map<Int, SemanticsNodeWithAdjustedBounds>,
@@ -5283,7 +5283,7 @@ internal class AccessibilityMediator(
         return false
     }
 
-    /** 子像素/动画中间帧的 bounds 抖动不应触发整页无障碍刷新。 */
+    /** Bounds dithering of sub-pixel/animation intermediate frames should not trigger a full page unobstructed refresh. */
     private fun adjustedBoundsMeaningfullyChanged(
         a: androidx.compose.ui.geometry.Rect,
         b: androidx.compose.ui.geometry.Rect,
@@ -5299,7 +5299,7 @@ internal class AccessibilityMediator(
 
     internal fun onLayoutChange(nodeId: Int) {
         if (!accessibilityEnabled) {
-            // Inspect-only（a11y OFF + UI Viewer）：只保持 Find* 缓存 dirty，不发事件、不跑焦点热路径。
+            // Inspect-only（a11y OFF + UI Viewer）：Only keep Find* cache dirty, do not send events, do not run focus hot path.
             if (structureQueryEnabled) {
                 currentSemanticsNodesInvalidated = true
                 sortedNodesPool = null
@@ -5327,8 +5327,8 @@ internal class AccessibilityMediator(
                 val fid = accessibilityFocusedId
                 if (fid > 0) {
                     val rootId = semanticsOwner.rootSemanticsNode.id
-                    // 核心防护：若当前处于用户交互点击后的保焦抑制期内，绝对禁止发送 rootId 全局更新（极易触发系统自发清焦飞 Back），
-                    // 必须退化为仅对当前焦点 fid 发送局部更新，以保证黄色边框位置同步的同时焦点焊死不跳。
+                    // Core protection: If it is currently in the focus protection suppression period after user interaction click, it is absolutely forbidden to send rootId global update (it is easy to trigger the system to automatically clear the focus and fly Back），
+                    // It must degenerate to sending only partial updates to the current focus fid to ensure that the yellow border position is synchronized while the focus is welded to death.
                     val isPostClickSuppressed = now < temporarilySuppressRootPageContentUpdateUntilMs
                     if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this) && !isPostClickSuppressed) {
                         sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = fid)
@@ -5352,8 +5352,8 @@ internal class AccessibilityMediator(
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
                 kLog.d("ComposeA11y:", "Disposing focused mediator: clearing system focus for node $accessibilityFocusedId")
             }
-            // Overlay + OPEN/CLOSE：unregister 前已发 PAGE_CLOSE，子树整页收束；再对子节点发 FOCUS_CLEARED 易让 Kit
-            // 对已移除 split id 排队 CLEAR → FindAccessibilityNodeInfosByIdFromProvider -10002 → 默认 GAIN Back。
+            // Overlay + OPEN/CLOSE：unregister PAGE_CLOSE has been sent before, and the subtree is closed as a whole; FOCUS_CLEARED is sent to the child node again. Kit
+            // Queue for removed split id CLEAR → FindAccessibilityNodeInfosByIdFromProvider -10002 → Default GAIN Back。
             val skipPerNodeFocusCleared =
                 isOverlayMediator && COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED
             if (!skipPerNodeFocusCleared) {
@@ -5367,7 +5367,7 @@ internal class AccessibilityMediator(
                     )
                 }
             }
-            // Overlay：已在 unregister 前发 PAGE_CLOSE；此处不再对 overlay 根发 PAGE_STATE，减轻 Kit 对已撤子树 id 的查询失败（-10002）。
+            // Overlay：PAGE_CLOSE is sent before unregister; PAGE_STATE is no longer sent here for overlay root, alleviating Kit's query failure for removed subtree id (-10002）。
             if (!isOverlayMediator && SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)) {
                 sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_STATE_UPDATE)
             }
@@ -5387,14 +5387,14 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * ArkUI 无独立 SHOW_ON_SCREEN action：在读屏将焦点落到某节点后，用 [ensureVisible] 沿最近 [SemanticsActions.ScrollBy]
-     * 祖先滚入视口，便于 LazyList 持续切焦点时触发预取/加载更多。
+     * ArkUI No independent SHOW_ON_SCREEN action: After reading the screen to focus on a node, use [ensureVisible] Along Nearest [SemanticsActions.ScrollBy]
+     * Ancestors roll into the viewport so that LazyList triggers more prefetches/loads as it continues to focus.
      *
-     * - 导航落地窗口 [isNavigationPending] 内跳过，避免与 [notifyNavigationFinished] 延迟对焦拉锯。
-     * - [adjustedBounds] 近 0×0 时跳过（与 PAGE_CONTENT 分支对无效焦点的处理一致）。
-     * - 落焦后在此分帧只做 [ensureVisible] / 安全带与 settle，**不在每档发** [ACCESSIBILITY_FOCUSED]（1.log：每档 FOCUSED+UPDATE 绿框连闪，
-     *   中间帧曾对齐、末帧又因列表仍在收敛而错位）。全部档位结束后：若曾滚动则再延迟一次后 [sendAccessibilityFocusBoundsRefreshAfterScroll]，
-     *   否则 [sendFocusNodeUpdateForAccessibilityBounds] 一次。
+     * - Navigation Floor Window [isNavigationPending] skip inside, avoid [notifyNavigationFinished] Delayed focus saw.
+     * - [adjustedBounds] Skip near 0×0 (consistent with the handling of invalid focus by the PAGE_CONTENT branch).
+     * - After falling focus in the frame only [ensureVisible] / Seat belt and settle, ** not in each gear** [ACCESSIBILITY_FOCUSED]（1.log：The green frame flashes continuously for each FOCUSED+UPDATE gear.
+     *   the middle frame was aligned and the last frame was misaligned because the list was still converging). After all gears are over: after a further delay if scrolling has occurred [sendAccessibilityFocusBoundsRefreshAfterScroll]，
+     *   or else [sendFocusNodeUpdateForAccessibilityBounds] One more.
      */
     private fun maybeEnsureVisibleAfterGainAccessibilityFocus(elementId: Int) {
         if (!COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS) return
@@ -5458,7 +5458,7 @@ internal class AccessibilityMediator(
                 }
                 val scrolled = ensureVisible(elementId)
                 if (scrolled) {
-                    // ScrollBy 后须等至少一帧布局，否则 comfort 与下一轮的 ensureVisible 仍读旧 adjustedBounds（1.log：同 tick 6× 相同 dy）。
+                    // ScrollBy After waiting for at least one frame layout, otherwise comfort and ensureVisible of the next round still read the old adjustedBounds log tick dy）。
                     settleLayoutAfterEnsureVisibleScroll(elementId)
                     didScrollInEnsureVisibleJob = true
                 }
@@ -5489,11 +5489,11 @@ internal class AccessibilityMediator(
                 return@launch
             }
             if (didScrollInEnsureVisibleJob) {
-                // 末档滚动后列表可能仍在动：再等一帧再发 FOCUSED/UPDATE，避免「最后一次」用半旧 rect 盖掉中间已对齐的框。
+                // The list may still be moving after the last scroll: wait one more frame before issuing FOCUSED/UPDATE to avoid "last time" covering the middle aligned box with a half-old rect.
                 delay(COMPOSE_A11Y_ENSURE_VISIBLE_POST_SCROLL_LAYOUT_SETTLE_MS)
                 if (!accessibilityEnabled || accessibilityFocusedId != elementId || isNavigationPending) return@launch
                 sendAccessibilityFocusBoundsRefreshAfterScroll(elementId)
-                // Lazy 惯性/多档 ScrollBy 后 Compose 几何仍可能漂移一帧；再仅推一次 FOCUS_NODE，减轻绿框与像素级绘制差。
+                // Lazy Inertial/Multi-step ScrollBy Compose geometry may still drift by one frame; push FOCUS_NODE only once more to mitigate green box and pixel level rendering differences.
                 
                     delay(COMPOSE_A11Y_ENSURE_VISIBLE_TRAILING_FOCUS_NODE_MS)
                     if (!accessibilityEnabled || accessibilityFocusedId != elementId || isNavigationPending) return@launch
@@ -5512,8 +5512,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 失效语义缓存并短延迟，使 Lazy 等在 ScrollBy 之后更新 [SemanticsNodeWithAdjustedBounds.adjustedBounds]，
-     * 再跑安全带补滚或发 [FOCUS_NODE_UPDATE]；否则同协程续体内多轮计算会得到相同 dy、绿框与节点错位。
+     * Invalid semantic cache with short latency, making Lazy etc. updated after ScrollBy [SemanticsNodeWithAdjustedBounds.adjustedBounds]，
+     * Then run the seat belt to make up for the roll or hair [FOCUS_NODE_UPDATE]；Otherwise, multiple rounds of calculations within the same coroutine sequence will result in the same dy, green boxes and node misalignments.
      */
     private suspend fun settleLayoutAfterEnsureVisibleScroll(elementId: Int) {
         currentSemanticsNodesInvalidated = true
@@ -5531,9 +5531,9 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 在「邻项」语义 id 已确定、但尚未 GAIN 到该项时对其 [ensureVisible]；若发生滚动则重查 bounds 并发 [FOCUS_NODE_UPDATE]，
-     * 促使宿主在下一帧 GAIN 前刷新该 id 的屏幕坐标（见 [COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_REFRESH_BOUNDS_AFTER_SCROLL]）。
-     * @return 是否执行了 ScrollBy
+     * When the semantic id of the "neighbor" has been determined, but it has not yet GAIN to the item [ensureVisible]；If rolling occurs, recheck the boundaries concurrency bounds [FOCUS_NODE_UPDATE]，
+     * Causes the host to refresh the screen coordinates of the id before the next frame GAIN (see [COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_REFRESH_BOUNDS_AFTER_SCROLL]）。
+     * @return did you perform the ScrollBy
      */
     private fun tryPrefetchEnsureVisibleForLinearNeighbor(nextId: Int): Boolean {
         if (!COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_LINEAR_NEIGHBOR) return false
@@ -5546,7 +5546,7 @@ internal class AccessibilityMediator(
             }
             return false
         }
-        // Lazy 单帧 bounds 常滞后：多轮 ensureVisible 直到不再滚动或达上限（1.log 无 findNext，仅靠 CLEAR 预滚时尤需收敛）。
+        // Lazy Single-frame bounds often lag: multiple rounds ensureVisible until no more scrolling or upper limit is reached (1.log no findNext, especially convergence when CLEAR pre-scrolling only).
         var anyScrolled = false
         var pass = 0
         while (pass < COMPOSE_A11Y_PREFETCH_ENSURE_VISIBLE_MAX_PASSES) {
@@ -5567,14 +5567,14 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 预滚后通知宿主用最新语义几何刷新该节点（尚未 GAIN 也可发 [FOCUS_NODE_UPDATE]，避免绿框/命中仍用滚动前 rect）。
+     * After pre-rolling, notify the host to refresh the node with the latest semantic geometry (it can also be issued before GAIN [FOCUS_NODE_UPDATE]，Avoid green boxes/hits still used before scrolling rect）。
      */
     private fun refreshPrefetchTargetBoundsOnHost(elementId: Int) {
         if (!COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_REFRESH_BOUNDS_AFTER_SCROLL) return
         sendFocusNodeUpdateForAccessibilityBounds(elementId)
     }
 
-    /** 重查 [findSemanticsNodeWithAdjustedBoundsById] 后发送 [FOCUS_NODE_UPDATE]，与是否已获焦无关，用于纠偏宿主缓存 rect。 */
+    /** re-examine [findSemanticsNodeWithAdjustedBoundsById] sent after [FOCUS_NODE_UPDATE]，Irrespective of focus, used to correct host cache rect。 */
     private fun sendFocusNodeUpdateForAccessibilityBounds(elementId: Int) {
         if (elementId <= 0) return
         currentSemanticsNodesInvalidated = true
@@ -5585,12 +5585,12 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 读屏绿框在 [SemanticsActions.ScrollBy] 之后与真实节点错位：与 [onOrientationChanged] 中 Rotation focus correction 相同，
-     * 强刷语义图并先发 [ACCESSIBILITY_FOCUSED] 再发 [FOCUS_NODE_UPDATE]，促使 ArkUI 用 [createNodeInfo] 最新 rect 重绘聚焦框。
+     * Read the green box on the screen [SemanticsActions.ScrollBy] After the real node dislocation: and [onOrientationChanged] Rotation focus correction is the same.
+     * Strong brush semantic graph and first [ACCESSIBILITY_FOCUSED] recurrent [FOCUS_NODE_UPDATE]，Make ArkUI work [createNodeInfo] Latest rect redraw focus box.
      *
-     * 仅当 [accessibilityFocusedId] 仍为 [elementId] 时发送，避免预滚/异步滚动误刷到未持焦节点。
+     * only if [accessibilityFocusedId] is still [elementId] To avoid pre-roll/asynchronous scroll error to unfocused nodes.
      */
-    /** @return 是否已向宿主发出至少一条刷新事件（失败时调用方应自行补发 [ACCESSIBILITY_FOCUSED]）。 */
+    /** @return Has at least one refresh event been issued to the host (the caller should reissue itself if it fails [ACCESSIBILITY_FOCUSED]）。 */
     private fun sendAccessibilityFocusBoundsRefreshAfterScroll(elementId: Int): Boolean {
         if (elementId <= 0) return false
         if (accessibilityFocusedId != elementId) return false
@@ -5609,9 +5609,9 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * ArkUI 在 GAIN 新焦点后可能对**其它 id**发 CLEAR（1.log：GAIN 72→CLEAR 74；GAIN 61→CLEAR 72），
-     * 此时 [accessibilityFocusedId] 已是新焦点。cleared 未必是直接线性邻项（中间可有 67、70 等），
-     * 故在「线性表上距离不太远」时对 cleared 预滚；表内定位失败则退回对 cleared 单次试探（无邻项约束）。
+     * ArkUI ** Other id** may be issued after GAIN new focus CLEAR（1.log：GAIN 72→CLEAR 74；GAIN 61→CLEAR 72），
+     * this moment [accessibilityFocusedId] is a new focus. Cleared is not necessarily a direct linear neighbor (67, 70, etc. in the middle),
+     * Therefore, if the distance on the linear table is not too far, the cleared is pre-rolled; if the positioning in the table fails, the cleared is returned to a single trial (no neighbor constraint).
      */
     private fun maybePrefetchOnAuxiliaryClearBeforeGain(currentFocusId: Int, clearedElementId: Int) {
         if (currentFocusId <= 0 || clearedElementId <= 0 || currentFocusId == clearedElementId) return
@@ -5632,7 +5632,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 与 [ensureVisible] 首层滚动同源：估算若对该 id 预滚，首段 ScrollBy 的 |dx|+|dy|（不真正滚动），用于 CLEAR 时在前/后邻项间二选一。
+     * Same first scroll step as [ensureVisible]: estimate the first ScrollBy |dx|+|dy| for that id (do not actually scroll), and use it to choose between the previous and next neighbor on CLEAR.
      */
     private fun visibilityPrefetchScrollMagnitude(elementId: Int): Float {
         val node = getSemanticsNode(elementId) ?: return 0f
@@ -5661,7 +5661,7 @@ internal class AccessibilityMediator(
         return 0f
     }
 
-    /** CLEAR 当前焦点时：对线性前/后邻项比较预滚需求，优先滚更需要的一侧；两侧都不需要时再先后轻试探（第二次常 no-op）。 */
+    /** CLEAR When the current focus is on: compare the pre-roll requirements for linear front/rear neighbors, and roll the side that is more needed first; when neither side is needed, then test gently (the second time is often no-op）。 */
     private fun prefetchLinearNeighborsBidirectionalOnClear(clearedElementId: Int) {
         val nodes = linearFocusableNodesForNavigation()
         val idx = indexOfLinearFocusAnchor(nodes, clearedElementId)
@@ -5696,16 +5696,16 @@ internal class AccessibilityMediator(
      * (not the scene root), and axis-only scrollables ignore the orthogonal delta.
      */
     /**
-     * 不猜测「下一焦点」方向：用**当前焦点**相对可滚动视口的上下安全带做落焦后补滚。
+     * Do not guess the direction of the Next Focus: Use ** Current Focus ** to make a defocus and backroll relative to the upper and lower seatbelts of the scrollable viewport.
      *
-     * 与 [ensureVisible] 的区别：
-     * - [ensureVisible] 只在「被裁剪/越界」时滚动；
-     * - 此函数在仍可见但贴近视口上/下边缘时也会滚动到安全带内。
+     * and [ensureVisible] The difference:
+     * - [ensureVisible] Scrolls only when cropped/out of bounds;
+     * - This function also scrolls into the seat belt while still visible but close to the top/bottom edge of the viewport.
      *
-     * 关键点：安全带以「滚动祖先视口」为准，而不是语义根。这样当 item 在 LazyList 底部贴边时，
-     * 即便距语义根底部仍远，也能触发补滚（对应 1.log 中 screenEdgeComfort=false 的漏判场景）。
+     * Key point: The seat belt is based on the "scrolling ancestor viewport" rather than the semantic root. This way, when the item is attached to the bottom of the List, LazyList
+     * Even if it is still far from the bottom of the semantic root, it can also trigger the complement roll (corresponding to 1.log screenEdgeComfort=false The missing scene).
      *
-     * @return 是否实际触发了 ScrollBy
+     * @return Did it actually trigger ScrollBy
      */
     private fun capEnsureVisibleScrollDeltaScreenEdgeComfort(
         scrollDx: Float,
@@ -5719,7 +5719,7 @@ internal class AccessibilityMediator(
         return scrollDx.coerceIn(-capX, capX) to scrollDy.coerceIn(-capY, capY)
     }
 
-    /** 与 [COMPOSE_A11Y_ENSURE_VISIBLE_SKIP_PURE_HORIZONTAL_SCROLL] 配套：LazyRow 等纯横向轴不参与 show-on-screen。 */
+    /** and [COMPOSE_A11Y_ENSURE_VISIBLE_SKIP_PURE_HORIZONTAL_SCROLL] Matching: LazyRow, etc. Pure horizontal axis does not participate show-on-screen。 */
     private fun SemanticsConfiguration.isPureHorizontalScrollAxisForEnsureVisibleSkip(): Boolean {
         if (!COMPOSE_A11Y_ENSURE_VISIBLE_SKIP_PURE_HORIZONTAL_SCROLL) return false
         val hasHorz = contains(SemanticsProperties.HorizontalScrollAxisRange)
@@ -5727,7 +5727,7 @@ internal class AccessibilityMediator(
         return hasHorz && !hasVert
     }
 
-    /** 自底向上所有 ScrollBy 祖先均为纯横向轴时，获焦后无需多档 ensureVisible 重试。 */
+    /** When all ScrollBy ancestors from bottom up are purely lateral axes, there is no need for multiple ensureVisible retry after focus. */
     private fun scrollChainIsOnlyPureHorizontalForEnsureVisible(elementId: Int): Boolean {
         if (!COMPOSE_A11Y_ENSURE_VISIBLE_SKIP_PURE_HORIZONTAL_SCROLL) return false
         val wrapper = getSemanticsNode(elementId) ?: return false
@@ -5765,8 +5765,8 @@ internal class AccessibilityMediator(
         if (!COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS) return false
         if (isNavigationPending) return false
         val density = semanticsOwner.rootSemanticsNode.layoutInfo.density
-        // 仅单轮 ScrollBy：多轮在同协程续体内 layout 未更新时会重复相同 dy（见 1.log pass=1..6 均为 168）。
-        // 多帧收敛由 [maybeEnsureVisibleAfterGainAccessibilityFocus] 的 delaysMs 承担。
+        // Single-round ScrollBy only: Multiple rounds repeat the same dy when the layout is not updated within the same co-process continuation (see 1.log pass=1..6 both are 168）。
+        // Multiframe convergence [maybeEnsureVisibleAfterGainAccessibilityFocus] DelaysMs bear.
         currentSemanticsNodesInvalidated = true
         sortedNodesPool = null
         val node = getSemanticsNode(elementId) ?: return false
@@ -5854,7 +5854,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 嵌套滚动策略：仅对内层滚动容器向宿主发 [SCROLLED]，避免外层整页 List 抢上下文（见 companion 开关说明）。
+     * Nested scrolling policy: only inner scrolling containers are sent to the host [SCROLLED]，Avoid the outer full-page List stealing context (see companion switch description).
      */
     private fun shouldEmitScrolledForNestedEnsureVisibleScroll(
         scrollAncestorsInnermostFirst: List<Int>,
@@ -5866,7 +5866,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * @return 是否对任一祖先执行了 [SemanticsActions.ScrollBy]（嵌套滚动时外层可能不发 [SCROLLED]，见
+     * @return Did you execute on any ancestor [SemanticsActions.ScrollBy]（Outer layers may not fire when nested scrolling [SCROLLED]，see
      * [shouldEmitScrolledForNestedEnsureVisibleScroll]）。
      */
     private fun ensureVisible(elementId: Int): Boolean {
@@ -5953,8 +5953,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 底边留白：按**当前滚动视口**高度比例计算（嵌套小列表不会套用整屏 160dp），
-     * 再与 [COMPOSE_A11Y_ENSURE_VISIBLE_BOTTOM_COMFORT_MAX_DP] 取较小值，最后不超过视口高度约一半，避免 targetBottom 越界。
+     * Bottom margin: calculated in proportion to ** current scrolling viewport ** height (nested small lists do not apply to the entire screen 160dp），
+     * then with [COMPOSE_A11Y_ENSURE_VISIBLE_BOTTOM_COMFORT_MAX_DP] Take a smaller value and end up not exceeding about half the viewport height to avoid targetBottom overstepping.
      */
     private fun clampedBottomComfortInsetPx(viewportBounds: androidx.compose.ui.geometry.Rect): Float {
         val h = viewportBounds.height
@@ -5974,7 +5974,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 限制单次 ScrollBy 幅度，使 Lazy 布局在后续帧继续收敛，减轻「一次跳很大 + 绿框仍用旧 rect」。
+     * Limit the amplitude of a single ScrollBy, so that Lazy layout continues to converge in subsequent frames, reducing the "one jump is very large + green box is still old." rect」。
      */
     private fun capEnsureVisibleScrollDelta(
         scrollDx: Float,
@@ -6029,17 +6029,17 @@ internal class AccessibilityMediator(
      * Called when page becomes visible (e.g., after screen unlock or page navigation)
      * Clears stale focus state and triggers ArkUI to rebuild its cache.
      *
-     * **原生栈路由/多实例**：ArkUI 侧 `page` 等仍会发自己的 2048/焦点链；CMP 仅能在本 [AccessibilityMediator] 内去重。
-     * 全局 `refreshPageShowFocusGlobally` 会遍历各实例：非 [shouldEmitPageNavigationAccessibilitySignalsToHost] 的主场景不发根 32/2048，
-     * 但宿主对「当前前台」的 GAIN/CLEAR 风暴仍由 **赢家** 这一份 provider 处理；叠读若一次像 Page、一次像 Skia title，多为**两层容器各报一遍**，非两套去重变量互相覆盖。
+     * **Native stack routing/multi-instance **: ArkUI side `page` Wait will still send its own 2048/focus chain; CMP can only be in this [AccessibilityMediator] Inside to heavy.
+     * overall situation `refreshPageShowFocusGlobally` Each instance will be traversed: not [shouldEmitPageNavigationAccessibilitySignalsToHost] The main scene of the movie is not rooted 32/2048，
+     * However, the host still processes the GAIN/CLEAR storm of the "current foreground" by the ** winner ** provider; if the overlapping reads like Page once and Skia title once, it is mostly ** two layers of containers each report **, not two sets of deduplication variables overlapping each other.
      */
     internal fun onPageShow() {
         if (!accessibilityEnabled) return
         val now = nowMs
         val isLikelyLayoutTransient = now - lastLayoutActivityTimeMs < COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS
         
-        // 与 [checkForSemanticsChanges] 中整页导航信号一致：[refreshPageShowFocusGlobally] 会遍历所有 Mediator；
-        // 非 owner 主场景若仍 requestIdentityRefresh，会与启发式 owner 并发发 PAGE_STATE / FOCUSED，宿主出现双焦点
+        // and [checkForSemanticsChanges] Full page navigation signals in the middle are consistent:[refreshPageShowFocusGlobally] will go through all the Mediator；
+        // If the non-owner main scene still requests IdentityRefresh, PAGE_STATE/FOCUSED will be issued concurrently with the heuristic owner, and the host will have double focus. requestIdentityRefresh
         if (!isOverlayMediator &&
             !SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)
         ) {
@@ -6090,7 +6090,7 @@ internal class AccessibilityMediator(
             pendingPageShowAutoFocusedIdForClearSuppress = -1
             pendingPageShowAwaitingAutoFocusSeed = true
         }
-        // 当前焦点已稳定有效时，不做 identity refresh，避免多实例返回后重复播报/重复圈住 title。
+        // When the current focus is stable and effective, do not refresh identity to avoid repeated broadcast/circle after multiple instances return title。
         if (currentFocusStable && COMPOSE_A11Y_SKIP_IDENTITY_REFRESH_WHEN_FOCUS_STABLE_ON_PAGE_SHOW) {
             if (COMPOSE_A11Y_TRACE_FOCUS_RESTORE) {
                 kLog.d(
@@ -6104,7 +6104,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 主场景发 [PAGE_STATE_UPDATE]；Overlay 在开关开启时发 [PAGE_OPEN] 以 Replace STATE（默认）。
+     * Main scene [PAGE_STATE_UPDATE]；Overlay When the switch is turned on [PAGE_OPEN] To Replace STATE (default).
      */
     private fun emitMajorPageStructuralSignal(rootId: Int) {
         if (isOverlayMediator && COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED) {
@@ -6125,7 +6125,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Material3 [SnackbarHost]：同节点 PaneTitle + LiveRegion 且非 Dialog，按短时宣告面处理。
+     * Material3 [SnackbarHost]：The same node PaneTitle + LiveRegion is not Dialog, and is processed as a short-term declaration surface.
      */
     private fun isTransientAnnouncementSurface(node: SemanticsNode): Boolean {
         val u = node.unmergedConfig
@@ -6136,7 +6136,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * SnackbarHost 一次插入：transient 根（PaneTitle+LiveRegion）+ 若干子语义节点；子节点可无 paneTitle。
+     * SnackbarHost One insertion: transient root (PaneTitle+LiveRegion)+ several child semantic nodes; child nodes can be absent paneTitle。
      */
     private fun isAddedSubtreeUnderTransientSnackBarHosts(
         newTree: Map<Int, SemanticsNodeWithAdjustedBounds>,
@@ -6163,8 +6163,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Snackbar 退场时宿主节点可能短暂带上 [SemanticsProperties.IsDialog]（ArkUI 侧常为 Dialog），
-     * 导致 [isTransientAnnouncementSurface] 变为 false；仅用 PaneTitle+LiveRegion 做「是否 Snackbar 子树」判定。
+     * Snackbar The host node may be briefly taken with it when exiting [SemanticsProperties.IsDialog]（ArkUI side often Dialog），
+     * generate [isTransientAnnouncementSurface] Change to false; only use PaneTitle+LiveRegion to determine whether Snackbar is a subtree.
      */
     private fun isSnackBarPaneHostForRemovalNavSuppression(node: SemanticsNode): Boolean {
         val u = node.unmergedConfig
@@ -6174,8 +6174,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * 上一快照中被移除的节点是否属于 Snackbar transient 子树（宿主或其在退场帧仍链上的祖先）。
-     * 子节点可先被移除（removedIds 不含宿主）或宿主在退场时不再满足 [isTransientAnnouncementSurface]。
+     * Whether the removed node from the previous snapshot belongs to the Snackbar transient subtree (host or its ancestor on the exit frame chain).
+     * Child nodes can be removed first (removedIds without hosts) or hosts can no longer be satisfied at exit [isTransientAnnouncementSurface]。
      */
     private fun removedSubtreeContainedTransientSnackBarHost(
         removedIds: Set<Int>,
@@ -6254,7 +6254,7 @@ internal class AccessibilityMediator(
             pendingAllowOneFocusedAfterHostClearVirtualId = -1
         }
         
-        // 既然已统一时间档位，节流保护始终生效，移除 > 0L 的冗余判断
+        // Since the time gear has been unified, throttle protection is always in effect, removing redundant judgments> 0L
         throttledAccessibilityFocusedEmit.clear()
         globalSameVirtualIdFocusedCooldown.clear()
 
@@ -6312,21 +6312,21 @@ internal class AccessibilityMediator(
         transientSnackBarTrackedSemanticsIds.clear()
         sortedNodesPool = null
         
-        // 旋转布局比普通增量重，最多等 150ms 再做模快照；
-        // 社历 onSemanticsChange 可能取消此 job，那样也没有关系（onSemanticsChange 的 48ms job 会接管）。
+        // Rotation layout is heavier than normal increment, wait for 150ms at most before making model snapshot;
+        // Social calendar onSemanticsChange may cancel this job, and that doesn't matter (onSemanticsChange's 48ms job will take over).
         accessibilityJob?.cancel()
         accessibilityJob = coroutineScope.launch {
-            delay(A11Y_TIME_SHORT_MS) // 给旋转布局更多时间稳定（更换屏向）
+            delay(A11Y_TIME_SHORT_MS) // Give rotation layout more time to stabilize (change screen orientation)
             checkForSemanticsChanges()
         }
         
-        // 坐标刷新脏然：旋转后 ArkUI 缓存了旧界面坐标，读屏焦点环位置偶 s 内居旧位置。
-        // 不作为 accessibilityJob 的一部分，避免被 onSemanticsChange 干撤。
+        // Coordinates refresh dirty: ArkUI caches the old interface coordinates after rotation, and the position of the focus ring on the screen is even in the old position.
+        // Not as part of accessibilityJob to avoid being interrupted by onSemanticsChange.
         val savedFocusId = accessibilityFocusedId
         if (savedFocusId > 0) {
             coordinateRefreshJob?.cancel()
             coordinateRefreshJob = coroutineScope.launch {
-                // 500ms 后：旋转动画 + 布局均应已完成，用新坐标重发 FOCUSED 修正熹朵游标偏移。
+                // 500ms After: Rotation animation + layout should be completed, resend FOCUSED with new coordinates to correct the cursor offset.
                 delay(A11Y_TIME_MEDIUM_MS)
                 val fid = accessibilityFocusedId
                 if (fid > 0 && fid == savedFocusId) {
@@ -6351,7 +6351,7 @@ internal class AccessibilityMediator(
     internal fun onOrientationChanged(orientation: androidx.compose.ui.platform.InterfaceOrientation) {
         if (!accessibilityEnabled) return
         
-        // 1. 根源级去重拦截：如果横竖屏的物理属性与上一次完全一致，说明这只是一次冗余的系统确认通知，直接拦截！
+        // 1. Root level de-duplication interception: If the physical attributes of the horizontal and vertical screens are exactly the same as the last time, it means that this is only a redundant system confirmation notice, and it is intercepted directly!
         if (lastPhysicalOrientation != null && lastPhysicalOrientation == orientation) {
             if (COMPOSE_A11Y_INTERNAL_DIAG) {
                 kLog.d(
@@ -6363,7 +6363,7 @@ internal class AccessibilityMediator(
             return
         }
         
-        // 2. 记录并更新物理状态，放行第一次真实切屏
+        // 2. Record and update the physical status and release the first true screen cut
         lastPhysicalOrientation = orientation
         isCurrentlyLandscape = orientation == androidx.compose.ui.platform.InterfaceOrientation.LandscapeLeft ||
             orientation == androidx.compose.ui.platform.InterfaceOrientation.LandscapeRight
@@ -6397,9 +6397,9 @@ internal class AccessibilityMediator(
         // Snapshot focus ID now, before the coroutine runs, so rapid rotations always use the latest target.
         val rotationSavedFocusId = savedFocusId
         
-        // 设置焦点锁：在旋转期间双向守卫目标节点（CLEAR 假成功 + GAIN 阻断），到期后由 Pulse 刷新坐标并重播报。
-        // 窗口长度 = 旋转动画(~300ms) + 无障碍重扫(~200ms) + 安全余量(~500ms) ≈ A11Y_TIME_LONG_MS。
-        // 时间窗口到期自动失效，无需手动清除。
+        // Set focus lock: guard the target node in both directions during rotation (CLEAR false success + GAIN block), and refresh the coordinates by Pulse and rebroadcast after expiration.
+        // window length = rotation animation(~300ms) + Barrier-free re-scanning(~200ms) + safety margin(~500ms) ≈ A11Y_TIME_LONG_MS。
+        // The time window expires automatically and does not require manual clearing.
         if (rotationSavedFocusId > 0) {
             focusLockTargetId = rotationSavedFocusId
             focusLockUntilMs = nowMs + A11Y_TIME_LONG_MS
@@ -6407,7 +6407,7 @@ internal class AccessibilityMediator(
         
         // After rotation, invalidate all caches but preserve focus ID.
         rotationFocusJob = coroutineScope.launch {
-            // 延迟 300ms：系统旋转布局基本稳定后立刻触发，抢在读屏准备 fallback 朗读 Title 之前把焦点重新锚定并朗读正确节点！
+            // Delay 300ms: Trigger as soon as the system rotation layout is basically stable, re-anchor the focus and read the correct node before the screen is ready to read the Title! fallback
             delay(A11Y_TIME_SHORT_MS)
 
             val focusId = rotationSavedFocusId
@@ -6418,16 +6418,16 @@ internal class AccessibilityMediator(
                 currentSemanticsNodesInvalidated = true
                 _allSemanticsNodes = null
 
-                // 物理焦点恢复：执行完整的 5 步信号组合拳，瞬间将焦点焊死在目标上并开口朗读
+                // Physical Focus Recovery: Perform a complete 5-step signal combination punch to instantly weld the focus to the target and open the mouth to read aloud
                 forceRestoreAccessibilityFocusSignals(focusId)
             }
         }
     }
     
     /**
-     * 通知 ArkUI 语义树自 [elementId] 到根的路径上内容已变。历史上对每个祖先各发一条 [PAGE_CONTENT_UPDATE]，
-     * 会导致同一帧内几十条 NDK 与「路径上每个 id 各刷一次」的读屏行为，表现为焦点在 TopBar 与列表项之间乱跳。
-     * 改为只发**一条**根级 [PAGE_CONTENT_UPDATE]，由系统按需 findNodeById 拉平树。
+     * Notify ArkUI Semantic Tree From [elementId] The contents of the path to the root have changed. Historically, one for each ancestor [PAGE_CONTENT_UPDATE]，
+     * This will result in dozens of NDKs in the same frame and the screen reading behavior of "brushing each id on the path once," which is characterized by a jump in focus between TopBar and list items.
+     * Change to only send ** a ** root level [PAGE_CONTENT_UPDATE]，The tree is flattened by the system on demand findNodeById.
      */
     private fun sendPathUpdate(elementId: Int) {
         val rootId = semanticsOwner.rootSemanticsNode.id
@@ -6448,7 +6448,7 @@ internal class AccessibilityMediator(
         if (effectiveParentId != HOST_VIEW_PARENT_ID && effectiveParentId != -1) {
             sendPathUpdate(effectiveParentId)
         }
-        // 原先在此对 [elementId] 发送 PAGE_CONTENT；现合并为根级单发，见函数注释。
+        // Originally in the right [elementId] PAGE_CONTENT is sent; now merged to root one-shot, see function comment.
         if (elementId == rootId) {
             if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this)) {
                 sendEvent(elementId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE)
@@ -6458,381 +6458,381 @@ internal class AccessibilityMediator(
 
     companion object {
         // ---------------------------------------------------------------------------
-        // 日志开关（仅影响 kLog/HiLog；默认均 false 以便 release 整块字符串被 DCE）
+        // Log switch (only affects kLog/HiLog; default is false to release the whole string is DCE）
         // ---------------------------------------------------------------------------
-        /** 本地排查二级页焦点解析：缓存 / unplaced / 遍历缺失等上下文。 */
+        /** Locally troubleshoot the L2 page focus resolution: cache/ unplaced /traversal miss contexts. */
         private const val COMPOSE_A11Y_FOCUS_LOOKUP_DIAG = false
         /**
-         * 为 true：在 [createNodeInfo] 中通过 [logAccessibilityBoundsDiagnostics] 打印 setScreenRect 与 boundsInWindow 等对比，
-         * 并检测 RECT_CHANGED_AFTER_PREV。与 [COMPOSE_A11Y_BOUNDS_ATTRS_DIAG] 独立。
-         * 默认 false；Lazy 跨行回切排查时临时打开。
+         * is true: in [createNodeInfo] by [logAccessibilityBoundsDiagnostics] Print setScreenRect and boundsInWindow, etc.
+         * and detects RECT_CHANGED_AFTER_PREV. [COMPOSE_A11Y_BOUNDS_ATTRS_DIAG] Independent.
+         * Default false;Lazy is temporarily turned on during cross-line failback troubleshooting.
          */
         private const val COMPOSE_A11Y_BOUNDS_DIAG = false
-        /** 为 true：在 [populateArkUIAccessibilityElementInfo] 对每个节点打印一行 A11Y_ATTRS（量极大）。 */
+        /** is true: in [populateArkUIAccessibilityElementInfo] Print one line of A11Y_ATTRS for each node (very large). */
         private const val COMPOSE_A11Y_BOUNDS_ATTRS_DIAG = false
-        /** overlay / pageShow 回焦纠偏相关日志。默认 false。 */
+        /** overlay / pageShow Focus correction related logs. Default false。 */
         private const val COMPOSE_A11Y_TRACE_FOCUS_RESTORE = false
-        /** Find / Execute / sendEvent 等 NDK 热路径 debug。 */
+        /** Find / Execute / sendEvent Equal NDK Thermal Path debug。 */
         private const val COMPOSE_A11Y_HOTPATH_TRACE = false
-        /** 语义扫描、导航 stableScan、旋转、dispose、边界 handoff 等非热路径 debug。 */
+        /** Non-thermal paths such as semantic scan, navigation stableScan, rotation, dispose, boundary handoff, etc. debug。 */
         private const val COMPOSE_A11Y_INTERNAL_DIAG = false
         /**
-         * 为 true：打印 [maybeEnsureVisibleAfterGainAccessibilityFocus] / [ensureVisible] 跳过原因、是否滚动、二次 pass 等。
-         * 与 [COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS] 独立，仅影响日志。默认 false。
+         * True: Print [maybeEnsureVisibleAfterGainAccessibilityFocus] / [ensureVisible] Skip reason, whether to scroll, secondary pass, etc.
+         * and [COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS] Independent, affects logs only. Default false。
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_DIAG = false
         /**
-         * 为 true：打印 `PAGE_CONTENT_DIAG`（added/removed/changedRoots 与各 emit 分支）。
-         * Toast/Snackbar 与 [PAGE_CONTENT_UPDATE] 判定排查用。默认 false。
+         * True: Print `PAGE_CONTENT_DIAG`（added/removed/changedRoots with each emit branch).
+         * Toast/Snackbar and [PAGE_CONTENT_UPDATE] Used to determine troubleshooting. Default false。
          */
         private const val COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG = false
 
         // ---------------------------------------------------------------------------
-        // 无障碍标准时间档位 (A11y Time Tiers)
+        // Barrier-free standard time gear (A11y Time Tiers)
         // ---------------------------------------------------------------------------
-        /** 精准防抖窗口 (48ms)：对应约 3 帧的时间，用于语义树刷新的最小防抖。 */
+        /** Precision anti-shake window (48ms)：Corresponding to a time of about 3 frames, minimal anti-shake for semantic tree refresh. */
         private const val A11Y_TIME_DEBOUNCE_MS = 48L
-        /** 极短窗口 (150ms)：用于极瞬时的状态缓存或宽限期。 */
+        /** very short window (150ms)：Used for extremely transient status buffers or grace periods. */
         private const val A11Y_TIME_TINY_MS = 150L
-        /** 快速窗口 (300ms)：用于高频信号过滤或快速重锚定。 */
+        /** Quick Window (300ms)：Used for high frequency signal filtering or rapid re-anchoring. */
         private const val A11Y_TIME_SHORT_MS = 300L
-        /** 标准窗口 (500ms)：主力业务窗口，用于布局变动抑制、焦点清除冷却等。 */
+        /** standard window (500ms)：The main business window is used for layout change suppression, focus clearing and cooling, etc. */
         private const val A11Y_TIME_MEDIUM_MS = 500L
-        /** 稳定窗口 (1000ms)：用于对话框恢复、页面加载后的长期稳定保护。 */
+        /** stability window (1000ms)：Used for dialog recovery, long-term stability protection after page loading. */
         private const val A11Y_TIME_LONG_MS = 1000L
-        /** 长期窗口 (2000ms)：用于连续性导航保护或最大异常等待窗。 */
+        /** long term window (2000ms)：Used for continuous navigation protection or maximum exception waiting window. */
         private const val A11Y_TIME_EXTENDED_MS = 2000L
 
         // ---------------------------------------------------------------------------
-        // 核心布局与信号控制（原 top-level 迁移）
+        // Core layout and signal control (original top-level migration)
         // ---------------------------------------------------------------------------
-        /** 布局变动剧烈期窗口：在此窗口内（如键盘弹出、旋转、列表插入），抑制某些容易导致焦点跳变的“自动校准”逻辑。*/
+        /** Layout change window: In this window (e.g. keyboard pop-up, rotation, list insertion), suppress some of the "auto-calibration" logic that easily causes focus to jump.*/
         private const val COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS = A11Y_TIME_MEDIUM_MS
-        /** 焦点清除冷却期：ArkUI 在快速导航时可能连发 CLEAR，在此窗口内对同 ID 的 CLEAR 进行静默处理。 */
+        /** Cooldown period of focus clearing: ArkUI may send CLEAR repeatedly during fast navigation, and silent processing is performed on CLEAR with the same ID in this window. */
         private const val COMPOSE_A11Y_FOCUS_CLEAR_COOLDOWN_MS = A11Y_TIME_MEDIUM_MS
-        /** 根节点内容更新冷却期：防止在短时间内连发全页刷新导致的朗读重叠。 */
+        /** Root node content update cooldown period: Prevent reading overlap caused by repeated full-page refreshes in a short period of time. */
         private const val COMPOSE_A11Y_ROOT_PAGE_CONTENT_COOLDOWN_MS = A11Y_TIME_MEDIUM_MS
 
         // ---------------------------------------------------------------------------
-        // Overlay / pageShow：焦点护栏（行为，非日志）
+        // Overlay / pageShow：Focus barrier (behavior, non-journal)
         // ---------------------------------------------------------------------------
-        /** overlay 关闭后短窗口内，若宿主试图把焦点回退到 Back，则维持在刚恢复的父页锚点。 */
+        /** overlay Within a short window after closing, if the host attempts to move focus back to Back, it remains at the anchor point of the parent page just restored. */
         private const val COMPOSE_A11Y_OVERLAY_RESTORE_GUARD_ENABLED = true
         private const val COMPOSE_A11Y_OVERLAY_RESTORE_GUARD_WINDOW_MS = A11Y_TIME_LONG_MS
-        /** 基础窗口后，若宿主仍以小间隔持续误发 GAIN，则续期；静默超过该值则退出 guard。 */
+        /** After the base window, renew if the host continues to misfire GAIN at small intervals; exit if silence exceeds this value guard。 */
         private const val COMPOSE_A11Y_OVERLAY_RESTORE_GUARD_EXTEND_IDLE_MS = A11Y_TIME_SHORT_MS
-        /** overlay restore guard 绝对上限，防止在异常设备上无限续期。 */
+        /** overlay restore guard Absolute cap prevents unlimited renewal on abnormal devices. */
         private const val COMPOSE_A11Y_OVERLAY_RESTORE_GUARD_MAX_WINDOW_MS = A11Y_TIME_EXTENDED_MS
         /**
-         * 为 true：overlay 恢复后短窗内，若内部焦点已在锚点而宿主仍对其它 id 发 GAIN（纠偏后 effective==当前焦），
-         * 不再补发 2048/32768/FOCUS_NODE/ANNOUNCE，避免 1.log 式「Minimal dialog…」连读（依赖 [COMPOSE_A11Y_OVERLAY_RESTORE_SUPPRESS_HOST_REANCHOR_MS]）。
+         * true: Within a short window after overlay recovery, if the internal focus is already at the anchor point and the host still sends GAIN to other ids (after correction effective==current focus),
+         * No longer reissue 2048/32768/FOCUS_NODE/ANNOUNCE, avoid 1.log type "Minimal dialog..." [COMPOSE_A11Y_OVERLAY_RESTORE_SUPPRESS_HOST_REANCHOR_MS]）。
          */
         private const val COMPOSE_A11Y_OVERLAY_RESTORE_SUPPRESS_REDUNDANT_HOST_REANCHOR = true
-        /** 相对 [lastOverlayDismissRestoredAtMs]：仅在此 ms 内抑制上述补发；超时后仍补发以对齐滞后的宿主。 */
+        /** relative [lastOverlayDismissRestoredAtMs]：Suppress the above reissue only for this ms; reissue after timeout to align lagging hosts. */
         private const val COMPOSE_A11Y_OVERLAY_RESTORE_SUPPRESS_HOST_REANCHOR_MS = A11Y_TIME_SHORT_MS
-        /** requested!=effective 时 **2048(requestFocus)** 的最小间隔；FOCUSED/32768 不受此限。 */
+        /** requested!=effective time **2048(requestFocus)** FOCUSED/32768 is not subject to this limitation. */
         private const val COMPOSE_A11Y_OVERLAY_RESTORE_REANCHOR_MIN_INTERVAL_MS = A11Y_TIME_SHORT_MS
         private const val COMPOSE_A11Y_PAGE_SHOW_GAIN_GUARD_ENABLED = true
         private const val COMPOSE_A11Y_PAGE_SHOW_GAIN_GUARD_WINDOW_MS = A11Y_TIME_MEDIUM_MS
-        /** 宿主 CLEAR 后若立刻回灌同 id GAIN，按一次性令牌直接吞掉。 */
+        /** If the host immediately refills the same id GAIN after CLEAR, press the one-time token and swallow it directly. */
         private const val COMPOSE_A11Y_SUPPRESS_STALE_REGAIN_AFTER_HOST_CLEAR = true
         /**
-         * 在「曾真清当前焦」的 [suppressStaleRegainAfterClear]（锚点仅当吞前
-         * [lastClearedFocusedIdForSequentialTraversal]==elementId 时记录）之后的毫秒数内，若宿主在已清掉 CLEAR 令牌后又对**同一**
-         * virtualId 发 GAIN（内部焦为 -1 **或** 仍为同 id：CLEAR 与 GAIN 乱序时 1.log 09:12:24.930→25.004），继续吞并 return true，避免第二遍 XComponent 65536。
-         * 0 关闭。新 CLEAR 会为同 id 置 [lastHostClearActionElementId]，本逻辑要求 `lastHostClearActionElementId != elementId` 以免挡合法首跳。
+         * In the "present moment of truth" [suppressStaleRegainAfterClear]（Anchor only when swallowed
+         * [lastClearedFocusedIdForSequentialTraversal]==elementId Within milliseconds after the CLEAR token has been cleared, if the host returns the same ****
+         * virtualId Send GAIN (internal focus is-1 ** or ** is still the same id: CLEAR and GAIN disorder 1.log09:12:24.930→25.004), continue to annex return true, avoid the second pass XComponent 65536。
+         * 0 Close. The new CLEAR will be set to the same id [lastHostClearActionElementId]，This logic requires `lastHostClearActionElementId != elementId` So as not to interfere with the legal first jump.
          */
         private const val COMPOSE_A11Y_SUPPRESS_HOST_GAIN_REPLAY_MS_AFTER_STALE_SUPPRESS = A11Y_TIME_SHORT_MS
         /**
-         * 宿主 [GAIN_ACCESSIBILITY_FOCUS] 已走全路径并对**同一请求 id** 发出 [ACCESSIBILITY_FOCUSED] 后，在 **本毫秒数** 内若
-         * [accessibilityFocusedId] 为 -1 **或** 仍为该 id（第二拍 GAIN 早于对应 CLEAR 落库）、且 [lastHostClearActionElementId] 未再置为同 id，再收到同 id GAIN 则直接吞。
-         * 补 [replay storm]：不依赖 stale 锚是否立住。0 关闭。
+         * host [GAIN_ACCESSIBILITY_FOCUS] Full path taken and issued for ** same request id** [ACCESSIBILITY_FOCUSED] After, within ** milliseconds ** if
+         * [accessibilityFocusedId] is-1 ** or ** is still the id (GAIN of the second beat falls into the library earlier than the corresponding CLEAR), and [lastHostClearActionElementId] If it is not reset to the same id, GAIN with the same id will be swallowed directly.
+         * repair [replay storm]：Doesn't depend on whether the stale anchor is standing. 0 off.
          */
         private const val COMPOSE_A11Y_SUPPRESS_HOST_DUPLICATE_GAIN_SAME_REQUESTED_ID_MS = A11Y_TIME_MEDIUM_MS
-        /** pageShow：仅当已用 GAIN 路径写入 seed 时，吞掉紧随其后的同 id 被动 CLEAR（见 [pendingPageShowAutoFocusedIdForClearSuppress]）。 */
+        /** pageShow：Swallows the next passive CLEAR of the same id only if the seed has been written with the GAIN path (see [pendingPageShowAutoFocusedIdForClearSuppress]）。 */
         private const val COMPOSE_A11Y_SUPPRESS_PASSIVE_CLEAR_AFTER_PAGE_SHOW_AUTO_FOCUS = true
-        /** pageShow 时若当前焦点仍稳定有效，则不做 identity refresh，避免重复播报 title。 */
+        /** pageShow If the current focus is still stable and valid, do not do identity refresh to avoid repeated broadcasting. title。 */
         private const val COMPOSE_A11Y_SKIP_IDENTITY_REFRESH_WHEN_FOCUS_STABLE_ON_PAGE_SHOW = true
-        /** 全局：同节点连续 ACCESSIBILITY_FOCUSED 去重，避免返回页/重锚链导致重复朗读 title。 */
+        /** Global: Continuous ACCESSIBILITY_FOCUSED at the same node to avoid repeated reading caused by returning pages/heavy anchor chains title。 */
         private const val COMPOSE_A11Y_DEBOUNCE_DUPLICATE_FOCUSED_EVENT = true
         /**
-         * 1.log：宿主对 title 连发 CLEAR/GAIN 时 [lastSentAccessibilityFocusedEventId] 会在 CLEAR 路径被清空，
-         * debounce 无法跨风暴去重。本开关在「同一广播键」下对同 virtualId 的 FOCUSED 只放行第一次；
-         * 键仅在 [requestIdentityRefresh] 成功体中递增（不在「换 id」时递增，避免 diff 补发其它节点 FOCUSED 顶掉 key）。
+         * 1.log：Host title CLEAR/GAIN [lastSentAccessibilityFocusedEventId] will be cleared in CLEAR path
+         * debounce Unable to de-duplicate across storms. This switch will only allow FOCUSED with the same virtualId for the first time under the same broadcast key;
+         * keys only in [requestIdentityRefresh] Increment in successful body (not incrementing when changing id), avoid diff reissue other nodes FOCUSED top-off key）。
          */
         private const val COMPOSE_A11Y_COALESCE_REPEAT_FOCUSED_SAME_BROADCAST_KEY = true
         /**
-         * 非「宿主 CLEAR 置 pending 后的重同步」路径：成功发出 [ACCESSIBILITY_FOCUSED] 后，同一 virtualId 在 **本毫秒数** 内不再发送下一包。
-         * pending 重同步由 [pendingHostClearResyncThisSend] 快照区分，以免误挡 CLEAR 后该放行的一包。
-         * 设为 0 关闭。
+         * Path not "Resync after Host CLEAR Set Pending": successfully issued [ACCESSIBILITY_FOCUSED] The same virtualId will not send the next packet within ** this millisecond **.
+         * pending resynchronization [pendingHostClearResyncThisSend] Snapshots distinguish between packets that are released after CLEAR is blocked by mistake.
+         * Set to 0 off.
          */
         private const val COMPOSE_A11Y_THROTTLE_REPEAT_FOCUSED_SAME_ID_MS = A11Y_TIME_TINY_MS
         /**
-         * 任意路径成功发出 [ACCESSIBILITY_FOCUSED] 后，同一 virtualId 在 **本毫秒数** 内不再发送下一包（含 pending 重同步与 GAIN 直达），
-         * 挡 1.log 多波宿主 GAIN 间隔大于旧 MIN_GAP 仍各读 title。[requestIdentityRefresh] 会重置锚点。0 关闭。
+         * Any path successfully sent [ACCESSIBILITY_FOCUSED] After that, the same virtualId will not send the next packet (including pending resynchronization and GAIN direct) within ** this millisecond **,
+         * Block 1.log Multiwave Host GAIN Interval greater than old MIN_GAP Still Read Each title。[requestIdentityRefresh] Resets anchor. 0 Off.
          */
         private const val COMPOSE_A11Y_SAME_VIRTUAL_ID_FOCUSED_GLOBAL_COOLDOWN_MS = A11Y_TIME_MEDIUM_MS
         /**
-         * 首帧 [checkForSemanticsChanges]（_previousSemanticsNodes==null）时，若宿主 GAIN 已把 [accessibilityFocusedId]
-         * 写到与 [findInitialFocusCandidate] 相同 id，则不再发 [sendFullPageRefreshEvents]（避免与宿主叠读 title）。
-         * [forceInitialFocus] 为 true（stableScan 赢家）时仍强制走完整落焦链。
+         * first frame [checkForSemanticsChanges]（_previousSemanticsNodes==null）When the host GAIN has been [accessibilityFocusedId]
+         * write [findInitialFocusCandidate] Same ID, no more [sendFullPageRefreshEvents]（Avoid duplication with host title）。
+         * [forceInitialFocus] When true (stableScan winner), the full focus drop chain is still forced.
          */
         private const val COMPOSE_A11Y_SKIP_REDUNDANT_INITIAL_FOCUS_WHEN_ALREADY_FOCUSED = true
         /**
-         * [requestIdentityRefresh]/[sendFullPageRefreshEvents] 已发语义根 2048 后，首帧 [checkForSemanticsChanges]（previous=null）
-         * 若再发 32+2048 会与宿主叠读/重对焦（1.log 约 692ms 间隔）。本窗口内跳过 null 分支的 [emitMajorPageStructuralSignal]+根 2048。
-         * 设为 0 关闭。
+         * [requestIdentityRefresh]/[sendFullPageRefreshEvents] First frame after semantic root 2048 has been sent [checkForSemanticsChanges]（previous=null）
+         * If 32+2048 is sent again, it will be read/refocused with the host (1.log is about 692ms interval). The null branch is skipped in this window. [emitMajorPageStructuralSignal]+root 2048。
+         * Set to 0 off.
          */
         private const val COMPOSE_A11Y_SUPPRESS_REDUNDANT_NULL_BRANCH_PAGE_REFRESH_MS = A11Y_TIME_LONG_MS
         /**
-         * 为 true：首帧 null 分支因 [COMPOSE_A11Y_SUPPRESS_REDUNDANT_NULL_BRANCH_PAGE_REFRESH_MS] 跳过根 32+2048 时，
-         * Initial 落焦不再发第二包根 [PAGE_CONTENT_UPDATE]，仅 [sendPathUpdate]+[ACCESSIBILITY_FOCUSED]。
+         * true: null branch cause of first frame [COMPOSE_A11Y_SUPPRESS_REDUNDANT_NULL_BRANCH_PAGE_REFRESH_MS] Skip root 32+2048,
+         * Initial Defocus no longer produces the second packet root [PAGE_CONTENT_UPDATE]，only [sendPathUpdate]+[ACCESSIBILITY_FOCUSED]。
          */
         private const val COMPOSE_A11Y_INITIAL_FOCUS_LIGHTWEIGHT_AFTER_REDUNDANT_NULL_SUPPRESS = true
         /**
-         * 为 true：本页 [requestIdentityRefresh] 之后记入 [hostStaleRegainSuppressedIdsThisRefresh] 的 id，
-         * 若首帧 Initial 候选与之相同则轻量路径不再补发 [ACCESSIBILITY_FOCUSED]（多轮 stale 用集合避免只记最后一次 id）。
+         * For true: This page [requestIdentityRefresh] after that [hostStaleRegainSuppressedIdsThisRefresh] of id，
+         * If the Initial candidate of the first frame is the same as it, the lightweight path will not be reissued [ACCESSIBILITY_FOCUSED]（Multi-round stales use sets to avoid remembering only the last time id）。
          */
         private const val COMPOSE_A11Y_SKIP_INITIAL_FOCUSED_WHEN_STALE_REGAIN_SUPPRESSED = true
         /**
-         * 为 true：轻量 Initial 下只要 [hostStaleRegainSuppressedIdsThisRefresh] 非空（本页曾吞过任意 stale GAIN），
-         * 即跳过补发 [ACCESSIBILITY_FOCUSED]，不要求候选 id 与集合元素一致。
-         * 1.log：宿主反复试探 title(10) 而 [findInitialFocusCandidate] 常为 List 等其它 id，仅「候选∈集合」挡不住叠焦感。
-         * false：仅当 candidate.id ∈ 集合时跳过。
+         * is true: only under lightweight Initial [hostStaleRegainSuppressedIdsThisRefresh] Not empty (this page has swallowed any stale GAIN），
+         * i. e. skip reissue [ACCESSIBILITY_FOCUSED]，Candidate ids are not required to be consistent with collection elements.
+         * 1.log：Host repeated probing title(10) moreover [findInitialFocusCandidate] Often other ids, such as List, simply "candidate ∈ set" cannot block the sense of overlap.
+         * false：skip only if candidate.id e collection.
          */
         private const val COMPOSE_A11Y_LIGHTWEIGHT_INITIAL_SKIP_FOCUSED_WHEN_ANY_STALE_REGAIN = true
 
         // ---------------------------------------------------------------------------
-        // ensureVisible：视口留白、单次 ScrollBy 上限、获焦后是否滚入视口
+        // ensureVisible：Viewport white space, single ScrollBy limit, whether to scroll into the viewport after focus
         // ---------------------------------------------------------------------------
         /**
-         * 总开关：是否允许 CMP 在无障碍焦点切换时手动调用 ScrollBy 确保元素可见。
-         * 目前为 Workaround 方案，默认关闭，等待 OHOS 提供原生的 ScrollToNode API。
+         * Main switch: Whether to allow CMP to manually call ScrollBy to make the element visible when there is a clear focus switch.
+         * Currently for Workaround solutions, the default is closed, waiting for the OHOS to provide native ScrollToNode API。
          */
         private const val COMPOSE_A11Y_ENABLE_SHOW_ON_SCREEN = false
 
         /**
-         * [ensureVisible] 底边留白 = min(视口高度 × 本系数, [COMPOSE_A11Y_ENSURE_VISIBLE_BOTTOM_COMFORT_MAX_DP])。
-         * 嵌套小列表（如高约 100px）留白随视口缩小；全屏列表再由 max dp 封顶。
+         * [ensureVisible] Bottom Margin = min(Viewport height x coefficient, [COMPOSE_A11Y_ENSURE_VISIBLE_BOTTOM_COMFORT_MAX_DP])。
+         * Nested small lists (e.g., about 100px high) are left blank to shrink with the viewport; full-screen lists are capped by max dp.
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_BOTTOM_COMFORT_FRACTION_OF_VIEWPORT = 0.08f // Reduced from 0.18f
 
-        /** 底边留白上限（dp），与视口比例取 min，避免超大滚动区域留白过大。设为 0 表示仅用比例、不按 dp 封顶。 */
+        /** Maximum margin (dp) for the bottom edge, scaled to the viewport in minutes to avoid excessive margin for large scrolling areas. Set to 0 to scale only, not to cap by dp. */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_BOTTOM_COMFORT_MAX_DP = 40f // Reduced from 200f
 
         /**
-         * 单次 [SemanticsActions.ScrollBy] 相对滚动视口宽/高的最大比例（0.5≈半屏），与分帧 [maybeEnsureVisibleAfterGainAccessibilityFocus] 配合。
-         * 设为 0 表示不限制（恢复单次滚满差值）。
+         * once [SemanticsActions.ScrollBy] Maximum ratio of relative scrolling viewport width/height (0.5≈ half screen), and framing [maybeEnsureVisibleAfterGainAccessibilityFocus] To cooperate.
+         * Set to 0 to indicate no limit (restore single roll-over difference).
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_MAX_SCROLL_DELTA_FRACTION_OF_VIEWPORT = 0.5f
 
         /**
-         * 为 true：无障碍焦点落到节点后尝试 [ensureVisible]（等价 Android ACTION_SHOW_ON_SCREEN），
-         * 利于列表内连续切焦点时列表随动并触发 Lazy 预取。若与导航落地冲突可改 false。
+         * true: Accessibility focus falls on node Try [ensureVisible]（equivalence Android ACTION_SHOW_ON_SCREEN），
+         * Favorable for list follow-up and trigger Lazy prefetch when continuously cutting focus in list. If conflict with navigation landing can be changed false。
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_ON_GAIN_FOCUS = COMPOSE_A11Y_ENABLE_SHOW_ON_SCREEN
 
         /**
-         * 为 true：对**仅声明横向**滚动轴的祖先（`HorizontalScrollAxisRange`且无`VerticalScrollAxisRange`，如 LazyRow）
-         * 不执行 [ensureVisible] / [ensureVisibleForRootScreenEdgeComfort] 的 ScrollBy，避免 RTL/Lazy 与宿主几何叠加以致丢焦；
-         * 嵌套「外层竖滚 + 内层横滚」时仍会对竖滚祖先滚入视口。设为 false 则恢复横向 show-on-screen。
+         * true: Declare only ancestors of the horizontal ** scroll axis for **(`HorizontalScrollAxisRange`and no`VerticalScrollAxisRange`，as LazyRow）
+         * not perform [ensureVisible] / [ensureVisibleForRootScreenEdgeComfort] ScrollBy, to avoid RTL/Lazy superposition with host geometry resulting in loss of focus;
+         * Nested Outer Vertical Roll + Inner Roll still rolls the vertical roll ancestor into the viewport. Set to false to revert to landscape show-on-screen。
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_SKIP_PURE_HORIZONTAL_SCROLL = true
 
         // ---------------------------------------------------------------------------
-        // CLEAR → GAIN：同滚动容器纠偏、显式点击旁路、ANNOUNCE
+        // CLEAR → GAIN：Same as scrolling container correction, explicit click bypass,ANNOUNCE
         // ---------------------------------------------------------------------------
         /**
-         * 为 true：当宿主在 CLEAR 当前焦点后短窗口内把 GAIN 回退到顶部外层节点时，
-         * 将目标纠偏到与被 CLEAR 节点同滚动容器内的邻项（优先 +1，再 -1）。
-         * 仅在“requested 索引靠前 + cleared 索引靠后”时生效，避免干扰正常导航。
+         * true: When the host rolls GAIN back to the top outer node within a short window behind CLEAR's current focus,
+         * Correcting the target to an adjacent item in the same rolling container as the CLEAR node (priority +1, then -1）。
+         * Effective only when "requested index first + cleared index last" to avoid interfering with normal navigation.
          */
         private const val COMPOSE_A11Y_GAIN_FOCUS_KEEP_WITHIN_SCROLL_CONTAINER_AFTER_CLEAR = false
 
-        /** 与 [COMPOSE_A11Y_GAIN_FOCUS_KEEP_WITHIN_SCROLL_CONTAINER_AFTER_CLEAR] 配套：CLEAR→GAIN 纠偏时间窗（ms）。 */
+        /** and [COMPOSE_A11Y_GAIN_FOCUS_KEEP_WITHIN_SCROLL_CONTAINER_AFTER_CLEAR] Support: CLEAR→GAIN correction time windowms）。 */
         private const val COMPOSE_A11Y_GAIN_FOCUS_OVERRIDE_AFTER_CLEAR_WINDOW_MS = A11Y_TIME_MEDIUM_MS
 
-        /** CLEAR 节点两侧在线性序扫描候选邻项的最大步数（同容器优先）。 */
+        /** CLEAR Maximum number of steps to scan candidate neighbors in linear order on both sides of a node (same container precedence). */
         private const val COMPOSE_A11Y_GAIN_FOCUS_OVERRIDE_NEARBY_SCAN_SPAN = 8
 
-        /** 为 true：当 GAIN 目标被 override 到内部节点后，补发 ANNOUNCE 纠正语音播报内容。 */
+        /** True: When GAIN target is overridden to internal node, ANNOUNCE is reissued to correct voice broadcast content. override */
         private const val COMPOSE_A11Y_ANNOUNCE_ON_GAIN_OVERRIDE = true
 
-        /** 显式用户动作（点击/长按）后，本窗口内若 requested 命中同 id，则不做“防外跳”override。 */
+        /** After explicit user action (click/long press), if requested hits the same id in this window,"anti-jump" will not be done.override。 */
         private const val COMPOSE_A11Y_GAIN_FOCUS_EXPLICIT_ACTION_BYPASS_WINDOW_MS = A11Y_TIME_MEDIUM_MS
-        /** 连续 override 的内部落点连续性有效期（ms）。 */
+        /** Internal landing point continuity validity period for continuous override (ms）。 */
         private const val COMPOSE_A11Y_GAIN_FOCUS_OVERRIDE_CONTINUITY_WINDOW_MS = A11Y_TIME_EXTENDED_MS
-        /** 外部 requested 误跳回流时，短窗口内优先复用当前内部焦点，避免拉回后再跳项。 */
+        /** External requested jump backflow by mistake, priority reuse the current internal focus in the short window, avoid back to jump again after. */
         private const val COMPOSE_A11Y_GAIN_FOCUS_REUSE_CURRENT_FOCUS_WINDOW_MS = A11Y_TIME_LONG_MS
 
         // ---------------------------------------------------------------------------
-        // 读屏手指离开 XComponent：HOVER_EXIT 护栏
+        // Screen reading finger leaves XComponent: HOVER_EXIT guardrail
         // ---------------------------------------------------------------------------
         /**
-         * HOVER_EXIT 护栏：内部滚动容器内连续切焦点时，忽略短暂边界退出导致的清焦点，
-         * 避免宿主把后续顺序导航锚点续到外部节点链。
+         * HOVER_EXIT Guardrails: Neglecting the clear focus caused by a short boundary exit when continuously cutting the focus in the inner rolling container,
+         * the host is prevent from continuing that subsequent sequential navigation anchor point to the external node chain.
          */
         private const val COMPOSE_A11Y_HOVER_EXIT_CLEAR_GUARD_ENABLED = true
         private const val COMPOSE_A11Y_HOVER_EXIT_NATIVE_HANDOFF_FRESH_WINDOW_MS = A11Y_TIME_MEDIUM_MS
 
         // ---------------------------------------------------------------------------
-        // 嵌套滚动：向外层发 SCROLLED 的策略
+        // Nested Scrolling: A Strategy for Sending ScroLLED to the Outside
         // ---------------------------------------------------------------------------
         /**
-         * 典型：外层 `Column.verticalScroll` + 内层 `LazyColumn`（≥2 个 ScrollBy 祖先）。
-         * [ensureVisible] / [ensureVisibleForRootScreenEdgeComfort] 仍会对各层调用 ScrollBy 把焦点滚入视口，
-         * 但对**外层**容器发 [ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_SCROLLED] 时，ArkUI 易把无障碍上下文绑到整页大 List，
-         * 读屏体感「焦点被外层抢走」（1.log：`eventType=4096` → `componentType:List` 外层）。
-         * 为 true：仅当本次 ScrollBy 的容器为**最内层**滚动祖先时才发 SCROLLED；外层只滚不发事件。
+         * Typical: Outer Layer `Column.verticalScroll` + core `LazyColumn`（≥2 ScrollBy ancestors).
+         * [ensureVisible] / [ensureVisibleForRootScreenEdgeComfort] ScrollBy is still cal on each layer to scroll that focus into the viewport,
+         * But for the outer container hair [ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_SCROLLED] , ArkUI is easy to tie the accessibility context to the whole page List，
+         * Screen reading feeling "focus is snatched by the outer layer"(1.log：`eventType=4096` → `componentType:List` an out layer).
+         * true: SCROLLED will be issued only when the container of ScrollBy is ** innermost ** scrolling ancestor; outer layer only scrolls will not issue event.
          */
         private const val COMPOSE_A11Y_NESTED_SCROLL_SUPPRESS_OUTER_SCROLLED_EVENT = true
 
         // ---------------------------------------------------------------------------
-        // 线性顺序：下一项预滚、辅助 CLEAR 预滚距离
+        // Linear order: next pre-roll, auxiliary CLEAR pre-roll distance
         // ---------------------------------------------------------------------------
         /**
-         * 为 true：在已知线性「下一项」语义 id 时先 [ensureVisible]（早于下一项 GAIN）：
-         * - [findNextFocusAccessibilityNode] 命中下一项时；
-         * - [CLEAR_ACCESSIBILITY_FOCUS] 时 [prefetchLinearNeighborsBidirectionalOnClear]（前/后邻项双向试探）。
+         * true: first if the linear "next" semantic id is known [ensureVisible]（before the next one GAIN）：
+         * - [findNextFocusAccessibilityNode] When the next item is hit;
+         * - [CLEAR_ACCESSIBILITY_FOCUS] time [prefetchLinearNeighborsBidirectionalOnClear]（The former/latter neighbors are two-way probings).
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_LINEAR_NEIGHBOR = false
 
         /**
-         * 辅助 CLEAR（cleared ≠ 当前无障碍焦点）时：仅当 cleared 与当前焦点在 [linearFocusableNodesForNavigation] 上的
-         * 索引距离 ≤ 本值才预滚 cleared，避免宿主清掉远处 id 时误滚整页。大于本值则跳过（1.log：61 与 72 常隔 2～4 项）。
+         * Auxiliary CLEAR (cleared ≠ current unobstructed focus): only if cleared is in [linearFocusableNodesForNavigation] superior
+         * Index distance ≤ this value will be pre-rolled cleared, to avoid the whole page being rolled by mistake when the host clears the distant id. If it is greater than this value, skip (1.log: 61 and 72 are always separated by 2~4 items).
          */
         private const val COMPOSE_A11Y_AUXILIARY_CLEAR_PREFETCH_MAX_LINEAR_DISTANCE = 8
 
         // ---------------------------------------------------------------------------
-        // 落焦后视口「安全带」补滚（screen edge comfort）
+        // Viewport Seatbelt Rollback after defocusscreen edge comfort）
         // ---------------------------------------------------------------------------
         /**
-         * 为 true：在 [maybeEnsureVisibleAfterGainAccessibilityFocus] 分帧中，在 [ensureVisible] 之后若当前焦点矩形相对
-         * 最近滚动视口距上/下边小于安全带，再沿滚动祖先 ScrollBy（不依赖下一焦点、不猜上/下滑）。
+         * is true: in [maybeEnsureVisibleAfterGainAccessibilityFocus] Framing, in [ensureVisible] Then if the current focus rectangle is opposite
+         * The closest scrolled viewport is less than the seat belt up/down, and then scrolled along the ancestor ScrollBy (independent of the next focus, no guessing up/down).
          */
         private const val COMPOSE_A11Y_SCREEN_EDGE_COMFORT_AFTER_GAIN = COMPOSE_A11Y_ENABLE_SHOW_ON_SCREEN
 
-        /** 与视口上边/下边保留的最小距离（dp）。 */
+        /** Minimum distance to remain above/below viewport (dp）。 */
         private const val COMPOSE_A11Y_SCREEN_EDGE_COMFORT_AFTER_GAIN_DP = 72f
 
-        /** 安全带与 `max(dp, 焦点高度×本比例)` 取 max；使「贴底」判定与当前焦点框尺寸相关，而非固定视口比例。 */
+        /** safety belt and `max(dp, Focus height × scale)` max; makes the Bottom fit decision related to the current focus box size rather than fixed viewport scale. */
         private const val COMPOSE_A11Y_SCREEN_EDGE_COMFORT_FRACTION_OF_ELEMENT_HEIGHT = 0.22f
 
-        /** 单侧安全带相对视口高度的上限，避免 1.log 中 `0.18×视口` 误作 inset 导致 safePx≈半屏、反复同一 dy。 */
+        /** Upper limit of the height of the unilateral seat belt relative to the viewport, avoid in 1.log `0.18×viewport` Mistaken inset leads to safePx≈ half screen, repeated same dy。 */
         private const val COMPOSE_A11Y_SCREEN_EDGE_COMFORT_MAX_INSET_FRACTION_OF_VIEWPORT = 0.20f
 
-        /** 落焦后补滚单次 ScrollBy 相对视口宽/高的上限（可高于 [COMPOSE_A11Y_ENSURE_VISIBLE_MAX_SCROLL_DELTA_FRACTION_OF_VIEWPORT]）。 */
+        /** Single ScrollBy Upper limit of relative viewport width/height (can be higher than [COMPOSE_A11Y_ENSURE_VISIBLE_MAX_SCROLL_DELTA_FRACTION_OF_VIEWPORT]）。 */
         private const val COMPOSE_A11Y_SCREEN_EDGE_COMFORT_MAX_SCROLL_DELTA_FRACTION_OF_VIEWPORT = 0.92f
 
         // ---------------------------------------------------------------------------
-        // 滚后布局稳定、FOCUS_NODE 收尾、是否补发 ACCESSIBILITY_FOCUSED
+        // Stable layout after rolling, FOCUS_NODE ending, whether to reissue ACCESSIBILITY_FOCUSED
         // ---------------------------------------------------------------------------
         /**
-         * ScrollBy 后延迟再读 bounds / 再通知宿主（毫秒）。Lazy 滚动后一帧内 adjustedBounds 常仍滞后，16ms 偏紧；
-         * 与 [sendAccessibilityFocusBoundsRefreshAfterScroll] 配合略拉长以提高绿框与节点一致概率（1.log：32ms 末帧仍偏）。
+         * ScrollBy Lazy: read-boundaries/notify host again (ms). adjust-boundaries often lag within a frame after rolling, 16ms tight; bounds adjustedBounds
+         * and [sendAccessibilityFocusBoundsRefreshAfterScroll] with a slight stretch to increase that probability that the green box is consistent with the node (1. log: 32 ms last frame still off).
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_POST_SCROLL_LAYOUT_SETTLE_MS = A11Y_TIME_DEBOUNCE_MS
 
         /**
-         * 在 [maybeEnsureVisibleAfterGainAccessibilityFocus] 内若发生过 ScrollBy，于
-         * [sendAccessibilityFocusBoundsRefreshAfterScroll] 之后再延迟本毫秒数并仅发一条 [FOCUS_NODE_UPDATE]；
-         * 0 表示关闭。用于 Lazy 多档补滚后几何再收敛一拍的收尾。
+         * in [maybeEnsureVisibleAfterGainAccessibilityFocus] If a ScrollBy has occurred in the
+         * [sendAccessibilityFocusBoundsRefreshAfterScroll] Then delay this number of milliseconds and send only one [FOCUS_NODE_UPDATE]；
+         * 0 Indicates off. Used for the end of the Lazy multi-step roll makeup when the geometry converges one beat more.
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_TRAILING_FOCUS_NODE_MS = 56L
 
         /**
-         * 为 true：[ensureVisible] / 安全带滚完后发 [ACCESSIBILITY_FOCUSED] 再发 [FOCUS_NODE_UPDATE]（见 [onOrientationChanged] 注释）。
-         * 为 false：仅 FOCUS_NODE_UPDATE，若读屏对同一控件重复「聚焦」播报可改 false。
+         * act as true：[ensureVisible] / Seat belt after rolling [ACCESSIBILITY_FOCUSED] recurrent [FOCUS_NODE_UPDATE]（see [onOrientationChanged] comment).
+         * False: Only FOCUS_NODE_UPDATE, which can be changed if the screen reading repeats the "focus" broadcast for the same control false。
          */
         private const val COMPOSE_A11Y_POST_SCROLL_RESEND_ACCESSIBILITY_FOCUSED = true
 
         // ---------------------------------------------------------------------------
-        // 线性预滚：多轮 ensureVisible、滚后重查 bounds
+        // Linear Roll-Forward: Multiple EnsureVisible, Roll-Forward Re-Check bounds
         // ---------------------------------------------------------------------------
-        /** [tryPrefetchEnsureVisibleForLinearNeighbor] 内对同一 id 连续 [ensureVisible] 的最大轮数（Lazy 多帧收敛）。 */
+        /** [tryPrefetchEnsureVisibleForLinearNeighbor] Continuous for the same id [ensureVisible] The maximum number of rounds (Lazy multiframe convergence). */
         private const val COMPOSE_A11Y_PREFETCH_ENSURE_VISIBLE_MAX_PASSES = 4
 
         /**
-         * 为 true：线性预滚 [ensureVisible] 若实际 ScrollBy 后，对该 id 重查 bounds 并发送 [FOCUS_NODE_UPDATE]，减少下一帧 GAIN 仍用旧坐标。
+         * True: Linear Rollforward [ensureVisible] If the actual ScrollBy, the id to recheck the bounds and send [FOCUS_NODE_UPDATE]，the GAIN of that next frame is reduce and the old coordinates are still use.
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_REFRESH_BOUNDS_AFTER_SCROLL = true
 
         // ---------------------------------------------------------------------------
-        // 上报 ArkUI 的矩形：GAIN 后刷新
+        // Rectangle reporting ArkUI: Refresh after GAIN
         // ---------------------------------------------------------------------------
         /**
-         * 为 true：[GAIN_ACCESSIBILITY_FOCUS] 在发送 [ACCESSIBILITY_FOCUSED] 后再发一次 [FOCUS_NODE_UPDATE]，促使宿主用布局后 rect。
+         * act as true：[GAIN_ACCESSIBILITY_FOCUS] sending [ACCESSIBILITY_FOCUSED] And then again [FOCUS_NODE_UPDATE]，After prompting the host to use layout rect。
          */
         private const val COMPOSE_A11Y_GAIN_FOCUSED_BOUNDS_REFRESH = true
 
         // ---------------------------------------------------------------------------
-        // ensureVisible 二次布局重试；STICKY 路径是否要求 isPlaced
+        // ensureVisible Secondary layout retry;STICKY path required isPlaced
         // ---------------------------------------------------------------------------
         /**
-         * 为 true：首帧 [ensureVisible] 后再延迟一帧重试一次（Lazy 组合后 bounds/裁剪可能变化）。
+         * True: First frame [ensureVisible] Delay one frame and try again (Lazy combination after bounds/clipping may change).
          */
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_POST_LAYOUT_RETRY = true
 
         /**
-         * 为 true 时：[findFocusedAccessibilityNode] 的 STICKY 路径在窗口外要求 [LayoutNode.isPlaced] 与有效几何同时成立，
-         * 减轻未 placement Lazy 项当 STICKY 时宿主 -10002 / 绿框错位。导航落地 / pending / 新焦 500ms 内仍放宽（与空 rect 宽容一致）。
-         * 若与 Lazy 首帧抢焦冲突可改 false。
+         * When true:[findFocusedAccessibilityNode] STICKY Path Out of Window Requirements [LayoutNode.isPlaced] At the same time as effective geometry,
+         * Mitigate unplaced Lazy item Host-10002/green box misplaced when STICKY. Navigation landing/ pending /new focus is still relaxed within 500ms (consistent with empty rect tolerance). placement
+         * If conflict with Lazy first frame focus grab can be changed false。
          */
         private const val COMPOSE_A11Y_STICKY_REQUIRES_PLACED = true
 
         // ---------------------------------------------------------------------------
-        // Overlay 页面事件：PAGE_OPEN / PAGE_STATE（Replace / Stack）
+        // Overlay Page Events:PAGE_OPEN / PAGE_STATE（Replace / Stack）
         // ---------------------------------------------------------------------------
         /**
-         * 为 true 时：Overlay（Dialog/Popup）场景下用 [PAGE_OPEN] 替代 [PAGE_STATE_UPDATE]（Replace）。
-         * [COMPOSE_A11Y_OVERLAY_PAGE_EVENT_STACK] 为 true 时在 OPEN 后再发 STATE（Stack）。
+         * When true: Overlay (Dialog/Popup) used under scene [PAGE_OPEN] replace [PAGE_STATE_UPDATE]（Replace）。
+         * [COMPOSE_A11Y_OVERLAY_PAGE_EVENT_STACK] If true, send again after OPEN STATE（Stack）。
          */
         private const val COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED = true
 
-        /** 为 true 时：在 Replace 基础上再发一次 PAGE_STATE（仅用于对照读屏行为）。 */
+        /** If true: Page_STATE is sent again on top of Replace (only for comparison screen reading behavior). */
         private const val COMPOSE_A11Y_OVERLAY_PAGE_EVENT_STACK = false
 
         // ---------------------------------------------------------------------------
-        // 瞬时面（Snackbar）与根级 PAGE_CONTENT 抑制策略
+        // Snackbar and Root PAGE_CONTENT Suppression Strategies
         // ---------------------------------------------------------------------------
         /**
-         * 为 true 时：PaneTitle + LiveRegion 且非 Dialog 的表面（如 SnackbarHost）只走 ANNOUNCE，
-         * 并抑制「仅 Snackbar 增加」时的根级 PAGE_CONTENT 搅动。
+         * When true: PaneTitle + LiveRegion and non-Dialog surfaces (e.g. SnackbarHost) only walk ANNOUNCE，
+         * And suppress root-level PAGE_CONTENT agitation when Snackbar only increases.
          */
         private const val COMPOSE_A11Y_TRANSIENT_PANE_ANNOUNCE_ONLY = true
 
         /**
-         * 实验：本帧移除的语义节点**全部**属于 [transientSnackBarTrackedSemanticsIds] 登记的 Snackbar 子树时，
-         * 不向 root 广播 [PAGE_CONTENT_UPDATE]，只对 [keepFocusId] 发子树级 2048（与 transient add / pure_geometry 同类），
-         * 减轻 ArkUI 在读屏焦点上先 CLEAR 再 DFS 落到 TopBar Back 的倾向。稳定后改为 false 或收敛为产品策略。
+         * Experiment: semantic nodes removed in this frame ** all ** belong to [transientSnackBarTrackedSemanticsIds] registered Snackbar subtree,
+         * Do not broadcast to root [PAGE_CONTENT_UPDATE]，only to [keepFocusId] issue subtree level 2048 (similar to transient add / pure_geometry),
+         * Mitigate the tendency of ArkUI to CLEAR first and then DFS to TopBar Back in screen reading focus. Change to false or converge to product strategy after stabilization.
          */
         private const val COMPOSE_A11Y_TRANSIENT_SNACKBAR_DISMISS_SUPPRESS_ROOT_PAGE_CONTENT = true
 
         // ---------------------------------------------------------------------------
-        // 大增量子树：抑制根级 requestFocus（churn / changedRoots 阈值）
+        // Large Delta Subtree: Suppress root-level requestFocus (churn / changedRoots threshold)
         // ---------------------------------------------------------------------------
         /**
-         * LazyList/LazyGrid 持续滚动时单帧常出现大量 added+removed（池化复用），或 **added+removed 很少但 changedRoots 很多**
-         * （单格池化 + 多子项几何/合并边界抖动，1.log：churn=1、changedRoots=14 仍走 normal_root → Back）。
-         * 对 root 发整页 [PAGE_CONTENT_UPDATE]（无论 requestFocus 是否为当前项）易诱发宿主 CLEAR 当前再 DFS 落到 TopBar title。
-         * 为 true 且（churn ≥ [COMPOSE_A11Y_LARGE_INCREMENTAL_CHURN_THRESHOLD] **或**
-         * changedRoots ≥ [COMPOSE_A11Y_CHANGED_ROOTS_SUBTREE_ONLY_THRESHOLD]）、非 [pageNavigationDetected]、焦点矩形仍有效时：
-         * **仅**对 keepFocusId 发一条子树级 2048(requestFocusId=keepFocusId)，不发 root、不补 ACCESSIBILITY_FOCUSED（与 snackbar dismiss / pure_geometry 一致）。
+         * LazyList/LazyGrid Continuous scrolling single frame often appear a lot of added+removed (pool multiplexing), or **added+removed a few but many changedRoots**
+         * （single-cell pool + multi-child geometry/merged boundary dither,1.log：churn=1、changedRoots=14 still walked normal_root → Back）。
+         * Send full page to root [PAGE_CONTENT_UPDATE]（Regardless of whether the requestFocus for the current item) easy to induce host CLEAR current DFS again TopBar title。
+         * is true and (churn ≥ [COMPOSE_A11Y_LARGE_INCREMENTAL_CHURN_THRESHOLD] **or**
+         * changedRoots ≥ [COMPOSE_A11Y_CHANGED_ROOTS_SUBTREE_ONLY_THRESHOLD]）、mistake [pageNavigationDetected]、When the focus rectangle is still active:
+         * **Only ** send one subtree level for keepFocusId 2048(requestFocusId=keepFocusId)，Do not send root, do not fill ACCESSIBILITY_FOCUSED (consistent with snackbar dismiss / pure_geometry).
          */
         private const val COMPOSE_A11Y_LARGE_INCREMENTAL_SUPPRESS_ROOT_REQUEST_FOCUS = true
 
-        /** 与 [COMPOSE_A11Y_LARGE_INCREMENTAL_SUPPRESS_ROOT_REQUEST_FOCUS] 配合：`addedIds.size + removedIds.size` 下限。 */
+        /** and [COMPOSE_A11Y_LARGE_INCREMENTAL_SUPPRESS_ROOT_REQUEST_FOCUS] Fit:`addedIds.size + removedIds.size` The lower limit. */
         private const val COMPOSE_A11Y_LARGE_INCREMENTAL_CHURN_THRESHOLD = 10
 
         /**
-         * 与 [COMPOSE_A11Y_LARGE_INCREMENTAL_SUPPRESS_ROOT_REQUEST_FOCUS] 配合：本帧 [diffSemanticsTrees] 返回的 `changedRoots` 数量下限。
-         * Lazy 滚动单帧往往 only +1/-1 个语义 id，但列表内多行同时变几何，churn 远小于 [COMPOSE_A11Y_LARGE_INCREMENTAL_CHURN_THRESHOLD]，
-         * 仍应走子树-only，避免根级 2048。
+         * and [COMPOSE_A11Y_LARGE_INCREMENTAL_SUPPRESS_ROOT_REQUEST_FOCUS] fits: this frame [diffSemanticsTrees] returned `changedRoots` The lower limit of quantity.
+         * Lazy Scrolling a single frame is often only +1/-1 semantic ids, but multiple lines in the list change geometry at the same time, and the churn is far less than [COMPOSE_A11Y_LARGE_INCREMENTAL_CHURN_THRESHOLD]，
+         * Still should go subtree-only, avoid the root level 2048。
          */
         private const val COMPOSE_A11Y_CHANGED_ROOTS_SUBTREE_ONLY_THRESHOLD = 8
 
         // ---------------------------------------------------------------------------
-        // 虚拟根、语义树规模与增量 PAGE_CONTENT
+        // Virtual Root, Semantic Tree Size and Increment PAGE_CONTENT
         // ---------------------------------------------------------------------------
         private const val HOST_VIEW_PARENT_ID = -2100000
         private const val TREE_SIZE_CAP_FOR_INCREMENTAL = 32768
@@ -6841,37 +6841,37 @@ internal class AccessibilityMediator(
         private const val ENABLE_INCREMENTAL_PAGE_CONTENT_UPDATE = true
 
         // ---------------------------------------------------------------------------
-        // Lazy / 焦点空间恢复：首项索引推算、等距带宽、STICKY 0×0 宽限窗
+        // Lazy / Focal space recovery: first index calculation, equidistant bandwidth, STICKY 0×0 grace window
         // ---------------------------------------------------------------------------
         /**
-         * 与 [androidx.compose.foundation.lazy.layout.estimatedLazyScrollOffset] 一致：
-         * `firstVisibleItemIndex * 500 + firstVisibleItemScrollOffset`，用于从 [ScrollAxisRange.value] 反推首项索引。
+         * and [androidx.compose.foundation.lazy.layout.estimatedLazyScrollOffset] Consistent:
+         * `firstVisibleItemIndex * 500 + firstVisibleItemScrollOffset`，from the [ScrollAxisRange.value] Backward the leading index.
          */
         private const val COMPOSE_LAZY_ACCESSIBILITY_SCROLL_INDEX_QUANTUM = 500f
 
         /**
-         * 与 [COMPOSE_A11Y_SCROLL_RECOVERY_TIE_EXTRA_DIST_SQ] 一起构成「等距」判定带宽：minDist + minDist×fraction + extra。
-         * fraction 宜小，避免把整列表都当并列（会再触发读屏序纠偏覆盖几何最优）。
+         * and [COMPOSE_A11Y_SCROLL_RECOVERY_TIE_EXTRA_DIST_SQ] Together, they form the "equidistant" decision bandwidth:minDist + minDist×fraction + extra。
+         * fraction Should be small, avoid the whole list when tied (will trigger to read screen sequence correction covering geometry optimal).
          */
         private const val COMPOSE_A11Y_SCROLL_RECOVERY_TIE_SLACK_FRACTION_OF_MIN = 0.06f
 
-        /** 附加距离平方（约 sqrt(extra) 像素），用于多行 Lazy 几乎等距时的读屏槽位纠偏。 */
+        /** the square of that additional distance (approx sqrt(extra) Pixel), used for multi-line Lazy almost equidistant when reading screen slot rectification. */
         private const val COMPOSE_A11Y_SCROLL_RECOVERY_TIE_EXTRA_DIST_SQ = 28_000f
 
         /**
-         * LazyList/LazyGrid 滚动后焦点节点 bounds 变 0x0 时，[createNodeInfo] 返回旧有效坐标的最长时间（ms）。
-         * 窗口内 ArkUI 会复用缓存坐标不触发内置恢复；窗口结束后 [findNearestVisibleAlternativeInTree] 接管。
-         * 设为 150ms：足够覆盖 48ms debounce + checkForSemanticsChanges 执行时间。
+         * LazyList/LazyGrid when that boundary of the focus node changes to 0x0 aft scrolling, bounds[createNodeInfo] The maximum time to return the old valid coordinates (ms）。
+         * In-window ArkUI will reuse cached coordinates without triggering built-in restore; after the window is finished [findNearestVisibleAlternativeInTree] To take over.
+         * Set to 150ms: Enough to cover the 48ms debounce + checkForSemanticsChanges execution time.
          */
         private const val STICKY_FOCUS_BOUNDS_GRACE_MS = A11Y_TIME_TINY_MS
 
         // ---------------------------------------------------------------------------
-        // 其他固定参数（与无障碍策略弱耦合）
+        // Other fixed parameters (weakly coupled with accessibility strategy)
         // ---------------------------------------------------------------------------
         private const val SCROLL_AMOUNT_DP = 50f
-        /** SDK API 24+：Slider rangeInfo 与 text 分离路径门槛（与 ELEMENT_INFO_CHANGE 枚举共存，但 CMP 不发该事件）。 */
+        /** SDK API 24+：Slider rangeInfo Separate path threshold from text (co-exists with ELEMENT_INFO_CHANGE enumeration, but CMP does not send this event). */
         private const val COMPOSE_A11Y_SLIDER_RANGE_INFO_PATH_MIN_API = 24
-        /** SDK API 23+：HideFromAccessibility 保持历史 focusable-only；更低版本另设 level/hitTest。 */
+        /** SDK API 23+：HideFromAccessibility Keep history focusable-only; older versions available separately level/hitTest。 */
         private const val COMPOSE_A11Y_HIDE_FROM_A11Y_EXPLORATION_SUPPRESS_MIN_API = 23
         private const val ACCESSIBILITY_SLIDER_STEPS_COUNT = 20
         private const val SINGLE_SELECTION_MODE = 0

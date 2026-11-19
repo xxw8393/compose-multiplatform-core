@@ -11,7 +11,7 @@ import {
   DisposePreCompose,
   getPreComposedEntry,
   ArkUIViewController,
-  LifecycleLimitHandle
+  // LifecycleLimitHandle
 } from '@cpf-kmp-cmp/compose'
 
 interface PreComposeSize { width: number; height: number }
@@ -33,9 +33,9 @@ class FakePreComposeController {
   // ArkUIViewController
   onPageShow(): void {}
   onPageHide(): void {}
-  acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle {
-    return { dispose: () => {} }
-  }
+  // acquireLifecycleLimit(maxState: 2 | 3): LifecycleLimitHandle {
+  //   return { dispose: () => {} }
+  // }
   onSurfaceShow(): void {}
   onSurfaceHide(): void {}
   onBackPress(): boolean { return false }
@@ -99,13 +99,13 @@ function fakeUIC(): UIContext {
 
 export default function preComposeTestSuite() {
   describe('PreComposeTests', () => {
-    // 1. getPreComposedEntry: map 无条目 → null
+    // 1. getPreComposedEntry: map no entry → null
     it('getPreComposedEntry_notExists_returnsNull', 0, () => {
       const entry = getPreComposedEntry('definitely-nonexistent-uuid')
       expect(entry).assertNull()
     })
 
-    // 2. PreCompose: 非 fusion → 早退返回空串(不触发主流程)
+    // 2. PreCompose: non-fusion → early departure return empty string(Do not trigger the main process)
     it('PreCompose_nonFusion_returnsEmptyString', 0, () => {
       const ctrl = new FakePreComposeController(0, 'uuid-pc-early')
       const result = PreCompose(
@@ -116,7 +116,7 @@ export default function preComposeTestSuite() {
       expect(getPreComposedEntry('uuid-pc-early')).assertNull()
     })
 
-    // 5. PreCompose: 首次 → 返回 uuid 并存入 map
+    // 5. PreCompose: First time → return uuid and deposit map
     it('PreCompose_firstTime_returnsUuidAndStores', 0, () => {
       const uuid = 'uuid-pc-first'
       DisposePreCompose(uuid)
@@ -130,7 +130,7 @@ export default function preComposeTestSuite() {
       DisposePreCompose(uuid)
     })
 
-    // 6. PreCompose: 二次同 uuid → 走 else(already done),返回同 uuid,实例未重建
+    // 6. PreCompose: Twice the same uuid → Go else(already done),return a same uuid,Instance not rebuilt
     it('PreCompose_secondTime_alreadyDone', 0, () => {
       const uuid = 'uuid-pc-second'
       DisposePreCompose(uuid)
@@ -145,7 +145,7 @@ export default function preComposeTestSuite() {
       DisposePreCompose(uuid)
     })
 
-    // 7. PreCompose: size={0,0} → 走 screenSize 回退分支
+    // 7. PreCompose: size={0,0} → Take screenSize back branch
     it('PreCompose_zeroSize_fallsBackToScreenSize', 0, () => {
       const uuid = 'uuid-pc-zerosize'
       DisposePreCompose(uuid)
@@ -159,7 +159,7 @@ export default function preComposeTestSuite() {
       DisposePreCompose(uuid)
     })
 
-    // 8. PreCompose: size=undefined(默认)→ resolvedSize={0,0} → screenSize 回退分支
+    // 8. PreCompose: size=undefined(Default)→ resolvedSize={0,0} → screenSize fallback branch
     it('PreCompose_sizeUndefined_fallsBackToScreenSize', 0, () => {
       const uuid = 'uuid-pc-sizeundef'
       DisposePreCompose(uuid)
@@ -170,7 +170,7 @@ export default function preComposeTestSuite() {
       DisposePreCompose(uuid)
     })
 
-    // 9. PreCompose: 正常 size(非 0)→ 不走 screenSize 分支
+    // 9. PreCompose: normal size(mistake 0)→ Don't take the screenSize branch
     it('PreCompose_normalSize_skipsScreenSize', 0, () => {
       const uuid = 'uuid-pc-normalsize'
       DisposePreCompose(uuid)
@@ -184,13 +184,13 @@ export default function preComposeTestSuite() {
       DisposePreCompose(uuid)
     })
 
-    // 10. DisposePreCompose: 不存在 → 无操作不抛错
+    // 10. DisposePreCompose: Does not exist → No operation does not throw error
     it('DisposePreCompose_notExists_noop', 0, () => {
       DisposePreCompose('nonexistent-dispose-uuid')
       expect(getPreComposedEntry('nonexistent-dispose-uuid')).assertNull()
     })
 
-    // 11. DisposePreCompose: hasUsed=false → 销毁(onSurfaceDestroyed)+ delete
+    // 11. DisposePreCompose: hasUsed=false → destroy(onSurfaceDestroyed)+ delete
     it('DisposePreCompose_unused_destroysAndDeletes', 0, () => {
       const uuid = 'uuid-dispose-unused'
       DisposePreCompose(uuid)
@@ -204,7 +204,7 @@ export default function preComposeTestSuite() {
       expect(getPreComposedEntry(uuid)).assertNull()
     })
 
-    // 12. DisposePreCompose: hasUsed=true → 仅 delete(不销毁)
+    // 12. DisposePreCompose: hasUsed=true → only delete(not destroy)
     it('DisposePreCompose_used_onlyDeletes', 0, () => {
       const uuid = 'uuid-dispose-used'
       DisposePreCompose(uuid)

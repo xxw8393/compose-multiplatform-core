@@ -173,7 +173,7 @@ static void FinalizeArkViewController(napi_env env, void *data, void *hint) {
     auto id = ArkUIViewController_getId(controller);
     auto render = reinterpret_cast<XComponentRender *>(ArkUIViewController_getXComponentRender(controller));
     if (render != nullptr && render->controller == controller) {
-        // 解除赋值，重置为 nullptr
+        // Unassign, reset to nullptr
         render->controller = nullptr;
     }
     XComponentHolder::GetInstance()->RemoveArkUIViewController(id);
@@ -1101,7 +1101,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     bindFunction(env, result, "onConfigurationUpdate", OnConfigurationUpdate);
     bindFunction(env, result, "onPageShow", OnPageShow);
     bindFunction(env, result, "onPageHide", OnPageHide);
-    bindFunction(env, result, "acquireLifecycleLimit", AcquireLifecycleLimit);
+    // bindFunction(env, result, "acquireLifecycleLimit", AcquireLifecycleLimit);
     bindFunction(env, result, "onSurfaceShow", OnSurfaceShow);
     bindFunction(env, result, "onSurfaceHide", OnSurfaceHide);
     bindFunction(env, result, "onBackPress", OnBackPress);

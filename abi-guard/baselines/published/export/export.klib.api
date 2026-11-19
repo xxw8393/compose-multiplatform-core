@@ -1,0 +1,183 @@
+// Copyright (c) 2026 Huawei Device Co., Ltd.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Alias: ohos => [ohosArm64, ohosX64]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <org.jetbrains.compose.export:export>
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/InitJsRenderNodeContext(kotlinx.cinterop/CPointer<cnames.structs/napi_env__>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>, kotlin/Double, kotlin/Boolean) // androidx.compose.export.ui.arkui/InitJsRenderNodeContext|InitJsRenderNodeContext(kotlinx.cinterop.CPointer<cnames.structs.napi_env__>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>;kotlin.Double;kotlin.Boolean){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_aboutToAppear(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_aboutToAppear|_Export_ArkUIViewController_aboutToAppear(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_aboutToDisappear(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_aboutToDisappear|_Export_ArkUIViewController_aboutToDisappear(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_acquireLifecycleLimit(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Int): kotlin/Long // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_acquireLifecycleLimit|_Export_ArkUIViewController_acquireLifecycleLimit(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Int){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_cancelSyncRefresh(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Int) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_cancelSyncRefresh|_Export_ArkUIViewController_cancelSyncRefresh(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Int){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_consumeOuterScroll(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Float, kotlin/Int): kotlin/Float // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_consumeOuterScroll|_Export_ArkUIViewController_consumeOuterScroll(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Float;kotlin.Int){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchComposeKeyEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Long, kotlin/Int, kotlin/Long): kotlin/Boolean // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchComposeKeyEvent|_Export_ArkUIViewController_dispatchComposeKeyEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Long;kotlin.Int;kotlin.Long){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchComposeMouseEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>): kotlin/Boolean // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchComposeMouseEvent|_Export_ArkUIViewController_dispatchComposeMouseEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchComposePinchEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>): kotlin/Boolean // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchComposePinchEvent|_Export_ArkUIViewController_dispatchComposePinchEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchHoverEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchHoverEvent|_Export_ArkUIViewController_dispatchHoverEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchMouseEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchMouseEvent|_Export_ArkUIViewController_dispatchMouseEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchTouchEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>, kotlin/Boolean): kotlin/Boolean // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_dispatchTouchEvent|_Export_ArkUIViewController_dispatchTouchEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>;kotlin.Boolean){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_disposeOnDetach(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_disposeOnDetach|_Export_ArkUIViewController_disposeOnDetach(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_draw(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_draw|_Export_ArkUIViewController_draw(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_findNodeIdAt(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Float, kotlin/Float): kotlin/Int // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_findNodeIdAt|_Export_ArkUIViewController_findNodeIdAt(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Float;kotlin.Float){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_getId(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>): kotlin/String? // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_getId|_Export_ArkUIViewController_getId(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_getJsNode(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>): kotlinx.cinterop/CPointer<cnames.structs/napi_value__>? // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_getJsNode|_Export_ArkUIViewController_getJsNode(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_getXComponentRender(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>): kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>? // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_getXComponentRender|_Export_ArkUIViewController_getXComponentRender(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_initFusionRendererNode(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Boolean, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>?, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>?) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_initFusionRendererNode|_Export_ArkUIViewController_initFusionRendererNode(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Boolean;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>?;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>?){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_initFusionRendererNodePreComposed(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Boolean, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>?, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>?, kotlin/Boolean) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_initFusionRendererNodePreComposed|_Export_ArkUIViewController_initFusionRendererNodePreComposed(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Boolean;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>?;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>?;kotlin.Boolean){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_keyboardWillHide(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_keyboardWillHide|_Export_ArkUIViewController_keyboardWillHide(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_keyboardWillShow(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Float) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_keyboardWillShow|_Export_ArkUIViewController_keyboardWillShow(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Float){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onBackPress(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>): kotlin/Boolean // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onBackPress|_Export_ArkUIViewController_onBackPress(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onConfigurationUpdate(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onConfigurationUpdate|_Export_ArkUIViewController_onConfigurationUpdate(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onFinalize(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onFinalize|_Export_ArkUIViewController_onFinalize(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onFocusEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onFocusEvent|_Export_ArkUIViewController_onFocusEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onFrame(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Long, kotlin/Long) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onFrame|_Export_ArkUIViewController_onFrame(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Long;kotlin.Long){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onIdle(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Long) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onIdle|_Export_ArkUIViewController_onIdle(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Long){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onKeyEvent(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onKeyEvent|_Export_ArkUIViewController_onKeyEvent(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onPageHide(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onPageHide|_Export_ArkUIViewController_onPageHide(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onPageShow(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onPageShow|_Export_ArkUIViewController_onPageShow(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceChanged(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Int, kotlin/Int): kotlin/Int // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceChanged|_Export_ArkUIViewController_onSurfaceChanged(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Int;kotlin.Int){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceCreated(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Int, kotlin/Int) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceCreated|_Export_ArkUIViewController_onSurfaceCreated(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Int;kotlin.Int){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceDestroyed(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceDestroyed|_Export_ArkUIViewController_onSurfaceDestroyed(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceHide(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceHide|_Export_ArkUIViewController_onSurfaceHide(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceShow(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_onSurfaceShow|_Export_ArkUIViewController_onSurfaceShow(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_releaseLifecycleLimit(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Long) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_releaseLifecycleLimit|_Export_ArkUIViewController_releaseLifecycleLimit(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Long){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_requestSyncRefresh(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>): kotlin/Int // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_requestSyncRefresh|_Export_ArkUIViewController_requestSyncRefresh(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_sendMessage(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_sendMessage|_Export_ArkUIViewController_sendMessage(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.String;kotlin.String){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setContext(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setContext|_Export_ArkUIViewController_setContext(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setEnv(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_env__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setEnv|_Export_ArkUIViewController_setEnv(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_env__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setFusionRendererRootNode(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setFusionRendererRootNode|_Export_ArkUIViewController_setFusionRendererRootNode(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setId(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/String) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setId|_Export_ArkUIViewController_setId(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.String){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setLocaleAndStringProvider(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setLocaleAndStringProvider|_Export_ArkUIViewController_setLocaleAndStringProvider(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setMessenger(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setMessenger|_Export_ArkUIViewController_setMessenger(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setNestedScrollInterop(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setNestedScrollInterop|_Export_ArkUIViewController_setNestedScrollInterop(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setParentScrollBridge(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setParentScrollBridge|_Export_ArkUIViewController_setParentScrollBridge(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setRendererBackendId(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlin/Int) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setRendererBackendId|_Export_ArkUIViewController_setRendererBackendId(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlin.Int){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setRootView(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setRootView|_Export_ArkUIViewController_setRootView(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setUIContext(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setUIContext|_Export_ArkUIViewController_setUIContext(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setXComponentRender(kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>, kotlinx.cinterop/CPointer<out kotlinx.cinterop/CPointed>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewController_setXComponentRender|_Export_ArkUIViewController_setXComponentRender(kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>;kotlinx.cinterop.CPointer<out|kotlinx.cinterop.CPointed>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ArkUIViewInitializer_init(kotlinx.cinterop/CPointer<cnames.structs/napi_env__>, kotlinx.cinterop/CPointer<cnames.structs/napi_value__>) // androidx.compose.export.ui.arkui/_Export_ArkUIViewInitializer_init|_Export_ArkUIViewInitializer_init(kotlinx.cinterop.CPointer<cnames.structs.napi_env__>;kotlinx.cinterop.CPointer<cnames.structs.napi_value__>){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_ComposeMemoryReclaim_request(kotlin/Int, kotlin/Int, kotlin/Int) // androidx.compose.export.ui.arkui/_Export_ComposeMemoryReclaim_request|_Export_ComposeMemoryReclaim_request(kotlin.Int;kotlin.Int;kotlin.Int){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.export.ui.arkui/_Export_LowMemoryMonitor_notifyLowMemoryFromHost(kotlin/Int) // androidx.compose.export.ui.arkui/_Export_LowMemoryMonitor_notifyLowMemoryFromHost|_Export_LowMemoryMonitor_notifyLowMemoryFromHost(kotlin.Int){}[0]

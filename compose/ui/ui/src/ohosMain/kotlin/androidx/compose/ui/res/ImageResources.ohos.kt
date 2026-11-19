@@ -191,14 +191,14 @@ private fun peekEncodedDimensions(
 internal val EmptyEncodedBytes = ByteArray(0)
 
 /**
- * OHOS 资源图片加载策略（[painterResource] / [loadImageBitmap] 等）。
+ * OHOS Resource Image Loading Strategy ([painterResource] / [loadImageBitmap] , etc.).
  *
- * 资源字节通常来自 [OhosAssetReader]（rawfile 等），与 Compose Multiplatform 的 `ResourceReader` 宿主侧用法对齐。
+ * Resource bytes usually come from [OhosAssetReader]（rawfile Compose Multiplatform `ResourceReader` Host-side usage alignment.
  */
 object OhosImageLoadConfig {
     /**
-     * 若为 true，位图优先走 `Image.makeFromEncoded` + [toComposeImageBitmapNoCopy]，避免整图再 `toBitmap()` 的 CPU 拷贝；
-     * 解码失败时回退到 [ByteArray.decodeToImageBitmap]。
+     * If true, bitmap takes precedence. `Image.makeFromEncoded` + [toComposeImageBitmapNoCopy]，Avoid reprinting the whole picture `toBitmap()` CPU copy;
+     * Fall back when decoding fails [ByteArray.decodeToImageBitmap]。
      */
     var useSkiaEncodedNoCopy: Boolean = true
 
@@ -4195,7 +4195,7 @@ internal fun rememberOhosResourcePainterBundle(
                                 throw IllegalStateException("Skia fallback missing input source")
                             }
                             loadImageBitmapInternal(
-                                bytes = finalBytes, // 避免重复读取
+                                bytes = finalBytes, // Avoid repeated readings
                                 rawFilePath = rawFilePath,
                                 directContext = skiaDirectContext,
                                 targetWidthPx = decodeWidthPx,

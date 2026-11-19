@@ -72,16 +72,11 @@ androidXMultiplatform {
 
         commonTest.dependencies {
             implementation(libs.kotlinTest)
-            implementation(libs.kotlinCoroutinesTest)
             implementation(project(":kruth:kruth"))
             implementation(project(":compose:runtime:runtime-test-utils"))
             //region ohos
             implementation(project(":navigationevent:navigationevent-testing"))
             //endregion
-        }
-
-        androidMain.dependencies {
-            implementation("androidx.core:core-ktx:1.1.0")
         }
 
         androidDeviceTest.dependencies {

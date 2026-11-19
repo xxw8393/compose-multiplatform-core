@@ -644,7 +644,7 @@ def run_self_test() -> None:
             raise GateError("self-test: human-readable failure reports were not generated")
         summary_content = summary_text.read_text(encoding="utf-8")
         failures_content = failures_text.read_text(encoding="utf-8")
-        if "失败定位" not in summary_content or "hap_run_failure" not in summary_content:
+        if "Failure location:" not in summary_content or "hap_run_failure" not in summary_content:
             raise GateError("self-test: report summary did not surface the failed case")
         if "Hypium Failure: 1" not in failures_content:
             raise GateError("self-test: failure report did not include the root cause")

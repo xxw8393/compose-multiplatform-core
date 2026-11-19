@@ -1,0 +1,54 @@
+// Copyright (c) 2026 Huawei Device Co., Ltd.
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+//
+// Klib ABI Dump
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Alias: ohos => [ohosArm64, ohosX64]
+// Rendering settings:
+// - Signature version: 2
+// - Show manifest properties: true
+// - Show declarations: true
+
+// Library unique name: <org.jetbrains.compose.runtime:runtime-annotation>
+// Targets: [ohos]
+open annotation class androidx.compose.runtime.annotation/DoNotRetain : kotlin/Annotation { // androidx.compose.runtime.annotation/DoNotRetain|null[0]
+    constructor <init>(kotlin/String = ...) // androidx.compose.runtime.annotation/DoNotRetain.<init>|<init>(kotlin.String){}[0]
+
+    final val explanation // androidx.compose.runtime.annotation/DoNotRetain.explanation|{}explanation[0]
+        final fun <get-explanation>(): kotlin/String // androidx.compose.runtime.annotation/DoNotRetain.explanation.<get-explanation>|<get-explanation>(){}[0]
+}
+
+// Targets: [ohos]
+open annotation class androidx.compose.runtime.annotation/FrequentlyChangingValue : kotlin/Annotation { // androidx.compose.runtime.annotation/FrequentlyChangingValue|null[0]
+    constructor <init>() // androidx.compose.runtime.annotation/FrequentlyChangingValue.<init>|<init>(){}[0]
+}
+
+// Targets: [ohos]
+open annotation class androidx.compose.runtime.annotation/RememberInComposition : kotlin/Annotation { // androidx.compose.runtime.annotation/RememberInComposition|null[0]
+    constructor <init>() // androidx.compose.runtime.annotation/RememberInComposition.<init>|<init>(){}[0]
+}
+
+// Targets: [ohos]
+open annotation class androidx.compose.runtime/Immutable : kotlin/Annotation { // androidx.compose.runtime/Immutable|null[0]
+    constructor <init>() // androidx.compose.runtime/Immutable.<init>|<init>(){}[0]
+}
+
+// Targets: [ohos]
+open annotation class androidx.compose.runtime/Stable : kotlin/Annotation { // androidx.compose.runtime/Stable|null[0]
+    constructor <init>() // androidx.compose.runtime/Stable.<init>|<init>(){}[0]
+}
+
+// Targets: [ohos]
+open annotation class androidx.compose.runtime/StableMarker : kotlin/Annotation { // androidx.compose.runtime/StableMarker|null[0]
+    constructor <init>() // androidx.compose.runtime/StableMarker.<init>|<init>(){}[0]
+}

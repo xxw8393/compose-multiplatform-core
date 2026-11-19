@@ -6,6 +6,6 @@
 package androidx.compose.foundation
 
 // TODO: b/168524931 - should this depend on the input device?
-//region Ohos Code 参考ios
+//region Ohos Code referenceios
 internal actual val TapIndicationDelay: Long = 150L
 //endregion

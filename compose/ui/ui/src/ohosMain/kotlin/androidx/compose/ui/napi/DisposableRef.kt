@@ -20,9 +20,9 @@ package androidx.compose.ui.napi
 import kotlinx.atomicfu.atomic
 
 /**
- * 用于持有某个对象的引用，并在不需要时候可以主动调用 [dispose] 函数释放对其的引用
+ * Used to hold a reference to an object and can be invoked when not needed [dispose] Function releases reference to
  *
- * 该类设计用于 Kotlin 与鸿蒙 JS 间的交互，由于鸿蒙不能总是及时回收 JS 对象，某些情况下需要主动断开 JS 对 Kotlin 对象的引用
+ * This class is designed for the interaction between Kotlin and Hongmeng JS. Since Hongmeng cannot always recycle JS objects in time, it is necessary to actively disconnect JS's reference to Kotlin object in some cases
  *
  * @author gavinbaoliu
  * @since 2024/11/25

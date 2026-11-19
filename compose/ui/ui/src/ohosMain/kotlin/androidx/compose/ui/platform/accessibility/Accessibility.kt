@@ -134,8 +134,8 @@ private inline fun invokeEventInfoSet(
 }
 
 /**
- * [OH_ArkUI_SendAccessibilityAsyncEvent] 的 completion；须为顶层以便 [staticCFunction] 不捕获非法引用。
- * 部分 OHOS 版本在 callback 为 null 时投递失败；与 0abbe66 成功版本对齐。
+ * [OH_ArkUI_SendAccessibilityAsyncEvent] completion; must be on top so that [staticCFunction] Illegal references are not caught.
+ * Some OHOS versions fail delivery when callback is null; align with 0abbe66 successful version.
  */
 private fun composeA11yOnSendAccessibilityAsyncEventCompleted(errorCode: Int) {
     if (errorCode != 0) {

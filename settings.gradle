@@ -12,7 +12,9 @@ pluginManagement {
          */
         if (true /* In JetBrains Fork */) {
             mavenLocal()
-            mavenCentral()
+            mavenCentral {
+                url = "https://cache-redirector.jetbrains.com/maven-central"
+            }
             google()
             maven {
                 url = "https://plugins.gradle.org/m2/"
