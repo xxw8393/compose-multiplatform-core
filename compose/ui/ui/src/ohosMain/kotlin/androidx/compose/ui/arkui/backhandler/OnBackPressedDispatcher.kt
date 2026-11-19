@@ -26,65 +26,65 @@ import androidx.compose.ui.util.fastForEachReversed
 typealias Cancel = () -> Unit
 
 /**
- * Provides a component interface that returns an instance of an event distributor, typically implemented by a root interface component.
+ * Provides the back-event dispatcher. The root UI component usually implements this.
  *
- * The class implementing this interface should be responsible for routing system return events to its[onBackPressedDispatcher]，
- * And ensure that the distributor handles return events correctly at all levels of the component tree.
+ * The implementor routes system back events to [onBackPressedDispatcher] and makes sure
+ * the dispatcher handles back events at every level of the component tree.
  *
- * ### implementation requirements
- * - Most recently registered callbacks should be processed first
- * - Perform default fallback logic when there are no callback consumption events
+ * ### Implementation requirements
+ * - Prefer the most recently registered callback
+ * - Run the default fallback when no callback consumes the event
  *
- * @see OnBackPressedDispatcher Return to the core implementation of the event distribution mechanism
+ * @see OnBackPressedDispatcher Core of back-event dispatch
  * @author gavinbaoliu
  * @since 2025/3/3
  */
 interface OnBackPressedDispatcherOwner {
 
     /**
-     * Dispenser for handling system return button events.
+     * Dispatcher for system back-button events.
      */
     val onBackPressedDispatcher: OnBackPressedDispatcher
 }
 
 /**
- * A distribution controller that handles system return button events, coordinating priorities and consumption relationships among multiple callbacks.
+ * Coordinates priority and consumption when several callbacks handle a system back press.
  *
- * ### implementation requirements
- * - Callback execution sequence should be registration first callback
- * - When either callback returns`true`Event delivery should be terminated when
+ * ### Implementation requirements
+ * - Callbacks run last-registered, first-called
+ * - Stop delivery when any callback returns `true`
  *
- * @see OnBackPressedDispatcherOwner Provides the hosting interface for the dispatcher instance
+ * @see OnBackPressedDispatcherOwner Host that provides the dispatcher
  */
 interface OnBackPressedDispatcher {
 
     /**
-     * Trigger the return event distribution process.
+     * Dispatches the back event.
      *
-     * @return `true` indicate that that event has been consumed,`false` Indicates that the event is not consumed
+     * @return `true` when the event was consumed, `false` when it was not
      */
     @MainThread
     fun onBackPressed(): Boolean
 
     /**
-     * Registers a callback that returns an event and returns a function to unregister.
+     * Registers a back callback and returns a function that removes it.
      *
-     * Examples:
+     * Example:
      * ```
      * val cancel = dispatcher.addOnBackPressedCallback {
      *     if (shouldHandleBack) {
-     *         // processing logic
+     *         // Handle the event
      *         true
      *     } else {
      *         false
      *     }
      * }
-     * // unenroll
+     * // Unregister
      * cancel()
      * ```
      *
-     * @param callback Callback triggered when the return event occurs, returns true to indicate that the event has been consumed
-     * @return Function to unregister.
+     * @param callback Called for a back event. Return true when the event was consumed.
+     * @return Function that unregisters the callback.
      */
     @MainThread
     fun addOnBackPressedCallback(callback: () -> Boolean): Cancel
@@ -97,7 +97,7 @@ internal class PlatformOnBackPressedDispatcher(
     private val callbacks: MutableList<() -> Boolean> = ArrayList(INITIAL_CAPACITY)
 
     override fun onBackPressed(): Boolean {
-        // toList() Creates an immutable snapshot of the callback list, preventing the original list from being modified by the callback function itself during iteration
+        // toList() snapshots the callbacks so a callback cannot change the list during iteration
         callbacks.toList().fastForEachReversed { callback ->
             if (callback()) return true
         }

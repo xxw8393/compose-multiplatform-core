@@ -84,7 +84,7 @@ internal object OhosLocaleSkeletonFormat {
         else -> error("unreachable")
     }
 
-    /** zh-Hant-TW/HK ArkUI NAPI: CLDR spaces, e.g. `2024 Monday, January 1, 2009`. */
+    /** zh-Hant-TW/HK ArkUI NAPI: CLDR spaces, e.g. `2024 年 1 月 1 日 星期一`. */
     private fun formatZhHantSpaced(
         skeleton: String,
         year: Int,

@@ -79,7 +79,7 @@ ENABLE_UIKIT="${ENABLE_UIKIT:-true}"
 is_dependency_download_error() {
 local log_file="$1"
 grep -Eiq \
- 'Could not resolve|Could not GET|Could not HEAD|Read timed out|Connection reset|Connection timed out|Temporary failure|503 Service Unavailable|502 Bad Gateway|Failed to fetch|ArtifactResolveException|Could not download' \
+ 'Could not resolve|Could not GET|Could not HEAD|Read timed out|Connection reset|Connection timed out|Temporary failure|503 Service Unavailable|502 Bad Gateway|Failed to fetch|ArtifactResolveException|Could not download|Verification of Gradle distribution failed' \
  "$log_file"
 }
 
