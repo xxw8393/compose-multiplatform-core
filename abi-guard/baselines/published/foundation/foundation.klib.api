@@ -12,7 +12,9 @@
 // limitations under the License.
 //
 // Klib ABI Dump
-// Targets: [ohosArm64, ohosX64]
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Alias: apple => [iosArm64, iosSimulatorArm64]
+// Alias: ohos => [ohosArm64, ohosX64]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
@@ -1789,13 +1791,6 @@ open class <#A: kotlin/Any?> androidx.compose.foundation.style/StyleStateKey { /
     }
 }
 
-open class androidx.compose.foundation.lazy.layout/Choreographer { // androidx.compose.foundation.lazy.layout/Choreographer|null[0]
-    constructor <init>() // androidx.compose.foundation.lazy.layout/Choreographer.<init>|<init>(){}[0]
-
-    open fun getDrawingTimeNs(): kotlin/Long // androidx.compose.foundation.lazy.layout/Choreographer.getDrawingTimeNs|getDrawingTimeNs(){}[0]
-    open fun onDraw(kotlin/Long) // androidx.compose.foundation.lazy.layout/Choreographer.onDraw|onDraw(kotlin.Long){}[0]
-}
-
 sealed class androidx.compose.foundation.style/StyleState { // androidx.compose.foundation.style/StyleState|null[0]
     abstract val isChecked // androidx.compose.foundation.style/StyleState.isChecked|{}isChecked[0]
         abstract fun <get-isChecked>(): kotlin/Boolean // androidx.compose.foundation.style/StyleState.isChecked.<get-isChecked>|<get-isChecked>(){}[0]
@@ -1879,7 +1874,6 @@ final val androidx.compose.foundation.content/androidx_compose_foundation_conten
 final val androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status$stableprop // androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status$stableprop|#static{}androidx_compose_foundation_contextmenu_ContextMenuState_Status$stableprop[0]
 final val androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Closed$stableprop // androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Closed$stableprop|#static{}androidx_compose_foundation_contextmenu_ContextMenuState_Status_Closed$stableprop[0]
 final val androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Open$stableprop // androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Open$stableprop|#static{}androidx_compose_foundation_contextmenu_ContextMenuState_Status_Open$stableprop[0]
-final val androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop // androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop|#static{}androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop[0]
 final val androidx.compose.foundation.gestures.snapping/androidx_compose_foundation_gestures_snapping_SnapPosition_Center$stableprop // androidx.compose.foundation.gestures.snapping/androidx_compose_foundation_gestures_snapping_SnapPosition_Center$stableprop|#static{}androidx_compose_foundation_gestures_snapping_SnapPosition_Center$stableprop[0]
 final val androidx.compose.foundation.gestures.snapping/androidx_compose_foundation_gestures_snapping_SnapPosition_End$stableprop // androidx.compose.foundation.gestures.snapping/androidx_compose_foundation_gestures_snapping_SnapPosition_End$stableprop|#static{}androidx_compose_foundation_gestures_snapping_SnapPosition_End$stableprop[0]
 final val androidx.compose.foundation.gestures.snapping/androidx_compose_foundation_gestures_snapping_SnapPosition_Start$stableprop // androidx.compose.foundation.gestures.snapping/androidx_compose_foundation_gestures_snapping_SnapPosition_Start$stableprop|#static{}androidx_compose_foundation_gestures_snapping_SnapPosition_Start$stableprop[0]
@@ -1924,11 +1918,6 @@ final val androidx.compose.foundation.lazy.grid/androidx_compose_foundation_lazy
 final val androidx.compose.foundation.lazy.grid/androidx_compose_foundation_lazy_grid_GridCells_FixedSize$stableprop // androidx.compose.foundation.lazy.grid/androidx_compose_foundation_lazy_grid_GridCells_FixedSize$stableprop|#static{}androidx_compose_foundation_lazy_grid_GridCells_FixedSize$stableprop[0]
 final val androidx.compose.foundation.lazy.grid/androidx_compose_foundation_lazy_grid_LazyGridSpanLayoutProvider_LineConfiguration$stableprop // androidx.compose.foundation.lazy.grid/androidx_compose_foundation_lazy_grid_LazyGridSpanLayoutProvider_LineConfiguration$stableprop|#static{}androidx_compose_foundation_lazy_grid_LazyGridSpanLayoutProvider_LineConfiguration$stableprop[0]
 final val androidx.compose.foundation.lazy.grid/androidx_compose_foundation_lazy_grid_LazyGridState$stableprop // androidx.compose.foundation.lazy.grid/androidx_compose_foundation_lazy_grid_LazyGridState$stableprop|#static{}androidx_compose_foundation_lazy_grid_LazyGridState$stableprop[0]
-final val androidx.compose.foundation.lazy.layout/LocalChoreographer // androidx.compose.foundation.lazy.layout/LocalChoreographer|{}LocalChoreographer[0]
-    final fun <get-LocalChoreographer>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.foundation.lazy.layout/Choreographer> // androidx.compose.foundation.lazy.layout/LocalChoreographer.<get-LocalChoreographer>|<get-LocalChoreographer>(){}[0]
-final val androidx.compose.foundation.lazy.layout/LocalOpenPrefetch // androidx.compose.foundation.lazy.layout/LocalOpenPrefetch|{}LocalOpenPrefetch[0]
-    final fun <get-LocalOpenPrefetch>(): androidx.compose.runtime/ProvidableCompositionLocal<kotlin/Boolean> // androidx.compose.foundation.lazy.layout/LocalOpenPrefetch.<get-LocalOpenPrefetch>|<get-LocalOpenPrefetch>(){}[0]
-final val androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop|#static{}androidx_compose_foundation_lazy_layout_Choreographer$stableprop[0]
 final val androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_IntervalList_Interval$stableprop // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_IntervalList_Interval$stableprop|#static{}androidx_compose_foundation_lazy_layout_IntervalList_Interval$stableprop[0]
 final val androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutIntervalContent$stableprop // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutIntervalContent$stableprop|#static{}androidx_compose_foundation_lazy_layout_LazyLayoutIntervalContent$stableprop[0]
 final val androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutPinnedItemList$stableprop // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutPinnedItemList$stableprop|#static{}androidx_compose_foundation_lazy_layout_LazyLayoutPinnedItemList$stableprop[0]
@@ -2018,10 +2007,6 @@ final val androidx.compose.foundation/androidx_compose_foundation_MarqueeDefault
 final val androidx.compose.foundation/androidx_compose_foundation_MutatorMutex$stableprop // androidx.compose.foundation/androidx_compose_foundation_MutatorMutex$stableprop|#static{}androidx_compose_foundation_MutatorMutex$stableprop[0]
 final val androidx.compose.foundation/androidx_compose_foundation_ScrollState$stableprop // androidx.compose.foundation/androidx_compose_foundation_ScrollState$stableprop|#static{}androidx_compose_foundation_ScrollState$stableprop[0]
 final val androidx.compose.foundation/androidx_compose_foundation_ScrollbarStyle$stableprop // androidx.compose.foundation/androidx_compose_foundation_ScrollbarStyle$stableprop|#static{}androidx_compose_foundation_ScrollbarStyle$stableprop[0]
-
-final var androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection // androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection|{}ohosLongPressStartsSelection[0]
-    final fun <get-ohosLongPressStartsSelection>(): kotlin/Boolean // androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection.<get-ohosLongPressStartsSelection>|<get-ohosLongPressStartsSelection>(){}[0]
-    final fun <set-ohosLongPressStartsSelection>(kotlin/Boolean) // androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection.<set-ohosLongPressStartsSelection>|<set-ohosLongPressStartsSelection>(kotlin.Boolean){}[0]
 
 final fun (androidx.compose.foundation.interaction/InteractionSource).androidx.compose.foundation.interaction/collectIsDraggedAsState(androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.runtime/State<kotlin/Boolean> // androidx.compose.foundation.interaction/collectIsDraggedAsState|collectIsDraggedAsState@androidx.compose.foundation.interaction.InteractionSource(androidx.compose.runtime.Composer?;kotlin.Int){}[0]
 final fun (androidx.compose.foundation.interaction/InteractionSource).androidx.compose.foundation.interaction/collectIsFocusedAsState(androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.runtime/State<kotlin/Boolean> // androidx.compose.foundation.interaction/collectIsFocusedAsState|collectIsFocusedAsState@androidx.compose.foundation.interaction.InteractionSource(androidx.compose.runtime.Composer?;kotlin.Int){}[0]
@@ -2164,7 +2149,6 @@ final fun androidx.compose.foundation.content/androidx_compose_foundation_conten
 final fun androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status$stableprop_getter(): kotlin/Int // androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status$stableprop_getter|androidx_compose_foundation_contextmenu_ContextMenuState_Status$stableprop_getter(){}[0]
 final fun androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Closed$stableprop_getter(): kotlin/Int // androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Closed$stableprop_getter|androidx_compose_foundation_contextmenu_ContextMenuState_Status_Closed$stableprop_getter(){}[0]
 final fun androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Open$stableprop_getter(): kotlin/Int // androidx.compose.foundation.contextmenu/androidx_compose_foundation_contextmenu_ContextMenuState_Status_Open$stableprop_getter|androidx_compose_foundation_contextmenu_ContextMenuState_Status_Open$stableprop_getter(){}[0]
-final fun androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop_getter(): kotlin/Int // androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop_getter|androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop_getter(){}[0]
 final fun androidx.compose.foundation.gestures.extention/setDefaultScrollingStateListener(androidx.compose.foundation.gestures.extention/IDefaultScrollingStateListener) // androidx.compose.foundation.gestures.extention/setDefaultScrollingStateListener|setDefaultScrollingStateListener(androidx.compose.foundation.gestures.extention.IDefaultScrollingStateListener){}[0]
 final fun androidx.compose.foundation.gestures.snapping/SnapLayoutInfoProvider(androidx.compose.foundation.lazy.grid/LazyGridState, androidx.compose.foundation.gestures.snapping/SnapPosition = ...): androidx.compose.foundation.gestures.snapping/SnapLayoutInfoProvider // androidx.compose.foundation.gestures.snapping/SnapLayoutInfoProvider|SnapLayoutInfoProvider(androidx.compose.foundation.lazy.grid.LazyGridState;androidx.compose.foundation.gestures.snapping.SnapPosition){}[0]
 final fun androidx.compose.foundation.gestures.snapping/SnapLayoutInfoProvider(androidx.compose.foundation.lazy/LazyListState, androidx.compose.foundation.gestures.snapping/SnapPosition = ...): androidx.compose.foundation.gestures.snapping/SnapLayoutInfoProvider // androidx.compose.foundation.gestures.snapping/SnapLayoutInfoProvider|SnapLayoutInfoProvider(androidx.compose.foundation.lazy.LazyListState;androidx.compose.foundation.gestures.snapping.SnapPosition){}[0]
@@ -2237,7 +2221,6 @@ final fun androidx.compose.foundation.lazy.grid/rememberLazyGridState(kotlin/Int
 final fun androidx.compose.foundation.lazy.layout/LazyLayout(kotlin/Function0<androidx.compose.foundation.lazy.layout/LazyLayoutItemProvider>, androidx.compose.ui/Modifier?, androidx.compose.foundation.lazy.layout/LazyLayoutPrefetchState?, androidx.compose.foundation.lazy.layout/LazyLayoutMeasurePolicy, androidx.compose.runtime/Composer?, kotlin/Int, kotlin/Int) // androidx.compose.foundation.lazy.layout/LazyLayout|LazyLayout(kotlin.Function0<androidx.compose.foundation.lazy.layout.LazyLayoutItemProvider>;androidx.compose.ui.Modifier?;androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState?;androidx.compose.foundation.lazy.layout.LazyLayoutMeasurePolicy;androidx.compose.runtime.Composer?;kotlin.Int;kotlin.Int){}[0]
 final fun androidx.compose.foundation.lazy.layout/LazyLayoutKeyIndexMap(kotlin.ranges/IntRange, androidx.compose.foundation.lazy.layout/LazyLayoutIntervalContent<*>): androidx.compose.foundation.lazy.layout/LazyLayoutKeyIndexMap // androidx.compose.foundation.lazy.layout/LazyLayoutKeyIndexMap|LazyLayoutKeyIndexMap(kotlin.ranges.IntRange;androidx.compose.foundation.lazy.layout.LazyLayoutIntervalContent<*>){}[0]
 final fun androidx.compose.foundation.lazy.layout/LazyLayoutPinnableItem(kotlin/Any?, kotlin/Int, androidx.compose.foundation.lazy.layout/LazyLayoutPinnedItemList, kotlin/Function2<androidx.compose.runtime/Composer, kotlin/Int, kotlin/Unit>, androidx.compose.runtime/Composer?, kotlin/Int) // androidx.compose.foundation.lazy.layout/LazyLayoutPinnableItem|LazyLayoutPinnableItem(kotlin.Any?;kotlin.Int;androidx.compose.foundation.lazy.layout.LazyLayoutPinnedItemList;kotlin.Function2<androidx.compose.runtime.Composer,kotlin.Int,kotlin.Unit>;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
-final fun androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop_getter(): kotlin/Int // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop_getter|androidx_compose_foundation_lazy_layout_Choreographer$stableprop_getter(){}[0]
 final fun androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_IntervalList_Interval$stableprop_getter(): kotlin/Int // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_IntervalList_Interval$stableprop_getter|androidx_compose_foundation_lazy_layout_IntervalList_Interval$stableprop_getter(){}[0]
 final fun androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutIntervalContent$stableprop_getter(): kotlin/Int // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutIntervalContent$stableprop_getter|androidx_compose_foundation_lazy_layout_LazyLayoutIntervalContent$stableprop_getter(){}[0]
 final fun androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutPinnedItemList$stableprop_getter(): kotlin/Int // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_LazyLayoutPinnedItemList$stableprop_getter|androidx_compose_foundation_lazy_layout_LazyLayoutPinnedItemList$stableprop_getter(){}[0]
@@ -2494,3 +2477,42 @@ final suspend fun (androidx.compose.ui.input.pointer/PointerInputScope).androidx
 final suspend fun <#A: kotlin/Any?> (androidx.compose.foundation.gestures/AnchoredDraggableState<#A>).androidx.compose.foundation.gestures/animateTo(#A, androidx.compose.animation.core/AnimationSpec<kotlin/Float> = ...) // androidx.compose.foundation.gestures/animateTo|animateTo@androidx.compose.foundation.gestures.AnchoredDraggableState<0:0>(0:0;androidx.compose.animation.core.AnimationSpec<kotlin.Float>){0§<kotlin.Any?>}[0]
 final suspend fun <#A: kotlin/Any?> (androidx.compose.foundation.gestures/AnchoredDraggableState<#A>).androidx.compose.foundation.gestures/animateToWithDecay(#A, kotlin/Float, androidx.compose.animation.core/AnimationSpec<kotlin/Float> = ..., androidx.compose.animation.core/DecayAnimationSpec<kotlin/Float> = ...): kotlin/Float // androidx.compose.foundation.gestures/animateToWithDecay|animateToWithDecay@androidx.compose.foundation.gestures.AnchoredDraggableState<0:0>(0:0;kotlin.Float;androidx.compose.animation.core.AnimationSpec<kotlin.Float>;androidx.compose.animation.core.DecayAnimationSpec<kotlin.Float>){0§<kotlin.Any?>}[0]
 final suspend fun <#A: kotlin/Any?> (androidx.compose.foundation.gestures/AnchoredDraggableState<#A>).androidx.compose.foundation.gestures/snapTo(#A) // androidx.compose.foundation.gestures/snapTo|snapTo@androidx.compose.foundation.gestures.AnchoredDraggableState<0:0>(0:0){0§<kotlin.Any?>}[0]
+
+// Targets: [apple]
+final val androidx.compose.foundation/androidx_compose_foundation_PlatformMagnifierFactoryIos17Impl_PlatformMagnifierImpl$stableprop // androidx.compose.foundation/androidx_compose_foundation_PlatformMagnifierFactoryIos17Impl_PlatformMagnifierImpl$stableprop|#static{}androidx_compose_foundation_PlatformMagnifierFactoryIos17Impl_PlatformMagnifierImpl$stableprop[0]
+
+// Targets: [apple]
+final fun androidx.compose.foundation/androidx_compose_foundation_PlatformMagnifierFactoryIos17Impl_PlatformMagnifierImpl$stableprop_getter(): kotlin/Int // androidx.compose.foundation/androidx_compose_foundation_PlatformMagnifierFactoryIos17Impl_PlatformMagnifierImpl$stableprop_getter|androidx_compose_foundation_PlatformMagnifierFactoryIos17Impl_PlatformMagnifierImpl$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+open class androidx.compose.foundation.lazy.layout/Choreographer { // androidx.compose.foundation.lazy.layout/Choreographer|null[0]
+    constructor <init>() // androidx.compose.foundation.lazy.layout/Choreographer.<init>|<init>(){}[0]
+
+    open fun getDrawingTimeNs(): kotlin/Long // androidx.compose.foundation.lazy.layout/Choreographer.getDrawingTimeNs|getDrawingTimeNs(){}[0]
+    open fun onDraw(kotlin/Long) // androidx.compose.foundation.lazy.layout/Choreographer.onDraw|onDraw(kotlin.Long){}[0]
+}
+
+// Targets: [ohos]
+final val androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop // androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop|#static{}androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.foundation.lazy.layout/LocalChoreographer // androidx.compose.foundation.lazy.layout/LocalChoreographer|{}LocalChoreographer[0]
+    final fun <get-LocalChoreographer>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.foundation.lazy.layout/Choreographer> // androidx.compose.foundation.lazy.layout/LocalChoreographer.<get-LocalChoreographer>|<get-LocalChoreographer>(){}[0]
+
+// Targets: [ohos]
+final val androidx.compose.foundation.lazy.layout/LocalOpenPrefetch // androidx.compose.foundation.lazy.layout/LocalOpenPrefetch|{}LocalOpenPrefetch[0]
+    final fun <get-LocalOpenPrefetch>(): androidx.compose.runtime/ProvidableCompositionLocal<kotlin/Boolean> // androidx.compose.foundation.lazy.layout/LocalOpenPrefetch.<get-LocalOpenPrefetch>|<get-LocalOpenPrefetch>(){}[0]
+
+// Targets: [ohos]
+final val androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop|#static{}androidx_compose_foundation_lazy_layout_Choreographer$stableprop[0]
+
+// Targets: [ohos]
+final var androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection // androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection|{}ohosLongPressStartsSelection[0]
+    final fun <get-ohosLongPressStartsSelection>(): kotlin/Boolean // androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection.<get-ohosLongPressStartsSelection>|<get-ohosLongPressStartsSelection>(){}[0]
+    final fun <set-ohosLongPressStartsSelection>(kotlin/Boolean) // androidx.compose.foundation.text.input.internal.selection/ohosLongPressStartsSelection.<set-ohosLongPressStartsSelection>|<set-ohosLongPressStartsSelection>(kotlin.Boolean){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop_getter(): kotlin/Int // androidx.compose.foundation.cupertino/androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop_getter|androidx_compose_foundation_cupertino_CupertinoOverscrollEffect$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop_getter(): kotlin/Int // androidx.compose.foundation.lazy.layout/androidx_compose_foundation_lazy_layout_Choreographer$stableprop_getter|androidx_compose_foundation_lazy_layout_Choreographer$stableprop_getter(){}[0]

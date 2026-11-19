@@ -13,7 +13,7 @@
 #
 # Published OHOS klib ABI gate — 46 modules
 # shortName <tab> gradlePath
-# Source of truth: abi-guard/src/main/kotlin/OhosPublishedAbiModules.kt; keep this file in sync.
+# Catalog for scripts/ohos_klib_abi.py. Each Gradle path must declare ohos() or ohosArm64/ohosX64.
 adaptive	:compose:material3:adaptive:adaptive
 adaptive-layout	:compose:material3:adaptive:adaptive-layout
 adaptive-navigation	:compose:material3:adaptive:adaptive-navigation

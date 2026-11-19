@@ -12,7 +12,9 @@
 // limitations under the License.
 //
 // Klib ABI Dump
-// Targets: [ohosArm64, ohosX64]
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Alias: apple => [iosArm64, iosSimulatorArm64]
+// Alias: ohos => [ohosArm64, ohosX64]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
@@ -35,80 +37,16 @@ open annotation class androidx.compose.ui/InternalComposeUiApi : kotlin/Annotati
     constructor <init>() // androidx.compose.ui/InternalComposeUiApi.<init>|<init>(){}[0]
 }
 
-abstract interface androidx.compose.ui.util/SyncTraceInterface { // androidx.compose.ui.util/SyncTraceInterface|null[0]
-    abstract fun endTrace() // androidx.compose.ui.util/SyncTraceInterface.endTrace|endTrace(){}[0]
-    abstract fun startTrace(kotlin/String) // androidx.compose.ui.util/SyncTraceInterface.startTrace|startTrace(kotlin.String){}[0]
-}
-
-final class androidx.compose.ui.util/TraceChainToken { // androidx.compose.ui.util/TraceChainToken|null[0]
-    constructor <init>(kotlin/String, kotlin/Int) // androidx.compose.ui.util/TraceChainToken.<init>|<init>(kotlin.String;kotlin.Int){}[0]
-
-    final val sectionName // androidx.compose.ui.util/TraceChainToken.sectionName|{}sectionName[0]
-        final fun <get-sectionName>(): kotlin/String // androidx.compose.ui.util/TraceChainToken.sectionName.<get-sectionName>|<get-sectionName>(){}[0]
-    final val taskId // androidx.compose.ui.util/TraceChainToken.taskId|{}taskId[0]
-        final fun <get-taskId>(): kotlin/Int // androidx.compose.ui.util/TraceChainToken.taskId.<get-taskId>|<get-taskId>(){}[0]
-
-    final fun component1(): kotlin/String // androidx.compose.ui.util/TraceChainToken.component1|component1(){}[0]
-    final fun component2(): kotlin/Int // androidx.compose.ui.util/TraceChainToken.component2|component2(){}[0]
-    final fun copy(kotlin/String = ..., kotlin/Int = ...): androidx.compose.ui.util/TraceChainToken // androidx.compose.ui.util/TraceChainToken.copy|copy(kotlin.String;kotlin.Int){}[0]
-    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.compose.ui.util/TraceChainToken.equals|equals(kotlin.Any?){}[0]
-    final fun hashCode(): kotlin/Int // androidx.compose.ui.util/TraceChainToken.hashCode|hashCode(){}[0]
-    final fun toString(): kotlin/String // androidx.compose.ui.util/TraceChainToken.toString|toString(){}[0]
-}
-
 final object androidx.compose.ui.util/OhosTraceConfig { // androidx.compose.ui.util/OhosTraceConfig|null[0]
     final const val IS_ENABLED // androidx.compose.ui.util/OhosTraceConfig.IS_ENABLED|{}IS_ENABLED[0]
         final fun <get-IS_ENABLED>(): kotlin/Boolean // androidx.compose.ui.util/OhosTraceConfig.IS_ENABLED.<get-IS_ENABLED>|<get-IS_ENABLED>(){}[0]
 }
 
-final object androidx.compose.ui.util/Trace { // androidx.compose.ui.util/Trace|null[0]
-    final val globalVsyncId // androidx.compose.ui.util/Trace.globalVsyncId|{}globalVsyncId[0]
-        final fun <get-globalVsyncId>(): kotlin/Long // androidx.compose.ui.util/Trace.globalVsyncId.<get-globalVsyncId>|<get-globalVsyncId>(){}[0]
-
-    final var _vsyncId // androidx.compose.ui.util/Trace._vsyncId|{}_vsyncId[0]
-        final fun <get-_vsyncId>(): kotlin/Long // androidx.compose.ui.util/Trace._vsyncId.<get-_vsyncId>|<get-_vsyncId>(){}[0]
-        final fun <set-_vsyncId>(kotlin/Long) // androidx.compose.ui.util/Trace._vsyncId.<set-_vsyncId>|<set-_vsyncId>(kotlin.Long){}[0]
-    final var isEnabled // androidx.compose.ui.util/Trace.isEnabled|{}isEnabled[0]
-        final fun <get-isEnabled>(): kotlin/Boolean // androidx.compose.ui.util/Trace.isEnabled.<get-isEnabled>|<get-isEnabled>(){}[0]
-        final fun <set-isEnabled>(kotlin/Boolean) // androidx.compose.ui.util/Trace.isEnabled.<set-isEnabled>|<set-isEnabled>(kotlin.Boolean){}[0]
-    final var traceImpl // androidx.compose.ui.util/Trace.traceImpl|{}traceImpl[0]
-        final fun <get-traceImpl>(): androidx.compose.ui.util/SyncTraceInterface? // androidx.compose.ui.util/Trace.traceImpl.<get-traceImpl>|<get-traceImpl>(){}[0]
-        final fun <set-traceImpl>(androidx.compose.ui.util/SyncTraceInterface?) // androidx.compose.ui.util/Trace.traceImpl.<set-traceImpl>|<set-traceImpl>(androidx.compose.ui.util.SyncTraceInterface?){}[0]
-
-    final fun beginChain(kotlin/String): androidx.compose.ui.util/TraceChainToken // androidx.compose.ui.util/Trace.beginChain|beginChain(kotlin.String){}[0]
-    final fun beginChain(kotlin/String, kotlin/String, kotlin/String): androidx.compose.ui.util/TraceChainToken // androidx.compose.ui.util/Trace.beginChain|beginChain(kotlin.String;kotlin.String;kotlin.String){}[0]
-    final fun endAsyncTrace(kotlin/String, kotlin/Int) // androidx.compose.ui.util/Trace.endAsyncTrace|endAsyncTrace(kotlin.String;kotlin.Int){}[0]
-    final fun endChain(androidx.compose.ui.util/TraceChainToken) // androidx.compose.ui.util/Trace.endChain|endChain(androidx.compose.ui.util.TraceChainToken){}[0]
-    final fun formatCounterName(kotlin/String, kotlin/String, kotlin/String, kotlin/String? = ...): kotlin/String // androidx.compose.ui.util/Trace.formatCounterName|formatCounterName(kotlin.String;kotlin.String;kotlin.String;kotlin.String?){}[0]
-    final fun formatTraceName(kotlin/String, kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.util/Trace.formatTraceName|formatTraceName(kotlin.String;kotlin.String;kotlin.String){}[0]
-    final fun increaseVsyncId(): kotlin/Long // androidx.compose.ui.util/Trace.increaseVsyncId|increaseVsyncId(){}[0]
-    final fun isTraceOutputEnabled(): kotlin/Boolean // androidx.compose.ui.util/Trace.isTraceOutputEnabled|isTraceOutputEnabled(){}[0]
-    final fun nextAsyncTaskId(): kotlin/Int // androidx.compose.ui.util/Trace.nextAsyncTaskId|nextAsyncTaskId(){}[0]
-    final fun startAsyncTrace(kotlin/String): kotlin/Int // androidx.compose.ui.util/Trace.startAsyncTrace|startAsyncTrace(kotlin.String){}[0]
-    final fun startAsyncTrace(kotlin/String, kotlin/Int) // androidx.compose.ui.util/Trace.startAsyncTrace|startAsyncTrace(kotlin.String;kotlin.Int){}[0]
-    final fun startAsyncTrace(kotlin/String, kotlin/String, kotlin/String): kotlin/Pair<kotlin/String, kotlin/Int> // androidx.compose.ui.util/Trace.startAsyncTrace|startAsyncTrace(kotlin.String;kotlin.String;kotlin.String){}[0]
-    final fun tracePoint(kotlin/String, kotlin/Long? = ...) // androidx.compose.ui.util/Trace.tracePoint|tracePoint(kotlin.String;kotlin.Long?){}[0]
-    final fun tracePoint(kotlin/String, kotlin/String, kotlin/String, kotlin/Long? = ..., kotlin/String? = ...) // androidx.compose.ui.util/Trace.tracePoint|tracePoint(kotlin.String;kotlin.String;kotlin.String;kotlin.Long?;kotlin.String?){}[0]
-    final fun traceValue(kotlin/String, kotlin/Long) // androidx.compose.ui.util/Trace.traceValue|traceValue(kotlin.String;kotlin.Long){}[0]
-    final fun traceValue(kotlin/String, kotlin/String, kotlin/String, kotlin/Long, kotlin/String? = ...) // androidx.compose.ui.util/Trace.traceValue|traceValue(kotlin.String;kotlin.String;kotlin.String;kotlin.Long;kotlin.String?){}[0]
-    final inline fun <#A1: kotlin/Any?> traceAsync(kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceAsync|traceAsync(kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
-    final inline fun <#A1: kotlin/Any?> traceAsync(kotlin/String, kotlin/Int, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceAsync|traceAsync(kotlin.String;kotlin.Int;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
-    final inline fun <#A1: kotlin/Any?> traceAsync(kotlin/String, kotlin/String, kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceAsync|traceAsync(kotlin.String;kotlin.String;kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
-    final inline fun <#A1: kotlin/Any?> traceSync(kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceSync|traceSync(kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
-    final inline fun <#A1: kotlin/Any?> traceSync(kotlin/String, kotlin/String, kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceSync|traceSync(kotlin.String;kotlin.String;kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
-    final inline fun <#A1: kotlin/Any?> withChain(kotlin/String, kotlin/Function1<androidx.compose.ui.util/TraceChainToken, #A1>): #A1 // androidx.compose.ui.util/Trace.withChain|withChain(kotlin.String;kotlin.Function1<androidx.compose.ui.util.TraceChainToken,0:0>){0§<kotlin.Any?>}[0]
-    final inline fun <#A1: kotlin/Any?> withChain(kotlin/String, kotlin/String, kotlin/String, kotlin/Function1<androidx.compose.ui.util/TraceChainToken, #A1>): #A1 // androidx.compose.ui.util/Trace.withChain|withChain(kotlin.String;kotlin.String;kotlin.String;kotlin.Function1<androidx.compose.ui.util.TraceChainToken,0:0>){0§<kotlin.Any?>}[0]
-}
-
 final val androidx.compose.ui.util/androidx_compose_ui_util_OhosTraceConfig$stableprop // androidx.compose.ui.util/androidx_compose_ui_util_OhosTraceConfig$stableprop|#static{}androidx_compose_ui_util_OhosTraceConfig$stableprop[0]
-final val androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop // androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop|#static{}androidx_compose_ui_util_Trace$stableprop[0]
-final val androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop // androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop|#static{}androidx_compose_ui_util_TraceChainToken$stableprop[0]
 
 final fun <#A: kotlin/Any> (kotlin.collections/List<#A?>).androidx.compose.ui.util/fastFilterNotNull(): kotlin.collections/List<#A> // androidx.compose.ui.util/fastFilterNotNull|fastFilterNotNull@kotlin.collections.List<0:0?>(){0§<kotlin.Any>}[0]
 final fun <#A: kotlin/Any?> (kotlin.collections/List<#A>).androidx.compose.ui.util/fastJoinToString(kotlin/CharSequence = ..., kotlin/CharSequence = ..., kotlin/CharSequence = ..., kotlin/Int = ..., kotlin/CharSequence = ..., kotlin/Function1<#A, kotlin/CharSequence>? = ...): kotlin/String // androidx.compose.ui.util/fastJoinToString|fastJoinToString@kotlin.collections.List<0:0>(kotlin.CharSequence;kotlin.CharSequence;kotlin.CharSequence;kotlin.Int;kotlin.CharSequence;kotlin.Function1<0:0,kotlin.CharSequence>?){0§<kotlin.Any?>}[0]
 final fun androidx.compose.ui.util/androidx_compose_ui_util_OhosTraceConfig$stableprop_getter(): kotlin/Int // androidx.compose.ui.util/androidx_compose_ui_util_OhosTraceConfig$stableprop_getter|androidx_compose_ui_util_OhosTraceConfig$stableprop_getter(){}[0]
-final fun androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop_getter(): kotlin/Int // androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop_getter|androidx_compose_ui_util_Trace$stableprop_getter(){}[0]
-final fun androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop_getter(): kotlin/Int // androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop_getter|androidx_compose_ui_util_TraceChainToken$stableprop_getter(){}[0]
 final fun androidx.compose.ui.util/fastCbrt(kotlin/Float): kotlin/Float // androidx.compose.ui.util/fastCbrt|fastCbrt(kotlin.Float){}[0]
 final fun androidx.compose.ui.util/lerp(kotlin/Float, kotlin/Float, kotlin/Float): kotlin/Float // androidx.compose.ui.util/lerp|lerp(kotlin.Float;kotlin.Float;kotlin.Float){}[0]
 final fun androidx.compose.ui.util/lerp(kotlin/Int, kotlin/Int, kotlin/Float): kotlin/Int // androidx.compose.ui.util/lerp|lerp(kotlin.Int;kotlin.Int;kotlin.Float){}[0]
@@ -173,3 +111,81 @@ final inline fun androidx.compose.ui.util/unpackFloat1(kotlin/Long): kotlin/Floa
 final inline fun androidx.compose.ui.util/unpackFloat2(kotlin/Long): kotlin/Float // androidx.compose.ui.util/unpackFloat2|unpackFloat2(kotlin.Long){}[0]
 final inline fun androidx.compose.ui.util/unpackInt1(kotlin/Long): kotlin/Int // androidx.compose.ui.util/unpackInt1|unpackInt1(kotlin.Long){}[0]
 final inline fun androidx.compose.ui.util/unpackInt2(kotlin/Long): kotlin/Int // androidx.compose.ui.util/unpackInt2|unpackInt2(kotlin.Long){}[0]
+
+// Targets: [apple]
+final fun androidx.compose.ui.util/enableTraceOSLog() // androidx.compose.ui.util/enableTraceOSLog|enableTraceOSLog(){}[0]
+
+// Targets: [ohos]
+abstract interface androidx.compose.ui.util/SyncTraceInterface { // androidx.compose.ui.util/SyncTraceInterface|null[0]
+    abstract fun endTrace() // androidx.compose.ui.util/SyncTraceInterface.endTrace|endTrace(){}[0]
+    abstract fun startTrace(kotlin/String) // androidx.compose.ui.util/SyncTraceInterface.startTrace|startTrace(kotlin.String){}[0]
+}
+
+// Targets: [ohos]
+final class androidx.compose.ui.util/TraceChainToken { // androidx.compose.ui.util/TraceChainToken|null[0]
+    constructor <init>(kotlin/String, kotlin/Int) // androidx.compose.ui.util/TraceChainToken.<init>|<init>(kotlin.String;kotlin.Int){}[0]
+
+    final val sectionName // androidx.compose.ui.util/TraceChainToken.sectionName|{}sectionName[0]
+        final fun <get-sectionName>(): kotlin/String // androidx.compose.ui.util/TraceChainToken.sectionName.<get-sectionName>|<get-sectionName>(){}[0]
+    final val taskId // androidx.compose.ui.util/TraceChainToken.taskId|{}taskId[0]
+        final fun <get-taskId>(): kotlin/Int // androidx.compose.ui.util/TraceChainToken.taskId.<get-taskId>|<get-taskId>(){}[0]
+
+    final fun component1(): kotlin/String // androidx.compose.ui.util/TraceChainToken.component1|component1(){}[0]
+    final fun component2(): kotlin/Int // androidx.compose.ui.util/TraceChainToken.component2|component2(){}[0]
+    final fun copy(kotlin/String = ..., kotlin/Int = ...): androidx.compose.ui.util/TraceChainToken // androidx.compose.ui.util/TraceChainToken.copy|copy(kotlin.String;kotlin.Int){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.compose.ui.util/TraceChainToken.equals|equals(kotlin.Any?){}[0]
+    final fun hashCode(): kotlin/Int // androidx.compose.ui.util/TraceChainToken.hashCode|hashCode(){}[0]
+    final fun toString(): kotlin/String // androidx.compose.ui.util/TraceChainToken.toString|toString(){}[0]
+}
+
+// Targets: [ohos]
+final object androidx.compose.ui.util/Trace { // androidx.compose.ui.util/Trace|null[0]
+    final val globalVsyncId // androidx.compose.ui.util/Trace.globalVsyncId|{}globalVsyncId[0]
+        final fun <get-globalVsyncId>(): kotlin/Long // androidx.compose.ui.util/Trace.globalVsyncId.<get-globalVsyncId>|<get-globalVsyncId>(){}[0]
+
+    final var _vsyncId // androidx.compose.ui.util/Trace._vsyncId|{}_vsyncId[0]
+        final fun <get-_vsyncId>(): kotlin/Long // androidx.compose.ui.util/Trace._vsyncId.<get-_vsyncId>|<get-_vsyncId>(){}[0]
+        final fun <set-_vsyncId>(kotlin/Long) // androidx.compose.ui.util/Trace._vsyncId.<set-_vsyncId>|<set-_vsyncId>(kotlin.Long){}[0]
+    final var isEnabled // androidx.compose.ui.util/Trace.isEnabled|{}isEnabled[0]
+        final fun <get-isEnabled>(): kotlin/Boolean // androidx.compose.ui.util/Trace.isEnabled.<get-isEnabled>|<get-isEnabled>(){}[0]
+        final fun <set-isEnabled>(kotlin/Boolean) // androidx.compose.ui.util/Trace.isEnabled.<set-isEnabled>|<set-isEnabled>(kotlin.Boolean){}[0]
+    final var traceImpl // androidx.compose.ui.util/Trace.traceImpl|{}traceImpl[0]
+        final fun <get-traceImpl>(): androidx.compose.ui.util/SyncTraceInterface? // androidx.compose.ui.util/Trace.traceImpl.<get-traceImpl>|<get-traceImpl>(){}[0]
+        final fun <set-traceImpl>(androidx.compose.ui.util/SyncTraceInterface?) // androidx.compose.ui.util/Trace.traceImpl.<set-traceImpl>|<set-traceImpl>(androidx.compose.ui.util.SyncTraceInterface?){}[0]
+
+    final fun beginChain(kotlin/String): androidx.compose.ui.util/TraceChainToken // androidx.compose.ui.util/Trace.beginChain|beginChain(kotlin.String){}[0]
+    final fun beginChain(kotlin/String, kotlin/String, kotlin/String): androidx.compose.ui.util/TraceChainToken // androidx.compose.ui.util/Trace.beginChain|beginChain(kotlin.String;kotlin.String;kotlin.String){}[0]
+    final fun endAsyncTrace(kotlin/String, kotlin/Int) // androidx.compose.ui.util/Trace.endAsyncTrace|endAsyncTrace(kotlin.String;kotlin.Int){}[0]
+    final fun endChain(androidx.compose.ui.util/TraceChainToken) // androidx.compose.ui.util/Trace.endChain|endChain(androidx.compose.ui.util.TraceChainToken){}[0]
+    final fun formatCounterName(kotlin/String, kotlin/String, kotlin/String, kotlin/String? = ...): kotlin/String // androidx.compose.ui.util/Trace.formatCounterName|formatCounterName(kotlin.String;kotlin.String;kotlin.String;kotlin.String?){}[0]
+    final fun formatTraceName(kotlin/String, kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.util/Trace.formatTraceName|formatTraceName(kotlin.String;kotlin.String;kotlin.String){}[0]
+    final fun increaseVsyncId(): kotlin/Long // androidx.compose.ui.util/Trace.increaseVsyncId|increaseVsyncId(){}[0]
+    final fun isTraceOutputEnabled(): kotlin/Boolean // androidx.compose.ui.util/Trace.isTraceOutputEnabled|isTraceOutputEnabled(){}[0]
+    final fun nextAsyncTaskId(): kotlin/Int // androidx.compose.ui.util/Trace.nextAsyncTaskId|nextAsyncTaskId(){}[0]
+    final fun startAsyncTrace(kotlin/String): kotlin/Int // androidx.compose.ui.util/Trace.startAsyncTrace|startAsyncTrace(kotlin.String){}[0]
+    final fun startAsyncTrace(kotlin/String, kotlin/Int) // androidx.compose.ui.util/Trace.startAsyncTrace|startAsyncTrace(kotlin.String;kotlin.Int){}[0]
+    final fun startAsyncTrace(kotlin/String, kotlin/String, kotlin/String): kotlin/Pair<kotlin/String, kotlin/Int> // androidx.compose.ui.util/Trace.startAsyncTrace|startAsyncTrace(kotlin.String;kotlin.String;kotlin.String){}[0]
+    final fun tracePoint(kotlin/String, kotlin/Long? = ...) // androidx.compose.ui.util/Trace.tracePoint|tracePoint(kotlin.String;kotlin.Long?){}[0]
+    final fun tracePoint(kotlin/String, kotlin/String, kotlin/String, kotlin/Long? = ..., kotlin/String? = ...) // androidx.compose.ui.util/Trace.tracePoint|tracePoint(kotlin.String;kotlin.String;kotlin.String;kotlin.Long?;kotlin.String?){}[0]
+    final fun traceValue(kotlin/String, kotlin/Long) // androidx.compose.ui.util/Trace.traceValue|traceValue(kotlin.String;kotlin.Long){}[0]
+    final fun traceValue(kotlin/String, kotlin/String, kotlin/String, kotlin/Long, kotlin/String? = ...) // androidx.compose.ui.util/Trace.traceValue|traceValue(kotlin.String;kotlin.String;kotlin.String;kotlin.Long;kotlin.String?){}[0]
+    final inline fun <#A1: kotlin/Any?> traceAsync(kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceAsync|traceAsync(kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+    final inline fun <#A1: kotlin/Any?> traceAsync(kotlin/String, kotlin/Int, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceAsync|traceAsync(kotlin.String;kotlin.Int;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+    final inline fun <#A1: kotlin/Any?> traceAsync(kotlin/String, kotlin/String, kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceAsync|traceAsync(kotlin.String;kotlin.String;kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+    final inline fun <#A1: kotlin/Any?> traceSync(kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceSync|traceSync(kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+    final inline fun <#A1: kotlin/Any?> traceSync(kotlin/String, kotlin/String, kotlin/String, kotlin/Function0<#A1>): #A1 // androidx.compose.ui.util/Trace.traceSync|traceSync(kotlin.String;kotlin.String;kotlin.String;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
+    final inline fun <#A1: kotlin/Any?> withChain(kotlin/String, kotlin/Function1<androidx.compose.ui.util/TraceChainToken, #A1>): #A1 // androidx.compose.ui.util/Trace.withChain|withChain(kotlin.String;kotlin.Function1<androidx.compose.ui.util.TraceChainToken,0:0>){0§<kotlin.Any?>}[0]
+    final inline fun <#A1: kotlin/Any?> withChain(kotlin/String, kotlin/String, kotlin/String, kotlin/Function1<androidx.compose.ui.util/TraceChainToken, #A1>): #A1 // androidx.compose.ui.util/Trace.withChain|withChain(kotlin.String;kotlin.String;kotlin.String;kotlin.Function1<androidx.compose.ui.util.TraceChainToken,0:0>){0§<kotlin.Any?>}[0]
+}
+
+// Targets: [ohos]
+final val androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop // androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop|#static{}androidx_compose_ui_util_Trace$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop // androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop|#static{}androidx_compose_ui_util_TraceChainToken$stableprop[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop_getter(): kotlin/Int // androidx.compose.ui.util/androidx_compose_ui_util_Trace$stableprop_getter|androidx_compose_ui_util_Trace$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop_getter(): kotlin/Int // androidx.compose.ui.util/androidx_compose_ui_util_TraceChainToken$stableprop_getter|androidx_compose_ui_util_TraceChainToken$stableprop_getter(){}[0]

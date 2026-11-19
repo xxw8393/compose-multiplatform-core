@@ -66,6 +66,7 @@ class JetBrainsAndroidXImplPlugin @Inject constructor(
             sourceSet.languageSettings.apiVersion = compatibilityVersion
         }
         project.configureOhosBuildConfig(multiplatformExtension)
+        project.configurePublishedOhosAbi(multiplatformExtension)
         //endregion
 
         // Use the upstream 1.12 parallel graph for redirected target publications.
