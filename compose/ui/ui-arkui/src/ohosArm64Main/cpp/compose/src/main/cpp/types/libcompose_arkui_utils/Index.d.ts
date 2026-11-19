@@ -69,7 +69,7 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
   /* Send a message to Kotlin */
   sendMessage(type: string, message: string): string | null
 
-  /* Get render backend for build time selection, return skia fusion-renderer */
+  /* Get the render backend selected at build time; returns "skia" or "fusion-renderer". */
   getRenderBackend(): string
 
   /* Get render backend for build time selection id：0=skia，1=fusion-renderer */
