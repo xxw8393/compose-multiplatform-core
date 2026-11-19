@@ -66,5 +66,31 @@ export default function localeProviderSystemReadsTest() {
       });
       expect(provider.__locale_getRegion()).assertEqual('US');
     });
+
+    it('preferred language entry region is replaced by the system region setting', 0, () => {
+      // Language English (list entry en-US) + region United Kingdom must resolve to en-GB:
+      // the entry's own region is only the language-variant default.
+      const provider = buildProvider({
+        getSystemLocale: () => 'en-Latn',
+        getSystemLocaleInstance: () => new Intl.Locale('en-Latn'),
+        getAppPreferredLanguage: () => 'default',
+        getPreferredLanguageList: () => ['en-US'],
+        getSystemRegion: () => 'GB',
+      });
+      expect(provider.__locale_getLanguageTag()).assertEqual('en-GB');
+      expect(provider.__locale_getRegion()).assertEqual('GB');
+    });
+
+    it('preferred language entry keeps its script when the region is replaced', 0, () => {
+      const provider = buildProvider({
+        getSystemLocale: () => 'zh-Hans-CN',
+        getSystemLocaleInstance: () => new Intl.Locale('zh-Hans-CN'),
+        getAppPreferredLanguage: () => 'default',
+        getPreferredLanguageList: () => ['zh-Hans-CN'],
+        getSystemRegion: () => 'GB',
+      });
+      expect(provider.__locale_getLanguageTag()).assertEqual('zh-Hans-GB');
+      expect(provider.__locale_getScript()).assertEqual('Hans');
+    });
   });
 }
