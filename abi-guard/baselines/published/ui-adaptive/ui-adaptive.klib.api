@@ -12,7 +12,9 @@
 // limitations under the License.
 //
 // Klib ABI Dump
-// Targets: [ohosArm64, ohosX64]
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Alias: apple => [iosArm64, iosSimulatorArm64]
+// Alias: ohos => [ohosArm64, ohosX64]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
@@ -1213,11 +1215,15 @@ final class androidx.compose.ui.adaptive.grid/GridSpan { // androidx.compose.ui.
 }
 
 final class androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery { // androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery|null[0]
-    constructor <init>(androidx.compose.ui.arkui.mediaquery/MediaQueryManager) // androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery.<init>|<init>(androidx.compose.ui.arkui.mediaquery.MediaQueryManager){}[0]
-
     final fun destroy() // androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery.destroy|destroy(){}[0]
     final fun getListenerCount(): kotlin/Int // androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery.getListenerCount|getListenerCount(){}[0]
     final fun matchMediaSync(kotlin/String): androidx.compose.ui.adaptive.mediaquery/MediaQueryListener // androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery.matchMediaSync|matchMediaSync(kotlin.String){}[0]
+
+    // Targets: [apple]
+    constructor <init>() // androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery.<init>|<init>(){}[0]
+
+    // Targets: [ohos]
+    constructor <init>(androidx.compose.ui.arkui.mediaquery/MediaQueryManager) // androidx.compose.ui.adaptive.mediaquery/PlatformMediaQuery.<init>|<init>(androidx.compose.ui.arkui.mediaquery.MediaQueryManager){}[0]
 }
 
 final class androidx.compose.ui.adaptive.navigation/DpRange { // androidx.compose.ui.adaptive.navigation/DpRange|null[0]
@@ -1371,10 +1377,12 @@ final class androidx.compose.ui.adaptive.share/ShareItem { // androidx.compose.u
 }
 
 final class androidx.compose.ui.adaptive.share/ShareManager { // androidx.compose.ui.adaptive.share/ShareManager|null[0]
-    final fun destroy() // androidx.compose.ui.adaptive.share/ShareManager.destroy|destroy(){}[0]
     final fun isShareAvailable(): kotlin/Boolean // androidx.compose.ui.adaptive.share/ShareManager.isShareAvailable|isShareAvailable(){}[0]
     final suspend fun share(androidx.compose.ui.adaptive.share/ShareItem, androidx.compose.ui.adaptive.share/ShareConfig = ...): androidx.compose.ui.adaptive.share/ShareResult // androidx.compose.ui.adaptive.share/ShareManager.share|share(androidx.compose.ui.adaptive.share.ShareItem;androidx.compose.ui.adaptive.share.ShareConfig){}[0]
     final suspend fun shareMultiple(kotlin.collections/List<androidx.compose.ui.adaptive.share/ShareItem>, androidx.compose.ui.adaptive.share/ShareConfig = ...): androidx.compose.ui.adaptive.share/ShareResult // androidx.compose.ui.adaptive.share/ShareManager.shareMultiple|shareMultiple(kotlin.collections.List<androidx.compose.ui.adaptive.share.ShareItem>;androidx.compose.ui.adaptive.share.ShareConfig){}[0]
+
+    // Targets: [ohos]
+    final fun destroy() // androidx.compose.ui.adaptive.share/ShareManager.destroy|destroy(){}[0]
 }
 
 final class androidx.compose.ui.adaptive.sidebar/ButtonIcons { // androidx.compose.ui.adaptive.sidebar/ButtonIcons|null[0]

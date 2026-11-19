@@ -12,7 +12,9 @@
 // limitations under the License.
 //
 // Klib ABI Dump
-// Targets: [ohosArm64, ohosX64]
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Alias: apple => [iosArm64, iosSimulatorArm64]
+// Alias: ohos => [ohosArm64, ohosX64]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
@@ -115,32 +117,6 @@ abstract interface androidx.compose.ui.text.input/PlatformTextInputService { // 
     open fun notifyFocusedRect(androidx.compose.ui.geometry/Rect) // androidx.compose.ui.text.input/PlatformTextInputService.notifyFocusedRect|notifyFocusedRect(androidx.compose.ui.geometry.Rect){}[0]
     open fun startInput() // androidx.compose.ui.text.input/PlatformTextInputService.startInput|startInput(){}[0]
     open fun updateTextLayoutResult(androidx.compose.ui.text.input/TextFieldValue, androidx.compose.ui.text.input/OffsetMapping, androidx.compose.ui.text/TextLayoutResult, kotlin/Function1<androidx.compose.ui.graphics/Matrix, kotlin/Unit>, androidx.compose.ui.geometry/Rect, androidx.compose.ui.geometry/Rect) // androidx.compose.ui.text.input/PlatformTextInputService.updateTextLayoutResult|updateTextLayoutResult(androidx.compose.ui.text.input.TextFieldValue;androidx.compose.ui.text.input.OffsetMapping;androidx.compose.ui.text.TextLayoutResult;kotlin.Function1<androidx.compose.ui.graphics.Matrix,kotlin.Unit>;androidx.compose.ui.geometry.Rect;androidx.compose.ui.geometry.Rect){}[0]
-}
-
-abstract interface androidx.compose.ui.text.platform/OhosTextPlatformProvider { // androidx.compose.ui.text.platform/OhosTextPlatformProvider|null[0]
-    abstract fun capitalize(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.capitalize|capitalize(kotlin.String;kotlin.String){}[0]
-    abstract fun decapitalize(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.decapitalize|decapitalize(kotlin.String;kotlin.String){}[0]
-    abstract fun formatDateWithPattern(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.formatDateWithPattern|formatDateWithPattern(kotlin.Long;kotlin.String;kotlin.String){}[0]
-    abstract fun formatDateWithSkeleton(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.formatDateWithSkeleton|formatDateWithSkeleton(kotlin.Long;kotlin.String;kotlin.String){}[0]
-    abstract fun getApplicationLanguageTag(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getApplicationLanguageTag|getApplicationLanguageTag(){}[0]
-    abstract fun getDateFirstDayOfWeek(kotlin/String): kotlin/Int // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDateFirstDayOfWeek|getDateFirstDayOfWeek(kotlin.String){}[0]
-    abstract fun getDateShortDatePattern(kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDateShortDatePattern|getDateShortDatePattern(kotlin.String){}[0]
-    abstract fun getDateWeekdayNames(kotlin/String): kotlin.collections/List<kotlin/Pair<kotlin/String, kotlin/String>> // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDateWeekdayNames|getDateWeekdayNames(kotlin.String){}[0]
-    abstract fun getDisplayDensity(): kotlin/Float // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDisplayDensity|getDisplayDensity(){}[0]
-    abstract fun getLanguage(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getLanguage|getLanguage(){}[0]
-    abstract fun getLanguageTag(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getLanguageTag|getLanguageTag(){}[0]
-    abstract fun getPreferredLanguages(): kotlin.collections/List<androidx.compose.ui.text.intl/OhosPlatformLocale> // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getPreferredLanguages|getPreferredLanguages(){}[0]
-    abstract fun getRegion(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getRegion|getRegion(){}[0]
-    abstract fun getScript(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getScript|getScript(){}[0]
-    abstract fun invalidatePlatformCaches() // androidx.compose.ui.text.platform/OhosTextPlatformProvider.invalidatePlatformCaches|invalidatePlatformCaches(){}[0]
-    abstract fun isDate24HourFormat(kotlin/String): kotlin/Boolean // androidx.compose.ui.text.platform/OhosTextPlatformProvider.isDate24HourFormat|isDate24HourFormat(kotlin.String){}[0]
-    abstract fun isRtl(): kotlin/Boolean // androidx.compose.ui.text.platform/OhosTextPlatformProvider.isRtl|isRtl(){}[0]
-    abstract fun isSystemDarkTheme(): kotlin/Boolean // androidx.compose.ui.text.platform/OhosTextPlatformProvider.isSystemDarkTheme|isSystemDarkTheme(){}[0]
-    abstract fun parseDate(kotlin/String, kotlin/String, kotlin/String): kotlin/Long? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.parseDate|parseDate(kotlin.String;kotlin.String;kotlin.String){}[0]
-    abstract fun parseLanguageTag(kotlin/String): androidx.compose.ui.text.intl/OhosPlatformLocale // androidx.compose.ui.text.platform/OhosTextPlatformProvider.parseLanguageTag|parseLanguageTag(kotlin.String){}[0]
-    abstract fun setApplicationLanguageTag(kotlin/String) // androidx.compose.ui.text.platform/OhosTextPlatformProvider.setApplicationLanguageTag|setApplicationLanguageTag(kotlin.String){}[0]
-    abstract fun toLowerCase(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.toLowerCase|toLowerCase(kotlin.String;kotlin.String){}[0]
-    abstract fun toUpperCase(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.toUpperCase|toUpperCase(kotlin.String;kotlin.String){}[0]
 }
 
 abstract interface androidx.compose.ui.text/ParagraphIntrinsics { // androidx.compose.ui.text/ParagraphIntrinsics|null[0]
@@ -585,13 +561,10 @@ final class androidx.compose.ui.text.input/TransformedText { // androidx.compose
 }
 
 final class androidx.compose.ui.text.intl/Locale { // androidx.compose.ui.text.intl/Locale|null[0]
-    constructor <init>(androidx.compose.ui.text.intl/OhosPlatformLocale) // androidx.compose.ui.text.intl/Locale.<init>|<init>(androidx.compose.ui.text.intl.OhosPlatformLocale){}[0]
     constructor <init>(kotlin/String) // androidx.compose.ui.text.intl/Locale.<init>|<init>(kotlin.String){}[0]
 
     final val language // androidx.compose.ui.text.intl/Locale.language|{}language[0]
         final fun <get-language>(): kotlin/String // androidx.compose.ui.text.intl/Locale.language.<get-language>|<get-language>(){}[0]
-    final val platformLocale // androidx.compose.ui.text.intl/Locale.platformLocale|{}platformLocale[0]
-        final fun <get-platformLocale>(): androidx.compose.ui.text.intl/OhosPlatformLocale // androidx.compose.ui.text.intl/Locale.platformLocale.<get-platformLocale>|<get-platformLocale>(){}[0]
     final val region // androidx.compose.ui.text.intl/Locale.region|{}region[0]
         final fun <get-region>(): kotlin/String // androidx.compose.ui.text.intl/Locale.region.<get-region>|<get-region>(){}[0]
     final val script // androidx.compose.ui.text.intl/Locale.script|{}script[0]
@@ -606,6 +579,13 @@ final class androidx.compose.ui.text.intl/Locale { // androidx.compose.ui.text.i
         final val current // androidx.compose.ui.text.intl/Locale.Companion.current|{}current[0]
             final fun <get-current>(): androidx.compose.ui.text.intl/Locale // androidx.compose.ui.text.intl/Locale.Companion.current.<get-current>|<get-current>(){}[0]
     }
+
+    // Targets: [ohos]
+    constructor <init>(androidx.compose.ui.text.intl/OhosPlatformLocale) // androidx.compose.ui.text.intl/Locale.<init>|<init>(androidx.compose.ui.text.intl.OhosPlatformLocale){}[0]
+
+    // Targets: [ohos]
+    final val platformLocale // androidx.compose.ui.text.intl/Locale.platformLocale|{}platformLocale[0]
+        final fun <get-platformLocale>(): androidx.compose.ui.text.intl/OhosPlatformLocale // androidx.compose.ui.text.intl/Locale.platformLocale.<get-platformLocale>|<get-platformLocale>(){}[0]
 }
 
 final class androidx.compose.ui.text.intl/LocaleList : kotlin.collections/Collection<androidx.compose.ui.text.intl/Locale> { // androidx.compose.ui.text.intl/LocaleList|null[0]
@@ -633,36 +613,6 @@ final class androidx.compose.ui.text.intl/LocaleList : kotlin.collections/Collec
         final val current // androidx.compose.ui.text.intl/LocaleList.Companion.current|{}current[0]
             final fun <get-current>(): androidx.compose.ui.text.intl/LocaleList // androidx.compose.ui.text.intl/LocaleList.Companion.current.<get-current>|<get-current>(){}[0]
     }
-}
-
-final class androidx.compose.ui.text.intl/OhosPlatformLocale { // androidx.compose.ui.text.intl/OhosPlatformLocale|null[0]
-    constructor <init>(kotlin/String, kotlin/String, kotlin/String, kotlin/String, kotlin/Boolean) // androidx.compose.ui.text.intl/OhosPlatformLocale.<init>|<init>(kotlin.String;kotlin.String;kotlin.String;kotlin.String;kotlin.Boolean){}[0]
-
-    final val isRtl // androidx.compose.ui.text.intl/OhosPlatformLocale.isRtl|{}isRtl[0]
-        final fun <get-isRtl>(): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.isRtl.<get-isRtl>|<get-isRtl>(){}[0]
-    final val language // androidx.compose.ui.text.intl/OhosPlatformLocale.language|{}language[0]
-        final fun <get-language>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.language.<get-language>|<get-language>(){}[0]
-    final val languageTag // androidx.compose.ui.text.intl/OhosPlatformLocale.languageTag|{}languageTag[0]
-        final fun <get-languageTag>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.languageTag.<get-languageTag>|<get-languageTag>(){}[0]
-    final val region // androidx.compose.ui.text.intl/OhosPlatformLocale.region|{}region[0]
-        final fun <get-region>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.region.<get-region>|<get-region>(){}[0]
-    final val script // androidx.compose.ui.text.intl/OhosPlatformLocale.script|{}script[0]
-        final fun <get-script>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.script.<get-script>|<get-script>(){}[0]
-
-    final fun component1(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component1|component1(){}[0]
-    final fun component2(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component2|component2(){}[0]
-    final fun component3(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component3|component3(){}[0]
-    final fun component4(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component4|component4(){}[0]
-    final fun component5(): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.component5|component5(){}[0]
-    final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., kotlin/Boolean = ...): androidx.compose.ui.text.intl/OhosPlatformLocale // androidx.compose.ui.text.intl/OhosPlatformLocale.copy|copy(kotlin.String;kotlin.String;kotlin.String;kotlin.String;kotlin.Boolean){}[0]
-    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.equals|equals(kotlin.Any?){}[0]
-    final fun getLanguage(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getLanguage|getLanguage(){}[0]
-    final fun getLanguageTag(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getLanguageTag|getLanguageTag(){}[0]
-    final fun getRegion(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getRegion|getRegion(){}[0]
-    final fun getScript(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getScript|getScript(){}[0]
-    final fun hashCode(): kotlin/Int // androidx.compose.ui.text.intl/OhosPlatformLocale.hashCode|hashCode(){}[0]
-    final fun isRtl(): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.isRtl|isRtl(){}[0]
-    final fun toString(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.toString|toString(){}[0]
 }
 
 final class androidx.compose.ui.text.platform/FontLoadResult { // androidx.compose.ui.text.platform/FontLoadResult|null[0]
@@ -1861,37 +1811,6 @@ final object androidx.compose.ui.text.font/FontVariation { // androidx.compose.u
     }
 }
 
-final object androidx.compose.ui.text.font/OHOSResolveInterceptor : androidx.compose.ui.text.font/PlatformResolveInterceptor { // androidx.compose.ui.text.font/OHOSResolveInterceptor|null[0]
-    final var fontWeightScale // androidx.compose.ui.text.font/OHOSResolveInterceptor.fontWeightScale|{}fontWeightScale[0]
-        final fun <get-fontWeightScale>(): kotlin/Float // androidx.compose.ui.text.font/OHOSResolveInterceptor.fontWeightScale.<get-fontWeightScale>|<get-fontWeightScale>(){}[0]
-        final fun <set-fontWeightScale>(kotlin/Float) // androidx.compose.ui.text.font/OHOSResolveInterceptor.fontWeightScale.<set-fontWeightScale>|<set-fontWeightScale>(kotlin.Float){}[0]
-
-    final fun interceptFontFamily(androidx.compose.ui.text.font/FontFamily?): androidx.compose.ui.text.font/FontFamily? // androidx.compose.ui.text.font/OHOSResolveInterceptor.interceptFontFamily|interceptFontFamily(androidx.compose.ui.text.font.FontFamily?){}[0]
-    final fun interceptFontWeight(androidx.compose.ui.text.font/FontWeight): androidx.compose.ui.text.font/FontWeight // androidx.compose.ui.text.font/OHOSResolveInterceptor.interceptFontWeight|interceptFontWeight(androidx.compose.ui.text.font.FontWeight){}[0]
-}
-
-final object androidx.compose.ui.text.platform/OhosAppLocaleHolder { // androidx.compose.ui.text.platform/OhosAppLocaleHolder|null[0]
-    final val localeState // androidx.compose.ui.text.platform/OhosAppLocaleHolder.localeState|{}localeState[0]
-        final fun <get-localeState>(): androidx.compose.runtime/MutableState<androidx.compose.ui.text.intl/Locale> // androidx.compose.ui.text.platform/OhosAppLocaleHolder.localeState.<get-localeState>|<get-localeState>(){}[0]
-}
-
-final object androidx.compose.ui.text.platform/OhosLocaleDateTables { // androidx.compose.ui.text.platform/OhosLocaleDateTables|null[0]
-    final fun canFormatSkeletonLocally(kotlin/String, kotlin/String): kotlin/Boolean // androidx.compose.ui.text.platform/OhosLocaleDateTables.canFormatSkeletonLocally|canFormatSkeletonLocally(kotlin.String;kotlin.String){}[0]
-    final fun firstDayOfWeek(kotlin/String): kotlin/Int // androidx.compose.ui.text.platform/OhosLocaleDateTables.firstDayOfWeek|firstDayOfWeek(kotlin.String){}[0]
-    final fun formatWithPattern(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosLocaleDateTables.formatWithPattern|formatWithPattern(kotlin.Long;kotlin.String;kotlin.String){}[0]
-    final fun formatWithSkeleton(kotlin/Long, kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosLocaleDateTables.formatWithSkeleton|formatWithSkeleton(kotlin.Long;kotlin.String;kotlin.String){}[0]
-    final fun formatWithSkeletonLocal(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosLocaleDateTables.formatWithSkeletonLocal|formatWithSkeletonLocal(kotlin.Long;kotlin.String;kotlin.String){}[0]
-    final fun is24HourFormat(kotlin/String): kotlin/Boolean // androidx.compose.ui.text.platform/OhosLocaleDateTables.is24HourFormat|is24HourFormat(kotlin.String){}[0]
-    final fun parseDate(kotlin/String, kotlin/String, kotlin/String): kotlin/Long? // androidx.compose.ui.text.platform/OhosLocaleDateTables.parseDate|parseDate(kotlin.String;kotlin.String;kotlin.String){}[0]
-    final fun shortDatePattern(kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosLocaleDateTables.shortDatePattern|shortDatePattern(kotlin.String){}[0]
-    final fun weekdayNames(kotlin/String): kotlin.collections/List<kotlin/Pair<kotlin/String, kotlin/String>> // androidx.compose.ui.text.platform/OhosLocaleDateTables.weekdayNames|weekdayNames(kotlin.String){}[0]
-}
-
-final object androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry { // androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry|null[0]
-    final fun getTextPlatformProvider(): androidx.compose.ui.text.platform/OhosTextPlatformProvider? // androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry.getTextPlatformProvider|getTextPlatformProvider(){}[0]
-    final fun registerTextPlatformProvider(androidx.compose.ui.text.platform/OhosTextPlatformProvider) // androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry.registerTextPlatformProvider|registerTextPlatformProvider(androidx.compose.ui.text.platform.OhosTextPlatformProvider){}[0]
-}
-
 final object androidx.compose.ui.text.platform/TextPlatformFontCache { // androidx.compose.ui.text.platform/TextPlatformFontCache|null[0]
     final fun clearFontLoadCaches() // androidx.compose.ui.text.platform/TextPlatformFontCache.clearFontLoadCaches|clearFontLoadCaches(){}[0]
     final fun clearGlobalTypefaceCache() // androidx.compose.ui.text.platform/TextPlatformFontCache.clearGlobalTypefaceCache|clearGlobalTypefaceCache(){}[0]
@@ -1938,7 +1857,6 @@ final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_FontVariat
 final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_FontWeight$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_FontWeight$stableprop|#static{}androidx_compose_ui_text_font_FontWeight$stableprop[0]
 final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_GenericFontFamily$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_GenericFontFamily$stableprop|#static{}androidx_compose_ui_text_font_GenericFontFamily$stableprop[0]
 final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_LoadedFontFamily$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_LoadedFontFamily$stableprop|#static{}androidx_compose_ui_text_font_LoadedFontFamily$stableprop[0]
-final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop|#static{}androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop[0]
 final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_ResourceFont$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_ResourceFont$stableprop|#static{}androidx_compose_ui_text_font_ResourceFont$stableprop[0]
 final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_SystemFontFamily$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_SystemFontFamily$stableprop|#static{}androidx_compose_ui_text_font_SystemFontFamily$stableprop[0]
 final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_TypefaceResult_Async$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_TypefaceResult_Async$stableprop|#static{}androidx_compose_ui_text_font_TypefaceResult_Async$stableprop[0]
@@ -1965,17 +1883,10 @@ final val androidx.compose.ui.text.input/androidx_compose_ui_text_input_TextInpu
 final val androidx.compose.ui.text.input/androidx_compose_ui_text_input_TransformedText$stableprop // androidx.compose.ui.text.input/androidx_compose_ui_text_input_TransformedText$stableprop|#static{}androidx_compose_ui_text_input_TransformedText$stableprop[0]
 final val androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_Locale$stableprop // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_Locale$stableprop|#static{}androidx_compose_ui_text_intl_Locale$stableprop[0]
 final val androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_LocaleList$stableprop // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_LocaleList$stableprop|#static{}androidx_compose_ui_text_intl_LocaleList$stableprop[0]
-final val androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop|#static{}androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop[0]
 final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop|#static{}androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop[0]
 final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop|#static{}androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop[0]
-final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop|#static{}androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop[0]
 final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoadResult$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoadResult$stableprop|#static{}androidx_compose_ui_text_platform_FontLoadResult$stableprop[0]
 final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoader$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoader$stableprop|#static{}androidx_compose_ui_text_platform_FontLoader$stableprop[0]
-final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop|#static{}androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop[0]
-final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop|#static{}androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop[0]
-final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop|#static{}androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop[0]
-final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop|#static{}androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop[0]
-final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop|#static{}androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop[0]
 final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_EndPlaceholder$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_EndPlaceholder$stableprop|#static{}androidx_compose_ui_text_platform_ParagraphBuilder_Cut_EndPlaceholder$stableprop[0]
 final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_PutPlaceholder$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_PutPlaceholder$stableprop|#static{}androidx_compose_ui_text_platform_ParagraphBuilder_Cut_PutPlaceholder$stableprop[0]
 final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_StyleAdd$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_StyleAdd$stableprop|#static{}androidx_compose_ui_text_platform_ParagraphBuilder_Cut_StyleAdd$stableprop[0]
@@ -2069,7 +1980,6 @@ final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_FontVariat
 final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_FontWeight$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_FontWeight$stableprop_getter|androidx_compose_ui_text_font_FontWeight$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_GenericFontFamily$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_GenericFontFamily$stableprop_getter|androidx_compose_ui_text_font_GenericFontFamily$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_LoadedFontFamily$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_LoadedFontFamily$stableprop_getter|androidx_compose_ui_text_font_LoadedFontFamily$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop_getter|androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_ResourceFont$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_ResourceFont$stableprop_getter|androidx_compose_ui_text_font_ResourceFont$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_SystemFontFamily$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_SystemFontFamily$stableprop_getter|androidx_compose_ui_text_font_SystemFontFamily$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_TypefaceResult_Async$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_TypefaceResult_Async$stableprop_getter|androidx_compose_ui_text_font_TypefaceResult_Async$stableprop_getter(){}[0]
@@ -2098,20 +2008,13 @@ final fun androidx.compose.ui.text.input/androidx_compose_ui_text_input_TextInpu
 final fun androidx.compose.ui.text.input/androidx_compose_ui_text_input_TransformedText$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.input/androidx_compose_ui_text_input_TransformedText$stableprop_getter|androidx_compose_ui_text_input_TransformedText$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_Locale$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_Locale$stableprop_getter|androidx_compose_ui_text_intl_Locale$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_LocaleList$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_LocaleList$stableprop_getter|androidx_compose_ui_text_intl_LocaleList$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop_getter|androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/Font(kotlin/String, kotlin/ByteArray, androidx.compose.ui.text.font/FontWeight = ..., androidx.compose.ui.text.font/FontStyle = ..., androidx.compose.ui.text.font/FontVariation.Settings = ...): androidx.compose.ui.text.font/Font // androidx.compose.ui.text.platform/Font|Font(kotlin.String;kotlin.ByteArray;androidx.compose.ui.text.font.FontWeight;androidx.compose.ui.text.font.FontStyle;androidx.compose.ui.text.font.FontVariation.Settings){}[0]
 final fun androidx.compose.ui.text.platform/Font(kotlin/String, kotlin/Function0<kotlin/ByteArray>, androidx.compose.ui.text.font/FontWeight = ..., androidx.compose.ui.text.font/FontStyle = ..., androidx.compose.ui.text.font/FontVariation.Settings = ...): androidx.compose.ui.text.font/Font // androidx.compose.ui.text.platform/Font|Font(kotlin.String;kotlin.Function0<kotlin.ByteArray>;androidx.compose.ui.text.font.FontWeight;androidx.compose.ui.text.font.FontStyle;androidx.compose.ui.text.font.FontVariation.Settings){}[0]
 final fun androidx.compose.ui.text.platform/Typeface(org.jetbrains.skia/Typeface, kotlin/String? = ...): androidx.compose.ui.text.font/Typeface // androidx.compose.ui.text.platform/Typeface|Typeface(org.jetbrains.skia.Typeface;kotlin.String?){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop_getter|androidx_compose_ui_text_platform_ComputedStyle_Immutable$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop_getter|androidx_compose_ui_text_platform_ComputedStyle_Mutable$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop_getter|androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoadResult$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoadResult$stableprop_getter|androidx_compose_ui_text_platform_FontLoadResult$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoader$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_FontLoader$stableprop_getter|androidx_compose_ui_text_platform_FontLoader$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop_getter|androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop_getter|androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop_getter|androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop_getter|androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop_getter(){}[0]
-final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop_getter|androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_EndPlaceholder$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_EndPlaceholder$stableprop_getter|androidx_compose_ui_text_platform_ParagraphBuilder_Cut_EndPlaceholder$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_PutPlaceholder$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_PutPlaceholder$stableprop_getter|androidx_compose_ui_text_platform_ParagraphBuilder_Cut_PutPlaceholder$stableprop_getter(){}[0]
 final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_StyleAdd$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_ParagraphBuilder_Cut_StyleAdd$stableprop_getter|androidx_compose_ui_text_platform_ParagraphBuilder_Cut_StyleAdd$stableprop_getter(){}[0]
@@ -2192,3 +2095,153 @@ final inline fun <#A: kotlin/Any> (androidx.compose.ui.text/AnnotatedString.Buil
 final inline fun <#A: kotlin/Any> (androidx.compose.ui.text/AnnotatedString.Builder).androidx.compose.ui.text/withStyle(androidx.compose.ui.text/SpanStyle, kotlin/Function1<androidx.compose.ui.text/AnnotatedString.Builder, #A>): #A // androidx.compose.ui.text/withStyle|withStyle@androidx.compose.ui.text.AnnotatedString.Builder(androidx.compose.ui.text.SpanStyle;kotlin.Function1<androidx.compose.ui.text.AnnotatedString.Builder,0:0>){0§<kotlin.Any>}[0]
 final inline fun <#A: kotlin/Any?> androidx.compose.ui.text.platform/synchronized(androidx.compose.ui.text.platform/SynchronizedObject, kotlin/Function0<#A>): #A // androidx.compose.ui.text.platform/synchronized|synchronized(androidx.compose.ui.text.platform.SynchronizedObject;kotlin.Function0<0:0>){0§<kotlin.Any?>}[0]
 final inline fun androidx.compose.ui.text/buildAnnotatedString(kotlin/Function1<androidx.compose.ui.text/AnnotatedString.Builder, kotlin/Unit>): androidx.compose.ui.text/AnnotatedString // androidx.compose.ui.text/buildAnnotatedString|buildAnnotatedString(kotlin.Function1<androidx.compose.ui.text.AnnotatedString.Builder,kotlin.Unit>){}[0]
+
+// Targets: [apple]
+final val androidx.compose.ui.text.input/androidx_compose_ui_text_input_PlatformImeOptionsConfiguration$stableprop // androidx.compose.ui.text.input/androidx_compose_ui_text_input_PlatformImeOptionsConfiguration$stableprop|#static{}androidx_compose_ui_text_input_PlatformImeOptionsConfiguration$stableprop[0]
+
+// Targets: [apple]
+final fun (platform.Foundation/NSLocale).androidx.compose.ui.text.intl/toComposeLocale(): androidx.compose.ui.text.intl/Locale // androidx.compose.ui.text.intl/toComposeLocale|toComposeLocale@platform.Foundation.NSLocale(){}[0]
+
+// Targets: [apple]
+final fun androidx.compose.ui.text.input/androidx_compose_ui_text_input_PlatformImeOptionsConfiguration$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.input/androidx_compose_ui_text_input_PlatformImeOptionsConfiguration$stableprop_getter|androidx_compose_ui_text_input_PlatformImeOptionsConfiguration$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+abstract interface androidx.compose.ui.text.platform/OhosTextPlatformProvider { // androidx.compose.ui.text.platform/OhosTextPlatformProvider|null[0]
+    abstract fun capitalize(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.capitalize|capitalize(kotlin.String;kotlin.String){}[0]
+    abstract fun decapitalize(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.decapitalize|decapitalize(kotlin.String;kotlin.String){}[0]
+    abstract fun formatDateWithPattern(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.formatDateWithPattern|formatDateWithPattern(kotlin.Long;kotlin.String;kotlin.String){}[0]
+    abstract fun formatDateWithSkeleton(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.formatDateWithSkeleton|formatDateWithSkeleton(kotlin.Long;kotlin.String;kotlin.String){}[0]
+    abstract fun getApplicationLanguageTag(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getApplicationLanguageTag|getApplicationLanguageTag(){}[0]
+    abstract fun getDateFirstDayOfWeek(kotlin/String): kotlin/Int // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDateFirstDayOfWeek|getDateFirstDayOfWeek(kotlin.String){}[0]
+    abstract fun getDateShortDatePattern(kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDateShortDatePattern|getDateShortDatePattern(kotlin.String){}[0]
+    abstract fun getDateWeekdayNames(kotlin/String): kotlin.collections/List<kotlin/Pair<kotlin/String, kotlin/String>> // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDateWeekdayNames|getDateWeekdayNames(kotlin.String){}[0]
+    abstract fun getDisplayDensity(): kotlin/Float // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getDisplayDensity|getDisplayDensity(){}[0]
+    abstract fun getLanguage(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getLanguage|getLanguage(){}[0]
+    abstract fun getLanguageTag(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getLanguageTag|getLanguageTag(){}[0]
+    abstract fun getPreferredLanguages(): kotlin.collections/List<androidx.compose.ui.text.intl/OhosPlatformLocale> // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getPreferredLanguages|getPreferredLanguages(){}[0]
+    abstract fun getRegion(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getRegion|getRegion(){}[0]
+    abstract fun getScript(): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.getScript|getScript(){}[0]
+    abstract fun invalidatePlatformCaches() // androidx.compose.ui.text.platform/OhosTextPlatformProvider.invalidatePlatformCaches|invalidatePlatformCaches(){}[0]
+    abstract fun isDate24HourFormat(kotlin/String): kotlin/Boolean // androidx.compose.ui.text.platform/OhosTextPlatformProvider.isDate24HourFormat|isDate24HourFormat(kotlin.String){}[0]
+    abstract fun isRtl(): kotlin/Boolean // androidx.compose.ui.text.platform/OhosTextPlatformProvider.isRtl|isRtl(){}[0]
+    abstract fun isSystemDarkTheme(): kotlin/Boolean // androidx.compose.ui.text.platform/OhosTextPlatformProvider.isSystemDarkTheme|isSystemDarkTheme(){}[0]
+    abstract fun parseDate(kotlin/String, kotlin/String, kotlin/String): kotlin/Long? // androidx.compose.ui.text.platform/OhosTextPlatformProvider.parseDate|parseDate(kotlin.String;kotlin.String;kotlin.String){}[0]
+    abstract fun parseLanguageTag(kotlin/String): androidx.compose.ui.text.intl/OhosPlatformLocale // androidx.compose.ui.text.platform/OhosTextPlatformProvider.parseLanguageTag|parseLanguageTag(kotlin.String){}[0]
+    abstract fun setApplicationLanguageTag(kotlin/String) // androidx.compose.ui.text.platform/OhosTextPlatformProvider.setApplicationLanguageTag|setApplicationLanguageTag(kotlin.String){}[0]
+    abstract fun toLowerCase(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.toLowerCase|toLowerCase(kotlin.String;kotlin.String){}[0]
+    abstract fun toUpperCase(kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosTextPlatformProvider.toUpperCase|toUpperCase(kotlin.String;kotlin.String){}[0]
+}
+
+// Targets: [ohos]
+final class androidx.compose.ui.text.intl/OhosPlatformLocale { // androidx.compose.ui.text.intl/OhosPlatformLocale|null[0]
+    constructor <init>(kotlin/String, kotlin/String, kotlin/String, kotlin/String, kotlin/Boolean) // androidx.compose.ui.text.intl/OhosPlatformLocale.<init>|<init>(kotlin.String;kotlin.String;kotlin.String;kotlin.String;kotlin.Boolean){}[0]
+
+    final val isRtl // androidx.compose.ui.text.intl/OhosPlatformLocale.isRtl|{}isRtl[0]
+        final fun <get-isRtl>(): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.isRtl.<get-isRtl>|<get-isRtl>(){}[0]
+    final val language // androidx.compose.ui.text.intl/OhosPlatformLocale.language|{}language[0]
+        final fun <get-language>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.language.<get-language>|<get-language>(){}[0]
+    final val languageTag // androidx.compose.ui.text.intl/OhosPlatformLocale.languageTag|{}languageTag[0]
+        final fun <get-languageTag>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.languageTag.<get-languageTag>|<get-languageTag>(){}[0]
+    final val region // androidx.compose.ui.text.intl/OhosPlatformLocale.region|{}region[0]
+        final fun <get-region>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.region.<get-region>|<get-region>(){}[0]
+    final val script // androidx.compose.ui.text.intl/OhosPlatformLocale.script|{}script[0]
+        final fun <get-script>(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.script.<get-script>|<get-script>(){}[0]
+
+    final fun component1(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component1|component1(){}[0]
+    final fun component2(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component2|component2(){}[0]
+    final fun component3(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component3|component3(){}[0]
+    final fun component4(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.component4|component4(){}[0]
+    final fun component5(): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.component5|component5(){}[0]
+    final fun copy(kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., kotlin/String = ..., kotlin/Boolean = ...): androidx.compose.ui.text.intl/OhosPlatformLocale // androidx.compose.ui.text.intl/OhosPlatformLocale.copy|copy(kotlin.String;kotlin.String;kotlin.String;kotlin.String;kotlin.Boolean){}[0]
+    final fun equals(kotlin/Any?): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.equals|equals(kotlin.Any?){}[0]
+    final fun getLanguage(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getLanguage|getLanguage(){}[0]
+    final fun getLanguageTag(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getLanguageTag|getLanguageTag(){}[0]
+    final fun getRegion(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getRegion|getRegion(){}[0]
+    final fun getScript(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.getScript|getScript(){}[0]
+    final fun hashCode(): kotlin/Int // androidx.compose.ui.text.intl/OhosPlatformLocale.hashCode|hashCode(){}[0]
+    final fun isRtl(): kotlin/Boolean // androidx.compose.ui.text.intl/OhosPlatformLocale.isRtl|isRtl(){}[0]
+    final fun toString(): kotlin/String // androidx.compose.ui.text.intl/OhosPlatformLocale.toString|toString(){}[0]
+}
+
+// Targets: [ohos]
+final object androidx.compose.ui.text.font/OHOSResolveInterceptor : androidx.compose.ui.text.font/PlatformResolveInterceptor { // androidx.compose.ui.text.font/OHOSResolveInterceptor|null[0]
+    final var fontWeightScale // androidx.compose.ui.text.font/OHOSResolveInterceptor.fontWeightScale|{}fontWeightScale[0]
+        final fun <get-fontWeightScale>(): kotlin/Float // androidx.compose.ui.text.font/OHOSResolveInterceptor.fontWeightScale.<get-fontWeightScale>|<get-fontWeightScale>(){}[0]
+        final fun <set-fontWeightScale>(kotlin/Float) // androidx.compose.ui.text.font/OHOSResolveInterceptor.fontWeightScale.<set-fontWeightScale>|<set-fontWeightScale>(kotlin.Float){}[0]
+
+    final fun interceptFontFamily(androidx.compose.ui.text.font/FontFamily?): androidx.compose.ui.text.font/FontFamily? // androidx.compose.ui.text.font/OHOSResolveInterceptor.interceptFontFamily|interceptFontFamily(androidx.compose.ui.text.font.FontFamily?){}[0]
+    final fun interceptFontWeight(androidx.compose.ui.text.font/FontWeight): androidx.compose.ui.text.font/FontWeight // androidx.compose.ui.text.font/OHOSResolveInterceptor.interceptFontWeight|interceptFontWeight(androidx.compose.ui.text.font.FontWeight){}[0]
+}
+
+// Targets: [ohos]
+final object androidx.compose.ui.text.platform/OhosAppLocaleHolder { // androidx.compose.ui.text.platform/OhosAppLocaleHolder|null[0]
+    final val localeState // androidx.compose.ui.text.platform/OhosAppLocaleHolder.localeState|{}localeState[0]
+        final fun <get-localeState>(): androidx.compose.runtime/MutableState<androidx.compose.ui.text.intl/Locale> // androidx.compose.ui.text.platform/OhosAppLocaleHolder.localeState.<get-localeState>|<get-localeState>(){}[0]
+}
+
+// Targets: [ohos]
+final object androidx.compose.ui.text.platform/OhosLocaleDateTables { // androidx.compose.ui.text.platform/OhosLocaleDateTables|null[0]
+    final fun canFormatSkeletonLocally(kotlin/String, kotlin/String): kotlin/Boolean // androidx.compose.ui.text.platform/OhosLocaleDateTables.canFormatSkeletonLocally|canFormatSkeletonLocally(kotlin.String;kotlin.String){}[0]
+    final fun firstDayOfWeek(kotlin/String): kotlin/Int // androidx.compose.ui.text.platform/OhosLocaleDateTables.firstDayOfWeek|firstDayOfWeek(kotlin.String){}[0]
+    final fun formatWithPattern(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosLocaleDateTables.formatWithPattern|formatWithPattern(kotlin.Long;kotlin.String;kotlin.String){}[0]
+    final fun formatWithSkeleton(kotlin/Long, kotlin/String, kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosLocaleDateTables.formatWithSkeleton|formatWithSkeleton(kotlin.Long;kotlin.String;kotlin.String){}[0]
+    final fun formatWithSkeletonLocal(kotlin/Long, kotlin/String, kotlin/String): kotlin/String? // androidx.compose.ui.text.platform/OhosLocaleDateTables.formatWithSkeletonLocal|formatWithSkeletonLocal(kotlin.Long;kotlin.String;kotlin.String){}[0]
+    final fun is24HourFormat(kotlin/String): kotlin/Boolean // androidx.compose.ui.text.platform/OhosLocaleDateTables.is24HourFormat|is24HourFormat(kotlin.String){}[0]
+    final fun parseDate(kotlin/String, kotlin/String, kotlin/String): kotlin/Long? // androidx.compose.ui.text.platform/OhosLocaleDateTables.parseDate|parseDate(kotlin.String;kotlin.String;kotlin.String){}[0]
+    final fun shortDatePattern(kotlin/String): kotlin/String // androidx.compose.ui.text.platform/OhosLocaleDateTables.shortDatePattern|shortDatePattern(kotlin.String){}[0]
+    final fun weekdayNames(kotlin/String): kotlin.collections/List<kotlin/Pair<kotlin/String, kotlin/String>> // androidx.compose.ui.text.platform/OhosLocaleDateTables.weekdayNames|weekdayNames(kotlin.String){}[0]
+}
+
+// Targets: [ohos]
+final object androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry { // androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry|null[0]
+    final fun getTextPlatformProvider(): androidx.compose.ui.text.platform/OhosTextPlatformProvider? // androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry.getTextPlatformProvider|getTextPlatformProvider(){}[0]
+    final fun registerTextPlatformProvider(androidx.compose.ui.text.platform/OhosTextPlatformProvider) // androidx.compose.ui.text.platform/OhosTextPlatformProviderRegistry.registerTextPlatformProvider|registerTextPlatformProvider(androidx.compose.ui.text.platform.OhosTextPlatformProvider){}[0]
+}
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop // androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop|#static{}androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop|#static{}androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop|#static{}androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop|#static{}androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop|#static{}androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop|#static{}androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop|#static{}androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop|#static{}androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.font/androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop_getter|androidx_compose_ui_text_font_OHOSResolveInterceptor$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.intl/androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop_getter|androidx_compose_ui_text_intl_OhosPlatformLocale$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop_getter|androidx_compose_ui_text_platform_DefaultLoadedFontTypefaceLoader$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop_getter|androidx_compose_ui_text_platform_LoadedFontTypefaceLoaders$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop_getter|androidx_compose_ui_text_platform_OhosAppLocaleHolder$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop_getter|androidx_compose_ui_text_platform_OhosFontCacheConfig$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop_getter|androidx_compose_ui_text_platform_OhosLocaleDateTables$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop_getter(): kotlin/Int // androidx.compose.ui.text.platform/androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop_getter|androidx_compose_ui_text_platform_OhosTextPlatformProviderRegistry$stableprop_getter(){}[0]

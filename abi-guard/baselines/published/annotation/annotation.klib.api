@@ -12,21 +12,25 @@
 // limitations under the License.
 //
 // Klib ABI Dump
-// Targets: [ohosArm64, ohosX64]
+// Targets: [iosArm64, iosSimulatorArm64, ohosArm64, ohosX64]
+// Alias: ohos => [ohosArm64, ohosX64]
 // Rendering settings:
 // - Signature version: 2
 // - Show manifest properties: true
 // - Show declarations: true
 
 // Library unique name: <org.jetbrains.compose.annotation-internal:annotation>
+// Targets: [ohos]
 open annotation class androidx.annotation/AnyThread : kotlin/Annotation { // androidx.annotation/AnyThread|null[0]
     constructor <init>() // androidx.annotation/AnyThread.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/CallSuper : kotlin/Annotation { // androidx.annotation/CallSuper|null[0]
     constructor <init>() // androidx.annotation/CallSuper.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/CheckResult : kotlin/Annotation { // androidx.annotation/CheckResult|null[0]
     constructor <init>(kotlin/String = ...) // androidx.annotation/CheckResult.<init>|<init>(kotlin.String){}[0]
 
@@ -34,14 +38,17 @@ open annotation class androidx.annotation/CheckResult : kotlin/Annotation { // a
         final fun <get-suggest>(): kotlin/String // androidx.annotation/CheckResult.suggest.<get-suggest>|<get-suggest>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/ColorInt : kotlin/Annotation { // androidx.annotation/ColorInt|null[0]
     constructor <init>() // androidx.annotation/ColorInt.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/ColorLong : kotlin/Annotation { // androidx.annotation/ColorLong|null[0]
     constructor <init>() // androidx.annotation/ColorLong.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/Discouraged : kotlin/Annotation { // androidx.annotation/Discouraged|null[0]
     constructor <init>(kotlin/String) // androidx.annotation/Discouraged.<init>|<init>(kotlin.String){}[0]
 
@@ -49,10 +56,12 @@ open annotation class androidx.annotation/Discouraged : kotlin/Annotation { // a
         final fun <get-message>(): kotlin/String // androidx.annotation/Discouraged.message.<get-message>|<get-message>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/EmptySuper : kotlin/Annotation { // androidx.annotation/EmptySuper|null[0]
     constructor <init>() // androidx.annotation/EmptySuper.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/FloatRange : kotlin/Annotation { // androidx.annotation/FloatRange|null[0]
     constructor <init>(kotlin/Double = ..., kotlin/Double = ..., kotlin/Boolean = ..., kotlin/Boolean = ...) // androidx.annotation/FloatRange.<init>|<init>(kotlin.Double;kotlin.Double;kotlin.Boolean;kotlin.Boolean){}[0]
 
@@ -66,6 +75,7 @@ open annotation class androidx.annotation/FloatRange : kotlin/Annotation { // an
         final fun <get-toInclusive>(): kotlin/Boolean // androidx.annotation/FloatRange.toInclusive.<get-toInclusive>|<get-toInclusive>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/GuardedBy : kotlin/Annotation { // androidx.annotation/GuardedBy|null[0]
     constructor <init>(kotlin/String) // androidx.annotation/GuardedBy.<init>|<init>(kotlin.String){}[0]
 
@@ -73,6 +83,7 @@ open annotation class androidx.annotation/GuardedBy : kotlin/Annotation { // and
         final fun <get-value>(): kotlin/String // androidx.annotation/GuardedBy.value.<get-value>|<get-value>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/IntDef : kotlin/Annotation { // androidx.annotation/IntDef|null[0]
     constructor <init>(kotlin/IntArray... = ..., kotlin/Boolean = ..., kotlin/Boolean = ...) // androidx.annotation/IntDef.<init>|<init>(kotlin.IntArray...;kotlin.Boolean;kotlin.Boolean){}[0]
 
@@ -84,6 +95,7 @@ open annotation class androidx.annotation/IntDef : kotlin/Annotation { // androi
         final fun <get-value>(): kotlin/IntArray // androidx.annotation/IntDef.value.<get-value>|<get-value>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/IntRange : kotlin/Annotation { // androidx.annotation/IntRange|null[0]
     constructor <init>(kotlin/Long = ..., kotlin/Long = ...) // androidx.annotation/IntRange.<init>|<init>(kotlin.Long;kotlin.Long){}[0]
 
@@ -93,6 +105,7 @@ open annotation class androidx.annotation/IntRange : kotlin/Annotation { // andr
         final fun <get-to>(): kotlin/Long // androidx.annotation/IntRange.to.<get-to>|<get-to>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/LongDef : kotlin/Annotation { // androidx.annotation/LongDef|null[0]
     constructor <init>(kotlin/LongArray... = ..., kotlin/Boolean = ..., kotlin/Boolean = ...) // androidx.annotation/LongDef.<init>|<init>(kotlin.LongArray...;kotlin.Boolean;kotlin.Boolean){}[0]
 
@@ -104,14 +117,17 @@ open annotation class androidx.annotation/LongDef : kotlin/Annotation { // andro
         final fun <get-value>(): kotlin/LongArray // androidx.annotation/LongDef.value.<get-value>|<get-value>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/MainThread : kotlin/Annotation { // androidx.annotation/MainThread|null[0]
     constructor <init>() // androidx.annotation/MainThread.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/OpenForTesting : kotlin/Annotation { // androidx.annotation/OpenForTesting|null[0]
     constructor <init>() // androidx.annotation/OpenForTesting.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/RequiresApi : kotlin/Annotation { // androidx.annotation/RequiresApi|null[1]
     constructor <init>(kotlin/Int = ..., kotlin/Int = ...) // androidx.annotation/RequiresApi.<init>|<init>(kotlin.Int;kotlin.Int){}[1]
 
@@ -121,6 +137,7 @@ open annotation class androidx.annotation/RequiresApi : kotlin/Annotation { // a
         final fun <get-value>(): kotlin/Int // androidx.annotation/RequiresApi.value.<get-value>|<get-value>(){}[1]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/RequiresFeature : kotlin/Annotation { // androidx.annotation/RequiresFeature|null[0]
     constructor <init>(kotlin/String, kotlin/String) // androidx.annotation/RequiresFeature.<init>|<init>(kotlin.String;kotlin.String){}[0]
 
@@ -130,6 +147,7 @@ open annotation class androidx.annotation/RequiresFeature : kotlin/Annotation { 
         final fun <get-name>(): kotlin/String // androidx.annotation/RequiresFeature.name.<get-name>|<get-name>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/RestrictTo : kotlin/Annotation { // androidx.annotation/RestrictTo|null[0]
     constructor <init>(kotlin/Array<out androidx.annotation/RestrictTo.Scope>...) // androidx.annotation/RestrictTo.<init>|<init>(kotlin.Array<out|androidx.annotation.RestrictTo.Scope>...){}[0]
 
@@ -152,10 +170,12 @@ open annotation class androidx.annotation/RestrictTo : kotlin/Annotation { // an
     }
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/ReturnThis : kotlin/Annotation { // androidx.annotation/ReturnThis|null[0]
     constructor <init>() // androidx.annotation/ReturnThis.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/Size : kotlin/Annotation { // androidx.annotation/Size|null[0]
     constructor <init>(kotlin/Long = ..., kotlin/Long = ..., kotlin/Long = ..., kotlin/Long = ...) // androidx.annotation/Size.<init>|<init>(kotlin.Long;kotlin.Long;kotlin.Long;kotlin.Long){}[0]
 
@@ -169,6 +189,7 @@ open annotation class androidx.annotation/Size : kotlin/Annotation { // androidx
         final fun <get-value>(): kotlin/Long // androidx.annotation/Size.value.<get-value>|<get-value>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/StringDef : kotlin/Annotation { // androidx.annotation/StringDef|null[0]
     constructor <init>(kotlin/Array<out kotlin/String>... = ..., kotlin/Boolean = ...) // androidx.annotation/StringDef.<init>|<init>(kotlin.Array<out|kotlin.String>...;kotlin.Boolean){}[0]
 
@@ -178,10 +199,12 @@ open annotation class androidx.annotation/StringDef : kotlin/Annotation { // and
         final fun <get-value>(): kotlin/Array<out kotlin/String> // androidx.annotation/StringDef.value.<get-value>|<get-value>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/UiThread : kotlin/Annotation { // androidx.annotation/UiThread|null[0]
     constructor <init>() // androidx.annotation/UiThread.<init>|<init>(){}[0]
 }
 
+// Targets: [ohos]
 open annotation class androidx.annotation/VisibleForTesting : kotlin/Annotation { // androidx.annotation/VisibleForTesting|null[0]
     constructor <init>(kotlin/Int = ...) // androidx.annotation/VisibleForTesting.<init>|<init>(kotlin.Int){}[0]
 
