@@ -23,16 +23,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 
 /**
- * Unit tests verifying GC coordination, debounce, and epoch coalescing
- * without modifying or injecting mock hooks into production code.
+ * Unit tests verifying GC coordination, debounce, and epoch coalescing.
  *
- * Singleton clocks (`OhosGcCoordinator` throttle, dispose-GC debounce) are isolated by waiting
- * out their windows in-test — no production `reset()` hooks.
+ * Real-time cases wait out singleton windows; controllable-clock cooldown pending coverage lives
+ * in [OhosGcCoordinatorCooldownPendingTest].
  */
 class OhosGcThrottleAndDebounceTest {
 
-    /** Matches [OhosGcCoordinator] `MIN_GC_INTERVAL_MS` (+slack). */
-    private val gcThrottleWindowMs = 550L
+    /** Matches [OhosGcCoordinator.MIN_GC_INTERVAL_MS] (+slack). */
+    private val gcThrottleWindowMs = OhosGcCoordinator.MIN_GC_INTERVAL_MS + 50L
 
     /**
      * Trailing dispose-GC debounce uses 150ms (no peers) or 600ms (peers present); wait the
