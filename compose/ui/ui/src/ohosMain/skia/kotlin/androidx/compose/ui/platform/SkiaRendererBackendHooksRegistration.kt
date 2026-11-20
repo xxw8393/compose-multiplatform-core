@@ -141,13 +141,16 @@ internal fun registerSkiaRendererBackendHooks() {
                 // A recreated DirectContext holds no GPU caches (text glyphs, offscreen layers), so
                 // force a full refresh; image-only would leave stale text/glyph textures that draw
                 // black/missing after the instance returns (multi-instance back → home).
-                val contextRecreated = session.directContextRecreatedSinceLastRefresh()
-                val softImageOnly = !contextRecreated
-                session.recordRefreshContextIdentity()
+                // Capture once: parallel recreate between decide and record must not advance the
+                // recorded creation sequence past the sequence this refresh actually classified.
+                val refreshSnapshot = session.captureDirectContextRefreshSnapshot()
+                val softImageOnly = !refreshSnapshot.contextRecreated
+                session.recordRefreshContextIdentity(refreshSnapshot)
                 kLog.d(
                     "SkiaSession($controllerId) composition refresh gen=${session.currentGeneration()} " +
                         "mode=${if (softImageOnly) "image_only" else "full_text_image"} " +
-                        "contextRecreated=$contextRecreated " +
+                        "contextRecreated=${refreshSnapshot.contextRecreated} " +
+                        "creationSeq=${refreshSnapshot.creationSequence} " +
                         "activeControllers=${BasicArkUIViewController.getActiveControllerCount()}"
                 )
                 if (softImageOnly) {
