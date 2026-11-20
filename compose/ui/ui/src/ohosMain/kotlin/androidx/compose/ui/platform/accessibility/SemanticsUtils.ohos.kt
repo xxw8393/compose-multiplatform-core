@@ -60,6 +60,50 @@ internal fun shouldLiveResolveSemanticsId(
     inBulkTraversal: Boolean,
 ): Boolean = contentInvalidated && !inBulkTraversal
 
+/**
+ * Warm / allSemanticsNodes policy when the tree may exceed [TREE_SIZE_CAP]-style limits.
+ *
+ * Over-cap deliberately leaves the full map unset; without sticky epoch tracking, every layout
+ * warm would recount + rebuild an ephemeral map. [SkipOverCapAlreadySynced] avoids that when
+ * structure is unchanged since the last over-cap ExportTree sync.
+ *
+ * **Two-pass callers (warm / allSemanticsNodes):**
+ * 1. Early probe with a dummy [nodeCount] (e.g. `0`): only act on [UseCachedMap] /
+ *    [SkipOverCapAlreadySynced] (those branches ignore [nodeCount]). If the result is
+ *    [RebuildUnderCap] or [SyncExportOnlyOverCap], that does **not** mean the tree is under/over
+ *    cap — it only means a real [nodeCount] is required next.
+ * 2. After `countSemanticsNodesInHierarchy()`, call again with the real count and honor
+ *    [RebuildUnderCap] / [SyncExportOnlyOverCap].
+ */
+internal enum class SemanticsWarmCapDecision {
+    UseCachedMap,
+    SkipOverCapAlreadySynced,
+    RebuildUnderCap,
+    SyncExportOnlyOverCap,
+}
+
+internal fun decideSemanticsWarmCap(
+    mapPresent: Boolean,
+    contentInvalidated: Boolean,
+    nodeCount: Int,
+    cap: Int,
+    structureEpoch: Int,
+    overCapSyncedEpoch: Int,
+): SemanticsWarmCapDecision {
+    if (mapPresent && !contentInvalidated) return SemanticsWarmCapDecision.UseCachedMap
+    if (!contentInvalidated &&
+        !mapPresent &&
+        overCapSyncedEpoch == structureEpoch
+    ) {
+        return SemanticsWarmCapDecision.SkipOverCapAlreadySynced
+    }
+    return if (nodeCount > cap) {
+        SemanticsWarmCapDecision.SyncExportOnlyOverCap
+    } else {
+        SemanticsWarmCapDecision.RebuildUnderCap
+    }
+}
+
 internal val DefaultFakeNodeBounds = Rect(0f, 0f, 10f, 10f)
 
 /**
