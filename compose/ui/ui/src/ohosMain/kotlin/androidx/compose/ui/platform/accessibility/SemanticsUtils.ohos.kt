@@ -30,6 +30,36 @@ internal class SemanticsNodeWithAdjustedBounds(
     val adjustedBounds: Rect
 )
 
+/**
+ * Inspect / FindById cache policy for a single semantics id (local entry refresh, not full rebuild).
+ *
+ * When [contentInvalidated] (structure-query soft invalidate after onSemanticsChange), the cached
+ * wrapper for that id may still hold the previous ContentDescription / actions (e.g. play→pause with
+ * a stable id). Prefer [live] from the current tree; never fall back to [cached] for semantic
+ * payload. Caller should `put(id, live)` to refresh only that map entry. When content is still
+ * valid, [cached] may be reused for geometry-only refresh.
+ */
+internal fun <T> selectSemanticsNodeForIdQuery(
+    contentInvalidated: Boolean,
+    cached: T?,
+    live: T?,
+): T? {
+    if (contentInvalidated) return live
+    return cached ?: live
+}
+
+/**
+ * Whether [androidx.compose.ui.platform.accessibility] id lookup may run an O(n) live tree walk.
+ *
+ * Soft-invalidate correctness (play→pause) needs live resolve for **single-id** FindById.
+ * Bulk builders (visual / DFS order, initial-focus scan) must warm once and use the map —
+ * never N× live walks on the main thread (THREAD_BLOCK_6S).
+ */
+internal fun shouldLiveResolveSemanticsId(
+    contentInvalidated: Boolean,
+    inBulkTraversal: Boolean,
+): Boolean = contentInvalidated && !inBulkTraversal
+
 internal val DefaultFakeNodeBounds = Rect(0f, 0f, 10f, 10f)
 
 /**
@@ -165,12 +195,13 @@ internal fun SemanticsNode.toSemanticsNodeWithAdjustedBounds(): SemanticsNodeWit
 internal fun SemanticsNode.hierarchicalTraversal(predicate: (SemanticsNode) -> Boolean) =
     hierarchicalTraversal(predicate) { replacedChildren }
 
-// hierarchical traversal.
+// hierarchical traversal (ArrayDeque: avoid MutableList.removeFirst O(n) per pop → O(n²) BFS).
 private fun <T> T.hierarchicalTraversal(
     predicate: (T) -> Boolean,
     children: T.() -> Collection<T>
 ) = sequence {
-    val queue = mutableListOf(this@hierarchicalTraversal)
+    val queue = ArrayDeque<T>()
+    queue.add(this@hierarchicalTraversal)
     while (queue.isNotEmpty()) {
         val node = queue.removeFirst()
         if (predicate(node)) {

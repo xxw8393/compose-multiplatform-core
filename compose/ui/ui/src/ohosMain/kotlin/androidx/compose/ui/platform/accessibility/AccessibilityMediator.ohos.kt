@@ -261,6 +261,13 @@ internal class AccessibilityMediator(
      * the mast sequence is reconstructed or fail (`sortedNodesPool = null`）When must be discarded, see [getNodesInVisualOrder]。
      */
     private var sortedNodesPoolWithBoundSlots: List<SemanticsNodeWithAdjustedBounds>? = null
+    /**
+     * >0 while building visual/DFS order (or early-stop initial focus). Suppresses per-id live
+     * tree walks in [getSemanticsNode]; bulk paths warm once / use an ephemeral snapshot instead.
+     */
+    private var bulkSemanticsTraversalDepth: Int = 0
+    /** Ephemeral id→node map for one bulk pass when [_allSemanticsNodes] is unset (over-cap). */
+    private var bulkSemanticsLookupMap: Map<Int, SemanticsNodeWithAdjustedBounds>? = null
     private var navigationProtectionJob: kotlinx.coroutines.Job? = null
     private var stableScanJob: kotlinx.coroutines.Job? = null
     /** Coordinate refresh task after rotation: independent of accessibilityJob, not canceled by onSemanticsChange.*/
@@ -698,9 +705,35 @@ internal class AccessibilityMediator(
     }
 
     private fun getSemanticsNode(id: Int): SemanticsNodeWithAdjustedBounds? {
-        // On map hit always recompute the clipped rect from the live node (scroll/layout partial update or soft-invalidate keeping old map:
-        // adjustedBounds may diverge from boundsInWindow → host FocusMove green-box/announce misalignment).
-        // While soft identity refresh keeps the old map, still use this O(1) path to avoid Hover-storm full rebuilds.
+        // Bulk visual/DFS builders: O(1) snapshot only — never N× resolveLive… (appfreeze).
+        bulkSemanticsLookupMap?.get(id)?.let { return it }
+
+        // Inspect soft-invalidate marks dirty but keeps the old map: same-id content change (play→pause) if only bounds refresh
+        // would keep reading the old description. Content dirty → live-find that id only and put back (partial update, not full-map warm).
+        // Geometry-only (!invalidated) still O(1) hit + bounds refresh.
+        // Live walk is for single-id FindById only; bulk paths set [bulkSemanticsTraversalDepth].
+        if (shouldLiveResolveSemanticsId(
+                contentInvalidated = currentSemanticsNodesInvalidated,
+                inBulkTraversal = bulkSemanticsTraversalDepth > 0,
+            )
+        ) {
+            val cached = _allSemanticsNodes?.get(id)
+            val live = resolveLiveSemanticsNodeById(id)
+            val chosen = selectSemanticsNodeForIdQuery(
+                contentInvalidated = true,
+                cached = cached,
+                live = live,
+            )
+            if (chosen != null) {
+                // If map present, replace that entry; if not, do not fabricate a sparse full fake map — return live.
+                _allSemanticsNodes?.put(id, chosen)
+                return chosen
+            }
+            // Live missing: drop the stale entry; prefer miss over returning old "Play".
+            _allSemanticsNodes?.remove(id)
+            return null
+        }
+        // On map hit always recompute the clipped rect for that node (adjustedBounds may be stale after scroll/layout partial updates).
         _allSemanticsNodes?.get(id)?.let { cached ->
             val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
             if (fresh.adjustedBounds != cached.adjustedBounds) {
@@ -708,20 +741,45 @@ internal class AccessibilityMediator(
             }
             return fresh
         }
-        if (currentSemanticsNodesInvalidated) {
-            // No cache and dirty: rebuild via allSemanticsNodes (under cap writes _allSemanticsNodes + ExportTree sync)
-            allSemanticsNodes[id]?.let { return it }
-        }
-        val primary = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = false)
-        if (primary != null) return primary
-        val soft = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = true)
-        if (soft != null) return soft
-        return null
+        // Bulk + still no map entry: miss (caller warmed / supplied ephemeral). Avoid live scan.
+        if (bulkSemanticsTraversalDepth > 0) return null
+        return resolveLiveSemanticsNodeById(id)
     }
 
     /**
-     * Troubleshoot "L2 Page Back and Other ID Focus Failures": Distinguish between cache misses, only not laid out (unplaced), and non-existent in the traversal tree. layout
-     * switch [COMPOSE_A11Y_FOCUS_LOOKUP_DIAG]；release Set false to DCE。
+     * One warm (or ephemeral snapshot) for visual/DFS / early-stop focus scans so [getSemanticsNode]
+     * stays O(1) under soft-invalidate.
+     */
+    private inline fun <T> withBulkSemanticsTraversal(reason: String, block: () -> T): T {
+        val outermost = bulkSemanticsTraversalDepth == 0
+        if (outermost) {
+            warmSemanticsMapIfNeeded(reason)
+            bulkSemanticsLookupMap =
+                _allSemanticsNodes
+                    ?: semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
+        }
+        bulkSemanticsTraversalDepth++
+        try {
+            return block()
+        } finally {
+            bulkSemanticsTraversalDepth--
+            if (outermost) {
+                bulkSemanticsLookupMap = null
+            }
+        }
+    }
+
+    /** Live-tree lookup by id (placed first, then unplaced soft). */
+    private fun resolveLiveSemanticsNodeById(id: Int): SemanticsNodeWithAdjustedBounds? {
+        semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = false)?.let {
+            return it
+        }
+        return semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(id, allowUnplaced = true)
+    }
+
+    /**
+     * Diagnose second-level page Back etc. focus failures: cache miss vs unplaced vs absent from traversal tree.
+     * Flag [COMPOSE_A11Y_FOCUS_LOOKUP_DIAG]; set false in release for DCE.
      */
     private fun logFocusTargetResolution(context: String, requestedId: Int) {
         if (!COMPOSE_A11Y_FOCUS_LOOKUP_DIAG) return
@@ -780,79 +838,82 @@ internal class AccessibilityMediator(
             if (sortedNodesPool == null) sortedNodesPoolWithBoundSlots = null
             sortedNodesPoolWithBoundSlots?.let { return it }
         }
-        val root = getSemanticsNode(rootId) ?: return emptyList()
-        val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
-        
-        fun traverse(node: SemanticsNodeWithAdjustedBounds) {
-            result.add(node)
-            
-            // Collect children, but flatten non-semantic containers to bring interactive nodes closer to the root
-            val rawChildren = node.semanticsNode.replacedChildren
-            val resultIds = mutableListOf<Int>()
-            
-            fun collectEffectiveChildren(n: SemanticsNode) {
-                if (!n.isVisible) return
-                val wrapper = getSemanticsNode(n.id) ?: return
-                if (boundSlots.isNotEmpty() && n.id in boundSlots) {
-                    // bound ExportTree Occupancy: it cannot be focused on itself, but it must be left in the criterion sequence according to visual position.
-                    // Otherwise flatten will discard it along with the original subtree (as it is),
-                    // [shouldHandoffForBoundExportTree] There is no "crossing the original subtree" in the sequence.
-                    resultIds.add(n.id)
-                    return
-                }
-                if (wrapper.semanticsNode.isFocusableForAccessibility || 
-                    wrapper.semanticsNode.config.contains(SemanticsProperties.Text) ||
-                    wrapper.semanticsNode.config.contains(SemanticsProperties.ContentDescription)) {
-                    resultIds.add(n.id)
-                } else {
-                    // If it's just a layout container, look deeper
-                    n.replacedChildren.forEach { collectEffectiveChildren(it) }
-                }
-            }
-            
-            rawChildren.forEach { collectEffectiveChildren(it) }
-            
-            if (resultIds.isEmpty() && rawChildren.isNotEmpty()) {
-                // Fallback: If flattening results in empty list, keep original children to avoid orphan trees
-                rawChildren.forEach { resultIds.add(it.id) }
-            }
-            
-            val sortedChildren = resultIds.mapNotNull { getSemanticsNode(it) }.sortedWith { a, b ->
-                val indexA = a.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
-                val indexB = b.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
-                if (indexA != indexB) {
-                    indexA.compareTo(indexB)
-                } else {
-                    val rectA = a.adjustedBounds
-                    val rectB = b.adjustedBounds
-                    val topDiff = rectA.top - rectB.top
-                    // Use 10px tolerance to treat items as being on the same row
-                    if (kotlin.math.abs(topDiff) > 10f) {
-                        topDiff.compareTo(0f)
+        return withBulkSemanticsTraversal("getNodesInVisualOrder") {
+            val root = getSemanticsNode(rootId) ?: return@withBulkSemanticsTraversal emptyList()
+            val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
+
+            fun traverse(node: SemanticsNodeWithAdjustedBounds) {
+                result.add(node)
+
+                // Collect children, but flatten non-semantic containers to bring interactive nodes closer to the root
+                val rawChildren = node.semanticsNode.replacedChildren
+                val resultIds = mutableListOf<Int>()
+
+                fun collectEffectiveChildren(n: SemanticsNode) {
+                    if (!n.isVisible) return
+                    val wrapper = getSemanticsNode(n.id) ?: return
+                    if (boundSlots.isNotEmpty() && n.id in boundSlots) {
+                        // Bound ExportTree placeholder: not focusable itself, but must stay in the criterion sequence by visual position,
+                        // otherwise flatten drops it with the native subtree (as today),
+                        // and [shouldHandoffForBoundExportTree] cannot see "crossing a native subtree" on the sequence.
+                        resultIds.add(n.id)
+                        return
+                    }
+                    if (wrapper.semanticsNode.isFocusableForAccessibility ||
+                        wrapper.semanticsNode.config.contains(SemanticsProperties.Text) ||
+                        wrapper.semanticsNode.config.contains(SemanticsProperties.ContentDescription)
+                    ) {
+                        resultIds.add(n.id)
                     } else {
-                        // RTL-aware sorting: same-row items should follow reading order
-                        if (node.semanticsNode.layoutNode.layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
-                            rectB.right.compareTo(rectA.right)
+                        // If it's just a layout container, look deeper
+                        n.replacedChildren.forEach { collectEffectiveChildren(it) }
+                    }
+                }
+
+                rawChildren.forEach { collectEffectiveChildren(it) }
+
+                if (resultIds.isEmpty() && rawChildren.isNotEmpty()) {
+                    // Fallback: If flattening results in empty list, keep original children to avoid orphan trees
+                    rawChildren.forEach { resultIds.add(it.id) }
+                }
+
+                val sortedChildren = resultIds.mapNotNull { getSemanticsNode(it) }.sortedWith { a, b ->
+                    val indexA = a.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+                    val indexB = b.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
+                    if (indexA != indexB) {
+                        indexA.compareTo(indexB)
+                    } else {
+                        val rectA = a.adjustedBounds
+                        val rectB = b.adjustedBounds
+                        val topDiff = rectA.top - rectB.top
+                        // Use 10px tolerance to treat items as being on the same row
+                        if (kotlin.math.abs(topDiff) > 10f) {
+                            topDiff.compareTo(0f)
                         } else {
-                            rectA.left.compareTo(rectB.left)
+                            // RTL-aware sorting: same-row items should follow reading order
+                            if (node.semanticsNode.layoutNode.layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
+                                rectB.right.compareTo(rectA.right)
+                            } else {
+                                rectA.left.compareTo(rectB.left)
+                            }
                         }
                     }
                 }
+
+                for (child in sortedChildren) {
+                    traverse(child)
+                }
             }
-            
-            for (child in sortedChildren) {
-                traverse(child)
-            }
-        }
-        
-        traverse(root)
-        return result.also {
-            if (boundSlots.isEmpty()) {
-                sortedNodesPool = it
-                // Main sequence reconstruction == The semantic tree has changed, and the placeholder must expire.
-                sortedNodesPoolWithBoundSlots = null
-            } else {
-                sortedNodesPoolWithBoundSlots = it
+
+            traverse(root)
+            result.also {
+                if (boundSlots.isEmpty()) {
+                    sortedNodesPool = it
+                    // Main sequence rebuild == semantics tree changed; placeholder order is necessarily stale.
+                    sortedNodesPoolWithBoundSlots = null
+                } else {
+                    sortedNodesPoolWithBoundSlots = it
+                }
             }
         }
     }
@@ -861,42 +922,45 @@ internal class AccessibilityMediator(
         rootId: Int,
         boundSlots: Set<Int> = emptySet(),
     ): List<SemanticsNodeWithAdjustedBounds> {
-        val root = getSemanticsNode(rootId) ?: return emptyList()
-        val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
-        
-        fun getEffectiveChildren(n: SemanticsNode): List<SemanticsNode> {
-            val list = mutableListOf<SemanticsNode>()
-            fun collect(curr: SemanticsNode) {
-                if (!curr.isVisible) return
-                curr.replacedChildren.forEach { child ->
-                    if (!child.isVisible) return@forEach
-                    if (boundSlots.isNotEmpty() && child.id in boundSlots) {
-                        list.add(child)
-                        return@forEach
-                    }
-                    val w = getSemanticsNode(child.id)
-                    if (w != null && (w.semanticsNode.isFocusableForAccessibility || 
-                        w.semanticsNode.config.contains(SemanticsProperties.Text) ||
-                        w.semanticsNode.config.contains(SemanticsProperties.ContentDescription))) {
-                        list.add(child)
-                    } else {
-                        collect(child)
+        return withBulkSemanticsTraversal("getNodesInDfsOrder") {
+            val root = getSemanticsNode(rootId) ?: return@withBulkSemanticsTraversal emptyList()
+            val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
+
+            fun getEffectiveChildren(n: SemanticsNode): List<SemanticsNode> {
+                val list = mutableListOf<SemanticsNode>()
+                fun collect(curr: SemanticsNode) {
+                    if (!curr.isVisible) return
+                    curr.replacedChildren.forEach { child ->
+                        if (!child.isVisible) return@forEach
+                        if (boundSlots.isNotEmpty() && child.id in boundSlots) {
+                            list.add(child)
+                            return@forEach
+                        }
+                        val w = getSemanticsNode(child.id)
+                        if (w != null && (w.semanticsNode.isFocusableForAccessibility ||
+                                w.semanticsNode.config.contains(SemanticsProperties.Text) ||
+                                w.semanticsNode.config.contains(SemanticsProperties.ContentDescription))
+                        ) {
+                            list.add(child)
+                        } else {
+                            collect(child)
+                        }
                     }
                 }
+                collect(n)
+                return if (list.isEmpty() && n.replacedChildren.isNotEmpty()) n.replacedChildren else list
             }
-            collect(n)
-            return if (list.isEmpty() && n.replacedChildren.isNotEmpty()) n.replacedChildren else list
-        }
 
-        fun dfs(node: SemanticsNodeWithAdjustedBounds) {
-            result.add(node)
-            val children = getEffectiveChildren(node.semanticsNode)
-            for (child in children) {
-                getSemanticsNode(child.id)?.let { dfs(it) }
+            fun dfs(node: SemanticsNodeWithAdjustedBounds) {
+                result.add(node)
+                val children = getEffectiveChildren(node.semanticsNode)
+                for (child in children) {
+                    getSemanticsNode(child.id)?.let { dfs(it) }
+                }
             }
+            dfs(root)
+            result
         }
-        dfs(root)
-        return result
     }
 
     operator fun contains(elementId: Int): Boolean = getSemanticsNode(elementId) != null
@@ -1277,19 +1341,37 @@ internal class AccessibilityMediator(
     }
 
     private fun findInitialFocusCandidate(node: SemanticsNode): SemanticsNode? {
-        // Use the consistent order lists (Visual vs DFS) that the rest of the system uses
-        sortedNodesPool = null
-        val nodes = if (useVisualSpatialOrder) getNodesInVisualOrder(node.id) else getNodesInDfsOrder(node.id)
+        // Reuse sortedNodesPool when valid (invalidate sites already null it). Do not clear here —
+        // that forced a full visual-order rebuild on every stable-scan / forceInitialFocus call.
+        val cachedOrder =
+            if (useVisualSpatialOrder) sortedNodesPool else null
+        if (cachedOrder != null) {
+            return pickInitialFocusFromOrdered(cachedOrder)
+        }
+        val nodes =
+            if (useVisualSpatialOrder) {
+                getNodesInVisualOrder(node.id)
+            } else {
+                getNodesInDfsOrder(node.id)
+            }
+        return pickInitialFocusFromOrdered(nodes)
+    }
 
+    private fun pickInitialFocusFromOrdered(
+        nodes: List<SemanticsNodeWithAdjustedBounds>,
+    ): SemanticsNode? {
         // 1. Structural Priority: First focusable item in the consistent reading order.
-        // This is the most natural landing spot (e.g., the Back button in a TopAppBar).
         nodes.find { it.semanticsNode.isFocusableForAccessibility }?.let { return it.semanticsNode }
 
         // 2. Semantic Fallback: PaneTitle (Standard for page titles if no interaction found)
-        nodes.find { it.semanticsNode.config.getOrNull(SemanticsProperties.PaneTitle)?.isNotEmpty() == true }?.let { return it.semanticsNode }
+        nodes.find {
+            it.semanticsNode.config.getOrNull(SemanticsProperties.PaneTitle)?.isNotEmpty() == true
+        }?.let { return it.semanticsNode }
 
         // 3. Semantic Fallback: Heading
-        nodes.find { it.semanticsNode.config.contains(SemanticsProperties.Heading) }?.let { return it.semanticsNode }
+        nodes.find { it.semanticsNode.config.contains(SemanticsProperties.Heading) }?.let {
+            return it.semanticsNode
+        }
 
         return null
     }
