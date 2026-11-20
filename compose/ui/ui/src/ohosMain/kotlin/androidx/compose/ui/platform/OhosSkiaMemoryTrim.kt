@@ -494,6 +494,8 @@ object OhosSkiaMemoryTrim {
                     Graphics.purgeFontCache()
                     // Drop FreeType FaceRec / FILE streams after the strike purge (OHOS RSS reclaim).
                     SkiaMemoryCompat.safePurgeFontFaceCache()
+                    // FaceRec gone → allow next FontFamily.Resolver to re-run glyph prewarm.
+                    OhosFontGlyphPrewarm.invalidate("purgeProcessWideFontAndResourceCaches")
                     Graphics.purgeResourceCache()
                 } finally {
                     // Restore even when a purge throws: leaving the process-wide CPU ResourceCache
@@ -517,6 +519,7 @@ object OhosSkiaMemoryTrim {
                 if (skikoGraphicsCallable) {
                     Graphics.purgeFontCache()
                     SkiaMemoryCompat.safePurgeFontFaceCache()
+                    OhosFontGlyphPrewarm.invalidate("releaseFontFacesForRss:$reason")
                 }
                 composeMemoryReclaimLog {
                     "releaseFontFacesForRss reason=$reason skiko=$skikoGraphicsCallable"
