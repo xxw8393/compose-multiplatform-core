@@ -420,10 +420,15 @@ object OhosImageMemoryPolicy {
     /**
      * Soft clear after a density / fontScale / fontWeight / locale configuration change.
      *
-     * Correctness-first: drop the stale [TextPlatformLayoutCache] then schedule a Normal
+     * Correctness-first: drop the stale [TextPlatformLayoutCache]. Optionally schedule a Normal
      * [OhosTextSkiaReloadScheduler] reshape. Does **not** bump the image `@gen`, does **not** run a
      * Critical TextSkiaReload, and is **not** gated on [proactiveReclaimActive] (stale paragraph
      * metrics would be wrong after a fontScale/density change).
+     *
+     * Set [scheduleTextSkiaReload] to false when the caller already drove a Skia resolver rebuild
+     * (e.g. [fontWeightScaleState] / text-layout epoch in ProvideSkiaCompositionLocals). A deferred
+     * Normal reload ~300ms later would bump the epoch again past the 100ms coalesce window and
+     * construct a second FontFamilyResolver + glyph prewarm for the same config change.
      *
      * Theme-only updates should not call this. Rotation uses a separate lightweight path.
      */
@@ -431,13 +436,16 @@ object OhosImageMemoryPolicy {
         controllerId: String,
         densityOrFontChanged: Boolean,
         localeChanged: Boolean = false,
+        scheduleTextSkiaReload: Boolean = true,
     ) {
         if (!densityOrFontChanged && !localeChanged) return
         composeMemoryReclaimLog {
             "softClearOnConfigurationChanged controllerId=$controllerId " +
-                "densityOrFont=$densityOrFontChanged locale=$localeChanged action=text_layout_clear"
+                "densityOrFont=$densityOrFontChanged locale=$localeChanged " +
+                "scheduleReload=$scheduleTextSkiaReload action=text_layout_clear"
         }
         TextPlatformLayoutCache.clear()
+        if (!scheduleTextSkiaReload) return
         OhosTextSkiaReloadScheduler.markAfterCacheReclaim(
             reason = "config",
             controllerId = controllerId,
@@ -729,3 +737,12 @@ object OhosImageMemoryPolicy {
         }
     }
 }
+
+/**
+ * Skia composition locals already rebuild FontFamilyResolver on font/density/locale keys.
+ * Scheduling a Normal TextSkiaReload for the same config change would bump the text-layout
+ * epoch again after ~300ms (past the 100ms coalesce window) and construct a second resolver.
+ */
+internal fun shouldScheduleTextSkiaReloadAfterConfigurationSoftClear(
+    skiaOwnsFontFamilyResolver: Boolean,
+): Boolean = !skiaOwnsFontFamilyResolver
