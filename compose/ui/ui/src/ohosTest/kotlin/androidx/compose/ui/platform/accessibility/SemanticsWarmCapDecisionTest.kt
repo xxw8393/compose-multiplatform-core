@@ -97,6 +97,54 @@ class SemanticsWarmCapDecisionTest {
     }
 
     @Test
+    fun existingUnderCapCache_growsPastCap_clearsMapThenStickySkip() {
+        // Small-tree map present; new button X pushes nodeCount over the cap.
+        val epoch = 7
+        val decision = decideSemanticsWarmCap(
+            mapPresent = true,
+            contentInvalidated = true,
+            nodeCount = cap + 1,
+            cap = cap,
+            structureEpoch = epoch,
+            overCapSyncedEpoch = -1,
+        )
+        assertEquals(SemanticsWarmCapDecision.SyncExportOnlyOverCap, decision)
+        // SyncExportOnlyOverCap must clear the durable under-cap table.
+        val mapPresentAfter = mapPresentAfterSemanticsWarmCap(decision, mapPresentBefore = true)
+        assertEquals(false, mapPresentAfter)
+
+        // Next early probe (same epoch, not dirty) must Skip — not UseCachedMap on the old table.
+        assertEquals(
+            SemanticsWarmCapDecision.SkipOverCapAlreadySynced,
+            decideSemanticsWarmCap(
+                mapPresent = mapPresentAfter,
+                contentInvalidated = false,
+                nodeCount = 0,
+                cap = cap,
+                structureEpoch = epoch,
+                overCapSyncedEpoch = epoch,
+            ),
+        )
+    }
+
+    @Test
+    fun leavingStaleMapAfterOverCap_wouldUseCachedAndMissNewNodes() {
+        // Documents the pre-fix failure: sync over-cap but leave mapPresent=true → early
+        // UseCachedMap serves the under-cap table without button X.
+        assertEquals(
+            SemanticsWarmCapDecision.UseCachedMap,
+            decideSemanticsWarmCap(
+                mapPresent = true,
+                contentInvalidated = false,
+                nodeCount = 0,
+                cap = cap,
+                structureEpoch = 7,
+                overCapSyncedEpoch = 7,
+            ),
+        )
+    }
+
+    @Test
     fun cachedMap_notDirty_usesCache() {
         assertEquals(
             SemanticsWarmCapDecision.UseCachedMap,

@@ -52,28 +52,172 @@ internal fun <T> selectSemanticsNodeForIdQuery(
  * Whether [androidx.compose.ui.platform.accessibility] id lookup may run an O(n) live tree walk.
  *
  * Soft-invalidate correctness (play→pause) needs live resolve for **single-id** FindById.
+ * After that id is refreshed for the current invalidate generation, repeat queries must reuse
+ * the map entry (UI Viewer re-queries the same tail id without walking from root each time).
  * Bulk builders (visual / DFS order, initial-focus scan) must warm once and use the map —
  * never N× live walks on the main thread (THREAD_BLOCK_6S).
  */
 internal fun shouldLiveResolveSemanticsId(
     contentInvalidated: Boolean,
     inBulkTraversal: Boolean,
-): Boolean = contentInvalidated && !inBulkTraversal
+    idAlreadyRefreshedSinceInvalidate: Boolean = false,
+): Boolean = contentInvalidated && !inBulkTraversal && !idAlreadyRefreshedSinceInvalidate
+
+/** Shared window for layout-driven focus-rect PAGE_CONTENT + coalesced catch-up. */
+internal const val LAYOUT_FOCUS_BOUNDS_COALESCE_MS: Long = 50L
+
+/**
+ * Layout hot path ([AccessibilityMediator.onLayoutChange]) must decide PAGE_CONTENT
+ * refresh **without** live tree walks. Prefer [isSemanticsIdOnAncestorChain] via
+ * [SemanticsOwner.get] (LayoutNode parentInfo, O(depth)); a11y map / changedNode are
+ * fallbacks only — never [resolveLiveSemanticsNodeById] on the sync path.
+ */
+internal fun shouldRefreshAccessibilityBoundsOnLayoutChange(
+    focusedId: Int,
+    layoutSemanticsId: Int,
+    layoutIsAncestorOfFocused: Boolean,
+    focusedIsAncestorOfLayout: Boolean,
+): Boolean {
+    if (focusedId == -1) return false
+    if (layoutSemanticsId == focusedId) return true
+    return layoutIsAncestorOfFocused || focusedIsAncestorOfLayout
+}
+
+/**
+ * Walk [parentOf] from [startId] toward root. Used with Owner LayoutNode.semanticsId
+ * chains (O(depth), no semantics-map / hierarchicalTraversal).
+ */
+internal fun isSemanticsIdOnAncestorChain(
+    ancestorId: Int,
+    startId: Int,
+    parentOf: (Int) -> Int?,
+): Boolean {
+    if (ancestorId == startId) return true
+    var id = parentOf(startId)
+    var guard = 0
+    while (id != null && guard++ < 256) {
+        if (id == ancestorId) return true
+        id = parentOf(id)
+    }
+    return false
+}
+
+/**
+ * Focus id absent from the a11y snapshot map: coalesce one catch-up so later layout
+ * frames can O(1) refresh bounds. Does not restore per-callback live walks.
+ */
+internal fun shouldScheduleCoalescedFocusBoundsRefresh(
+    focusedId: Int,
+    focusedPresentInMap: Boolean,
+): Boolean = focusedId > 0 && !focusedPresentInMap
+
+/**
+ * Coalesce catch-up: full warm only when it can rebuild an under-cap table.
+ * Over-cap sticky / already-valid map → skip warm, go straight to single-id live.
+ */
+internal fun shouldWarmBeforeCoalescedFocusLiveResolve(
+    mapPresent: Boolean,
+    contentInvalidated: Boolean,
+    overCapAlreadySyncedThisEpoch: Boolean,
+): Boolean {
+    if (overCapAlreadySyncedThisEpoch) return false
+    if (mapPresent && !contentInvalidated) return false
+    return true
+}
+
+/**
+ * Soft-invalidate per-id refresh bookkeeping: [refreshedAtEpoch] matches [structureEpoch] only
+ * when this id was live-resolved since the last content invalidate (cleared on each mark).
+ */
+internal fun isSemanticsIdRefreshedAtStructureEpoch(
+    refreshedAtEpoch: Int?,
+    structureEpoch: Int,
+): Boolean = refreshedAtEpoch != null && refreshedAtEpoch == structureEpoch
+
+/**
+ * Visual/DFS navigation pools are keyed by [requestRootId]. A cache hit requires both a present
+ * list and matching root — subtree searches must not reuse / poison the page-root pool.
+ */
+internal fun navigationOrderCacheHit(
+    cachedRootId: Int,
+    hasCache: Boolean,
+    requestRootId: Int,
+): Boolean = hasCache && cachedRootId == requestRootId
+
+/**
+ * Layout-only geometry updates must drop visual/DFS order pools: they are keyed only by rootId,
+ * so a same-id B↔C coordinate swap would still cache-hit A→B→C after rects move.
+ *
+ * [previous] null (no prior map entry) always invalidates — cannot prove order is still valid.
+ */
+internal fun shouldInvalidateNavigationOrderOnBoundsChange(
+    previous: Rect?,
+    next: Rect,
+    epsilon: Float = 1f,
+): Boolean {
+    if (previous == null) return true
+    return kotlin.math.abs(previous.left - next.left) > epsilon ||
+        kotlin.math.abs(previous.top - next.top) > epsilon ||
+        kotlin.math.abs(previous.width - next.width) > epsilon ||
+        kotlin.math.abs(previous.height - next.height) > epsilon
+}
+
+/**
+ * Sibling reading-order compare for visual navigation (TraversalIndex, then same-row LTR/RTL).
+ * [rowTolerance] matches [AccessibilityMediator.getNodesInVisualOrder] (10px).
+ */
+internal fun compareVisualReadingOrder(
+    aLeft: Float,
+    aTop: Float,
+    aRight: Float,
+    bLeft: Float,
+    bTop: Float,
+    bRight: Float,
+    traversalIndexA: Float = 0f,
+    traversalIndexB: Float = 0f,
+    rtl: Boolean = false,
+    rowTolerance: Float = 10f,
+): Int {
+    if (traversalIndexA != traversalIndexB) return traversalIndexA.compareTo(traversalIndexB)
+    val topDiff = aTop - bTop
+    if (kotlin.math.abs(topDiff) > rowTolerance) return topDiff.compareTo(0f)
+    return if (rtl) bRight.compareTo(aRight) else aLeft.compareTo(bLeft)
+}
+
+/** Linear forward step in a visual-order id list (e.g. A→ next after fixed-id button swap). */
+internal fun nextFocusableIdInOrder(orderedIds: List<Int>, fromId: Int): Int? {
+    val index = orderedIds.indexOf(fromId)
+    if (index < 0 || index + 1 >= orderedIds.size) return null
+    return orderedIds[index + 1]
+}
+
+/**
+ * Stable-scan host landing id after deferred navigation-order flush + re-resolve.
+ *
+ * Same-count A→B replacements during the scan only set [pendingInvalidate]; a stale order
+ * pool can still yield removed id A. Emit to the host only when [presentInCurrentTree].
+ */
+internal fun confirmStableLandingFocusIdForHost(
+    resolvedLandingId: Int,
+    presentInCurrentTree: Boolean,
+): Int {
+    if (resolvedLandingId <= 0 || !presentInCurrentTree) return -1
+    return resolvedLandingId
+}
 
 /**
  * Warm / allSemanticsNodes policy when the tree may exceed [TREE_SIZE_CAP]-style limits.
  *
  * Over-cap deliberately leaves the full map unset; without sticky epoch tracking, every layout
- * warm would recount + rebuild an ephemeral map. [SkipOverCapAlreadySynced] avoids that when
- * structure is unchanged since the last over-cap ExportTree sync.
+ * warm would rebuild an ephemeral map. [SkipOverCapAlreadySynced] avoids that when structure is
+ * unchanged since the last over-cap ExportTree sync.
  *
- * **Two-pass callers (warm / allSemanticsNodes):**
+ * **Preferred callers (warm / allSemanticsNodes):**
  * 1. Early probe with a dummy [nodeCount] (e.g. `0`): only act on [UseCachedMap] /
- *    [SkipOverCapAlreadySynced] (those branches ignore [nodeCount]). If the result is
- *    [RebuildUnderCap] or [SyncExportOnlyOverCap], that does **not** mean the tree is under/over
- *    cap — it only means a real [nodeCount] is required next.
- * 2. After `countSemanticsNodesInHierarchy()`, call again with the real count and honor
- *    [RebuildUnderCap] / [SyncExportOnlyOverCap].
+ *    [SkipOverCapAlreadySynced] (those branches ignore [nodeCount]).
+ * 2. Build **one** hierarchical snapshot, then call again with `snapshot.size` and honor
+ *    [RebuildUnderCap] / [SyncExportOnlyOverCap] — avoid a prior `countSemanticsNodesInHierarchy()`
+ *    walk that would double-traverse the tree.
  */
 internal enum class SemanticsWarmCapDecision {
     UseCachedMap,
@@ -104,11 +248,31 @@ internal fun decideSemanticsWarmCap(
     }
 }
 
+/**
+ * Durable map presence after applying a warm decision.
+ *
+ * [SemanticsWarmCapDecision.SyncExportOnlyOverCap] must clear any prior under-cap table: leaving
+ * it would make the next early probe return [SemanticsWarmCapDecision.UseCachedMap] and miss
+ * nodes that only exist in the over-cap snapshot (e.g. button X added as the tree crossed the
+ * cap).
+ */
+internal fun mapPresentAfterSemanticsWarmCap(
+    decision: SemanticsWarmCapDecision,
+    mapPresentBefore: Boolean,
+): Boolean =
+    when (decision) {
+        SemanticsWarmCapDecision.SyncExportOnlyOverCap,
+        SemanticsWarmCapDecision.SkipOverCapAlreadySynced -> false
+        SemanticsWarmCapDecision.RebuildUnderCap -> true
+        SemanticsWarmCapDecision.UseCachedMap -> mapPresentBefore
+    }
+
 internal val DefaultFakeNodeBounds = Rect(0f, 0f, 10f, 10f)
 
 /**
- * Counts semantics nodes without computing bounds (cheap). Used to avoid calling
- * [getAllHierarchicalTraversalSemanticsNodesToMap] on huge trees when the count already exceeds our cap.
+ * Counts semantics nodes without computing bounds (cheap). Prefer a single
+ * [getAllHierarchicalTraversalSemanticsNodesToMap] + `size` for warm/allSemanticsNodes;
+ * keep this for size-stability probes (e.g. stable scan) that must not build adjusted bounds.
  */
 internal fun SemanticsOwner.countSemanticsNodesInHierarchy(): Int =
     unmergedRootSemanticsNode

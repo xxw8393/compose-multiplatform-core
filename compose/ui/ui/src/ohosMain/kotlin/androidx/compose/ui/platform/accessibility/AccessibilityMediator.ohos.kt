@@ -195,6 +195,12 @@ internal class AccessibilityMediator(
      * the full map. Same epoch + not dirty → skip recount/rebuild on later layout warms.
      */
     private var overCapExportSyncedEpoch: Int = -1
+    /**
+     * Soft-invalidate FindById: id → [semanticsStructureEpoch] after a live refresh + map put.
+     * Cleared on each content invalidate so a later play→pause still live-walks once; repeat
+     * queries for the same id while still dirty reuse the entry (no root walk).
+     */
+    private val semanticsIdContentRefreshEpoch = mutableMapOf<Int, Int>()
     private var lastKnownValidAccessibilityFocusedId: Int = -1
     private var accessibilityFocusedId: Int = -1
         set(value) {
@@ -260,14 +266,23 @@ internal class AccessibilityMediator(
     private var lightPrefetchUntilMs: Long = 0
     private var lastFocusedIdBeforeNavigation: Int = -1
     
-    // Cache for navigation sequences to ensure stability during swipes
+    // Cache for navigation sequences (keyed by rootId — subtree search must not poison root pool).
     private var sortedNodesPool: List<SemanticsNodeWithAdjustedBounds>? = null
+    private var sortedNodesPoolRootId: Int = Int.MIN_VALUE
     /**
-     * and [sortedNodesPool] Same origin as invalid contract, but keep bound ExportTree placeholder (not focus is also a),
-     * only for [shouldHandoffForBoundExportTree] Determine if there is a native subtree between two focusable nodes that are visually adjacent.
-     * the mast sequence is reconstructed or fail (`sortedNodesPool = null`）When must be discarded, see [getNodesInVisualOrder]。
+     * Same source/invalidation contract as [sortedNodesPool], but keeps bound ExportTree placeholders
+     * (non-focusable still count) for [shouldHandoffForBoundExportTree] to detect a native subtree between two visually adjacent focusable nodes.
      */
     private var sortedNodesPoolWithBoundSlots: List<SemanticsNodeWithAdjustedBounds>? = null
+    private var sortedNodesPoolWithBoundSlotsRootId: Int = Int.MIN_VALUE
+    /** DFS reading order pool (also keyed by rootId). */
+    private var sortedDfsPool: List<SemanticsNodeWithAdjustedBounds>? = null
+    private var sortedDfsPoolRootId: Int = Int.MIN_VALUE
+    /**
+     * Structure-change asked to drop navigation order while [isStableScanning]; applied in
+     * [flushPendingNavigationOrderInvalidate] after the scan so landing does not rebuild 5×.
+     */
+    private var pendingNavigationOrderInvalidate: Boolean = false
     /**
      * >0 while building visual/DFS order (or early-stop initial focus). Suppresses per-id live
      * tree walks in [getSemanticsNode]; bulk paths warm once / use an ephemeral snapshot instead.
@@ -402,10 +417,17 @@ internal class AccessibilityMediator(
     @Volatile
     private var isCurrentlyLandscape: Boolean = false
 
-    /** [onLayoutChange] Trigger PAGE_CONTENT throttle to avoid scrolling/animating push per frame NDK。 */
+    /** Throttle for layout-driven PAGE_CONTENT so scroll/animation does not flood NDK each frame. */
     private var lastLayoutDrivenPageContentSentAtMs: Long = 0L
 
-    /** Suppress local animation changes after clicking to trigger full-page ContentUpdate */
+    /**
+     * When focus is absent from the a11y map, coalesce one bounds catch-up (optional warm /
+     * single-id live) so we avoid per-layout live walks yet still let the focus rect recover
+     * after the dirty window.
+     */
+    private var layoutFocusBoundsRefreshJob: Job? = null
+
+    /** Suppress full-page ContentUpdate from local animation after Click (anti focus-steal). */
     private var temporarilySuppressRootPageContentUpdateUntilMs: Long = 0L
 
     /** click temporarily stores CLICKED events sent after waiting for redrawing to prevent the system from immediately grabbing the old tree and reading the reverse state */
@@ -612,12 +634,13 @@ internal class AccessibilityMediator(
                 SemanticsWarmCapDecision.RebuildUnderCap,
                 SemanticsWarmCapDecision.SyncExportOnlyOverCap -> Unit
             }
-            val count = semanticsOwner.countSemanticsNodesInHierarchy()
+            // Single snapshot: size drives under/over-cap (no prior count walk).
+            val snapshot = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
             when (
                 decideSemanticsWarmCap(
                     mapPresent = mapPresent,
                     contentInvalidated = currentSemanticsNodesInvalidated,
-                    nodeCount = count,
+                    nodeCount = snapshot.size,
                     cap = TREE_SIZE_CAP_FOR_INCREMENTAL,
                     structureEpoch = semanticsStructureEpoch,
                     overCapSyncedEpoch = overCapExportSyncedEpoch,
@@ -628,24 +651,23 @@ internal class AccessibilityMediator(
                         kLog.d(
                             "ComposeA11y:",
                             "allSemanticsNodes skipFullMap cap=$TREE_SIZE_CAP_FOR_INCREMENTAL " +
-                                "actual=$count epoch=$semanticsStructureEpoch",
+                                "actual=${snapshot.size} epoch=$semanticsStructureEpoch",
                         )
                     }
-                    val ephemeral = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
-                    syncExportTreePlaceholders(ephemeral)
+                    // Drop stale under-cap table so the next early probe cannot UseCachedMap.
+                    _allSemanticsNodes = null
+                    syncExportTreePlaceholders(snapshot)
                     overCapExportSyncedEpoch = semanticsStructureEpoch
                     currentSemanticsNodesInvalidated = false
-                    return ephemeral
+                    return snapshot
                 }
                 SemanticsWarmCapDecision.RebuildUnderCap -> {
-                    adoptSemanticsNodesSnapshot(
-                        semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap(),
-                    )
+                    adoptSemanticsNodesSnapshot(snapshot)
                     currentSemanticsNodesInvalidated = false
                 }
                 SemanticsWarmCapDecision.UseCachedMap,
                 SemanticsWarmCapDecision.SkipOverCapAlreadySynced -> {
-                    // Unreachable after count; keep compiler exhaustive.
+                    // Unreachable after snapshot; keep compiler exhaustive.
                 }
             }
             return _allSemanticsNodes!!
@@ -658,18 +680,50 @@ internal class AccessibilityMediator(
     private fun adoptSemanticsNodesSnapshot(map: Map<Int, SemanticsNodeWithAdjustedBounds>) {
         _allSemanticsNodes = map.toMutableMap()
         overCapExportSyncedEpoch = -1
+        semanticsIdContentRefreshEpoch.clear()
         syncExportTreePlaceholders(map)
     }
 
     /**
      * Structure/content dirty. Epoch bumps only on clean→dirty so over-cap sticky cannot
      * skip the next ExportTree sync; repeated marks while already dirty do not churn epoch.
+     * Always clears per-id FindById refresh marks so a second content change while dirty
+     * still live-resolves once (epoch may be unchanged).
      */
     private fun markSemanticsContentInvalidated() {
         if (!currentSemanticsNodesInvalidated) {
             semanticsStructureEpoch++
         }
         currentSemanticsNodesInvalidated = true
+        semanticsIdContentRefreshEpoch.clear()
+    }
+
+    private fun clearNavigationOrderCaches() {
+        sortedNodesPool = null
+        sortedNodesPoolRootId = Int.MIN_VALUE
+        sortedNodesPoolWithBoundSlots = null
+        sortedNodesPoolWithBoundSlotsRootId = Int.MIN_VALUE
+        sortedDfsPool = null
+        sortedDfsPoolRootId = Int.MIN_VALUE
+        pendingNavigationOrderInvalidate = false
+    }
+
+    /**
+     * Drop visual/DFS order caches. During [isStableScanning], defer until scan ends so retries
+     * can reuse [sortedNodesPool] / early-stop results.
+     */
+    private fun invalidateNavigationOrderCaches() {
+        if (isStableScanning) {
+            pendingNavigationOrderInvalidate = true
+            return
+        }
+        clearNavigationOrderCaches()
+    }
+
+    private fun flushPendingNavigationOrderInvalidate() {
+        if (pendingNavigationOrderInvalidate) {
+            clearNavigationOrderCaches()
+        }
     }
 
     /**
@@ -677,8 +731,12 @@ internal class AccessibilityMediator(
      * to avoid long reliance on O(N) findSemanticsNode… (Hover/FindById can stall the main thread).
      * Full map adopt must go through [adoptSemanticsNodesSnapshot] so ExportTree Bind placeholders stay in sync.
      * Over-cap skips full map: sticky by [semanticsStructureEpoch]; layout callbacks no longer repeatedly count+build temp maps.
+     *
+     * @return lookup map for an in-flight bulk pass: durable under-cap cache, or the ephemeral
+     * over-cap [snapshot] just synced (so FindByText sees nodes added as the tree crossed the
+     * cap). Null when over-cap sticky skip left no table — caller may build an ephemeral map.
      */
-    private fun warmSemanticsMapIfNeeded(reason: String) {
+    private fun warmSemanticsMapIfNeeded(reason: String): Map<Int, SemanticsNodeWithAdjustedBounds>? {
         val mapPresent = _allSemanticsNodes != null
         val early = decideSemanticsWarmCap(
             mapPresent = mapPresent,
@@ -689,7 +747,7 @@ internal class AccessibilityMediator(
             overCapSyncedEpoch = overCapExportSyncedEpoch,
         )
         when (early) {
-            SemanticsWarmCapDecision.UseCachedMap -> return
+            SemanticsWarmCapDecision.UseCachedMap -> return _allSemanticsNodes
             SemanticsWarmCapDecision.SkipOverCapAlreadySynced -> {
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                     kLog.d(
@@ -698,17 +756,18 @@ internal class AccessibilityMediator(
                             "epoch=$semanticsStructureEpoch",
                     )
                 }
-                return
+                return null
             }
             SemanticsWarmCapDecision.RebuildUnderCap,
             SemanticsWarmCapDecision.SyncExportOnlyOverCap -> Unit
         }
-        val count = semanticsOwner.countSemanticsNodesInHierarchy()
+        // Single snapshot: size drives under/over-cap (no prior count walk).
+        val snapshot = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
         when (
             decideSemanticsWarmCap(
                 mapPresent = mapPresent,
                 contentInvalidated = currentSemanticsNodesInvalidated,
-                nodeCount = count,
+                nodeCount = snapshot.size,
                 cap = TREE_SIZE_CAP_FOR_INCREMENTAL,
                 structureEpoch = semanticsStructureEpoch,
                 overCapSyncedEpoch = overCapExportSyncedEpoch,
@@ -716,23 +775,24 @@ internal class AccessibilityMediator(
         ) {
             SemanticsWarmCapDecision.SyncExportOnlyOverCap -> {
                 // Huge trees do not force a full map; keep on-demand find; full-sync ExportTree once per epoch.
-                val ephemeral = semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
-                syncExportTreePlaceholders(ephemeral)
+                // Must drop any prior under-cap table — otherwise the next early probe
+                // UseCachedMap's stale map and FindByText misses nodes only in [snapshot].
+                _allSemanticsNodes = null
+                syncExportTreePlaceholders(snapshot)
                 overCapExportSyncedEpoch = semanticsStructureEpoch
                 currentSemanticsNodesInvalidated = false
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                     kLog.d(
                         "ComposeA11y:",
                         "warmSemanticsMap skipFullMap reason=$reason " +
-                            "cap=$TREE_SIZE_CAP_FOR_INCREMENTAL actual=$count " +
+                            "cap=$TREE_SIZE_CAP_FOR_INCREMENTAL actual=${snapshot.size} " +
                             "epoch=$semanticsStructureEpoch",
                     )
                 }
+                return snapshot
             }
             SemanticsWarmCapDecision.RebuildUnderCap -> {
-                adoptSemanticsNodesSnapshot(
-                    semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap(),
-                )
+                adoptSemanticsNodesSnapshot(snapshot)
                 currentSemanticsNodesInvalidated = false
                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                     kLog.d(
@@ -740,10 +800,12 @@ internal class AccessibilityMediator(
                         "warmSemanticsMap rebuilt reason=$reason size=${_allSemanticsNodes?.size}",
                     )
                 }
+                return _allSemanticsNodes
             }
             SemanticsWarmCapDecision.UseCachedMap,
             SemanticsWarmCapDecision.SkipOverCapAlreadySynced -> Unit
         }
+        return _allSemanticsNodes
     }
 
     private fun syncExportTreePlaceholders(map: Map<Int, SemanticsNodeWithAdjustedBounds>) {
@@ -780,7 +842,7 @@ internal class AccessibilityMediator(
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d("ComposeA11y:", "ExportTree bindingChanged bindId=$bindId bound=$bound")
         }
-        sortedNodesPool = null
+        invalidateNavigationOrderCaches()
         markSemanticsContentInvalidated()
         if (accessibilityEnabled) {
             sendEvent(
@@ -823,11 +885,17 @@ internal class AccessibilityMediator(
 
         // Inspect soft-invalidate marks dirty but keeps the old map: same-id content change (play→pause) if only bounds refresh
         // would keep reading the old description. Content dirty → live-find that id only and put back (partial update, not full-map warm).
+        // Same id already live-refreshed in this invalidate round → O(1) reuse; avoid UI Viewer tail queries rescanning from root.
         // Geometry-only (!invalidated) still O(1) hit + bounds refresh.
         // Live walk is for single-id FindById only; bulk paths set [bulkSemanticsTraversalDepth].
+        val idRefreshedThisInvalidate = isSemanticsIdRefreshedAtStructureEpoch(
+            refreshedAtEpoch = semanticsIdContentRefreshEpoch[id],
+            structureEpoch = semanticsStructureEpoch,
+        )
         if (shouldLiveResolveSemanticsId(
                 contentInvalidated = currentSemanticsNodesInvalidated,
                 inBulkTraversal = bulkSemanticsTraversalDepth > 0,
+                idAlreadyRefreshedSinceInvalidate = idRefreshedThisInvalidate,
             )
         ) {
             val cached = _allSemanticsNodes?.get(id)
@@ -840,10 +908,30 @@ internal class AccessibilityMediator(
             if (chosen != null) {
                 // If map present, replace that entry; if not, do not fabricate a sparse full fake map — return live.
                 _allSemanticsNodes?.put(id, chosen)
+                semanticsIdContentRefreshEpoch[id] = semanticsStructureEpoch
                 return chosen
             }
             // Live missing: drop the stale entry; prefer miss over returning old "Play".
             _allSemanticsNodes?.remove(id)
+            semanticsIdContentRefreshEpoch.remove(id)
+            return null
+        }
+        if (idRefreshedThisInvalidate) {
+            // Content still soft-dirty, but this id was already live-refreshed — reuse entry.
+            _allSemanticsNodes?.get(id)?.let { cached ->
+                val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
+                if (fresh.adjustedBounds != cached.adjustedBounds) {
+                    _allSemanticsNodes?.put(id, fresh)
+                }
+                return fresh
+            }
+            // Refresh mark without map entry (map cleared underfoot) — fall through to live once.
+            semanticsIdContentRefreshEpoch.remove(id)
+            resolveLiveSemanticsNodeById(id)?.let { live ->
+                _allSemanticsNodes?.put(id, live)
+                semanticsIdContentRefreshEpoch[id] = semanticsStructureEpoch
+                return live
+            }
             return null
         }
         // On map hit always recompute the clipped rect for that node (adjustedBounds may be stale after scroll/layout partial updates).
@@ -866,9 +954,10 @@ internal class AccessibilityMediator(
     private inline fun <T> withBulkSemanticsTraversal(reason: String, block: () -> T): T {
         val outermost = bulkSemanticsTraversalDepth == 0
         if (outermost) {
-            warmSemanticsMapIfNeeded(reason)
+            // Prefer the map/snapshot returned by warm (over-cap sync hands back the fresh
+            // snapshot). Do not fall back to a stale _allSemanticsNodes — warm clears it.
             bulkSemanticsLookupMap =
-                _allSemanticsNodes
+                warmSemanticsMapIfNeeded(reason)
                     ?: semanticsOwner.getAllHierarchicalTraversalSemanticsNodesToMap()
         }
         bulkSemanticsTraversalDepth++
@@ -942,21 +1031,30 @@ internal class AccessibilityMediator(
     private fun getNodesInVisualOrder(
         rootId: Int,
         boundSlots: Set<Int> = emptySet(),
+        stopWhen: ((SemanticsNodeWithAdjustedBounds) -> Boolean)? = null,
     ): List<SemanticsNodeWithAdjustedBounds> {
-        if (boundSlots.isEmpty()) {
-            sortedNodesPool?.let { return it }
-        } else {
-            // Main cache has been invalidated (`sortedNodesPool = null`）Description semantic tree changed: with placeholder homology expired,
-            // Otherwise, it will hit the sequence left by the previous tree. All empty points are still written only to the main cache, so they are aligned lazily here.
-            if (sortedNodesPool == null) sortedNodesPoolWithBoundSlots = null
-            sortedNodesPoolWithBoundSlots?.let { return it }
+        val cacheable = stopWhen == null
+        if (cacheable) {
+            if (boundSlots.isEmpty()) {
+                if (navigationOrderCacheHit(sortedNodesPoolRootId, sortedNodesPool != null, rootId)) {
+                    return sortedNodesPool!!
+                }
+            } else if (navigationOrderCacheHit(
+                    sortedNodesPoolWithBoundSlotsRootId,
+                    sortedNodesPoolWithBoundSlots != null,
+                    rootId,
+                )
+            ) {
+                return sortedNodesPoolWithBoundSlots!!
+            }
         }
         return withBulkSemanticsTraversal("getNodesInVisualOrder") {
             val root = getSemanticsNode(rootId) ?: return@withBulkSemanticsTraversal emptyList()
             val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
 
-            fun traverse(node: SemanticsNodeWithAdjustedBounds) {
+            fun traverse(node: SemanticsNodeWithAdjustedBounds): Boolean {
                 result.add(node)
+                if (stopWhen?.invoke(node) == true) return true
 
                 // Collect children, but flatten non-semantic containers to bring interactive nodes closer to the root
                 val rawChildren = node.semanticsNode.replacedChildren
@@ -993,39 +1091,43 @@ internal class AccessibilityMediator(
                 val sortedChildren = resultIds.mapNotNull { getSemanticsNode(it) }.sortedWith { a, b ->
                     val indexA = a.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
                     val indexB = b.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TraversalIndex) ?: 0f
-                    if (indexA != indexB) {
-                        indexA.compareTo(indexB)
-                    } else {
-                        val rectA = a.adjustedBounds
-                        val rectB = b.adjustedBounds
-                        val topDiff = rectA.top - rectB.top
-                        // Use 10px tolerance to treat items as being on the same row
-                        if (kotlin.math.abs(topDiff) > 10f) {
-                            topDiff.compareTo(0f)
-                        } else {
-                            // RTL-aware sorting: same-row items should follow reading order
-                            if (node.semanticsNode.layoutNode.layoutDirection == androidx.compose.ui.unit.LayoutDirection.Rtl) {
-                                rectB.right.compareTo(rectA.right)
-                            } else {
-                                rectA.left.compareTo(rectB.left)
-                            }
-                        }
-                    }
+                    val rectA = a.adjustedBounds
+                    val rectB = b.adjustedBounds
+                    compareVisualReadingOrder(
+                        aLeft = rectA.left,
+                        aTop = rectA.top,
+                        aRight = rectA.right,
+                        bLeft = rectB.left,
+                        bTop = rectB.top,
+                        bRight = rectB.right,
+                        traversalIndexA = indexA,
+                        traversalIndexB = indexB,
+                        rtl = node.semanticsNode.layoutNode.layoutDirection ==
+                            androidx.compose.ui.unit.LayoutDirection.Rtl,
+                    )
                 }
 
                 for (child in sortedChildren) {
-                    traverse(child)
+                    if (traverse(child)) return true
                 }
+                return false
             }
 
-            traverse(root)
+            val stoppedEarly = traverse(root)
             result.also {
-                if (boundSlots.isEmpty()) {
-                    sortedNodesPool = it
-                    // Main sequence rebuild == semantics tree changed; placeholder order is necessarily stale.
-                    sortedNodesPoolWithBoundSlots = null
-                } else {
-                    sortedNodesPoolWithBoundSlots = it
+                // Incomplete early-stop lists must not be pooled. A full walk (stopWhen never hit)
+                // is safe to cache even when the caller requested early-stop.
+                if (!stoppedEarly) {
+                    if (boundSlots.isEmpty()) {
+                        sortedNodesPool = it
+                        sortedNodesPoolRootId = rootId
+                        // Main sequence rebuild == semantics tree changed; placeholder order is necessarily stale.
+                        sortedNodesPoolWithBoundSlots = null
+                        sortedNodesPoolWithBoundSlotsRootId = Int.MIN_VALUE
+                    } else if (cacheable) {
+                        sortedNodesPoolWithBoundSlots = it
+                        sortedNodesPoolWithBoundSlotsRootId = rootId
+                    }
                 }
             }
         }
@@ -1034,7 +1136,14 @@ internal class AccessibilityMediator(
     private fun getNodesInDfsOrder(
         rootId: Int,
         boundSlots: Set<Int> = emptySet(),
+        stopWhen: ((SemanticsNodeWithAdjustedBounds) -> Boolean)? = null,
     ): List<SemanticsNodeWithAdjustedBounds> {
+        val cacheable = stopWhen == null && boundSlots.isEmpty()
+        if (cacheable &&
+            navigationOrderCacheHit(sortedDfsPoolRootId, sortedDfsPool != null, rootId)
+        ) {
+            return sortedDfsPool!!
+        }
         return withBulkSemanticsTraversal("getNodesInDfsOrder") {
             val root = getSemanticsNode(rootId) ?: return@withBulkSemanticsTraversal emptyList()
             val result = mutableListOf<SemanticsNodeWithAdjustedBounds>()
@@ -1064,15 +1173,24 @@ internal class AccessibilityMediator(
                 return if (list.isEmpty() && n.replacedChildren.isNotEmpty()) n.replacedChildren else list
             }
 
-            fun dfs(node: SemanticsNodeWithAdjustedBounds) {
+            fun dfs(node: SemanticsNodeWithAdjustedBounds): Boolean {
                 result.add(node)
+                if (stopWhen?.invoke(node) == true) return true
                 val children = getEffectiveChildren(node.semanticsNode)
                 for (child in children) {
-                    getSemanticsNode(child.id)?.let { dfs(it) }
+                    val wrapper = getSemanticsNode(child.id) ?: continue
+                    if (dfs(wrapper)) return true
+                }
+                return false
+            }
+            val stoppedEarly = dfs(root)
+            result.also {
+                // Incomplete early-stop lists must not be pooled; full walks may be.
+                if (!stoppedEarly && boundSlots.isEmpty()) {
+                    sortedDfsPool = it
+                    sortedDfsPoolRootId = rootId
                 }
             }
-            dfs(root)
-            result
         }
     }
 
@@ -1454,20 +1572,28 @@ internal class AccessibilityMediator(
     }
 
     private fun findInitialFocusCandidate(node: SemanticsNode): SemanticsNode? {
-        // Reuse sortedNodesPool when valid (invalidate sites already null it). Do not clear here —
-        // that forced a full visual-order rebuild on every stable-scan / forceInitialFocus call.
-        val cachedOrder =
-            if (useVisualSpatialOrder) sortedNodesPool else null
-        if (cachedOrder != null) {
-            return pickInitialFocusFromOrdered(cachedOrder)
-        }
-        val nodes =
-            if (useVisualSpatialOrder) {
-                getNodesInVisualOrder(node.id)
-            } else {
-                getNodesInDfsOrder(node.id)
+        val rootId = node.id
+        // Reuse rootId-keyed pools when valid. Do not clear here — that forced a full order rebuild
+        // on every stable-scan / forceInitialFocus call.
+        if (useVisualSpatialOrder) {
+            if (navigationOrderCacheHit(sortedNodesPoolRootId, sortedNodesPool != null, rootId)) {
+                return pickInitialFocusFromOrdered(sortedNodesPool!!)
             }
-        return pickInitialFocusFromOrdered(nodes)
+            // Early-stop: first focusable is enough for landing; incomplete lists are not pooled.
+            val early = getNodesInVisualOrder(
+                rootId,
+                stopWhen = { it.semanticsNode.isFocusableForAccessibility },
+            )
+            return pickInitialFocusFromOrdered(early)
+        }
+        if (navigationOrderCacheHit(sortedDfsPoolRootId, sortedDfsPool != null, rootId)) {
+            return pickInitialFocusFromOrdered(sortedDfsPool!!)
+        }
+        val early = getNodesInDfsOrder(
+            rootId,
+            stopWhen = { it.semanticsNode.isFocusableForAccessibility },
+        )
+        return pickInitialFocusFromOrdered(early)
     }
 
     private fun pickInitialFocusFromOrdered(
@@ -2088,7 +2214,7 @@ internal class AccessibilityMediator(
             if (COMPOSE_A11Y_HOTPATH_TRACE) {
                 kLog.w("ComposeA11y:", "findNext: Failed to locate anchor id=$elementId in nodes(size=${nodes.size})")
             }
-            sortedNodesPool = null
+            invalidateNavigationOrderCaches()
             return false
         }
 
@@ -2136,7 +2262,6 @@ internal class AccessibilityMediator(
                         "findNext ExportTree handoff from=$elementId nextCmp=$nextId dir=$direction",
                     )
                 }
-                sortedNodesPool = null
                 return false
             }
             // Before reading the next item of real GAIN on the screen, press "Next Item" geometric ScrollBy to reduce Lazy unplaced/green box lag (dependent on Kit findNext first and then execute）。
@@ -3549,28 +3674,128 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * [RootNodeOwner] reported [layoutSemanticsId] For the layout [androidx.compose.ui.node.LayoutNode.semanticsId]。
-     * If the node is an ancestor of the current focus on the semantic tree or a node in the focus subtree, push once. [PAGE_CONTENT_UPDATE] Refreshes the green-framed rectangle.
+     * [layoutSemanticsId] from [RootNodeOwner] is the [androidx.compose.ui.node.LayoutNode.semanticsId]
+     * that just laid out. If it is an ancestor of the current focus on the semantics tree, or a
+     * node under the focused subtree, emit [PAGE_CONTENT_UPDATE] once to refresh the focus rect.
+     *
+     * **Hot-path contract:** [SemanticsOwner.get] LayoutNode parentInfo O(depth) + optional
+     * changedNode fallback — never [getSemanticsNode] / FindById live walk.
      */
-    private fun shouldLayoutChangeRefreshAccessibilityBounds(layoutSemanticsId: Int): Boolean {
+    private fun shouldLayoutChangeRefreshAccessibilityBounds(
+        layoutSemanticsId: Int,
+        changedNode: SemanticsNodeWithAdjustedBounds,
+    ): Boolean {
         val fid = accessibilityFocusedId
         if (fid == -1) return false
         if (layoutSemanticsId == fid) return true
-        val focusedWrapper = getSemanticsNode(fid) ?: return false
-        var p = focusedWrapper.semanticsNode.parent
-        while (p != null) {
-            if (p.id == layoutSemanticsId) return true
-            p = p.parent
-        }
-        val changedWrapper = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(layoutSemanticsId, allowUnplaced = true)
-        if (changedWrapper != null) {
-            var q: SemanticsNode? = changedWrapper.semanticsNode
+        // Owner LayoutNode map is O(1) per id; parent walk is O(depth) — independent of a11y snapshot.
+        val layoutIsAncestorOfFocused = isSemanticsIdOnAncestorChain(
+            ancestorId = layoutSemanticsId,
+            startId = fid,
+            parentOf = ::parentSemanticsIdFromOwner,
+        )
+        var focusedIsAncestorOfLayout = isSemanticsIdOnAncestorChain(
+            ancestorId = fid,
+            startId = layoutSemanticsId,
+            parentOf = ::parentSemanticsIdFromOwner,
+        )
+        if (!focusedIsAncestorOfLayout) {
+            var q: SemanticsNode? = changedNode.semanticsNode
             while (q != null) {
-                if (q.id == fid) return true
+                if (q.id == fid) {
+                    focusedIsAncestorOfLayout = true
+                    break
+                }
                 q = q.parent
             }
         }
-        return false
+        return shouldRefreshAccessibilityBoundsOnLayoutChange(
+            focusedId = fid,
+            layoutSemanticsId = layoutSemanticsId,
+            layoutIsAncestorOfFocused = layoutIsAncestorOfFocused,
+            focusedIsAncestorOfLayout = focusedIsAncestorOfLayout,
+        )
+    }
+
+    /** O(1) Owner lookup + parentInfo.semanticsId; null when the id is not in the Owner table. */
+    private fun parentSemanticsIdFromOwner(id: Int): Int? =
+        semanticsOwner[id]?.parentInfo?.semanticsId
+
+    /** O(1): refresh the focused map entry's clipped rect before PAGE_CONTENT so host re-queries see fresh geometry. */
+    private fun refreshFocusedNodeBoundsInMapLocally(fid: Int) {
+        val map = _allSemanticsNodes ?: return
+        val cached = map[fid] ?: return
+        val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
+        if (fresh.adjustedBounds != cached.adjustedBounds) {
+            map[fid] = fresh
+        }
+    }
+
+    /**
+     * Sync emit and coalesce share [lastLayoutDrivenPageContentSentAtMs] /
+     * [LAYOUT_FOCUS_BOUNDS_COALESCE_MS] so warm and PAGE_CONTENT do not each consume a window.
+     */
+    private fun emitLayoutDrivenFocusBoundsPageContent(now: Long, fid: Int) {
+        if (fid <= 0) return
+        if (now - lastLayoutDrivenPageContentSentAtMs < LAYOUT_FOCUS_BOUNDS_COALESCE_MS) return
+        lastLayoutDrivenPageContentSentAtMs = now
+        refreshFocusedNodeBoundsInMapLocally(fid)
+        val rootId = semanticsOwner.rootSemanticsNode.id
+        val isPostClickSuppressed = now < temporarilySuppressRootPageContentUpdateUntilMs
+        if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this) &&
+            !isPostClickSuppressed
+        ) {
+            sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = fid)
+        } else {
+            sendEvent(fid, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = fid)
+        }
+    }
+
+    /**
+     * Focus absent from the a11y map: coalesce one catch-up window. Prefer single-id live;
+     * warm only when an under-cap table can actually be rebuilt. Never live-walk on the
+     * synchronous [onLayoutChange] path.
+     */
+    private fun scheduleCoalescedFocusBoundsRefreshFromLayout() {
+        val fidProbe = accessibilityFocusedId
+        if (!shouldScheduleCoalescedFocusBoundsRefresh(
+                focusedId = fidProbe,
+                focusedPresentInMap = _allSemanticsNodes?.containsKey(fidProbe) == true,
+            )
+        ) {
+            return
+        }
+        if (layoutFocusBoundsRefreshJob?.isActive == true) return
+        layoutFocusBoundsRefreshJob = coroutineScope.launch {
+            delay(LAYOUT_FOCUS_BOUNDS_COALESCE_MS)
+            if (!accessibilityEnabled) return@launch
+            val fid = accessibilityFocusedId
+            if (fid <= 0) return@launch
+            val overCapSticky =
+                overCapExportSyncedEpoch == semanticsStructureEpoch
+            if (shouldWarmBeforeCoalescedFocusLiveResolve(
+                    mapPresent = _allSemanticsNodes != null,
+                    contentInvalidated = currentSemanticsNodesInvalidated,
+                    overCapAlreadySyncedThisEpoch = overCapSticky,
+                )
+            ) {
+                warmSemanticsMapIfNeeded("layout_focus_bounds_coalesce")
+            }
+            var focused = _allSemanticsNodes?.get(fid)
+            if (focused == null) {
+                // At most one live resolve per coalesce window (not per layout).
+                focused = resolveLiveSemanticsNodeById(fid)
+                if (focused != null) {
+                    _allSemanticsNodes?.put(fid, focused)
+                    semanticsIdContentRefreshEpoch[fid] = semanticsStructureEpoch
+                }
+            } else {
+                refreshFocusedNodeBoundsInMapLocally(fid)
+            }
+            if (focused == null) return@launch
+            // Same token as sync emit: may no-op PAGE_CONTENT if already sent this window.
+            emitLayoutDrivenFocusBoundsPageContent(nowMs, fid)
+        }
     }
 
     private fun getEffectiveParentId(node: SemanticsNode): Int {
@@ -4276,7 +4501,7 @@ internal class AccessibilityMediator(
         // Inspect-only: keep Find* cache fresh without Full event/focus hot path.
         if (structureQueryEnabled && !accessibilityEnabled) {
             markSemanticsContentInvalidated()
-            sortedNodesPool = null
+            invalidateNavigationOrderCaches()
             return
         }
         if (!accessibilityEnabled) return
@@ -4284,7 +4509,7 @@ internal class AccessibilityMediator(
         lastLayoutActivityTimeMs = nowMs
         
         markSemanticsContentInvalidated()
-        sortedNodesPool = null // CRITICAL: Invalidate navigation cache
+        invalidateNavigationOrderCaches()
         accessibilityJob?.cancel()
         accessibilityJob = coroutineScope.launch {
             delay(A11Y_TIME_DEBOUNCE_MS)
@@ -4818,13 +5043,30 @@ internal class AccessibilityMediator(
                             // P1 Fix: Only call onNavigationStable once after delay
                             delay(A11Y_TIME_SHORT_MS)
 
-                            val dfsCandidateId = candidate?.id ?: -1
-                            val targetFocusId =
+                            // Flush deferred order invalidation BEFORE selecting/sending landing id.
+                            // During scan, same-count A→B replacements only set pendingInvalidate;
+                            // stale pools would still yield removed A and onNavigationStable would
+                            // push it to the host (flush used to run only after the send).
+                            isStableScanning = false
+                            flushPendingNavigationOrderInvalidate()
+                            val landingCandidate =
+                                findInitialFocusCandidate(semanticsOwner.rootSemanticsNode)
+                            val dfsCandidateId = landingCandidate?.id ?: -1
+                            val resolvedFocusId =
                                 if (dfsCandidateId > 0) {
                                     resolveStableLandingFocusIdPreferCurrent(dfsCandidateId)
                                 } else {
                                     -1
                                 }
+                            val stillInTree =
+                                resolvedFocusId > 0 &&
+                                    semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(
+                                        resolvedFocusId,
+                                    ) != null
+                            val targetFocusId = confirmStableLandingFocusIdForHost(
+                                resolvedLandingId = resolvedFocusId,
+                                presentInCurrentTree = stillInTree,
+                            )
                             if (targetFocusId != -1) {
                                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
                                     kLog.d(
@@ -4833,12 +5075,16 @@ internal class AccessibilityMediator(
                                     )
                                 }
                                 onNavigationStable.invoke(targetFocusId)
+                            } else if (COMPOSE_A11Y_INTERNAL_DIAG && resolvedFocusId > 0) {
+                                kLog.d(
+                                    "ComposeA11y:",
+                                    "STABLE LANDING skip removed id=$resolvedFocusId (not in current tree)",
+                                )
                             }
                             
-                            // Final push: Executes only if the current mediator is authorized as "Navigation Transmitter" forceInitialFocus。
-                            // inactive mediator in multi-instance scenario only do snapshot synchronization, no FOCUSED event
-                            // Therefore, the oscillation problem that N instances take turns to grab the focus is eliminated.
-                            isStableScanning = false
+                            // Final push: only when this mediator is authorized as the navigation emitter, run forceInitialFocus.
+                            // In multi-instance, inactive mediators only sync snapshots and do not send FOCUSED,
+                            // eliminating N-instance focus thrashing.
                             val shouldEmitRoot = SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this@AccessibilityMediator)
                             if (shouldEmitRoot) {
                                 if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -4862,6 +5108,7 @@ internal class AccessibilityMediator(
                     }
                 } finally {
                     isStableScanning = false
+                    flushPendingNavigationOrderInvalidate()
                 }
             }
             return  
@@ -5525,22 +5772,15 @@ internal class AccessibilityMediator(
     private fun adjustedBoundsMeaningfullyChanged(
         a: androidx.compose.ui.geometry.Rect,
         b: androidx.compose.ui.geometry.Rect,
-    ): Boolean {
-        val e = 1f
-        return kotlin.math.abs(a.left - b.left) > e ||
-            kotlin.math.abs(a.top - b.top) > e ||
-            kotlin.math.abs(a.width - b.width) > e ||
-            kotlin.math.abs(a.height - b.height) > e
-    }
+    ): Boolean = shouldInvalidateNavigationOrderOnBoundsChange(previous = b, next = a)
 
     private var lastLayoutActivityTimeMs: Long = 0L
 
     internal fun onLayoutChange(nodeId: Int) {
         if (!accessibilityEnabled) {
-            // Inspect-only（a11y OFF + UI Viewer）：Only keep Find* cache dirty, do not send events, do not run focus hot path.
+            // Inspect-only (a11y OFF + UI Viewer): keep Find* cache dirty; no events / focus hot path.
             if (structureQueryEnabled) {
                 markSemanticsContentInvalidated()
-                sortedNodesPool = null
             }
             return
         }
@@ -5551,38 +5791,38 @@ internal class AccessibilityMediator(
         }
         val now = nowMs
         lastLayoutActivityTimeMs = now
-        sortedNodesPool = null // CRITICAL: Invalidate navigation cache
-        // First frame after defer ends: if map still empty/dirty, controlled warm (incl. ExportTree sync) then partial subtree refresh.
+        // First frame after defer: if the map is empty/dirty, warm under control (ExportTree sync)
+        // then refresh this subtree locally.
         warmSemanticsMapIfNeeded("onLayoutChange_after_defer_or_dirty")
         val cached = _allSemanticsNodes?.get(nodeId)
         val root = if (cached != null) {
             val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
+            // Geometry-only (same id): local map put is not enough — visual-order pools key by
+            // rootId and would still hit A→B→C after a B↔C coordinate swap.
+            if (shouldInvalidateNavigationOrderOnBoundsChange(cached.adjustedBounds, fresh.adjustedBounds)) {
+                invalidateNavigationOrderCaches()
+            }
             _allSemanticsNodes?.put(nodeId, fresh)
             fresh
         } else {
-            val queried = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(nodeId, allowUnplaced = true)
-                ?: return
-            _allSemanticsNodes?.put(nodeId, queried)
-            queried
+            // Map miss after warm: no sync live FindById (APP_INPUT_BLOCK). Coalesce focus
+            // rect catch-up; new nodes still land via onSemanticsChange.
+            scheduleCoalescedFocusBoundsRefreshFromLayout()
+            return
         }
         // Layout: sync only this node's ExportTree token; full-map sync stays in warm/adopt.
         syncExportTreePlaceholderForNode(root)
-        if (shouldLayoutChangeRefreshAccessibilityBounds(nodeId)) {
-            if (now - lastLayoutDrivenPageContentSentAtMs >= 50) {
-                lastLayoutDrivenPageContentSentAtMs = now
-                val fid = accessibilityFocusedId
-                if (fid > 0) {
-                    val rootId = semanticsOwner.rootSemanticsNode.id
-                    // Core protection: If it is currently in the focus protection suppression period after user interaction click, it is absolutely forbidden to send rootId global update (it is easy to trigger the system to automatically clear the focus and fly Back），
-                    // It must degenerate to sending only partial updates to the current focus fid to ensure that the yellow border position is synchronized while the focus is welded to death.
-                    val isPostClickSuppressed = now < temporarilySuppressRootPageContentUpdateUntilMs
-                    if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this) && !isPostClickSuppressed) {
-                        sendEvent(rootId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = fid)
-                    } else {
-                        sendEvent(fid, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = fid)
-                    }
-                }
-            }
+        if (shouldLayoutChangeRefreshAccessibilityBounds(nodeId, root)) {
+            // Map hit: O(1) focus-rect refresh + coalesced PAGE_CONTENT (post-click suppress inside emit).
+            emitLayoutDrivenFocusBoundsPageContent(now, accessibilityFocusedId)
+        } else if (shouldScheduleCoalescedFocusBoundsRefresh(
+                focusedId = accessibilityFocusedId,
+                focusedPresentInMap = _allSemanticsNodes?.containsKey(accessibilityFocusedId) == true,
+            )
+        ) {
+            // Focus not in map → cannot prove "layout is ancestor of focus"; coalesce once so the
+            // focus rect does not stay stale for the whole dirty window.
+            scheduleCoalescedFocusBoundsRefreshFromLayout()
         }
     }
 
@@ -5623,11 +5863,12 @@ internal class AccessibilityMediator(
         structureQueryEnabled = false
         _previousSemanticsNodes = null
         transientSnackBarTrackedSemanticsIds.clear()
-        sortedNodesPool = null
+        clearNavigationOrderCaches()
         previousLiveRegionText.clear()
         accessibilityJob?.cancel()
         stableScanJob?.cancel()
         coordinateRefreshJob?.cancel()
+        layoutFocusBoundsRefreshJob?.cancel()
         navigationProtectionJob?.cancel()
         coroutineScope.cancel()
     }
@@ -5763,7 +6004,7 @@ internal class AccessibilityMediator(
      */
     private suspend fun settleLayoutAfterEnsureVisibleScroll(elementId: Int) {
         markSemanticsContentInvalidated()
-        sortedNodesPool = null
+        invalidateNavigationOrderCaches()
         delay(COMPOSE_A11Y_ENSURE_VISIBLE_POST_SCROLL_LAYOUT_SETTLE_MS)
         if (!accessibilityEnabled) return
         if (accessibilityFocusedId != elementId) return
@@ -5801,7 +6042,7 @@ internal class AccessibilityMediator(
             if (!scrolled) break
             anyScrolled = true
             markSemanticsContentInvalidated()
-            sortedNodesPool = null
+            invalidateNavigationOrderCaches()
         }
         if (anyScrolled) {
             refreshPrefetchTargetBoundsOnHost(nextId)
@@ -5842,7 +6083,7 @@ internal class AccessibilityMediator(
         if (accessibilityFocusedId != elementId) return false
         markSemanticsContentInvalidated()
         _allSemanticsNodes = null
-        sortedNodesPool = null
+        invalidateNavigationOrderCaches()
         val w = semanticsOwner.findSemanticsNodeWithAdjustedBoundsById(elementId, allowUnplaced = true) ?: return false
         if (w.adjustedBounds.width <= 1f || w.adjustedBounds.height <= 1f) return false
         if (COMPOSE_A11Y_POST_SCROLL_RESEND_ACCESSIBILITY_FOCUSED) {
@@ -6014,7 +6255,7 @@ internal class AccessibilityMediator(
         // Single-pass ScrollBy only: multi-pass in the same coroutine continuation repeats the same dy when layout is not updated (see 1.log pass=1..6 all 168).
         // Multi-frame settle is handled by [maybeEnsureVisibleAfterGainAccessibilityFocus] delaysMs.
         markSemanticsContentInvalidated()
-        sortedNodesPool = null
+        invalidateNavigationOrderCaches()
         val node = getSemanticsNode(elementId) ?: return false
         val elementBounds = node.adjustedBounds
         if (elementBounds.width <= 1f || elementBounds.height <= 1f) return false
@@ -6577,7 +6818,7 @@ internal class AccessibilityMediator(
         _allSemanticsNodes = null
         _previousSemanticsNodes = null
         transientSnackBarTrackedSemanticsIds.clear()
-        sortedNodesPool = null
+        clearNavigationOrderCaches()
         
         // Rotation layout is heavier than normal increment, wait for 150ms at most before making model snapshot;
         // Social calendar onSemanticsChange may cancel this job, and that doesn't matter (onSemanticsChange's 48ms job will take over).

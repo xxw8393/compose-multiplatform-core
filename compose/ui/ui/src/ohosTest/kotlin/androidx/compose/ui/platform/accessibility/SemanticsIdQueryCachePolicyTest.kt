@@ -68,6 +68,145 @@ class SemanticsIdQueryCachePolicyTest {
         )
     }
 
+    /**
+     * APP_INPUT_BLOCK: onLayoutChange must not live-walk; ancestry comes from Owner/map /
+     * already-resolved nodes only.
+     */
+    @Test
+    fun layoutChange_refreshBounds_noLiveWalkPolicy() {
+        assertFalse(
+            shouldRefreshAccessibilityBoundsOnLayoutChange(
+                focusedId = -1,
+                layoutSemanticsId = 10,
+                layoutIsAncestorOfFocused = true,
+                focusedIsAncestorOfLayout = true,
+            ),
+        )
+        assertTrue(
+            shouldRefreshAccessibilityBoundsOnLayoutChange(
+                focusedId = 42,
+                layoutSemanticsId = 42,
+                layoutIsAncestorOfFocused = false,
+                focusedIsAncestorOfLayout = false,
+            ),
+        )
+        assertTrue(
+            shouldRefreshAccessibilityBoundsOnLayoutChange(
+                focusedId = 42,
+                layoutSemanticsId = 7,
+                layoutIsAncestorOfFocused = true,
+                focusedIsAncestorOfLayout = false,
+            ),
+        )
+        assertTrue(
+            shouldRefreshAccessibilityBoundsOnLayoutChange(
+                focusedId = 42,
+                layoutSemanticsId = 99,
+                layoutIsAncestorOfFocused = false,
+                focusedIsAncestorOfLayout = true,
+            ),
+        )
+        // Focus map miss → both ancestor flags false → skip sync refresh; coalesce instead
+        assertFalse(
+            shouldRefreshAccessibilityBoundsOnLayoutChange(
+                focusedId = 42,
+                layoutSemanticsId = 7,
+                layoutIsAncestorOfFocused = false,
+                focusedIsAncestorOfLayout = false,
+            ),
+        )
+        assertTrue(
+            shouldScheduleCoalescedFocusBoundsRefresh(
+                focusedId = 42,
+                focusedPresentInMap = false,
+            ),
+        )
+        assertFalse(
+            shouldScheduleCoalescedFocusBoundsRefresh(
+                focusedId = 42,
+                focusedPresentInMap = true,
+            ),
+        )
+        assertFalse(
+            shouldScheduleCoalescedFocusBoundsRefresh(
+                focusedId = -1,
+                focusedPresentInMap = false,
+            ),
+        )
+        // Owner LayoutNode parent chain: layout(7) ancestor of focus(42)
+        val parents = mapOf(42 to 10, 10 to 7, 7 to 1)
+        assertTrue(
+            isSemanticsIdOnAncestorChain(
+                ancestorId = 7,
+                startId = 42,
+                parentOf = { parents[it] },
+            ),
+        )
+        assertFalse(
+            isSemanticsIdOnAncestorChain(
+                ancestorId = 99,
+                startId = 42,
+                parentOf = { parents[it] },
+            ),
+        )
+        // Coalesce: skip full warm when over-cap sticky or map already valid
+        assertFalse(
+            shouldWarmBeforeCoalescedFocusLiveResolve(
+                mapPresent = true,
+                contentInvalidated = false,
+                overCapAlreadySyncedThisEpoch = false,
+            ),
+        )
+        assertFalse(
+            shouldWarmBeforeCoalescedFocusLiveResolve(
+                mapPresent = false,
+                contentInvalidated = true,
+                overCapAlreadySyncedThisEpoch = true,
+            ),
+        )
+        assertTrue(
+            shouldWarmBeforeCoalescedFocusLiveResolve(
+                mapPresent = false,
+                contentInvalidated = true,
+                overCapAlreadySyncedThisEpoch = false,
+            ),
+        )
+        assertEquals(50L, LAYOUT_FOCUS_BOUNDS_COALESCE_MS)
+    }
+
+    /**
+     * P2: After UI Viewer soft-invalidate, once an id was live-refreshed, repeat queries of the
+     * same tail id must not walk from the root again.
+     */
+    @Test
+    fun contentInvalidated_sameIdAlreadyRefreshed_skipsLiveResolve() {
+        assertFalse(
+            shouldLiveResolveSemanticsId(
+                contentInvalidated = true,
+                inBulkTraversal = false,
+                idAlreadyRefreshedSinceInvalidate = true,
+            ),
+        )
+        assertTrue(
+            isSemanticsIdRefreshedAtStructureEpoch(
+                refreshedAtEpoch = 7,
+                structureEpoch = 7,
+            ),
+        )
+        assertFalse(
+            isSemanticsIdRefreshedAtStructureEpoch(
+                refreshedAtEpoch = 6,
+                structureEpoch = 7,
+            ),
+        )
+        assertFalse(
+            isSemanticsIdRefreshedAtStructureEpoch(
+                refreshedAtEpoch = null,
+                structureEpoch = 7,
+            ),
+        )
+    }
+
     @Test
     fun contentInvalidated_prefersLiveDescriptionForSameId() {
         val cachedPlay = "Play"
@@ -117,4 +256,100 @@ class SemanticsIdQueryCachePolicyTest {
             ),
         )
     }
+
+
+    @Test
+    fun navigationOrderCache_requiresMatchingRootId() {
+        assertTrue(navigationOrderCacheHit(cachedRootId = 10, hasCache = true, requestRootId = 10))
+        assertFalse(navigationOrderCacheHit(cachedRootId = 10, hasCache = true, requestRootId = 99))
+        assertFalse(navigationOrderCacheHit(cachedRootId = 10, hasCache = false, requestRootId = 10))
+    }
+
+    /**
+     * P2: At stable-scan landing, same tree size with A→B replacement can still hit the stale
+     * pool and pick removed A; flush first, then emit only if the id is still in the current tree.
+     */
+    @Test
+    fun stableLanding_skipsRemovedId_afterDeferredOrderInvalidate() {
+        val staleFromPool = 101 // A — replaced by B during scan, same tree size
+        val freshAfterFlush = 202 // B
+        assertEquals(
+            -1,
+            confirmStableLandingFocusIdForHost(
+                resolvedLandingId = staleFromPool,
+                presentInCurrentTree = false,
+            ),
+        )
+        assertEquals(
+            freshAfterFlush,
+            confirmStableLandingFocusIdForHost(
+                resolvedLandingId = freshAfterFlush,
+                presentInCurrentTree = true,
+            ),
+        )
+        assertEquals(
+            -1,
+            confirmStableLandingFocusIdForHost(
+                resolvedLandingId = -1,
+                presentInCurrentTree = true,
+            ),
+        )
+        // Same rootId still cache-hits the stale pool — must clear before re-selecting landing.
+        assertTrue(navigationOrderCacheHit(cachedRootId = 10, hasCache = true, requestRootId = 10))
+        assertFalse(navigationOrderCacheHit(cachedRootId = 10, hasCache = false, requestRootId = 10))
+    }
+
+    /**
+     * P1: Fixed ids A/B/C in one container; swapping only B/C coordinates still cache-hits the
+     * rootId-keyed visual pool as A→B→C, so forward from A would land on B. Geometry change must
+     * invalidate order; after re-sort, forward from A is C.
+     */
+    @Test
+    fun fixedIdButtons_swapBcCoordinates_forwardFromAIsC_andGeometryInvalidatesOrderCache() {
+        data class Button(val id: Int, val left: Float, val top: Float = 0f, val width: Float = 80f)
+
+        fun visualOrder(buttons: List<Button>): List<Int> =
+            buttons
+                .sortedWith { a, b ->
+                    compareVisualReadingOrder(
+                        aLeft = a.left,
+                        aTop = a.top,
+                        aRight = a.left + a.width,
+                        bLeft = b.left,
+                        bTop = b.top,
+                        bRight = b.left + b.width,
+                    )
+                }
+                .map { it.id }
+
+        val a = Button(id = 101, left = 0f)
+        val b = Button(id = 102, left = 100f)
+        val c = Button(id = 103, left = 200f)
+        val before = visualOrder(listOf(a, b, c))
+        assertEquals(listOf(101, 102, 103), before)
+        assertEquals(102, nextFocusableIdInOrder(before, fromId = 101))
+
+        // Swap only B/C coordinates; semantics and ids unchanged.
+        val after = visualOrder(listOf(a, b.copy(left = 200f), c.copy(left = 100f)))
+        assertEquals(listOf(101, 103, 102), after)
+        assertEquals(103, nextFocusableIdInOrder(after, fromId = 101))
+
+        // Same rootId still cache-hits — geometry invalidation must clear the pool.
+        assertTrue(navigationOrderCacheHit(cachedRootId = 10, hasCache = true, requestRootId = 10))
+        assertTrue(
+            shouldInvalidateNavigationOrderOnBoundsChange(
+                previous = androidx.compose.ui.geometry.Rect(100f, 0f, 180f, 40f),
+                next = androidx.compose.ui.geometry.Rect(200f, 0f, 280f, 40f),
+            ),
+        )
+        assertFalse(
+            shouldInvalidateNavigationOrderOnBoundsChange(
+                previous = androidx.compose.ui.geometry.Rect(100f, 0f, 180f, 40f),
+                next = androidx.compose.ui.geometry.Rect(100.5f, 0f, 180.5f, 40f),
+            ),
+        )
+        // After clear, same rootId no longer hits.
+        assertFalse(navigationOrderCacheHit(cachedRootId = 10, hasCache = false, requestRootId = 10))
+    }
+
 }
