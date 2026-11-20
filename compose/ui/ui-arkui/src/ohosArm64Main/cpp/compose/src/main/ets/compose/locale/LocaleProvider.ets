@@ -248,11 +248,28 @@ function toKitLocale(localeTag: string): intl.Locale {
   return new intl.Locale(localeTag || 'zh-CN');
 }
 
+function skeletonHasTime(skeleton: string): boolean {
+  return /[Hhjmksa]/.test(skeleton);
+}
+
+/**
+ * Date-only skeletons format a local Date whose Y-M-D is the UTC civil day.
+ * ArkUI i18n formatters have no timezone argument, so a UTC midnight would
+ * fall on the previous local day west of UTC. Noon avoids a midnight DST gap.
+ * Time skeletons keep the original instant so the clock stays in the system zone.
+ */
+function dateForSkeleton(utcMillis: number, skeleton: string): Date {
+  if (skeletonHasTime(skeleton)) {
+    return new Date(utcMillis);
+  }
+  const instant = new Date(utcMillis);
+  return new Date(instant.getUTCFullYear(), instant.getUTCMonth(), instant.getUTCDate(), 12, 0, 0);
+}
+
 /** Intl fallback when getSimpleDateTimeFormatBySkeleton is unavailable (e.g. API 17). */
 function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOptions {
-  const hasTime = /[Hhjmksa]/.test(skeleton);
+  const hasTime = skeletonHasTime(skeleton);
   const hasDate = /[yYuUMdD]/.test(skeleton);
-  // Match i18n path: formatter.format(date) uses system default timezone (no UTC override).
   const opts: Intl.DateTimeFormatOptions = {};
   if (hasTime && !hasDate) {
     opts.timeStyle = 'short';
@@ -272,7 +289,7 @@ function formatUyghurSkeletonManual(utcMillis: number, skeleton: string): string
   const date = new Date(utcMillis);
   if (skeleton === 'yMd') {
     // API 26: getSimpleDateTimeFormatBySkeleton('yMd') → 15/3/2024
-    return `${date.getDate()}/${date.getMonth() + 1}/${date.getFullYear()}`;
+    return `${date.getUTCDate()}/${date.getUTCMonth() + 1}/${date.getUTCFullYear()}`;
   }
   if (skeleton === 'jm') {
     // API 26: getSimpleDateTimeFormatBySkeleton('jm') → 8:00 چ ب
@@ -295,7 +312,7 @@ function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, local
     return null;
   }
   const kitLocale = toKitLocale(localeTag);
-  const date = new Date(utcMillis);
+  const date = dateForSkeleton(utcMillis, skeleton);
   if (typeof i18n.getSimpleDateTimeFormatByPattern === 'function') {
     try {
       if (skeleton === 'yMd') {
@@ -933,10 +950,10 @@ export function initLocaleAndStringProviders(
     },
 
     __date_formatSkeleton: (utcMillis: number, skeleton: string, localeTag: string): string => {
+      const date = dateForSkeleton(utcMillis, skeleton);
       try {
         if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
           const formatter = i18n.getSimpleDateTimeFormatBySkeleton(skeleton, toKitLocale(localeTag));
-          const date = new Date(utcMillis);
           return formatter.format(date);
         }
         ComposeLogger.w(TAG, `__date_formatSkeleton: getSimpleDateTimeFormatBySkeleton unavailable locale=${localeTag}, fallback=Intl`);
@@ -949,7 +966,6 @@ export function initLocaleAndStringProviders(
         return ugFormatted;
       }
       try {
-        const date = new Date(utcMillis);
         return new Intl.DateTimeFormat(localeTag || 'zh-CN', skeletonToIntlOptions(skeleton)).format(date);
       } catch (e2) {
         const msg = e2 instanceof Error ? e2.message : String(e2);
