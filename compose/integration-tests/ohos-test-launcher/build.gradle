@@ -188,6 +188,8 @@ kotlin {
             api(project(":compose:ui:ui"))
             api(project(":compose:ui:ui-arkui"))
             implementation(project(":compose:foundation:foundation"))
+            // DatePicker UTC regression calls material3's internal PlatformDateFormat.
+            implementation(project(":compose:material3:material3"))
             // Navigation3 split-mode rendering cases are part of the fixed visual catalog.
             implementation(project(":navigation3:navigation3-ui"))
             implementation(project(":compose:ui:ui-adaptive"))

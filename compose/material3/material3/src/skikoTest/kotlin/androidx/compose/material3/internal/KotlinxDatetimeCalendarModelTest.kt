@@ -257,6 +257,23 @@ internal class KotlinxDatetimeCalendarModelTest {
     }
 
     @Test
+    fun parseDate_slashPattern_utcMidnight() {
+        val locale = calendarLocale("zh", "CN")
+        val model = KotlinxDatetimeCalendarModel(locale)
+        val expectedDate =
+            CalendarDate(
+                year = 2024,
+                month = 3,
+                dayOfMonth = 9,
+                utcTimeMillis = March92024Millis
+            )
+        val parsedDate = model.parse("2024/03/09", "yyyy/MM/dd", locale)
+        assertThat(parsedDate).isEqualTo(expectedDate)
+        assertThat(model.formatWithPattern(March92024Millis, "yyyy/MM/dd", locale))
+            .isEqualTo("2024/03/09")
+    }
+
+    @Test
     fun formatDate() {
 
         if (!supportsDateSkeleton)
@@ -432,3 +449,4 @@ internal class KotlinxDatetimeCalendarModelTest {
 }
 
 internal const val January2022Millis = 1640995200000
+internal const val March92024Millis = 1709942400000
