@@ -807,6 +807,13 @@ internal class ComposeArkUIViewContainer(
     internal val mediaQueryManager by lazy { MediaQueryManager(messenger) }
     internal val windowDecorManager by lazy { WindowDecorManager(this) }
 
+    internal fun refreshWindowStatusAfterResize() {
+        val refreshedWindowStatus = getWindowStatus(context)
+        if (windowDecorManager.windowStatus != refreshedWindowStatus) {
+            windowDecorManager.windowStatus = refreshedWindowStatus
+        }
+    }
+
     // Render Backend Isolation Lifecycle
     // The InteropContentWrappingDelegate decides how to wrap the content:
     // skia always uses stacked (three TrackInteropContainer layers);
@@ -818,6 +825,7 @@ internal class ComposeArkUIViewContainer(
     override fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
         updateRootColumnOverflowViewportHeight(height)
         surfaceHandler.onSurfaceCreated(component, width, height)
+        refreshWindowStatusAfterResize()
     }
 
     internal fun superOnSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
@@ -887,6 +895,7 @@ internal class ComposeArkUIViewContainer(
             OhosTrace.traceValue("compose:surface:height", height.toLong())
             surfaceHandler.onSurfaceChanged(width, height)
         }
+        refreshWindowStatusAfterResize()
     }
 
     override fun onSurfaceDestroyed() {

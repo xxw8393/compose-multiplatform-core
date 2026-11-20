@@ -151,6 +151,36 @@ class SplitModeConfigValidatorTest {
 
     // endregion
 
+    // region enableInSplitScreen parsing
+
+    @Test
+    fun validate_enableInSplitScreenMissing_defaultsToFalse() {
+        val result = SplitModeConfigValidator.validate(emptyMap())
+        assertThat(result.errors).isEmpty()
+        assertThat(result.config!!.enableInSplitScreen).isFalse()
+    }
+
+    @Test
+    fun validate_enableInSplitScreenTrue_setsTrue() {
+        val result = SplitModeConfigValidator.validate(mapOf("enableInSplitScreen" to "true"))
+        assertThat(result.errors).isEmpty()
+        assertThat(result.config!!.enableInSplitScreen).isTrue()
+    }
+
+    @Test
+    fun validate_enableInSplitScreenInvalid_fallsBackWithoutInvalidatingConfig() {
+        val result =
+            SplitModeConfigValidator.validate(
+                mapOf("enableWideWindowSplit" to "true", "enableInSplitScreen" to "yes")
+            )
+        assertThat(result.errors).isEmpty()
+        assertThat(result.config!!.enableWideWindowSplit).isTrue()
+        assertThat(result.config.enableInSplitScreen).isFalse()
+        assertThat(result.warnings.any { it.contains("enableInSplitScreen") }).isTrue()
+    }
+
+    // endregion
+
     // region full validation
 
     @Test

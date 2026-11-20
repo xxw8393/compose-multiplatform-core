@@ -48,13 +48,15 @@ public actual fun <T : Any> rememberSplitModeSceneStrategy(
 
     // supportLandscapeFullscreen is based on preferredOrientationState by design.
     // setPreferredOrientation updates this state and triggers recomposition.
-    val forceSinglePane =
+    val landscapeForce =
         if (config.supportLandscapeFullscreen) {
             val windowOrientation by WindowOrientationManager.preferredOrientation
             windowOrientation.isLandscape
         } else {
             false
         }
+    val systemSplitForce = rememberSystemSplitForce(config.enableInSplitScreen)
+    val forceSinglePane = landscapeForce || systemSplitForce
 
     // Must be recomputed from current window size. Caching this value with remember { ... }
     // can make split-mode decisions stale after fold/unfold or freeform resize.
