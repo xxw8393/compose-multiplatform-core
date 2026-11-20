@@ -344,6 +344,12 @@ internal class SkiaBackedCanvas(
         // OHOS installs the gate hooks at runtime. On other Skiko targets this returns [image]
         // unchanged, so the normal bitmap-backed path below remains identical to upstream.
         //region ohos
+        // Direct Canvas.drawImage never hits Painter.onDraw; give OHOS auto-target a dst size here.
+        GpuImageBitmapDrawGate.notifyBeforeNoCopyDraw?.invoke(
+            image,
+            (dstRight - dstLeft).toInt(),
+            (dstBottom - dstTop).toInt(),
+        )
         val drawTarget = GpuImageBitmapDrawGate.resolveForNoCopyDrawOrNull(image) ?: return
         val directImage = drawTarget.asSkiaImageOrNull()
         if (directImage != null) {

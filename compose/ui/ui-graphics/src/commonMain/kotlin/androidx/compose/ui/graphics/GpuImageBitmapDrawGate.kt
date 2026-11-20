@@ -22,7 +22,8 @@ import kotlin.concurrent.Volatile
  * Hooks default to null: on Desktop/iOS/Web/Android skiko targets [mayDrawNoCopy] is always true and
  * [resolveForDraw] is identity — **no behavior change** when uninstalled.
  *
- * Upstream merge note: [SkiaBackedCanvas] calls [resolveForNoCopyDrawOrNull]; keep hooks null-safe.
+ * Upstream merge note: [SkiaBackedCanvas] calls [resolveForNoCopyDrawOrNull] and
+ * [notifyBeforeNoCopyDraw]; keep hooks null-safe.
  */
 object GpuImageBitmapDrawGate {
     @Volatile
@@ -38,6 +39,14 @@ object GpuImageBitmapDrawGate {
      */
     @Volatile
     var resolveForNoCopyDrawAtomically: ((ImageBitmap) -> ImageBitmap?)? = null
+
+    /**
+     * OHOS: called from [androidx.compose.ui.graphics.SkiaBackedCanvas] before no-copy draw with the
+     * destination size in px. Used to seed auto-target decode for direct [Canvas.drawImage] (which
+     * never goes through a Painter). Must stay cheap — no sync decode / reload.
+     */
+    @Volatile
+    var notifyBeforeNoCopyDraw: ((ImageBitmap, dstWidthPx: Int, dstHeightPx: Int) -> Unit)? = null
 
     internal fun imageForNoCopyDraw(image: ImageBitmap): ImageBitmap =
         resolveForDraw?.invoke(image) ?: image

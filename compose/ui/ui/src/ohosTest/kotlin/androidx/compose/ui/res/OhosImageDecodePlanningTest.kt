@@ -340,6 +340,68 @@ class OhosImageDecodePlanningTest {
     }
 
     @Test
+    fun sessionAwareLeaveKeyMatchesDecodePut_whenAutoLayoutSizesAndLegacyTargetFlagOff() {
+        // Auto-layout supplies decode sizes; caller override stays null; legacy global flag off →
+        // decode puts @targetDecodefalse. Leave must use the same bit (not a synthetic true).
+        val original = OhosImageLoadConfig.enableTargetSizeDecodeExperimental
+        try {
+            OhosImageLoadConfig.enableTargetSizeDecodeExperimental = false
+            val decodeWidth = 200
+            val decodeHeight = 120
+            val callerOverride: Boolean? = null
+            val putEnabled = resolveTargetSizeDecodeEnabled(decodeWidth, decodeHeight, callerOverride)
+            assertFalse(putEnabled, "legacy flag off → full-intrinsic decode bit")
+
+            val putKey = buildSessionAwareDecodedBitmapCacheKey(
+                sourceKey = "path_rawfile/photo.jpg",
+                cacheOwnerKey = "controller",
+                targetWidthPx = decodeWidth,
+                targetHeightPx = decodeHeight,
+                contentScale = null,
+                targetSizeDecodeEnabled = putEnabled,
+                directContextGeneration = 0,
+            )
+            // Pre-fix mistake: synthesize override=true for leave because auto-layout had sizes.
+            val leaveBugKey = buildSessionAwareDecodedBitmapCacheKey(
+                sourceKey = "path_rawfile/photo.jpg",
+                cacheOwnerKey = "controller",
+                targetWidthPx = decodeWidth,
+                targetHeightPx = decodeHeight,
+                contentScale = null,
+                targetSizeDecodeEnabled = resolveTargetSizeDecodeEnabled(
+                    decodeWidth,
+                    decodeHeight,
+                    override = true,
+                ),
+                directContextGeneration = 0,
+            )
+            assertNotEquals(
+                putKey,
+                leaveBugKey,
+                "synthetic leave @targetDecodetrue must not match put @targetDecodefalse",
+            )
+
+            val leaveFixedKey = buildSessionAwareDecodedBitmapCacheKey(
+                sourceKey = "path_rawfile/photo.jpg",
+                cacheOwnerKey = "controller",
+                targetWidthPx = decodeWidth,
+                targetHeightPx = decodeHeight,
+                contentScale = null,
+                targetSizeDecodeEnabled = resolveTargetSizeDecodeEnabled(
+                    decodeWidth,
+                    decodeHeight,
+                    callerOverride,
+                ),
+                directContextGeneration = 0,
+            )
+            assertEquals(putKey, leaveFixedKey)
+            assertTrue(putKey.contains("@targetDecodefalse"))
+        } finally {
+            OhosImageLoadConfig.enableTargetSizeDecodeExperimental = original
+        }
+    }
+
+    @Test
     fun painterFlightKeySeparatesOutputAffectingInputs() {
         val base = OhosPainterDecodeFlightKey(
             sourceKey = "path_rawfile/photo.jpg",

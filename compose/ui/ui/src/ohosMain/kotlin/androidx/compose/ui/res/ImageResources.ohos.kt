@@ -27,6 +27,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -226,8 +227,11 @@ object OhosImageLoadConfig {
 
     /**
      * Controls CMP Composable auto layout-target (no explicit [targetWidthPx]/[targetHeightPx]):
-     * - **true (default):** wait for layout/draw size, then decode **once** at that size (later
-     *   first frame, better memory).
+     * - **true (default):** decode **once** at layout/draw size. Header size is used for measure
+     *   only. Non-layout callers (e.g. [Canvas.drawImage]) seed a single decode target from
+     *   SkiaBackedCanvas via GpuImageBitmapDrawGate.notifyBeforeNoCopyDraw (dst size when larger
+     *   than the 1×1 placeholder, else capped [autoTargetIntrinsicCapPx]). Image(bitmap) waits for
+     *   layout only — prepareToDraw must not seed a capped size ahead of the layout consumer.
      * - **false:** skip auto layout-target; decode the **full encoded intrinsic** as soon as the
      *   session is ready (earlier first frame, higher memory).
      *
@@ -235,6 +239,21 @@ object OhosImageLoadConfig {
      * APIs ([loadImageBitmapWithNativeDma], non-Composable [loadImageBitmap], …) never read this flag.
      */
     var enableAutoLayoutTargetDecode: Boolean = true
+
+    /**
+     * Max long-edge (px) for the **no-layout fallback** decode when auto layout-target is on but
+     * no layout consumer attaches (e.g. fixed-size [Canvas.drawImage]). Measure for unsized
+     * [androidx.compose.foundation.Image] is capped by [autoTargetMaxMeasureHintPx] (not this cap).
+     * `0` = use full encoded size for that fallback.
+     */
+    var autoTargetIntrinsicCapPx: Int = 256
+
+    /**
+     * Max long-edge (px) for unconstrained / wrap_content [androidx.compose.foundation.Image] measure.
+     * Prevents multi-megapixel camera photos (e.g. 4000×3000) from blowing up unconstrained parents
+     * while preserving their native aspect ratio. `0` = unconstrained (full encoded size).
+     */
+    var autoTargetMaxMeasureHintPx: Int = 2048
 
     /**
      * When true (default), use [OH_ImageSourceNative_GetImageInfo] for intrinsic / decode-plan peek
@@ -1717,6 +1736,7 @@ fun loadImageBitmap(
         contentScale = contentScale,
         enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
         reloadKey = bytesReloadKey,
+        intrinsicSizeHint = { peekEncodedDimensions(bytes) },
     ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
         loadImageBitmap(
             bytes = bytes,
@@ -1754,6 +1774,7 @@ fun loadImageBitmapFromFile(
     contentScale = contentScale,
     enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
     reloadKey = filePath,
+    intrinsicSizeHint = { peekEncodedDimensionsFromFile(filePath) },
 ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
     loadImageBitmapFromFile(
         filePath = filePath,
@@ -1785,6 +1806,7 @@ fun rememberOhosSessionImageBitmap(
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
 ): ImageBitmap {
+    val hintControllerId = LocalOhosComposeControllerId.current
     return rememberSessionAwareOhosImageBitmap(
         sourceKey = sourceKey,
         targetWidthPx = targetWidthPx,
@@ -1792,6 +1814,14 @@ fun rememberOhosSessionImageBitmap(
         contentScale = contentScale,
         enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
         reloadKey = rawFilePath ?: sourceKey,
+        intrinsicSizeHint = {
+            val path = rawFilePath?.takeIf { it.isNotEmpty() }
+            if (path != null && hintControllerId.isNotBlank()) {
+                peekEncodedDimensionsFromRawFile(path, hintControllerId)
+            } else {
+                null
+            }
+        },
     ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
         val path = rawFilePath?.takeIf { it.isNotEmpty() }
         val useRawFilePath = path != null && controllerId.isNotBlank()
@@ -1826,10 +1856,11 @@ fun rememberOhosSessionImageBitmap(
 /**
  * Decode size for [rememberSessionAwareOhosImageBitmap] auto target.
  *
- * Priority: layout-reported size (bucketed) → `null`/`null` (wait for layout; no early/capped
- * decode). Explicit targets are returned untouched so existing callers keep their exact decode size.
+ * Priority: layout/draw-reported size (bucketed) → `null`/`null` (wait). Explicit targets are
+ * returned untouched. Encoded-header [Size] is **measure-only** and must not be passed here — a
+ * capped no-layout fallback is seeded asynchronously so Image paths decode once at layout size.
  */
-private fun resolveSessionAutoDecodeTarget(
+internal fun resolveSessionAutoDecodeTarget(
     useAutoLayoutTarget: Boolean,
     explicitWidthPx: Int?,
     explicitHeightPx: Int?,
@@ -1843,6 +1874,33 @@ private fun resolveSessionAutoDecodeTarget(
     return null to null
 }
 
+/** Bucketed capped size used when layout/draw never reports (Canvas / non-Image bitmap consumers). */
+internal fun resolveSessionNoLayoutFallbackDecodeTarget(intrinsicHint: Size?): Pair<Int, Int>? {
+    val hint = intrinsicHint ?: return null
+    // Reject Unspecified / zero / non-finite before roundToInt — NaN throws on KN.
+    if (!(hint.width > 0f && hint.height > 0f) ||
+        !hint.width.isFinite() ||
+        !hint.height.isFinite()
+    ) {
+        return null
+    }
+    val capped = capEncodedIntrinsicHint(
+        hint.width.roundToInt(),
+        hint.height.roundToInt(),
+        OhosImageLoadConfig.autoTargetIntrinsicCapPx,
+    )
+    if (!(capped.width > 0f && capped.height > 0f) ||
+        !capped.width.isFinite() ||
+        !capped.height.isFinite()
+    ) {
+        return null
+    }
+    val widthPx = capped.width.roundToInt()
+    val heightPx = capped.height.roundToInt()
+    if (widthPx <= 0 || heightPx <= 0) return null
+    return bucketDecodeTargetSize(widthPx, heightPx)
+}
+
 /**
  * Shared implementation for session-aware Composable image load.
  *
@@ -1853,11 +1911,11 @@ private fun resolveSessionAutoDecodeTarget(
  * [remember] / [LaunchedEffect] on [LocalOhosSkiaDirectContextGeneration] here (avoids double decode).
  *
  * Auto layout target: when no explicit target is passed and
- * [OhosImageLoadConfig.enableAutoLayoutTargetDecode] is on, decode waits for layout/draw size
- * ([OhosImageDecodeTarget]) and runs once at that size; measure stays [Size.Unspecified] until then.
- * When the flag is off, decode uses full encoded intrinsic as soon as the session is ready (no
- * layout gate). The returned [ImageBitmap] carries the layout modifier through
- * [OhosSessionAutoTargetImageBitmap] only while auto layout-target is enabled.
+ * [OhosImageLoadConfig.enableAutoLayoutTargetDecode] is on, decode **once** at layout/draw size.
+ * Encoded header size is kept only for measure ([OhosSessionAutoTargetImageBitmap.intrinsicHint]) so
+ * unsized Image / Lazy items are not stuck at zero height. If no layout consumer attaches
+ * (Canvas.drawImage without Image's auto-decode modifier), the direct-draw gate seeds dst size or a
+ * capped fallback once. When the flag is off, decode uses full encoded intrinsic ASAP.
  */
 @Composable
 private fun rememberSessionAwareOhosImageBitmap(
@@ -1867,6 +1925,7 @@ private fun rememberSessionAwareOhosImageBitmap(
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
     reloadKey: Any,
+    intrinsicSizeHint: (() -> Pair<Int, Int>?)? = null,
     decodeOnce: suspend (DirectContext, String, Int?, Int?) -> ImageBitmap?,
 ): ImageBitmap {
     val skiaDirectContext = LocalOhosSkiaDirectContext.current
@@ -1880,8 +1939,28 @@ private fun rememberSessionAwareOhosImageBitmap(
             targetHeightPx == null &&
             OhosImageLoadConfig.enableAutoLayoutTargetDecode
     val autoTarget = if (useAutoLayoutTarget) rememberOhosImageDecodeTarget() else null
-    // Auto-target measure stays Unspecified until layout/draw reports size (no fake encoded estimate).
-    val intrinsicHint: Size? = null
+    // Encoded header size for measure (capped to autoTargetMaxMeasureHintPx so 4000x3000 camera
+    // originals do not blow up unconstrained wrap_content layouts while keeping aspect ratio).
+    // Key on controllerId; one deferred retry if the first peek is null (late resource manager).
+    val latestIntrinsicSizeHint by rememberUpdatedState(intrinsicSizeHint)
+    var rawHint by remember(sourceKey, reloadKey, controllerId, useAutoLayoutTarget) {
+        mutableStateOf(
+            if (useAutoLayoutTarget) intrinsicSizeHint?.invoke() else null,
+        )
+    }
+    LaunchedEffect(sourceKey, reloadKey, controllerId, useAutoLayoutTarget) {
+        if (!useAutoLayoutTarget || rawHint != null) return@LaunchedEffect
+        withFrameNanos { }
+        if (rawHint == null) {
+            rawHint = latestIntrinsicSizeHint?.invoke()
+        }
+    }
+    val intrinsicHint = remember(rawHint) {
+        rawHint?.let { (w, h) ->
+            capEncodedIntrinsicHint(w, h, OhosImageLoadConfig.autoTargetMaxMeasureHintPx)
+        }
+    }
+    // Auto layout target: wait for consumer layout or draw size; no frame-guessing races.
     val layoutWidthPx = targetWidthPx ?: autoTarget?.widthPx
     val layoutHeightPx = targetHeightPx ?: autoTarget?.heightPx
     val (decodeWidthPx, decodeHeightPx) = resolveSessionAutoDecodeTarget(
@@ -1891,13 +1970,16 @@ private fun rememberSessionAwareOhosImageBitmap(
         layoutWidthPx = layoutWidthPx,
         layoutHeightPx = layoutHeightPx,
     )
-    // Target-size decode is legitimate once layout has reported a size.
-    val effectiveTargetSizeDecodeOverride =
-        enableTargetSizeDecodeOverride
-            ?: true.takeIf {
-                useAutoLayoutTarget && decodeWidthPx != null && decodeHeightPx != null
-            }
-    // With auto target on, wait for layout-reported size instead of decoding full / capped early.
+    // L2 put (inside decodeOnce) and composition leave (markDisposed/evict) must share the same
+    // targetDecode bit as the actual decode path: [enableTargetSizeDecodeOverride] → global
+    // [OhosImageLoadConfig.enableTargetSizeDecodeExperimental]. Do **not** synthesize
+    // override=true just because auto-layout supplied sizes — that wrote @targetDecodetrue on
+    // leave while decode still put @targetDecodefalse when the legacy flag is off.
+    val targetSizeDecodeEnabledForL2 = resolveTargetSizeDecodeEnabled(
+        decodeWidthPx,
+        decodeHeightPx,
+        enableTargetSizeDecodeOverride,
+    )
     val shouldDecode =
         !useAutoLayoutTarget ||
             resolveTargetSizeState(decodeWidthPx, decodeHeightPx) == TargetSizeState.READY
@@ -1911,7 +1993,7 @@ private fun rememberSessionAwareOhosImageBitmap(
         decodeWidthPx,
         decodeHeightPx,
         contentScale,
-        effectiveTargetSizeDecodeOverride,
+        targetSizeDecodeEnabledForL2,
         eglReadyForDecode,
     ) {
         if (!eglReadyForDecode || skiaDirectContext == null || controllerId.isBlank()) return@remember null
@@ -1923,11 +2005,7 @@ private fun rememberSessionAwareOhosImageBitmap(
             targetWidthPx = decodeWidthPx,
             targetHeightPx = decodeHeightPx,
             contentScale = contentScale,
-            targetSizeDecodeEnabled = resolveTargetSizeDecodeEnabled(
-                decodeWidthPx,
-                decodeHeightPx,
-                effectiveTargetSizeDecodeOverride,
-            ),
+            targetSizeDecodeEnabled = targetSizeDecodeEnabledForL2,
             directContextGeneration = decodeSession.generation,
         )
     }
@@ -1962,7 +2040,8 @@ private fun rememberSessionAwareOhosImageBitmap(
         decodeWidthPx,
         decodeHeightPx,
         contentScale,
-        effectiveTargetSizeDecodeOverride,
+        enableTargetSizeDecodeOverride,
+        targetSizeDecodeEnabledForL2,
     ) {
         val ctx = skiaDirectContext
         if (!eglReadyForDecode || ctx == null || controllerId.isBlank()) {

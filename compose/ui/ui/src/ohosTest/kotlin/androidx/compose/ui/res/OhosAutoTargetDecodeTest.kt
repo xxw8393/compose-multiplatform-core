@@ -59,6 +59,107 @@ class OhosAutoTargetDecodeTest {
     }
 
     @Test
+    fun capKeepsSmallImageUntouched() {
+        assertEquals(Size(200f, 100f), capEncodedIntrinsicHint(200, 100, capPx = 256))
+        assertEquals(Size(256f, 256f), capEncodedIntrinsicHint(256, 256, capPx = 256))
+    }
+
+    @Test
+    fun capScalesLongEdgeDown() {
+        assertEquals(Size(256f, 128f), capEncodedIntrinsicHint(400, 200, capPx = 256))
+        assertEquals(Size(128f, 256f), capEncodedIntrinsicHint(200, 400, capPx = 256))
+    }
+
+    @Test
+    fun capEncodedIntrinsicHintRespectsMaxMeasureHintCap() {
+        // Multi-megapixel camera original (4000x3000) scaled to max 2048px keeping 4:3 aspect ratio
+        val capped = capEncodedIntrinsicHint(4000, 3000, capPx = 2048)
+        assertEquals(Size(2048f, 1536f), capped)
+    }
+
+    @Test
+    fun capHandlesDegenerateInput() {
+        assertEquals(Size.Unspecified, capEncodedIntrinsicHint(0, 100, capPx = 256))
+        assertEquals(Size.Unspecified, capEncodedIntrinsicHint(100, 0, capPx = 256))
+        assertEquals(Size(400f, 200f), capEncodedIntrinsicHint(400, 200, capPx = 0))
+    }
+
+    @Test
+    fun sessionAutoDecodeWaitsForLayoutOnly_noImmediateCappedPreview() {
+        // Header size is measure-only; resolve must not start a capped decode that later re-decodes.
+        assertEquals(
+            null to null,
+            resolveSessionAutoDecodeTarget(
+                useAutoLayoutTarget = true,
+                explicitWidthPx = null,
+                explicitHeightPx = null,
+                layoutWidthPx = null,
+                layoutHeightPx = null,
+            ),
+        )
+        assertEquals(
+            96 to 48,
+            resolveSessionAutoDecodeTarget(
+                useAutoLayoutTarget = true,
+                explicitWidthPx = null,
+                explicitHeightPx = null,
+                layoutWidthPx = 96,
+                layoutHeightPx = 48,
+            ),
+        )
+        // Zero-height layout (Lazy) is not ready — still wait / use deferred no-layout fallback.
+        assertEquals(
+            null to null,
+            resolveSessionAutoDecodeTarget(
+                useAutoLayoutTarget = true,
+                explicitWidthPx = null,
+                explicitHeightPx = null,
+                layoutWidthPx = 96,
+                layoutHeightPx = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun layoutConsumerAttachDetachTracksImageVersusCanvas() {
+        val target = OhosImageDecodeTarget()
+        assertFalse(target.hasLayoutConsumer)
+        target.attachLayoutConsumer()
+        assertTrue(target.hasLayoutConsumer)
+        target.attachLayoutConsumer()
+        target.detachLayoutConsumer()
+        assertTrue(target.hasLayoutConsumer)
+        target.detachLayoutConsumer()
+        assertFalse(target.hasLayoutConsumer)
+        // Extra detach is safe.
+        target.detachLayoutConsumer()
+        assertFalse(target.hasLayoutConsumer)
+    }
+
+    @Test
+    fun noLayoutFallbackIsSingleCappedDecodeSize() {
+        val previousCap = OhosImageLoadConfig.autoTargetIntrinsicCapPx
+        OhosImageLoadConfig.autoTargetIntrinsicCapPx = 256
+        try {
+            assertEquals(
+                256 to 128,
+                resolveSessionNoLayoutFallbackDecodeTarget(Size(400f, 200f)),
+            )
+            assertEquals(
+                96 to 48,
+                resolveSessionNoLayoutFallbackDecodeTarget(Size(96f, 48f)),
+            )
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(null))
+            // Zero / Unspecified must return null without roundToInt(NaN).
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(Size(0f, 48f)))
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(Size(48f, 0f)))
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(Size.Unspecified))
+        } finally {
+            OhosImageLoadConfig.autoTargetIntrinsicCapPx = previousCap
+        }
+    }
+
+    @Test
     fun layoutReportBucketsAndFlagsTarget() {
         val target = OhosImageDecodeTarget()
         assertNull(target.widthPx)
@@ -70,9 +171,10 @@ class OhosAutoTargetDecodeTest {
         assertEquals(480, target.heightPx)
         assertTrue(target.layoutReported)
 
-        // Draw-time (non-layout) updates must not raise the layout flag again.
+        // Once layout has reported, non-layout updates must NOT override the layout size.
         target.updateDecodeTargetSize(100, 100, fromLayout = false)
-        assertEquals(112, target.widthPx)
+        assertEquals(304, target.widthPx)
+        assertEquals(480, target.heightPx)
         assertTrue(target.layoutReported)
     }
 
