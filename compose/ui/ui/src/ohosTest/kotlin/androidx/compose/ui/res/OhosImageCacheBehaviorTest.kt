@@ -19,9 +19,11 @@ package androidx.compose.ui.res
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -112,6 +114,30 @@ class OhosImageCacheBehaviorTest {
             OhosImageCache.putIfCurrentEpoch("current", bitmap, snapshot.epoch),
         )
         assertSame(bitmap, OhosImageCache.get("current"))
+    }
+
+    @Test
+    fun storingSameBitmapClearsRecentDisposal() {
+        val recentEvictionEnabled = OhosImageCache.recentWindowEvictionEnabled
+        OhosImageCache.recentWindowEvictionEnabled = true
+        try {
+            OhosImageCache.setMaxSize(1024L)
+            val key = "reused"
+            val bitmap = ImageBitmap(1, 1)
+            val disposedAtNanos = 1L
+            OhosImageCache.put(key, bitmap)
+            OhosImageCache.markDisposed(key, disposedAtNanos)
+            OhosImageCache.put(key, bitmap)
+
+            OhosImageCache.evictStaleRecent(
+                nowNanos = disposedAtNanos + OhosImageCache.recentWindowMs * 1_000_000L
+            )
+
+            assertSame(bitmap, OhosImageCache.get(key))
+            assertFalse(bitmap.asSkiaBitmap().isClosed)
+        } finally {
+            OhosImageCache.recentWindowEvictionEnabled = recentEvictionEnabled
+        }
     }
 
     @Test

@@ -90,7 +90,7 @@ internal object OhosImageDecodePolicy {
             bytes[1] == 0xD8.toByte() &&
             bytes[2] == 0xFF.toByte()
 
-    private fun isPng(bytes: ByteArray): Boolean =
+    fun isPng(bytes: ByteArray): Boolean =
         bytes.size >= 8 &&
             bytes[0] == 0x89.toByte() &&
             bytes[1] == 0x50.toByte() &&
