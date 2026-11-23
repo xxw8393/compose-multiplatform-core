@@ -162,12 +162,8 @@ internal class OhosNapiTextPlatformProvider : OhosTextPlatformProvider {
     }
 
     override fun parseDate(dateStr: String, pattern: String, localeTag: String): Long? =
-        tieredNullable(
-            api = "parseDate",
-            capi = { OhosIcuTextPlatformHelper.parseDate(dateStr, pattern, localeTag) },
-            kotlin = { OhosLocaleDateTables.parseDate(dateStr, pattern, localeTag) },
-            napi = { parseDateFromNapi(dateStr, pattern, localeTag) },
-        )
+        OhosIcuTextPlatformHelper.parseDate(dateStr, pattern, localeTag)
+            ?: OhosLocaleDateTables.parseDate(dateStr, pattern, localeTag)
 
     override fun getDateShortDatePattern(localeTag: String): String? =
         tieredNullable(
@@ -431,17 +427,6 @@ private fun callDateFormat3(
         val arg2 = localeTag.nApiValue() ?: return@napiOrNull null
         val result = JsEnv.callFunction(target, func, arg0, arg1, arg2) ?: return@napiOrNull null
         JsEnv.getValueStringUtf8(result)
-    }
-
-private fun parseDateFromNapi(dateStr: String, pattern: String, localeTag: String): Long? =
-    napiOrNull {
-        val target = localeTarget() ?: return@napiOrNull null
-        val func = JsEnv.getNamedProperty(target, "__date_parse") ?: return@napiOrNull null
-        val a = dateStr.nApiValue() ?: return@napiOrNull null
-        val b = pattern.nApiValue() ?: return@napiOrNull null
-        val c = localeTag.nApiValue() ?: return@napiOrNull null
-        val result = JsEnv.callFunction(target, func, a, b, c) ?: return@napiOrNull null
-        JsEnv.getValueInt64(result) ?: JsEnv.getValueDouble(result)?.toLong()
     }
 
 private fun loadWeekdayNamesFromNapi(localeTag: String): List<Pair<String, String>>? =
