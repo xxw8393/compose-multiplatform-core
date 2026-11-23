@@ -14,9 +14,11 @@ import androidx.compose.ui.arkui.ArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
+import androidx.compose.ui.napi.JsFunction
 import androidx.compose.ui.napi.asBoolean
 import androidx.compose.ui.napi.asInt
 import androidx.compose.ui.napi.asJsObject
+import androidx.compose.ui.napi.jsFunction
 import androidx.compose.ui.platform.Context
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -59,6 +61,49 @@ fun setWindowLayoutFullScreen(context: Context, isLayoutFullScreen: Boolean) {
         if (status != napi_ok) {
             val errMsg = clearNapiException()
             kLog.e("Window: setWindowLayoutFullScreen - NAPI call failed: $errMsg")
+            return@memScoped
+        }
+
+        var onSuccess: JsFunction<Unit, Unit>? = null
+        var onFailure: JsFunction<Unit, Unit>? = null
+        fun disposeCallbacks() {
+            onSuccess?.dispose()
+            onFailure?.dispose()
+        }
+        try {
+            onSuccess = jsFunction<Unit, Unit> {
+                try {
+                    // Read the current state after completion, including every active Compose host.
+                    WindowChromeChangeNotifier.notifyChanged()
+                } finally {
+                    disposeCallbacks()
+                }
+            }
+            onFailure = jsFunction<Unit, Unit> {
+                try {
+                    kLog.w("Window: setWindowLayoutFullScreen - asynchronous request failed")
+                } finally {
+                    disposeCallbacks()
+                }
+            }
+            val promise = result.value.asJsObject()
+            val callbackStatus = napi_call_function(
+                JsEnv.env(),
+                promise.jsValue,
+                promise["then"],
+                2UL,
+                arrayOf(onSuccess?.jsValue, onFailure?.jsValue).toCValues(),
+                result.ptr
+            )
+            if (callbackStatus != napi_ok) {
+                val errMsg = clearNapiException()
+                disposeCallbacks()
+                kLog.e("Window: setWindowLayoutFullScreen - callback registration failed: $errMsg")
+            }
+        } catch (e: Throwable) {
+            clearNapiException()
+            disposeCallbacks()
+            kLog.e("Window: setWindowLayoutFullScreen - callback registration failed: ${e.message}")
         }
     }
 }
