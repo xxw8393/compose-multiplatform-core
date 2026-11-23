@@ -110,10 +110,12 @@ internal class OhosSkiaDirectContextSession(
     @Volatile private var eglRecoverBlockedUntilShow: Boolean = false
 
     /**
-     * Set by [scheduleGpuPurge]; consumed by the render pipeline so the unlocked-resource purge
-     * runs on the GL-owning path rather than on the Main thread.
+     * Set by [scheduleGpuPurge] / [scheduleGpuPurgeSoft]; consumed on the GL-owning path.
+     * Hard = invalidate Compose GPU refs then purgeUnlocked; Soft = purgeUnlocked only (safe while
+     * the session stays active / visible — scroll-settle / budget probe).
      */
-    @Volatile private var pendingGpuPurge = false
+    @Volatile private var pendingGpuPurgeHard = false
+    @Volatile private var pendingGpuPurgeSoft = false
 
     /**
      * DirectContext identity at the last composition refresh. -1 when this session has not refreshed
@@ -375,21 +377,36 @@ internal class OhosSkiaDirectContextSession(
         directContextState.value ?: renderDirectContext
 
     /**
-     * Requests an unlocked-GPU-resource purge consumed later by the render pipeline (never on the
-     * Main thread): Skia's `flush`/`submit` on a render-owned context stalls input and trips
-     * APP_INPUT_BLOCK.
+     * Requests a **hard** unlocked-GPU purge (invalidate Compose GPU refs, then purgeUnlocked),
+     * consumed later on the GL-owning path — never on Main (APP_INPUT_BLOCK risk).
      */
     fun scheduleGpuPurge() {
-        pendingGpuPurge = true
+        pendingGpuPurgeHard = true
     }
 
-    /** Consumes a previously [scheduleGpuPurge]d request. Returns true exactly once per request. */
-    fun consumePendingGpuPurge(): Boolean {
-        if (pendingGpuPurge) {
-            pendingGpuPurge = false
+    /**
+     * Requests a **soft** unlocked-only purge (no invalidate / no `@gen` bump). Safe for active
+     * sessions; locked textures stay; scratch / unlocked cache can drop.
+     */
+    fun scheduleGpuPurgeSoft() {
+        pendingGpuPurgeSoft = true
+    }
+
+    /**
+     * Consumes a pending GPU purge request. Hard wins over soft when both are set.
+     * @return `null` if none; otherwise whether to invalidate before purgeUnlocked.
+     */
+    fun consumePendingGpuPurge(): Boolean? {
+        if (pendingGpuPurgeHard) {
+            pendingGpuPurgeHard = false
+            pendingGpuPurgeSoft = false
             return true
         }
-        return false
+        if (pendingGpuPurgeSoft) {
+            pendingGpuPurgeSoft = false
+            return false
+        }
+        return null
     }
 
     /**

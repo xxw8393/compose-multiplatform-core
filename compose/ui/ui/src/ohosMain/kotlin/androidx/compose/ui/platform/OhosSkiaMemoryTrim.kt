@@ -584,16 +584,16 @@ object OhosSkiaMemoryTrim {
             }
             return
         }
-        // Policy A: do not hard-evict GPU resources for an active (visible) session. Eviction
-        // breaks Skia's GPU glyph state and the framework has no rebuild path. Same rule as
-        // OhosImageMemoryPolicy's `getController(id)?.isActive() == true -> return`.
-        // Must run before invalidateComposeGpuResourcesBeforePurge: invalidation (L2 clear +
-        // @gen bump) and GPU eviction must both run or both skip. Invalidating without eviction
-        // leaves an active instance half-reclaimed; its next flush can block in RequestBuffer.
+        // Active (visible) session: never hard-invalidate (L2/@gen) — that breaks live glyphs /
+        // pinned bitmaps with no rebuild path. Still schedule a **soft** unlocked-only purge so
+        // scroll-settle / trimAllDirectContexts are not a no-op under soak (foreground forever).
         if (BasicArkUIViewController.getController(controllerId)?.isActive() == true) {
+            val session = OhosSkiaDirectContextRegistry.sessionFor(controllerId)
+            session.scheduleGpuPurgeSoft()
             kLog.i(
                 "MEMPROBE:",
-                "liveGpuPurge SKIP active session (no invalidate/purge) controllerId=$controllerId",
+                "liveGpuPurge SOFT active session (unlocked only, no invalidate) " +
+                    "controllerId=$controllerId",
             ) // MEMPROBE(remove)
             return
         }
@@ -731,9 +731,9 @@ object OhosSkiaMemoryTrim {
     }
 
     /**
-     * Called when a scroll gesture settles (fling end or drag stop). Purges unlocked GPU resources
-     * across active sessions without touching Compose-referenced textures, and throttles itself so
-     * back-to-back scroll gestures don't cause purge/recreate jitter.
+     * Called when a scroll gesture settles (fling end or drag stop). Schedules **soft** unlocked
+     * GPU purges across sessions (including active): no invalidate / `@gen` bump, so Compose-pinned
+     * textures stay; scratch / unlocked cache can drop. Throttled to avoid purge/recreate jitter.
      *
      * The upstream variant also ran an L2 "recently disposed" eviction here. This repository's
      * [OhosImageCache] stores bitmaps directly in an LRU with no disposed-entry window, so there is
