@@ -15,17 +15,24 @@ import androidx.compose.runtime.snapshots.SnapshotApplyResult
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.snapshots.SnapshotStateMap
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmapOrNull
+import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.interop.ArkUIInteropContext
 import androidx.compose.ui.interop.hasDelayedGeometry
 import androidx.compose.ui.interop.performActions
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.OhosDecodeStorageRoute
 import androidx.compose.ui.res.OhosImageCache
 import androidx.compose.ui.res.OhosImageLoadConfig
 import androidx.compose.ui.res.OhosNoCopyImageBitmapPinsForTesting
+import androidx.compose.ui.res.loadImageBitmapInternal
 import androidx.compose.ui.res.probeOhosNativeDmaRuntimeForTesting
 import androidx.compose.ui.res.resolveOhosDecodeStorageRouteForTesting
+import androidx.compose.ui.res.snapshot
 import kotlin.io.encoding.Base64
 import kotlin.io.encoding.ExperimentalEncodingApi
+import kotlin.math.abs
 
 /**
  * Registers all OHOS instrumented test cases into [OhosComputationTestRegistry].
@@ -713,6 +720,47 @@ object UiTestCases {
             } finally {
                 OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable = oldDma
                 OhosImageLoadConfig.useYuvDecodeWhenAvailable = oldYuv
+            }
+        }
+
+        ohosComputationTest("image.target_sized_jpeg_keeps_pixels_readable", "ImageDecodeTests") {
+            val jpeg = tinyJpeg()
+            for (noCopy in listOf(false, true)) {
+                val bitmap =
+                    loadImageBitmapInternal(
+                        bytes = jpeg,
+                        targetWidthPx = 2,
+                        targetHeightPx = 2,
+                        contentScale = ContentScale.FillBounds,
+                        tryNativeDma = false,
+                        decodeConfig =
+                            OhosImageLoadConfig.snapshot()
+                                .copy(
+                                    targetSizeDecodeEnabled = true,
+                                    skiaEncodedNoCopyEnabled = noCopy,
+                                ),
+                        publishToCache = false,
+                        allowCpuFallbackWithoutContext = true,
+                    ) ?: throw AssertionError("JPEG decode returned no bitmap (noCopy=$noCopy)")
+                try {
+                    check(bitmap.asSkiaBitmapOrNull()?.isClosed == false) {
+                        "Expected an open CPU bitmap"
+                    }
+                    assertEquals(2, bitmap.width, "JPEG target width")
+                    assertEquals(2, bitmap.height, "JPEG target height")
+                    val pixel = bitmap.toPixelMap()[1, 1]
+                    // The JPEG is solid RGB(200, 100, 50). Allow rounding during decode.
+                    check(
+                        pixel.alpha == 1f &&
+                            abs(pixel.red * 255f - 200f) <= 4f &&
+                            abs(pixel.green * 255f - 100f) <= 4f &&
+                            abs(pixel.blue * 255f - 50f) <= 4f
+                    ) {
+                        "Unexpected JPEG pixel (noCopy=$noCopy): $pixel"
+                    }
+                } finally {
+                    bitmap.releaseSkiaBackingIfHeld()
+                }
             }
         }
 

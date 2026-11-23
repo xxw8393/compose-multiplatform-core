@@ -83,7 +83,6 @@ import org.jetbrains.skia.Codec
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.Data
 import org.jetbrains.skia.DirectContext
-import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
 import org.jetbrains.skia.Paint as SkPaint
@@ -1469,11 +1468,15 @@ object OhosImageCache {
                 maxSizeBytes <= 0L -> return OhosImageCachePutResult.Disabled
                 sizeBytes > maxSizeBytes -> return OhosImageCachePutResult.RejectedTooLarge
             }
-            // Keep an already-live same-key entry: replacing it would onEvicted-unpin and close the
-            // Skia backing still held between decode return and composition adopt.
             val existing = cache.get(key)
+            // Overlapping requests can receive the same ImageBitmap. Replacing the entry drops
+            // the cache's reference and can close the bitmap before the callers draw it.
+            if (existing != null && existing.bitmap === bitmap) {
+                existing.lastDisposedAtNanos = 0L
+                return OhosImageCachePutResult.Stored
+            }
+            // A caller could still be using the current image even if a decode returned a new one.
             if (existing != null &&
-                existing.bitmap !== bitmap &&
                 OhosNoCopyImageBitmapPins.isPinned(existing.bitmap) &&
                 existing.bitmap.asSkiaImageOrNull() != null
             ) {
@@ -3461,6 +3464,15 @@ private fun tryDecodeImageBitmapWithSkiaCodec(
     decodeConfig: OhosImageDecodeConfigSnapshot? = null,
 ): ImageBitmap? {
     if (bytes.isEmpty()) return null
+    // The OHOS codec can crash when sampling PNGs. Fusion also reports a codec format
+    // outside Skiko's enum, so inspect the PNG signature before entering either codec.
+    if (OhosImageDecodePolicy.isPng(bytes)) {
+        kLog.d(
+            "ImageDecode:",
+            "path=png_codec_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} reason=ohos_extplugin_png_unsafe"
+        )
+        return null
+    }
     val data = try {
         Data.makeFromBytes(bytes)
     } catch (_: Throwable) {
@@ -3476,17 +3488,6 @@ private fun tryDecodeImageBitmapWithSkiaCodec(
         val srcW = codec.size.x
         val srcH = codec.size.y
         if (srcW <= 0 || srcH <= 0) return null
-        // OHOS routes SkCodec PNG decode through the system extplugin (SkOHOSSampledCodec →
-        // ExtDecoder::DoSampleDecode → libskia_canvaskit SkPngCodec::processData), which
-        // segfaults on some PNGs: SEGV_MAPERR@0x5d7257ddd8, cppcrash 20261023221645842.
-        // Read PNGs through Image.makeFromEncoded instead, which stays inside skiko's own skia.
-        if (codec.encodedImageFormat == EncodedImageFormat.PNG) {
-            kLog.d(
-                "ImageDecode:",
-                "path=png_codec_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} reason=ohos_extplugin_png_unsafe"
-            )
-            return null
-        }
         val plan = buildDecodePlan(
             srcWidth = srcW,
             srcHeight = srcH,
@@ -3524,10 +3525,12 @@ private fun tryDecodeImageBitmapWithSkiaCodec(
                 "ImageDecode:",
                 "path=skia_codec_scaled source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey src=${srcW}x${srcH} out=${plan.outWidth}x${plan.outHeight} sample=${plan.sampleSize}"
             )
+            // The Compose wrapper holds the same Bitmap. Keep it open for the caller to draw.
             bitmap.asComposeImageBitmap().reportDecodeSuccess(sourceKey, usedDma = false)
-        } finally {
-
+        } catch (error: Throwable) {
+            // The caller did not receive the Bitmap, so release it here before rethrowing.
             bitmap.close()
+            throw error
         }
     } finally {
         codec.close()
@@ -3548,20 +3551,25 @@ private fun decodeCodecWithSamplePlan(
     val sampledH = maxOf(1, srcH / sampleSize)
     val outW = postSubsampleOut?.first ?: sampledW
     val outH = postSubsampleOut?.second ?: sampledH
+
+    fun readBitmap(width: Int, height: Int): Bitmap {
+        val bitmap = Bitmap()
+        try {
+            bitmap.allocPixels(ImageInfo.makeN32(width, height, ColorAlphaType.PREMUL))
+            codec.readPixels(bitmap)
+            bitmap.setImmutable()
+            return bitmap
+        } catch (t: Throwable) {
+            bitmap.close()
+            throw t
+        }
+    }
+
     return try {
         when {
-            sampleSize == 1 -> {
-                val bitmap = Bitmap()
-                bitmap.allocPixels(ImageInfo.makeN32(outW, outH, ColorAlphaType.PREMUL))
-                codec.readPixels(bitmap)
-                bitmap.setImmutable()
-                bitmap
-            }
+            sampleSize == 1 -> readBitmap(outW, outH)
             else -> {
-                val intermediate = Bitmap()
-                intermediate.allocPixels(ImageInfo.makeN32(sampledW, sampledH, ColorAlphaType.PREMUL))
-                codec.readPixels(intermediate)
-                intermediate.setImmutable()
+                val intermediate = readBitmap(sampledW, sampledH)
                 if (sampledW == outW && sampledH == outH) {
                     intermediate
                 } else {
@@ -4207,6 +4215,7 @@ internal fun rememberOhosResourcePainterBundle(
                                 trySkia = true,
                                 skipSessionWrap = true,
                                 decodeConfig = decodeConfig,
+                                allowCpuFallbackWithoutContext = true,
                             )
                         },
                         decodeConfig = decodeConfig,
