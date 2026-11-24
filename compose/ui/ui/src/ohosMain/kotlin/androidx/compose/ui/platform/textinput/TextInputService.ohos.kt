@@ -137,7 +137,9 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
         if (DEBUG) {
             log(TAG, "$DEBUG_CLASS.startInput")
         }
-        currentInput = CurrentInput(value, OhosTextConfig(imeOptions, value), onEditCommand, onImeActionPerformed)
+        val config = OhosTextConfig(imeOptions, value)
+        currentInput = CurrentInput(value, config, onEditCommand, onImeActionPerformed)
+        InputMethodManager.prepareInput(this, config, createInputConnection())
         _tempCurrentInputSession = EditProcessor().apply {
             reset(value, null)
         }
@@ -166,6 +168,7 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
         if (DEBUG) {
             log(TAG, "$DEBUG_CLASS.stopInput")
         }
+        currentInput?.let { InputMethodManager.endInput(it.textConfig, hideKeyboard = false) }
         currentInput = null
         _tempCurrentInputSession = null
         currentImeOptions = null
@@ -264,6 +267,7 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
                 )
             }
         }
+        val allowReconnect = textInputCommandQueue.lastOrNull() == ShowKeyboard
         textInputCommandQueue.clear()
 
         // Now that we've calculated what operations we need to perform on the actual input
@@ -275,7 +279,7 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
         if (startInput == true) {
             restartInputImmediately()
         }
-        showKeyboard?.also(::setKeyboardVisibleImmediately)
+        showKeyboard?.let { setKeyboardVisibleImmediately(it, allowReconnect) }
         if (startInput == false) {
             restartInputImmediately()
         }
@@ -290,20 +294,12 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
     }
 
     /** Immediately show or hide the keyboard, bypassing the [textInputCommandQueue]. */
-    private fun setKeyboardVisibleImmediately(visible: Boolean) {
+    private fun setKeyboardVisibleImmediately(visible: Boolean, allowReconnect: Boolean) {
         if (DEBUG) log(TAG, "$DEBUG_CLASS.setKeyboardVisibleImmediately(visible=$visible)")
         if (visible) {
-            val textConfig = currentInput?.textConfig
-            if (textConfig != null) {
-                val inputConnection = createInputConnection()
-                InputMethodManager.showSoftKeyboard(textConfig, inputConnection)
-            } else {
-                // New text input sessions keep their own inputConnection in InputMethodManager.
-                // Reuse that active session so tapping an already focused field can re-show IME.
-                InputMethodManager.showCurrentKeyboard()
-            }
+            InputMethodManager.showCurrentKeyboard(this, allowReconnect || currentInput != null)
         } else {
-            InputMethodManager.hideSoftKeyboard()
+            InputMethodManager.hideSoftKeyboard(this)
         }
     }
 
@@ -316,9 +312,8 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
             input.value = newValue
             input.textConfig.value = newValue
             _tempCursorPos = null
-            InputMethodManager.updateEditorSnapshot(newValue)
             if (oldValue?.text != newValue.text || oldValue.selection != newValue.selection) {
-                InputMethodManager.notifySelectionChange(newValue)
+                InputMethodManager.notifySelectionChange(input.textConfig)
             }
         }
     }
