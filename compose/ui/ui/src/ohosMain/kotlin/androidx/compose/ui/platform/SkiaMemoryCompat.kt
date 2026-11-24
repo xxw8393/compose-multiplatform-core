@@ -72,6 +72,14 @@ import org.jetbrains.skia.DirectContext
  *   [androidx.compose.ui.res.OhosNoCopyImageBitmapPins] / Compose-held `ImageBitmap`s stay alive,
  *   which is exactly what `purgeUnlockedResources` guarantees by contract.
  */
+/**
+ * Whether [SkiaMemoryCompat.purgeUnlockedOrSqueeze] should CPU-wait the GPU.
+ *
+ * Foreground / frame-pipeline soft purge must be async (`false`). Only explicit teardown /
+ * hide fences may pass `true` (or submit sync themselves before the purge).
+ */
+internal fun gpuPurgeSubmitSyncCpu(foregroundInPipeline: Boolean): Boolean = !foregroundInPipeline
+
 internal object SkiaMemoryCompat {
 
     /**
@@ -117,8 +125,13 @@ internal object SkiaMemoryCompat {
 
     /**
      * Release this context's **unlocked** Skia GPU resources via the real
-     * `DirectContext.purgeUnlockedResources()`, preceded by `flush()` + `submit(syncCpu = false)` so
-     * newly-recorded work has been submitted before the cache is swept.
+     * `DirectContext.purgeUnlockedResources()`, preceded by `flush()` + `submit(syncCpu)`.
+     *
+     * **Default [syncCpu] = false.** Foreground / in-pipeline soft purge
+     * (`ComposeSceneRender.flush` after scroll-settle) must not CPU-wait the GPU: serial Skia
+     * stalls Main (input / frames), parallel Skia stalls the render thread. Teardown paths that
+     * need a hard fence already `submit(syncCpu = true)` themselves before calling, or pass
+     * `syncCpu = true` here. Matches dispose/`purgeUnlockedAndDrainOnOwnerThread` (`syncCpu=false`).
      *
      * The name is historical: this used to emulate the purge by temporarily dropping
      * `resourceCacheLimit` to `0` (and restoring it in `finally`) because the Skiko line of the time
@@ -134,11 +147,11 @@ internal object SkiaMemoryCompat {
      *
      * @return best-effort bytes released, or `-1` when unmeasurable. Never throws.
      */
-    fun purgeUnlockedOrSqueeze(context: DirectContext): Long {
+    fun purgeUnlockedOrSqueeze(context: DirectContext, syncCpu: Boolean = false): Long {
         val beforeBytes = resourceBytesOrNull(context)
         return try {
             runCatching { context.flush() }
-            runCatching { context.submit(syncCpu = true) }
+            runCatching { context.submit(syncCpu = syncCpu) }
             if (!purgeUnlockedUnavailable) {
                 try {
                     directPurgeUnlockedResources(context)

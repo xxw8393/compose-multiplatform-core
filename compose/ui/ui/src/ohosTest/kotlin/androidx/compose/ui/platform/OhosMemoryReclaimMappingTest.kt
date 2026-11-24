@@ -91,6 +91,16 @@ class OhosMemoryReclaimMappingTest {
         assertEquals(LowMemoryLevel.Critical, mapAndroidTrimMemoryRawToLowMemoryLevel(19, true))
     }
 
+    /**
+     * P1: scroll-settle soft purge runs inside ComposeSceneRender.flush on Main (serial) or the
+     * render thread (parallel). Must not submit(syncCpu=true) or input/frames stall.
+     */
+    @Test
+    fun foregroundInPipelineGpuPurge_mustNotSyncCpu() {
+        assertFalse(gpuPurgeSubmitSyncCpu(foregroundInPipeline = true))
+        assertTrue(gpuPurgeSubmitSyncCpu(foregroundInPipeline = false))
+    }
+
     @Test
     fun backgroundTrimMapping() {
         assertEquals(LowMemoryLevel.Moderate, mapAndroidTrimMemoryRawToLowMemoryLevel(19, false))

@@ -524,8 +524,11 @@ object OhosImageMemoryPolicy {
         val drained =
             OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport(controllerId) { dc ->
                 val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
+                // Hard fence once here; purge must not syncCpu again (would stall owner twice).
                 runCatching { dc.submit(syncCpu = true) }
-                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                runCatching {
+                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc, syncCpu = false)
+                }
                 SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                     ?: runCatching { drainOhosSurfaceBufferReleases() }
                 val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
@@ -590,15 +593,20 @@ object OhosImageMemoryPolicy {
                 // Squeeze the cache budget so unlocked BorrowTextureFrom entries leave the cache
                 // and
                 // reach OhosTextureReleaseProc, then drain twice (the first purge only enqueues).
+                // Fence already done above — purge stays async.
                 val prevLimit = runCatching { dc.resourceCacheLimit }.getOrNull()
                 if (prevLimit != null) {
                     runCatching { dc.resourceCacheLimit = 0 }
                 }
                 runCatching { SkiaMemoryCompat.performDeferredCleanupOrPurge(dc, msNotUsed = 0L) }
-                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                runCatching {
+                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc, syncCpu = false)
+                }
                 SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                     ?: runCatching { drainOhosSurfaceBufferReleases() }
-                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                runCatching {
+                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc, syncCpu = false)
+                }
                 SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                     ?: runCatching { drainOhosSurfaceBufferReleases() }
                 if (prevLimit != null) {

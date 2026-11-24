@@ -629,7 +629,13 @@ object OhosSkiaMemoryTrim {
         }
         runCatching {
                 val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(mainCtx)
-                val released = SkiaMemoryCompat.purgeUnlockedOrSqueeze(mainCtx)
+                // Inactive controller reclaim (not scroll-settle in-pipeline): may syncCpu so
+                // unlocked GPU drops before hide returns. Foreground soft path stays async.
+                val released =
+                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(
+                        mainCtx,
+                        syncCpu = gpuPurgeSubmitSyncCpu(foregroundInPipeline = false),
+                    )
                 kLog.i(
                     "MEMPROBE:",
                     "purgeUnlockedOrSqueeze controllerId=$controllerId released=$released " +

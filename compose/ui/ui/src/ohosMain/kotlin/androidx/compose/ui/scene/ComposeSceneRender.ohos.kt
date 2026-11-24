@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.SelfRenderBackendHooks
 import androidx.compose.ui.platform.SkiaMemoryCompat
 import androidx.compose.ui.platform.composeMemoryReclaimLog
 import androidx.compose.ui.platform.directPurgeUnlockedResources
+import androidx.compose.ui.platform.gpuPurgeSubmitSyncCpu
 import androidx.compose.ui.res.OhosNoCopyImageBitmapPins
 import org.jetbrains.skia.BackendRenderTarget
 import org.jetbrains.skia.Color
@@ -650,11 +651,17 @@ class ComposeSceneRender(
                                 controllerId
                             )
                         }
-                        val released = SkiaMemoryCompat.purgeUnlockedOrSqueeze(ctx)
+                        // Soft (and hard) in-pipeline: never syncCpu — this runs inside flush
+                        // on Main (serial) or render thread (parallel).
+                        val released =
+                            SkiaMemoryCompat.purgeUnlockedOrSqueeze(
+                                ctx,
+                                syncCpu = gpuPurgeSubmitSyncCpu(foregroundInPipeline = true),
+                            )
                         kLog.i(
                             "MEMPROBE:",
                             "gpuPurge controllerId=$controllerId soft=${!invalidateFirst} " +
-                                "released=$released",
+                                "released=$released syncCpu=false",
                         ) // MEMPROBE(remove)
                     }
                 } else {
