@@ -110,16 +110,15 @@ internal class PlatformContextImpl(
         // to Compose via request.onEditCommand / request.onImeAction.
 
         val initialValue = runCatching { request.value() }.getOrElse { TextFieldValue() }
-        var lastSyncedValue = initialValue
+        val textConfig = OhosTextConfig(request.imeOptions, initialValue)
         val editGeneration = mutableIntStateOf(0)
 
         fun applyImeCommands(commands: List<EditCommand>) {
             request.onEditCommand(commands)
             // Read back the editor state after input transformations, including rejected edits.
             val newValue = request.value()
-            lastSyncedValue = newValue
-            InputMethodManager.updateEditorSnapshot(newValue)
-            InputMethodManager.notifySelectionChange(newValue)
+            textConfig.value = newValue
+            InputMethodManager.notifySelectionChange(textConfig)
             // Recheck even when a legacy field rejects the edit and restores the previous value.
             editGeneration.intValue++
         }
@@ -183,8 +182,8 @@ internal class PlatformContextImpl(
             }
         }
 
-        val textConfig = OhosTextConfig(request.imeOptions, initialValue)
-        val token = InputMethodManager.showSoftKeyboard(textConfig, inputConnection)
+        InputMethodManager.prepareInput(textInputService, textConfig, inputConnection)
+        val token = InputMethodManager.showCurrentKeyboard(textInputService, allowReconnect = true)
         kLog.e("CMP_IME_DIAG PlatformContextImpl startInputMethod token=$token")
 
         try {
@@ -193,12 +192,11 @@ internal class PlatformContextImpl(
                     snapshotFlow { editGeneration.intValue to request.value() }
                         .collect { (_, value) ->
                             val selectionChanged =
-                                lastSyncedValue.text != value.text ||
-                                    lastSyncedValue.selection != value.selection
-                            lastSyncedValue = value
-                            InputMethodManager.updateEditorSnapshot(value)
+                                textConfig.value.text != value.text ||
+                                    textConfig.value.selection != value.selection
+                            textConfig.value = value
                             if (selectionChanged) {
-                                InputMethodManager.notifySelectionChange(value)
+                                InputMethodManager.notifySelectionChange(textConfig)
                             }
                         }
                 }
@@ -206,7 +204,7 @@ internal class PlatformContextImpl(
             }
         } finally {
             kLog.e("CMP_IME_DIAG PlatformContextImpl finishInputMethod token=$token")
-            InputMethodManager.hideSoftKeyboard(token)
+            InputMethodManager.endInput(textConfig)
         }
     }
 

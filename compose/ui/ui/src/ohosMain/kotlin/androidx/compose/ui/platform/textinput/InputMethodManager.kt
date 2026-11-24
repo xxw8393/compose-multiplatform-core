@@ -23,6 +23,7 @@ import androidx.compose.ui.napi.JsObject
 import androidx.compose.ui.napi.jsFunction
 import androidx.compose.ui.napi.nApiValue
 import androidx.compose.ui.window.clearNapiException
+import androidx.compose.ui.text.input.PlatformTextInputService
 import androidx.compose.ui.text.input.TextFieldValue
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 import kotlin.time.Duration.Companion.milliseconds
@@ -44,6 +45,12 @@ internal object InputMethodManager {
     private const val EVENT_SELECT_BY_RANGE = "selectByRange"
     private const val EVENT_SELECT_BY_MOVEMENT = "selectByMovement"
 
+    private class Editor(
+        val owner: PlatformTextInputService,
+        val config: OhosTextConfig,
+        val connection: InputConnection,
+    )
+
     /**
      * Session token to guard against out-of-order async callbacks when switching focus quickly.
      * If a previous session finishes detaching after a new session is attached, we must ignore it.
@@ -52,8 +59,11 @@ internal object InputMethodManager {
     private var activeToken: Long = 0
     private var listenedToken: Long = 0
     private var previewListenedToken: Long = 0
-    private var activeTextConfig: OhosTextConfig? = null
-    private var inputConnection: InputConnection? = null
+    // Keep the Compose editor until endInput, even if the system closes its IME connection.
+    private var currentEditor: Editor? = null
+    private var attachedEditor: Editor? = null
+    private val connectedEditor get() = attachedEditor?.takeIf { it === currentEditor }
+    private val inputConnection get() = connectedEditor?.connection
     private var pendingHideToken: Long = 0
     private val hideExecutor = DelayExecutor(80.milliseconds)
     private var hideFrameCallback: Runnable? = null
@@ -70,18 +80,28 @@ internal object InputMethodManager {
     private var onMoveCursorCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onSelectByRangeCallback: JsFunction<InputMethodManager, Unit?>? = null
     private var onSelectByMovementCallback: JsFunction<InputMethodManager, Unit?>? = null
-    private var currentEditorValue: TextFieldValue = TextFieldValue()
+    private val currentEditorValue get() = connectedEditor?.config?.value ?: TextFieldValue()
 
-    /**
-     * @return token representing this show request; pass it to [hideSoftKeyboard] to avoid
-     *         detaching a newer session.
-     */
-    fun showSoftKeyboard(textConfig: OhosTextConfig?, inputConnection: InputConnection): Long {
+    fun prepareInput(
+        owner: PlatformTextInputService,
+        config: OhosTextConfig,
+        connection: InputConnection,
+    ) {
+        currentEditor = Editor(owner, config, connection)
+    }
+
+    fun endInput(config: OhosTextConfig, hideKeyboard: Boolean = true) {
+        val editor = currentEditor ?: return
+        if (editor.config !== config) return
+        currentEditor = null
+        if (hideKeyboard && attachedEditor === editor) hideSoftKeyboard()
+    }
+
+    private fun attach(editor: Editor): Long {
         val token = nextToken++
         val previousToken = activeToken
         activeToken = token
-        activeTextConfig = textConfig
-        currentEditorValue = textConfig?.value ?: TextFieldValue()
+        attachedEditor = editor
 
         log(TAG, "showSoftKeyboard token=$token previousToken=$previousToken")
 
@@ -91,21 +111,22 @@ internal object InputMethodManager {
         // controller.attach()
         val controller = getController()
         val attachFunc = JsEnv.getProperty(controller, JsEnv.createStringUtf8("attach"))
-        val jsTextConfig = runCatching { textConfig?.asJSValue() }.getOrNull()
+        val jsTextConfig = runCatching { editor.config.asJSValue() }.getOrNull()
 
         // Create callback bound to this token to prevent stale attach callbacks from registering
         // listeners for an old session.
         val attachCallback = jsFunction(this) { error: JsObject? ->
-            if (token != activeToken) {
+            if (token != activeToken || currentEditor !== editor || attachedEditor !== editor) {
                 unregisterPreviewTextListeners(token)
                 return@jsFunction
             }
             if (error != null && !JsEnv.isUndefined(error.jsValue)) {
                 log(TAG, "Failed to show softKeyboard: ${JsEnv.stringify(error.jsValue)}")
+                attachedEditor = null
                 unregisterPreviewTextListeners(token)
                 return@jsFunction
             }
-            registerListeners(token)
+            registerListeners(token, editor)
         }
 
         // Always request soft-keyboard panel; physical keyboard presence only affects focus policy.
@@ -114,17 +135,14 @@ internal object InputMethodManager {
             jsTextConfig, attachCallback.jsValue
         )
 
-        InputMethodManager.inputConnection = inputConnection
         return token
     }
 
-    fun showCurrentKeyboard(): Long? {
-        val activeInputConnection = inputConnection ?: run {
-            log(TAG, "showCurrentKeyboard skipped (no connection)")
-            return null
-        }
-        log(TAG, "showCurrentKeyboard activeToken=$activeToken")
-        return showSoftKeyboard(activeTextConfig, activeInputConnection)
+    fun showCurrentKeyboard(owner: PlatformTextInputService? = null, allowReconnect: Boolean = false): Long? {
+        val editor = currentEditor ?: return null
+        if (owner != null && editor.owner !== owner) return null
+        if (!allowReconnect && attachedEditor !== editor) return null
+        return attach(editor)
     }
 
     /**
@@ -142,7 +160,11 @@ internal object InputMethodManager {
         hideSoftKeyboard(token)
     }
 
-    fun hideSoftKeyboard(token: Long) {
+    fun hideSoftKeyboard(owner: PlatformTextInputService) {
+        if (attachedEditor?.owner === owner) hideSoftKeyboard()
+    }
+
+    private fun hideSoftKeyboard(token: Long) {
         // Debounce: when switching focus quickly, stop->hide can race with the next start->show.
         // If we detach immediately, the new session may end up in "not editable / textListener nullptr".
         pendingHideToken = token
@@ -160,18 +182,14 @@ internal object InputMethodManager {
         }
     }
 
-    fun hasActiveSession(): Boolean = inputConnection != null
-
-    fun updateEditorSnapshot(value: TextFieldValue) {
-        currentEditorValue = value
-        activeTextConfig?.value = value
-    }
+    fun hasActiveSession(): Boolean = attachedEditor != null
 
     /**
      * Notifies the OHOS IME of text/selection changes so delete, replace, and prediction work correctly.
      */
-    fun notifySelectionChange(value: TextFieldValue) {
-        if (activeToken == 0L || listenedToken != activeToken) return
+    fun notifySelectionChange(config: OhosTextConfig) {
+        if (inputConnection == null || currentEditor?.config !== config || listenedToken != activeToken) return
+        val value = config.value
         val controller = getController() ?: return
         val changeSelection = JsEnv.getProperty(controller, JsEnv.createStringUtf8("changeSelection"))
             ?: return
@@ -211,7 +229,7 @@ internal object InputMethodManager {
      * Called when the system hides the keyboard externally — e.g. the user pressed the
      * back key or dismissed the IME panel — outside of our own [hideSoftKeyboard] path.
      *
-     * In that case our session state (activeToken / inputConnection / pendingHide) still
+     * In that case our session state (activeToken / attachedEditor / pendingHide) still
      * points at an already-dead session. If we don't reset it:
      *   - any subsequent [hideSoftKeyboard] that slips through (e.g. the blur path fired
      *     by Compose after we clearFocus) would call `controller.detach()` on the shared
@@ -226,7 +244,7 @@ internal object InputMethodManager {
     fun invalidateExternalSession() {
         if (
             activeToken == 0L &&
-            inputConnection == null &&
+            attachedEditor == null &&
             pendingHideToken == 0L &&
             previewListenedToken == 0L
         ) {
@@ -238,7 +256,7 @@ internal object InputMethodManager {
         }
         activeToken = 0
         pendingHideToken = 0
-        inputConnection = null
+        attachedEditor = null
     }
 
     /**
@@ -252,7 +270,7 @@ internal object InputMethodManager {
         if (
             listened == 0L &&
             activeToken == 0L &&
-            inputConnection == null &&
+            attachedEditor == null &&
             previewListenedToken == 0L
         ) {
             return
@@ -264,8 +282,7 @@ internal object InputMethodManager {
         pendingHideToken = 0
         hideFrameCallback = null
         activeToken = 0
-        inputConnection = null
-        activeTextConfig = null
+        attachedEditor = null
 
         if (listened != 0L) {
             unregisterListeners(listened, notifySessionEnd = true)
@@ -305,6 +322,7 @@ internal object InputMethodManager {
             return
         }
 
+        val editor = attachedEditor
         log(TAG, "hideSoftKeyboard detaching token=$token")
 
         // controller.detach()
@@ -316,14 +334,13 @@ internal object InputMethodManager {
                 return@jsFunction
             }
             when {
-                token == listenedToken -> unregisterListeners(token, notifySessionEnd = true)
+                token == listenedToken -> unregisterListeners(token, notifySessionEnd = canNotifyHide(token, editor))
                 token == previewListenedToken -> unregisterPreviewTextListeners(token)
             }
         }
         JsEnv.callFunction(controller, detachFunc, detachCallback.jsValue)
 
-        activeTextConfig = null
-        inputConnection = null
+        attachedEditor = null
     }
 
     private fun getController(): napi_value? {
@@ -384,7 +401,11 @@ internal object InputMethodManager {
         }
     }
 
-    private fun registerListeners(token: Long) {
+    // The new editor may already be focused while its IME attach is still queued.
+    private fun canNotifyHide(token: Long, editor: Editor?): Boolean =
+        token == activeToken && (currentEditor == null || currentEditor === editor)
+
+    private fun registerListeners(token: Long, editor: Editor) {
         if (token != activeToken) {
             return
         }
@@ -400,7 +421,7 @@ internal object InputMethodManager {
 
         // controller.on('insertText', callback)
         onInsertTextCallback = jsFunction<InputMethodManager, String, Unit?>(this) { text: String? ->
-            if (token != listenedToken) return@jsFunction
+            if (token != activeToken || token != listenedToken) return@jsFunction
             text?.let { inputConnection?.insertText(it) }
             null
         }.apply {
@@ -409,7 +430,7 @@ internal object InputMethodManager {
 
         // controller.on('deleteLeft', callback)
         onDeleteLeftCallback = jsFunction<InputMethodManager, Int, Unit?>(this) { length: Int? ->
-            if (token != listenedToken) return@jsFunction
+            if (token != activeToken || token != listenedToken) return@jsFunction
             inputConnection?.deleteBackward(length ?: 1)
             null
         }.apply {
@@ -420,7 +441,7 @@ internal object InputMethodManager {
         onSendFunctionKeyCallback = jsFunction(this) { functionKey: JsObject? ->
             val enterKeyType = JsEnv.getValueInt32(functionKey?.get("enterKeyType"))
                 ?: return@jsFunction false
-            if (token != listenedToken) return@jsFunction false
+            if (token != activeToken || token != listenedToken) return@jsFunction false
             inputConnection?.performEditorAction(enterKeyType)
         }.apply {
             bindListener(controller, EVENT_SEND_FUNCTION_KEY, jsValue)
@@ -428,7 +449,7 @@ internal object InputMethodManager {
 
         // controller.on('sendKeyboardStatus', callback) — semantic IME hide (inset + focus).
         onSendKeyboardStatusCallback = jsFunction<InputMethodManager, Int, Unit?>(this) { status: Int? ->
-            if (token != listenedToken) return@jsFunction
+            if (token != listenedToken || !canNotifyHide(token, editor)) return@jsFunction
             OhosImeVisibilityCoordinator.onSendKeyboardStatus(status ?: -1, token)
             null
         }.apply {
@@ -465,7 +486,7 @@ internal object InputMethodManager {
                 .apply { bindListener(controller, EVENT_SELECT_BY_MOVEMENT, jsValue) }
 
         bindTextQueryListeners(controller, token)
-        notifySelectionChange(currentEditorValue)
+        notifySelectionChange(editor.config)
     }
 
     private fun registerPreviewTextListeners(token: Long) {
