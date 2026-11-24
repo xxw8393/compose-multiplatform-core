@@ -352,4 +352,76 @@ class SemanticsIdQueryCachePolicyTest {
         assertFalse(navigationOrderCacheHit(cachedRootId = 10, hasCache = false, requestRootId = 10))
     }
 
+    /**
+     * P1: Slow 1px steps must not use last-layout rect as baseline — compare against bounds at
+     * sort time. B walks 20→40 across C@30; pairwise last-step never exceeds epsilon, but
+     * cumulative vs sort-time does, and re-sort makes forward from A land on C.
+     */
+    @Test
+    fun fixedIdButtons_slowOnePxStepsAcrossNeighbor_usesSortTimeBaselineToInvalidate() {
+        data class Button(val id: Int, val left: Float, val top: Float = 0f, val width: Float = 10f)
+
+        fun visualOrder(buttons: List<Button>): List<Int> =
+            buttons
+                .sortedWith { a, b ->
+                    compareVisualReadingOrder(
+                        aLeft = a.left,
+                        aTop = a.top,
+                        aRight = a.left + a.width,
+                        bLeft = b.left,
+                        bTop = b.top,
+                        bRight = b.left + b.width,
+                    )
+                }
+                .map { it.id }
+
+        val a = Button(id = 101, left = 0f)
+        val c = Button(id = 103, left = 30f)
+        var bLeft = 20f
+        val sortedAt = androidx.compose.ui.geometry.Rect(bLeft, 0f, bLeft + 10f, 40f)
+        var lastLayout = sortedAt
+        var invalidateCount = 0
+
+        while (bLeft < 40f) {
+            bLeft += 1f
+            val next = androidx.compose.ui.geometry.Rect(bLeft, 0f, bLeft + 10f, 40f)
+            // Wrong baseline (last layout): each step ≤1px → never invalidates.
+            assertFalse(
+                shouldInvalidateNavigationOrderOnBoundsChange(previous = lastLayout, next = next),
+            )
+            if (
+                shouldInvalidateNavigationOrderOnLayoutBounds(
+                    sortTimeBounds = sortedAt,
+                    lastLayoutBounds = lastLayout,
+                    next = next,
+                )
+            ) {
+                invalidateCount++
+            }
+            lastLayout = next
+        }
+
+        assertTrue(invalidateCount > 0, "sort-time baseline must invalidate across slow crawl")
+        val after = visualOrder(listOf(a, Button(id = 102, left = bLeft), c))
+        assertEquals(listOf(101, 103, 102), after)
+        assertEquals(103, nextFocusableIdInOrder(after, fromId = 101))
+    }
+
+    /**
+     * P1: Over-cap / no durable map → layout miss cannot compare rects; must still drop order
+     * pools (null previous / explicit miss policy).
+     */
+    @Test
+    fun layoutMapMiss_withoutDurableTable_mustInvalidateNavigationOrder() {
+        assertTrue(
+            shouldInvalidateNavigationOrderOnLayoutBounds(
+                sortTimeBounds = null,
+                lastLayoutBounds = null,
+                next = androidx.compose.ui.geometry.Rect(0f, 0f, 10f, 10f),
+            ),
+        )
+        assertTrue(shouldInvalidateNavigationOrderOnMapMiss(hasNavigationOrderCache = true))
+        assertFalse(shouldInvalidateNavigationOrderOnMapMiss(hasNavigationOrderCache = false))
+    }
+
 }

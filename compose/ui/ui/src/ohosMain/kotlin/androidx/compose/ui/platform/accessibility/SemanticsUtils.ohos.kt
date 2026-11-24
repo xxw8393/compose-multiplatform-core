@@ -149,6 +149,10 @@ internal fun navigationOrderCacheHit(
  * so a same-id B↔C coordinate swap would still cache-hit A→B→C after rects move.
  *
  * [previous] null (no prior map entry) always invalidates — cannot prove order is still valid.
+ *
+ * Prefer [shouldInvalidateNavigationOrderOnLayoutBounds] on the layout path: compare against
+ * **sort-time** rects (pool), not the last per-callback map put — otherwise 1px steps never
+ * cross [epsilon] while still swapping neighbors.
  */
 internal fun shouldInvalidateNavigationOrderOnBoundsChange(
     previous: Rect?,
@@ -161,6 +165,31 @@ internal fun shouldInvalidateNavigationOrderOnBoundsChange(
         kotlin.math.abs(previous.width - next.width) > epsilon ||
         kotlin.math.abs(previous.height - next.height) > epsilon
 }
+
+/**
+ * Layout hot-path order-cache policy: baseline is bounds captured when the visual/DFS pool was
+ * built ([sortTimeBounds]); fall back to last map put only when the id is absent from pools.
+ * Both null (map miss / over-cap, no durable table) → invalidate.
+ */
+internal fun shouldInvalidateNavigationOrderOnLayoutBounds(
+    sortTimeBounds: Rect?,
+    lastLayoutBounds: Rect?,
+    next: Rect,
+    epsilon: Float = 1f,
+): Boolean =
+    shouldInvalidateNavigationOrderOnBoundsChange(
+        previous = sortTimeBounds ?: lastLayoutBounds,
+        next = next,
+        epsilon = epsilon,
+    )
+
+/**
+ * Over-cap sticky / map miss: cannot compare rects. Drop order pools only when one is present
+ * (clear is cheap; avoids forcing a full map rebuild).
+ */
+internal fun shouldInvalidateNavigationOrderOnMapMiss(
+    hasNavigationOrderCache: Boolean,
+): Boolean = hasNavigationOrderCache
 
 /**
  * Sibling reading-order compare for visual navigation (TraversalIndex, then same-row LTR/RTL).

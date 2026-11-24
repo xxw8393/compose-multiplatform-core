@@ -708,6 +708,26 @@ internal class AccessibilityMediator(
         pendingNavigationOrderInvalidate = false
     }
 
+    private fun hasNavigationOrderCache(): Boolean =
+        sortedNodesPool != null ||
+            sortedNodesPoolWithBoundSlots != null ||
+            sortedDfsPool != null
+
+    /** Bounds of [nodeId] when the visual/DFS pool was last built (sort-time baseline). */
+    private fun navigationOrderSortTimeBounds(nodeId: Int): androidx.compose.ui.geometry.Rect? {
+        sortedNodesPool?.firstOrNull { it.semanticsNode.id == nodeId }?.adjustedBounds?.let {
+            return it
+        }
+        sortedNodesPoolWithBoundSlots
+            ?.firstOrNull { it.semanticsNode.id == nodeId }
+            ?.adjustedBounds
+            ?.let { return it }
+        sortedDfsPool?.firstOrNull { it.semanticsNode.id == nodeId }?.adjustedBounds?.let {
+            return it
+        }
+        return null
+    }
+
     /**
      * Drop visual/DFS order caches. During [isStableScanning], defer until scan ends so retries
      * can reuse [sortedNodesPool] / early-stop results.
@@ -5797,16 +5817,26 @@ internal class AccessibilityMediator(
         val cached = _allSemanticsNodes?.get(nodeId)
         val root = if (cached != null) {
             val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
-            // Geometry-only (same id): local map put is not enough — visual-order pools key by
-            // rootId and would still hit A→B→C after a B↔C coordinate swap.
-            if (shouldInvalidateNavigationOrderOnBoundsChange(cached.adjustedBounds, fresh.adjustedBounds)) {
+            // Geometry-only (same id): compare vs sort-time pool rects (not last map put) so
+            // 1px steps that cumulatively swap B↔C still drop rootId-keyed order pools.
+            if (
+                shouldInvalidateNavigationOrderOnLayoutBounds(
+                    sortTimeBounds = navigationOrderSortTimeBounds(nodeId),
+                    lastLayoutBounds = cached.adjustedBounds,
+                    next = fresh.adjustedBounds,
+                )
+            ) {
                 invalidateNavigationOrderCaches()
             }
             _allSemanticsNodes?.put(nodeId, fresh)
             fresh
         } else {
-            // Map miss after warm: no sync live FindById (APP_INPUT_BLOCK). Coalesce focus
-            // rect catch-up; new nodes still land via onSemanticsChange.
+            // Map miss / over-cap (no durable table): cannot prove order; drop pools if present.
+            if (shouldInvalidateNavigationOrderOnMapMiss(hasNavigationOrderCache())) {
+                invalidateNavigationOrderCaches()
+            }
+            // No sync live FindById (APP_INPUT_BLOCK). Coalesce focus rect catch-up; new nodes
+            // still land via onSemanticsChange.
             scheduleCoalescedFocusBoundsRefreshFromLayout()
             return
         }
