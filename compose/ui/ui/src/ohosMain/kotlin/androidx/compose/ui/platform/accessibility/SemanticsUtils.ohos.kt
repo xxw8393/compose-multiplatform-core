@@ -112,6 +112,38 @@ internal fun shouldScheduleCoalescedFocusBoundsRefresh(
 ): Boolean = focusedId > 0 && !focusedPresentInMap
 
 /**
+ * Over-cap / no durable map: layout miss must still gate on Owner ancestor relation to focus.
+ * Unrelated Spacer / sibling geometry must not schedule focus catch-up or PAGE_CONTENT.
+ * Same predicate as [shouldRefreshAccessibilityBoundsOnLayoutChange].
+ */
+internal fun shouldRefreshFocusBoundsOnLayoutMapMiss(
+    focusedId: Int,
+    layoutSemanticsId: Int,
+    layoutIsAncestorOfFocused: Boolean,
+    focusedIsAncestorOfLayout: Boolean,
+): Boolean =
+    shouldRefreshAccessibilityBoundsOnLayoutChange(
+        focusedId = focusedId,
+        layoutSemanticsId = layoutSemanticsId,
+        layoutIsAncestorOfFocused = layoutIsAncestorOfFocused,
+        focusedIsAncestorOfLayout = focusedIsAncestorOfLayout,
+    )
+
+/**
+ * After refreshing the focused entry, emit PAGE_CONTENT only when the clipped rect meaningfully
+ * changed (or there was no prior rect). Avoids spam from coalesced catch-up that re-resolved the
+ * same geometry.
+ */
+internal fun shouldEmitFocusBoundsPageContent(
+    previousBounds: androidx.compose.ui.geometry.Rect?,
+    nextBounds: androidx.compose.ui.geometry.Rect?,
+): Boolean {
+    if (nextBounds == null) return false
+    if (previousBounds == null) return true
+    return shouldInvalidateNavigationOrderOnBoundsChange(previous = previousBounds, next = nextBounds)
+}
+
+/**
  * Coalesce catch-up: full warm only when it can rebuild an under-cap table.
  * Over-cap sticky / already-valid map → skip warm, go straight to single-id live.
  */

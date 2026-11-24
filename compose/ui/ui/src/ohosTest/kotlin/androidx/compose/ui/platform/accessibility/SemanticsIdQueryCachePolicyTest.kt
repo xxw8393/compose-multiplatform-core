@@ -115,6 +115,41 @@ class SemanticsIdQueryCachePolicyTest {
                 focusedIsAncestorOfLayout = false,
             ),
         )
+        // Over-cap layout miss: unrelated Spacer must not refresh focus.
+        assertFalse(
+            shouldRefreshFocusBoundsOnLayoutMapMiss(
+                focusedId = 42,
+                layoutSemanticsId = 99,
+                layoutIsAncestorOfFocused = false,
+                focusedIsAncestorOfLayout = false,
+            ),
+        )
+        assertTrue(
+            shouldRefreshFocusBoundsOnLayoutMapMiss(
+                focusedId = 42,
+                layoutSemanticsId = 7,
+                layoutIsAncestorOfFocused = true,
+                focusedIsAncestorOfLayout = false,
+            ),
+        )
+        assertTrue(
+            shouldEmitFocusBoundsPageContent(
+                previousBounds = null,
+                nextBounds = androidx.compose.ui.geometry.Rect(0f, 0f, 10f, 10f),
+            ),
+        )
+        assertFalse(
+            shouldEmitFocusBoundsPageContent(
+                previousBounds = androidx.compose.ui.geometry.Rect(0f, 0f, 10f, 10f),
+                nextBounds = androidx.compose.ui.geometry.Rect(0.5f, 0f, 10.5f, 10f),
+            ),
+        )
+        assertTrue(
+            shouldEmitFocusBoundsPageContent(
+                previousBounds = androidx.compose.ui.geometry.Rect(0f, 0f, 10f, 10f),
+                nextBounds = androidx.compose.ui.geometry.Rect(20f, 0f, 30f, 10f),
+            ),
+        )
         assertTrue(
             shouldScheduleCoalescedFocusBoundsRefresh(
                 focusedId = 42,

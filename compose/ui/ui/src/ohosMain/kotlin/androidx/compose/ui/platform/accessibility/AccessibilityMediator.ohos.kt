@@ -3781,11 +3781,27 @@ internal class AccessibilityMediator(
      * Sync emit and coalesce share [lastLayoutDrivenPageContentSentAtMs] /
      * [LAYOUT_FOCUS_BOUNDS_COALESCE_MS] so warm and PAGE_CONTENT do not each consume a window.
      */
+    /** Last focus id/rect we actually sent via layout-driven PAGE_CONTENT (skip unchanged). */
+    private var lastEmittedLayoutFocusBoundsId: Int = -1
+    private var lastEmittedLayoutFocusBounds: androidx.compose.ui.geometry.Rect? = null
+
     private fun emitLayoutDrivenFocusBoundsPageContent(now: Long, fid: Int) {
         if (fid <= 0) return
         if (now - lastLayoutDrivenPageContentSentAtMs < LAYOUT_FOCUS_BOUNDS_COALESCE_MS) return
-        lastLayoutDrivenPageContentSentAtMs = now
         refreshFocusedNodeBoundsInMapLocally(fid)
+        val nextBounds = cachedSemanticsNodeForIdQuery(fid)?.adjustedBounds
+        if (
+            !shouldEmitFocusBoundsPageContent(
+                previousBounds =
+                    lastEmittedLayoutFocusBounds.takeIf { lastEmittedLayoutFocusBoundsId == fid },
+                nextBounds = nextBounds,
+            )
+        ) {
+            return
+        }
+        lastLayoutDrivenPageContentSentAtMs = now
+        lastEmittedLayoutFocusBoundsId = fid
+        lastEmittedLayoutFocusBounds = nextBounds
         val rootId = semanticsOwner.rootSemanticsNode.id
         val isPostClickSuppressed = now < temporarilySuppressRootPageContentUpdateUntilMs
         if (SemanticsOwnerListenerImpl.ArkUIXComponentAccessibility.shouldEmitPageNavigationAccessibilitySignalsToHost(this) &&
@@ -3795,6 +3811,34 @@ internal class AccessibilityMediator(
         } else {
             sendEvent(fid, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE, requestFocusId = fid)
         }
+    }
+
+    /**
+     * Map-absent layout path: Owner parentInfo only (O(depth)). Unrelated nodes must not
+     * schedule coalesce / PAGE_CONTENT under over-cap sticky.
+     */
+    private fun shouldLayoutChangeAffectFocusBoundsWithoutMap(layoutSemanticsId: Int): Boolean {
+        val fid = accessibilityFocusedId
+        if (fid <= 0) return false
+        if (layoutSemanticsId == fid) return true
+        val layoutIsAncestorOfFocused =
+            isSemanticsIdOnAncestorChain(
+                ancestorId = layoutSemanticsId,
+                startId = fid,
+                parentOf = ::parentSemanticsIdFromOwner,
+            )
+        val focusedIsAncestorOfLayout =
+            isSemanticsIdOnAncestorChain(
+                ancestorId = fid,
+                startId = layoutSemanticsId,
+                parentOf = ::parentSemanticsIdFromOwner,
+            )
+        return shouldRefreshFocusBoundsOnLayoutMapMiss(
+            focusedId = fid,
+            layoutSemanticsId = layoutSemanticsId,
+            layoutIsAncestorOfFocused = layoutIsAncestorOfFocused,
+            focusedIsAncestorOfLayout = focusedIsAncestorOfLayout,
+        )
     }
 
     /**
@@ -5860,9 +5904,18 @@ internal class AccessibilityMediator(
             if (shouldInvalidateNavigationOrderOnMapMiss(hasNavigationOrderCache())) {
                 invalidateNavigationOrderCaches()
             }
-            // No sync live FindById (APP_INPUT_BLOCK). Coalesce focus rect catch-up; new nodes
-            // still land via onSemanticsChange.
-            scheduleCoalescedFocusBoundsRefreshFromLayout()
+            // Still gate on Owner ancestor↔focus (O(depth)). Unrelated Spacer must not
+            // coalesce live FindById / PAGE_CONTENT every tick.
+            if (!shouldLayoutChangeAffectFocusBoundsWithoutMap(nodeId)) {
+                return
+            }
+            val fid = accessibilityFocusedId
+            if (cachedSemanticsNodeForIdQuery(fid) != null) {
+                emitLayoutDrivenFocusBoundsPageContent(now, fid)
+            } else {
+                // No sync live FindById on this callback (APP_INPUT_BLOCK). Coalesce once.
+                scheduleCoalescedFocusBoundsRefreshFromLayout()
+            }
             return
         }
         // Layout: sync only this node's ExportTree token; full-map sync stays in warm/adopt.
