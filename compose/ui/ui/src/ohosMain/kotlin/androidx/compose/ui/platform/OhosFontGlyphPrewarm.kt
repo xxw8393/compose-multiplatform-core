@@ -44,10 +44,20 @@ import kotlinx.coroutines.launch
  * [preloadGlyphs] may call [OHOSResolveInterceptor.interceptFontWeight] on [Dispatchers.Default].
  * Scale update / cache clear / compute+put share one lock on the interceptor so a late prewarm
  * cannot write a stale scaled weight after Main has already switched fontWeightScale.
+ *
+ * Completion is keyed by [GlyphPrewarmFlight.taskId], not by [GlyphPrewarmKey] alone: after
+ * [invalidate], a new flight may reuse the same weight/locale; an older coroutine must not clear
+ * the new in-flight mark or latch success for a later failed pass.
  */
 internal data class GlyphPrewarmKey(
     val fontWeightScale: Float,
     val localeTag: String,
+)
+
+/** One scheduled prewarm attempt; [taskId] is unique across [OhosFontGlyphPrewarm.invalidate]. */
+internal data class GlyphPrewarmFlight(
+    val taskId: Long,
+    val key: GlyphPrewarmKey,
 )
 
 /**
@@ -60,12 +70,30 @@ internal fun shouldScheduleGlyphPrewarm(
     request: GlyphPrewarmKey,
 ): Boolean = request != completed && request != inFlight
 
+/**
+ * Apply a finished prewarm only when [completing] is still the active flight (same [taskId]).
+ * Stale completions after [invalidate] + reschedule with the same key are no-ops.
+ */
+internal fun applyGlyphPrewarmCompletion(
+    completed: GlyphPrewarmKey?,
+    inFlight: GlyphPrewarmFlight?,
+    completing: GlyphPrewarmFlight,
+    success: Boolean,
+): Pair<GlyphPrewarmKey?, GlyphPrewarmFlight?> {
+    if (inFlight?.taskId != completing.taskId) {
+        return completed to inFlight
+    }
+    val nextCompleted = if (success) completing.key else completed
+    return nextCompleted to null
+}
+
 internal object OhosFontGlyphPrewarm {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = platformLockObject()
 
     @Volatile private var completedKey: GlyphPrewarmKey? = null
-    @Volatile private var inFlightKey: GlyphPrewarmKey? = null
+    @Volatile private var inFlight: GlyphPrewarmFlight? = null
+    private var nextTaskId: Long = 0L
 
     /**
      * Compact ASCII + common CJK sample. Keep short: cost is O(styles × chars) per family.
@@ -80,12 +108,13 @@ internal object OhosFontGlyphPrewarm {
                 fontWeightScale = OHOSResolveInterceptor.fontWeightScale,
                 localeTag = OhosAppLocaleHolder.localeState.value.toLanguageTag(),
             )
-        synchronized(lock) {
-            if (!shouldScheduleGlyphPrewarm(completedKey, inFlightKey, key)) {
-                return
+        val flight =
+            synchronized(lock) {
+                if (!shouldScheduleGlyphPrewarm(completedKey, inFlight?.key, key)) {
+                    return
+                }
+                GlyphPrewarmFlight(taskId = ++nextTaskId, key = key).also { inFlight = it }
             }
-            inFlightKey = key
-        }
         scope.launch {
             val ok =
                 runCatching {
@@ -94,11 +123,15 @@ internal object OhosFontGlyphPrewarm {
                     }
                     .isSuccess
             synchronized(lock) {
-                if (inFlightKey == key) {
-                    inFlightKey = null
-                    // Only latch on success so a failed pass can retry on the next resolver.
-                    if (ok) completedKey = key
-                }
+                val (nextCompleted, nextInFlight) =
+                    applyGlyphPrewarmCompletion(
+                        completed = completedKey,
+                        inFlight = inFlight,
+                        completing = flight,
+                        success = ok,
+                    )
+                completedKey = nextCompleted
+                inFlight = nextInFlight
             }
         }
     }
@@ -110,7 +143,9 @@ internal object OhosFontGlyphPrewarm {
     fun invalidate(reason: String = "") {
         synchronized(lock) {
             completedKey = null
-            inFlightKey = null
+            inFlight = null
+            // Bump so any in-flight coroutine's taskId can never match a post-invalidate flight.
+            nextTaskId++
         }
         if (reason.isNotEmpty()) {
             androidx.compose.ui.graphics.kLog.d(

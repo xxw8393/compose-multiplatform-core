@@ -17,7 +17,9 @@
 package androidx.compose.ui.platform
 
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -60,6 +62,62 @@ class OhosFontGlyphPrewarmPolicyTest {
     fun localeChange_reschedules() {
         assertTrue(
             shouldScheduleGlyphPrewarm(completed = keyA, inFlight = null, request = keyC),
+        )
+    }
+
+    /**
+     * P2: Old task finished lookup after invalidate + same-key reschedule must not clear the new
+     * flight or latch success — otherwise a later failed new task still skips future prewarm.
+     */
+    @Test
+    fun staleCompletionAfterInvalidate_sameKey_doesNotLatchOrClearNewFlight() {
+        val old = GlyphPrewarmFlight(taskId = 1L, key = keyA)
+        val fresh = GlyphPrewarmFlight(taskId = 2L, key = keyA)
+
+        // invalidate cleared bookkeeping; fresh flight is in flight.
+        val (completedAfterStale, inFlightAfterStale) =
+            applyGlyphPrewarmCompletion(
+                completed = null,
+                inFlight = fresh,
+                completing = old,
+                success = true,
+            )
+        assertNull(completedAfterStale)
+        assertEquals(fresh, inFlightAfterStale)
+
+        // Fresh failure must clear flight without latching success (retry allowed).
+        val (completedAfterFail, inFlightAfterFail) =
+            applyGlyphPrewarmCompletion(
+                completed = null,
+                inFlight = fresh,
+                completing = fresh,
+                success = false,
+            )
+        assertNull(completedAfterFail)
+        assertNull(inFlightAfterFail)
+        assertTrue(
+            shouldScheduleGlyphPrewarm(
+                completed = completedAfterFail,
+                inFlight = inFlightAfterFail?.key,
+                request = keyA,
+            ),
+        )
+    }
+
+    @Test
+    fun matchingTaskId_success_latchesCompleted() {
+        val flight = GlyphPrewarmFlight(taskId = 7L, key = keyA)
+        val (completed, inFlight) =
+            applyGlyphPrewarmCompletion(
+                completed = null,
+                inFlight = flight,
+                completing = flight,
+                success = true,
+            )
+        assertEquals(keyA, completed)
+        assertNull(inFlight)
+        assertFalse(
+            shouldScheduleGlyphPrewarm(completed = completed, inFlight = null, request = keyA),
         )
     }
 }
