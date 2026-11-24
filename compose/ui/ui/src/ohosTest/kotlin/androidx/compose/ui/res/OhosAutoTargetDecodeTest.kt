@@ -188,6 +188,73 @@ class OhosAutoTargetDecodeTest {
         assertFalse(target.layoutReported)
     }
 
+    /**
+     * Ordinary LazyColumn + Image(painter) without explicit height: Unspecified intrinsic →
+     * measured 0 height → onSizeChanged cannot seed decode target → stays blank forever.
+     * Encoded header measure hint breaks the deadlock so layout can report a positive size.
+     */
+    @Test
+    fun unsizedLazyColumnItem_needsHeaderMeasureHint_toBecomeVisible() {
+        assertNull(
+            resolveOhosResourcePainterMeasureHint(
+                stableIntrinsicHint = null,
+                peekedEncodedSize = null,
+                maxMeasureHintPx = 2048,
+            ),
+        )
+        val hint =
+            resolveOhosResourcePainterMeasureHint(
+                stableIntrinsicHint = null,
+                peekedEncodedSize = 200 to 100,
+                maxMeasureHintPx = 2048,
+            )
+        assertEquals(Size(200f, 100f), hint)
+
+        // No hint: Lazy reports 0-height → ignored (deadlock).
+        val blankTarget = OhosImageDecodeTarget()
+        blankTarget.updateDecodeTargetSize(widthPx = 360, heightPx = 0, fromLayout = true)
+        assertNull(blankTarget.widthPx)
+        assertFalse(
+            shouldStartOhosResourceDecode(
+                useAutoLayoutTarget = true,
+                targetReady = resolveTargetSizeState(blankTarget.widthPx, blankTarget.heightPx) ==
+                    TargetSizeState.READY,
+                visibilityTarget = null,
+            ),
+        )
+
+        // Header hint → painter intrinsic non-zero → Lazy measures height → layout seeds target.
+        val target = OhosImageDecodeTarget()
+        val painter =
+            OhosAutoTargetPainter(
+                decodeTarget = target,
+                bitmap = null,
+                intrinsicHint = hint,
+                preferIntrinsicHintAfterDecode = true,
+            )
+        assertEquals(Size(200f, 100f), painter.intrinsicSize)
+        // Parent width 360 with 2:1 aspect → height 180.
+        target.updateDecodeTargetSize(widthPx = 360, heightPx = 180, fromLayout = true)
+        assertEquals(TargetSizeState.READY, resolveTargetSizeState(target.widthPx, target.heightPx))
+        assertTrue(
+            shouldStartOhosResourceDecode(
+                useAutoLayoutTarget = true,
+                targetReady = true,
+                visibilityTarget = null,
+            ),
+        )
+
+        // Caller stable hint still wins over peek.
+        assertEquals(
+            Size(64f, 32f),
+            resolveOhosResourcePainterMeasureHint(
+                stableIntrinsicHint = Size(64f, 32f),
+                peekedEncodedSize = 200 to 100,
+                maxMeasureHintPx = 2048,
+            ),
+        )
+    }
+
     @Test
     fun shouldStartDecodeHonoursReadinessAndVisibility() {
         val eager = OhosImageDecodeTarget()

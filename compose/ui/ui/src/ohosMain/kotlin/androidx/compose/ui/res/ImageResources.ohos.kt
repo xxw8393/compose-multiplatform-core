@@ -188,6 +188,22 @@ private fun peekEncodedDimensions(
     return peekEncodedDimensionsSkia(bytes)
 }
 
+/** Header peek for painter-bundle measure; rawfile first, then non-empty encoded bytes. */
+private fun peekOhosResourceEncodedSizeForMeasure(
+    rawFilePath: String?,
+    encodedBytes: ByteArray,
+    controllerId: String,
+): Pair<Int, Int>? {
+    val path = rawFilePath?.takeIf { it.isNotEmpty() }
+    if (path != null && controllerId.isNotBlank()) {
+        peekEncodedDimensionsFromRawFile(path, controllerId)?.let { return it }
+    }
+    if (encodedBytes.isNotEmpty()) {
+        return peekEncodedDimensions(encodedBytes)
+    }
+    return null
+}
+
 internal val EmptyEncodedBytes = ByteArray(0)
 
 /**
@@ -475,6 +491,24 @@ internal fun shouldStartOhosResourceDecode(
             targetReady = if (useAutoLayoutTarget) targetReady else true,
         ) -> false
     else -> true
+}
+
+/**
+ * Measure size for auto-target [rememberOhosResourcePainterBundle].
+ *
+ * [stableIntrinsicHint] wins when valid. Otherwise use capped encoded header peek so unsized
+ * [androidx.compose.foundation.Image] / LazyColumn items are not stuck at 0 height (layout never
+ * reports a decode target; draw cannot seed either).
+ */
+internal fun resolveOhosResourcePainterMeasureHint(
+    stableIntrinsicHint: Size?,
+    peekedEncodedSize: Pair<Int, Int>?,
+    maxMeasureHintPx: Int,
+): Size? {
+    stableIntrinsicHint?.takeIf { it.width > 0f && it.height > 0f }?.let { return it }
+    val (w, h) = peekedEncodedSize ?: return null
+    val capped = capEncodedIntrinsicHint(w, h, maxMeasureHintPx)
+    return capped.takeIf { it.width > 0f && it.height > 0f }
 }
 
 internal fun buildDecodedBitmapCacheKey(
@@ -3931,9 +3965,60 @@ internal fun rememberOhosResourcePainterBundle(
     var cachedMediaBytesState by remember(mediaResId, controllerId, managerGeneration) {
         mutableStateOf<ByteArray?>(null)
     }
-    // Auto-target: no encoded-size measure estimate (Unspecified). Layout/draw report decode size.
-    // Callers that pass [stableIntrinsicHint] still win for measure.
-    val intrinsicHint = stableIntrinsicHint
+    // Encoded header for measure (capped): unsized Image / LazyColumn must not collapse to 0×0
+    // or the layout/draw path never reports a decode target. Callers' [stableIntrinsicHint] wins.
+    val latestEncodedPeek by rememberUpdatedState(
+        Triple(rawFilePath, mediaResId, encodedBytes),
+    )
+    var peekedEncodedSize by remember(
+        resourceSourceKey,
+        controllerId,
+        useAutoLayoutTarget,
+        stableIntrinsicHint,
+    ) {
+        mutableStateOf(
+            if (useAutoLayoutTarget && stableIntrinsicHint == null) {
+                peekOhosResourceEncodedSizeForMeasure(
+                    rawFilePath = rawFilePath,
+                    encodedBytes = encodedBytes,
+                    controllerId = controllerId,
+                )
+            } else {
+                null
+            },
+        )
+    }
+    LaunchedEffect(
+        resourceSourceKey,
+        controllerId,
+        useAutoLayoutTarget,
+        stableIntrinsicHint,
+    ) {
+        if (!useAutoLayoutTarget || stableIntrinsicHint != null || peekedEncodedSize != null) {
+            return@LaunchedEffect
+        }
+        withFrameNanos { }
+        if (peekedEncodedSize == null) {
+            val (path, _, bytes) = latestEncodedPeek
+            peekedEncodedSize = peekOhosResourceEncodedSizeForMeasure(
+                rawFilePath = path,
+                encodedBytes = bytes,
+                controllerId = controllerId,
+            )
+        }
+    }
+    val maxMeasureHintPx = OhosImageLoadConfig.autoTargetMaxMeasureHintPx
+    val intrinsicHint = remember(
+        stableIntrinsicHint,
+        peekedEncodedSize,
+        maxMeasureHintPx,
+    ) {
+        resolveOhosResourcePainterMeasureHint(
+            stableIntrinsicHint = stableIntrinsicHint,
+            peekedEncodedSize = peekedEncodedSize,
+            maxMeasureHintPx = maxMeasureHintPx,
+        )
+    }
     // Auto path: decode only after layout reports.
     val resolvedWidthPx = explicitTargetWidthPx ?: autoTarget?.widthPx
     val resolvedHeightPx = explicitTargetHeightPx ?: autoTarget?.heightPx
@@ -4302,12 +4387,13 @@ internal fun rememberOhosResourcePainterBundle(
 
     val emptyPlaceholder = remember(cacheKey) { ImageBitmap(1, 1) }
     val painter = if (autoTarget != null) {
-        remember(cacheKey, imageBitmap, autoTarget, intrinsicHint, stableIntrinsicHint, isLoading) {
+        remember(cacheKey, imageBitmap, autoTarget, intrinsicHint, isLoading) {
             OhosAutoTargetPainter(
                 decodeTarget = autoTarget,
                 bitmap = imageBitmap,
                 intrinsicHint = intrinsicHint,
-                preferIntrinsicHintAfterDecode = stableIntrinsicHint != null,
+                // Keep measure aspect stable after decode (header or caller hint).
+                preferIntrinsicHintAfterDecode = intrinsicHint != null,
             )
         }
     } else {
