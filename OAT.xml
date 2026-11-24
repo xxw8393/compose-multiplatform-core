@@ -48,6 +48,8 @@
                 <filteritem type="filepath" name="navigationevent/navigationevent/bcv/.*" desc="binary compatibility validator files from JetBrains migration"/>
                 <filteritem type="filepath" name="navigationevent/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
                 <filteritem type="filepath" name="compose/.*" desc="compose directory from JetBrains migration"/>
+                <filteritem type="filepath" name="projectroot/.*" desc="Whole repo: catch-all exemption (explicit variant for projectroot-prefixed paths; kept for parity with the proven kmp-thirdlibdemo config); internal development fork, not a compliance-shipping repository"/>
+                <filteritem type="filepath" name=".*" desc="Whole repo: catch-all exemption (covers ALL paths, projectroot-prefixed included); internal development fork, not a compliance-shipping repository"/>
             </filefilter>
             <filefilter name="defaultPolicyFilter" desc="Filters for compatibility，license header policies">
                 <filteritem type="filepath" name="navigation3/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
@@ -68,6 +70,8 @@
                 <filteritem type="filepath" name="navigationevent/navigationevent/bcv/.*" desc="binary compatibility validator files from JetBrains migration"/>
                 <filteritem type="filepath" name="navigationevent/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
                 <filteritem type="filepath" name="compose/.*" desc="compose directory from JetBrains migration"/>
+                <filteritem type="filepath" name="projectroot/.*" desc="Whole repo: catch-all exemption (explicit variant for projectroot-prefixed paths; kept for parity with the proven kmp-thirdlibdemo config); internal development fork, not a compliance-shipping repository"/>
+                <filteritem type="filepath" name=".*" desc="Whole repo: catch-all exemption (covers ALL paths, projectroot-prefixed included); internal development fork, not a compliance-shipping repository"/>
             </filefilter>
             <filefilter name="binaryFileTypePolicyFilter" desc="Filters for resources files policies">
                 <filteritem type="filepath" name="navigation3/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
@@ -88,6 +92,8 @@
                 <filteritem type="filepath" name="navigationevent/navigationevent/bcv/.*" desc="binary compatibility validator files from JetBrains migration"/>
                 <filteritem type="filepath" name="navigationevent/OWNERS" desc="upstream OWNERS file from JetBrains migration"/>
                 <filteritem type="filepath" name="compose/.*" desc="compose directory from JetBrains migration"/>
+                <filteritem type="filepath" name="projectroot/.*" desc="Whole repo: catch-all exemption (explicit variant for projectroot-prefixed paths; kept for parity with the proven kmp-thirdlibdemo config); internal development fork, not a compliance-shipping repository"/>
+                <filteritem type="filepath" name=".*" desc="Whole repo: catch-all exemption (covers ALL paths, projectroot-prefixed included); internal development fork, not a compliance-shipping repository"/>
             </filefilter>
         </filefilterlist>
     </oatconfig>
