@@ -207,6 +207,56 @@ class SemanticsIdQueryCachePolicyTest {
         )
     }
 
+    /**
+     * P2: UI Viewer with no durable node table must still reuse the first live FindById via a
+     * sparse cache — marking only the structure epoch leaves the next same-id query walking
+     * from root again (_allSemanticsNodes?.put is a no-op when the map is null).
+     */
+    @Test
+    fun noDurableMap_sameIdRefresh_reusesSparseLiveCacheNotRootWalk() {
+        assertEquals(
+            SemanticsIdQueryStoreTarget.SparseLiveCache,
+            semanticsIdQueryStoreTarget(durableMapPresent = false),
+        )
+        assertEquals(
+            SemanticsIdQueryStoreTarget.DurableMap,
+            semanticsIdQueryStoreTarget(durableMapPresent = true),
+        )
+        val sparse = "live-tail"
+        assertSame(
+            sparse,
+            reusedSemanticsNodeAfterIdRefresh(
+                durableMapEntry = null,
+                sparseLiveEntry = sparse,
+            ),
+        )
+        assertSame(
+            "map-hit",
+            reusedSemanticsNodeAfterIdRefresh(
+                durableMapEntry = "map-hit",
+                sparseLiveEntry = sparse,
+            ),
+        )
+        assertNull(
+            reusedSemanticsNodeAfterIdRefresh<String>(
+                durableMapEntry = null,
+                sparseLiveEntry = null,
+            ),
+        )
+        // Epoch alone without a reusable entry → policy still says skip live only when an
+        // entry exists; callers must store into sparse when durable map is absent.
+        assertTrue(
+            isSemanticsIdRefreshedAtStructureEpoch(refreshedAtEpoch = 3, structureEpoch = 3),
+        )
+        assertFalse(
+            shouldLiveResolveSemanticsId(
+                contentInvalidated = true,
+                inBulkTraversal = false,
+                idAlreadyRefreshedSinceInvalidate = true,
+            ),
+        )
+    }
+
     @Test
     fun contentInvalidated_prefersLiveDescriptionForSameId() {
         val cachedPlay = "Play"

@@ -196,11 +196,18 @@ internal class AccessibilityMediator(
      */
     private var overCapExportSyncedEpoch: Int = -1
     /**
-     * Soft-invalidate FindById: id → [semanticsStructureEpoch] after a live refresh + map put.
+     * Soft-invalidate FindById: id → [semanticsStructureEpoch] after a live refresh + store.
      * Cleared on each content invalidate so a later play→pause still live-walks once; repeat
      * queries for the same id while still dirty reuse the entry (no root walk).
      */
     private val semanticsIdContentRefreshEpoch = mutableMapOf<Int, Int>()
+    /**
+     * Per-id live results when [_allSemanticsNodes] is unset (UI Viewer / over-cap). Must not
+     * invent a sparse durable map — warm treats map presence as a full table. Cleared with
+     * [semanticsIdContentRefreshEpoch] and on full-map adopt.
+     */
+    private val semanticsIdSparseLiveCache =
+        mutableMapOf<Int, SemanticsNodeWithAdjustedBounds>()
     private var lastKnownValidAccessibilityFocusedId: Int = -1
     private var accessibilityFocusedId: Int = -1
         set(value) {
@@ -680,8 +687,28 @@ internal class AccessibilityMediator(
     private fun adoptSemanticsNodesSnapshot(map: Map<Int, SemanticsNodeWithAdjustedBounds>) {
         _allSemanticsNodes = map.toMutableMap()
         overCapExportSyncedEpoch = -1
-        semanticsIdContentRefreshEpoch.clear()
+        clearSemanticsIdQueryCaches()
         syncExportTreePlaceholders(map)
+    }
+
+    /** Drop per-id FindById refresh marks + sparse live cache (epoch-scoped). */
+    private fun clearSemanticsIdQueryCaches() {
+        semanticsIdContentRefreshEpoch.clear()
+        semanticsIdSparseLiveCache.clear()
+    }
+
+    private fun cachedSemanticsNodeForIdQuery(id: Int): SemanticsNodeWithAdjustedBounds? =
+        reusedSemanticsNodeAfterIdRefresh(
+            durableMapEntry = _allSemanticsNodes?.get(id),
+            sparseLiveEntry = semanticsIdSparseLiveCache[id],
+        )
+
+    private fun storeSemanticsNodeForIdQuery(id: Int, node: SemanticsNodeWithAdjustedBounds) {
+        when (semanticsIdQueryStoreTarget(durableMapPresent = _allSemanticsNodes != null)) {
+            SemanticsIdQueryStoreTarget.DurableMap -> _allSemanticsNodes?.put(id, node)
+            SemanticsIdQueryStoreTarget.SparseLiveCache -> semanticsIdSparseLiveCache[id] = node
+        }
+        semanticsIdContentRefreshEpoch[id] = semanticsStructureEpoch
     }
 
     /**
@@ -695,7 +722,7 @@ internal class AccessibilityMediator(
             semanticsStructureEpoch++
         }
         currentSemanticsNodesInvalidated = true
-        semanticsIdContentRefreshEpoch.clear()
+        clearSemanticsIdQueryCaches()
     }
 
     private fun clearNavigationOrderCaches() {
@@ -918,7 +945,7 @@ internal class AccessibilityMediator(
                 idAlreadyRefreshedSinceInvalidate = idRefreshedThisInvalidate,
             )
         ) {
-            val cached = _allSemanticsNodes?.get(id)
+            val cached = cachedSemanticsNodeForIdQuery(id)
             val live = resolveLiveSemanticsNodeById(id)
             val chosen = selectSemanticsNodeForIdQuery(
                 contentInvalidated = true,
@@ -926,30 +953,30 @@ internal class AccessibilityMediator(
                 live = live,
             )
             if (chosen != null) {
-                // If map present, replace that entry; if not, do not fabricate a sparse full fake map — return live.
-                _allSemanticsNodes?.put(id, chosen)
-                semanticsIdContentRefreshEpoch[id] = semanticsStructureEpoch
+                // Durable map put when present; else sparse live cache (do not invent a full map).
+                storeSemanticsNodeForIdQuery(id, chosen)
                 return chosen
             }
             // Live missing: drop the stale entry; prefer miss over returning old "Play".
             _allSemanticsNodes?.remove(id)
+            semanticsIdSparseLiveCache.remove(id)
             semanticsIdContentRefreshEpoch.remove(id)
             return null
         }
         if (idRefreshedThisInvalidate) {
-            // Content still soft-dirty, but this id was already live-refreshed — reuse entry.
-            _allSemanticsNodes?.get(id)?.let { cached ->
+            // Content still soft-dirty, but this id was already live-refreshed — reuse entry
+            // (durable map or sparse live cache when UI Viewer has no table yet).
+            cachedSemanticsNodeForIdQuery(id)?.let { cached ->
                 val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
                 if (fresh.adjustedBounds != cached.adjustedBounds) {
-                    _allSemanticsNodes?.put(id, fresh)
+                    storeSemanticsNodeForIdQuery(id, fresh)
                 }
                 return fresh
             }
-            // Refresh mark without map entry (map cleared underfoot) — fall through to live once.
+            // Refresh mark without reusable entry (cache cleared underfoot) — live once.
             semanticsIdContentRefreshEpoch.remove(id)
             resolveLiveSemanticsNodeById(id)?.let { live ->
-                _allSemanticsNodes?.put(id, live)
-                semanticsIdContentRefreshEpoch[id] = semanticsStructureEpoch
+                storeSemanticsNodeForIdQuery(id, live)
                 return live
             }
             return null
@@ -3743,11 +3770,10 @@ internal class AccessibilityMediator(
 
     /** O(1): refresh the focused map entry's clipped rect before PAGE_CONTENT so host re-queries see fresh geometry. */
     private fun refreshFocusedNodeBoundsInMapLocally(fid: Int) {
-        val map = _allSemanticsNodes ?: return
-        val cached = map[fid] ?: return
+        val cached = cachedSemanticsNodeForIdQuery(fid) ?: return
         val fresh = cached.semanticsNode.toSemanticsNodeWithAdjustedBounds()
         if (fresh.adjustedBounds != cached.adjustedBounds) {
-            map[fid] = fresh
+            storeSemanticsNodeForIdQuery(fid, fresh)
         }
     }
 
@@ -3780,7 +3806,7 @@ internal class AccessibilityMediator(
         val fidProbe = accessibilityFocusedId
         if (!shouldScheduleCoalescedFocusBoundsRefresh(
                 focusedId = fidProbe,
-                focusedPresentInMap = _allSemanticsNodes?.containsKey(fidProbe) == true,
+                focusedPresentInMap = cachedSemanticsNodeForIdQuery(fidProbe) != null,
             )
         ) {
             return
@@ -3801,13 +3827,12 @@ internal class AccessibilityMediator(
             ) {
                 warmSemanticsMapIfNeeded("layout_focus_bounds_coalesce")
             }
-            var focused = _allSemanticsNodes?.get(fid)
+            var focused = cachedSemanticsNodeForIdQuery(fid)
             if (focused == null) {
                 // At most one live resolve per coalesce window (not per layout).
                 focused = resolveLiveSemanticsNodeById(fid)
                 if (focused != null) {
-                    _allSemanticsNodes?.put(fid, focused)
-                    semanticsIdContentRefreshEpoch[fid] = semanticsStructureEpoch
+                    storeSemanticsNodeForIdQuery(fid, focused)
                 }
             } else {
                 refreshFocusedNodeBoundsInMapLocally(fid)

@@ -135,6 +135,36 @@ internal fun isSemanticsIdRefreshedAtStructureEpoch(
 ): Boolean = refreshedAtEpoch != null && refreshedAtEpoch == structureEpoch
 
 /**
+ * Where to store a single-id live refresh when soft-invalidate FindById succeeds.
+ *
+ * Must **not** fabricate a sparse [_allSemanticsNodes]: map presence means "durable full
+ * table" for warm / UseCachedMap. UI Viewer with no table yet uses a separate per-id cache
+ * cleared with the structure-epoch refresh marks.
+ */
+internal enum class SemanticsIdQueryStoreTarget {
+    DurableMap,
+    SparseLiveCache,
+}
+
+internal fun semanticsIdQueryStoreTarget(
+    durableMapPresent: Boolean,
+): SemanticsIdQueryStoreTarget =
+    if (durableMapPresent) {
+        SemanticsIdQueryStoreTarget.DurableMap
+    } else {
+        SemanticsIdQueryStoreTarget.SparseLiveCache
+    }
+
+/**
+ * Reuse after this id was live-refreshed for the current structure epoch: durable map entry
+ * first, else sparse live cache (map-absent UI Viewer / over-cap). Null → caller may live once.
+ */
+internal fun <T> reusedSemanticsNodeAfterIdRefresh(
+    durableMapEntry: T?,
+    sparseLiveEntry: T?,
+): T? = durableMapEntry ?: sparseLiveEntry
+
+/**
  * Visual/DFS navigation pools are keyed by [requestRootId]. A cache hit requires both a present
  * list and matching root — subtree searches must not reuse / poison the page-root pool.
  */
