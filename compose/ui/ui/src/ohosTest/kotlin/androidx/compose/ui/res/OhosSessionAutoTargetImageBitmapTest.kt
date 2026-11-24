@@ -222,6 +222,8 @@ class OhosSessionAutoTargetImageBitmapTest {
             target = target,
             intrinsicHint = Size(400f, 200f),
         )
+        // Production stores raw encoded separately; tests without encoded fall back to measure hint.
+        host.updateEncodedIntrinsicSize(Size(400f, 200f))
         installOhosImageBitmapComposeBridge()
         val canvas = Canvas(ImageBitmap(10, 10))
         val prevCap = OhosImageLoadConfig.autoTargetIntrinsicCapPx
@@ -231,6 +233,28 @@ class OhosSessionAutoTargetImageBitmapTest {
             assertEquals(256, target.widthPx)
             assertEquals(128, target.heightPx)
             assertEquals(false, target.layoutReported)
+        } finally {
+            OhosImageLoadConfig.autoTargetIntrinsicCapPx = prevCap
+        }
+    }
+
+    @Test
+    fun canvasFallbackIgnoresMeasureCapWhenDecodeCapIsZero() {
+        val target = OhosImageDecodeTarget()
+        val host =
+            OhosSessionAutoTargetImageBitmap(
+                decodeTarget = target,
+                layoutModifier = Modifier,
+                intrinsicHint = Size(2048f, 1536f), // measure-capped
+                encodedIntrinsicSize = Size(4096f, 3072f), // raw header
+                initialDisplay = ImageBitmap(1, 1),
+            )
+        val prevCap = OhosImageLoadConfig.autoTargetIntrinsicCapPx
+        OhosImageLoadConfig.autoTargetIntrinsicCapPx = 0
+        try {
+            host.seedDecodeTargetForDirectDraw(1, 1)
+            assertEquals(4096, target.widthPx)
+            assertEquals(3072, target.heightPx)
         } finally {
             OhosImageLoadConfig.autoTargetIntrinsicCapPx = prevCap
         }
@@ -321,6 +345,7 @@ class OhosSessionAutoTargetImageBitmapTest {
             target = target,
             intrinsicHint = Size(400f, 200f),
         )
+        host.updateEncodedIntrinsicSize(Size(400f, 200f))
         installOhosImageBitmapComposeBridge()
         val canvas = Canvas(ImageBitmap(10, 10))
         val prevCap = OhosImageLoadConfig.autoTargetIntrinsicCapPx
@@ -340,6 +365,7 @@ class OhosSessionAutoTargetImageBitmapTest {
                 target = target2,
                 intrinsicHint = Size(400f, 200f),
             )
+            host2.updateEncodedIntrinsicSize(Size(400f, 200f))
             host2.seedDecodeTargetForDirectDraw(0, 0)
             assertEquals(256, target2.widthPx)
             assertEquals(128, target2.heightPx)

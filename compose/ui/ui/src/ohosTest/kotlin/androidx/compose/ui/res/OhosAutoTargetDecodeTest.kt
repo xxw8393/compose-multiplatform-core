@@ -159,6 +159,43 @@ class OhosAutoTargetDecodeTest {
         }
     }
 
+    /**
+     * P2: autoTargetIntrinsicCapPx=0 means full encoded size for Canvas fallback. Measure may
+     * still be capped at 2048 — that size must not be fed into the decode-cap path.
+     */
+    @Test
+    fun noLayoutFallbackUsesRawEncoded_notMeasureCappedSize() {
+        val previousDecodeCap = OhosImageLoadConfig.autoTargetIntrinsicCapPx
+        val previousMeasureCap = OhosImageLoadConfig.autoTargetMaxMeasureHintPx
+        OhosImageLoadConfig.autoTargetIntrinsicCapPx = 0
+        OhosImageLoadConfig.autoTargetMaxMeasureHintPx = 2048
+        try {
+            val hints =
+                resolveAutoTargetSizeHints(
+                    stableIntrinsicHint = null,
+                    peekedEncodedSize = 4096 to 3072,
+                    maxMeasureHintPx = 2048,
+                )
+            assertEquals(Size(2048f, 1536f), hints.measureHint)
+            assertEquals(4096 to 3072, hints.encodedSize)
+            // Decode fallback from raw encoded + capPx=0 → full (bucketed) size.
+            assertEquals(
+                4096 to 3072,
+                resolveSessionNoLayoutFallbackDecodeTarget(
+                    hints.encodedSize!!.let { (w, h) -> Size(w.toFloat(), h.toFloat()) },
+                ),
+            )
+            // Wrong input (measure-capped) would incorrectly stay at 2048 even with decodeCap=0.
+            assertEquals(
+                2048 to 1536,
+                resolveSessionNoLayoutFallbackDecodeTarget(hints.measureHint),
+            )
+        } finally {
+            OhosImageLoadConfig.autoTargetIntrinsicCapPx = previousDecodeCap
+            OhosImageLoadConfig.autoTargetMaxMeasureHintPx = previousMeasureCap
+        }
+    }
+
     @Test
     fun layoutReportBucketsAndFlagsTarget() {
         val target = OhosImageDecodeTarget()

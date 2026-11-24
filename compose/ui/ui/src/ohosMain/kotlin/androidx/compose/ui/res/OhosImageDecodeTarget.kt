@@ -86,11 +86,12 @@ internal fun bucketDecodeTargetSize(widthPx: Int, heightPx: Int): Pair<Int, Int>
     bucketDecodeTargetPx(widthPx) to bucketDecodeTargetPx(heightPx)
 
 /**
- * Caps encoded intrinsic hint so Lazy measure / pending preview does not expand to full image
- * pixels when [capPx] > 0. [capPx] <= 0 keeps the source size.
+ * Caps an encoded size when [capPx] > 0; [capPx] <= 0 keeps the source size.
  *
- * Used both for the no-layout fallback decode size, and for capping [OhosSessionAutoTargetImageBitmap.intrinsicHint]
- * so unconstrained / wrap_content `Image` layouts are not blown up by camera-original megapixel dimensions.
+ * Call sites must pass the **appropriate** source:
+ * - measure / [OhosSessionAutoTargetImageBitmap.intrinsicHint] → [OhosImageLoadConfig.autoTargetMaxMeasureHintPx]
+ * - Canvas no-layout decode fallback → raw header + [OhosImageLoadConfig.autoTargetIntrinsicCapPx]
+ *   (never feed an already measure-capped size into the decode-cap path).
  */
 internal fun capEncodedIntrinsicHint(srcWidth: Int, srcHeight: Int, capPx: Int): Size {
     if (srcWidth <= 0 || srcHeight <= 0) return Size.Unspecified

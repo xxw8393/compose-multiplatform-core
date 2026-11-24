@@ -51,11 +51,20 @@ internal class OhosSessionAutoTargetImageBitmap(
     val decodeTarget: OhosImageDecodeTarget,
     layoutModifier: Modifier,
     intrinsicHint: Size?,
+    /**
+     * Raw encoded header size (uncapped). Canvas no-layout decode applies
+     * [OhosImageLoadConfig.autoTargetIntrinsicCapPx] to this — not to [intrinsicHint]
+     * (which may already be shrunk by [OhosImageLoadConfig.autoTargetMaxMeasureHintPx]).
+     */
+    encodedIntrinsicSize: Size? = null,
     initialDisplay: ImageBitmap,
 ) : ImageBitmap, DelegatingImageBitmap {
     var layoutModifier: Modifier by mutableStateOf(layoutModifier)
 
     var intrinsicHint: Size? by mutableStateOf(intrinsicHint)
+        private set
+
+    var encodedIntrinsicSize: Size? by mutableStateOf(encodedIntrinsicSize)
         private set
 
     private var displayState by mutableStateOf(initialDisplay)
@@ -74,6 +83,11 @@ internal class OhosSessionAutoTargetImageBitmap(
     fun updateIntrinsicHint(hint: Size?) {
         if (intrinsicHint == hint) return
         intrinsicHint = hint
+    }
+
+    fun updateEncodedIntrinsicSize(size: Size?) {
+        if (encodedIntrinsicSize == size) return
+        encodedIntrinsicSize = size
     }
 
     fun updateLayoutModifier(modifier: Modifier) {
@@ -129,12 +143,14 @@ internal class OhosSessionAutoTargetImageBitmap(
             return
         }
         // Canvas.drawImage(bitmap) uses image.width/height as dst; while still on the 1×1
-        // placeholder that is not a useful decode target — fall through to capped intrinsic.
+        // placeholder that is not a useful decode target — fall through to decode-cap on
+        // **raw** encoded size (not the measure-capped intrinsicHint).
         if (drawWidthPx > 1 && drawHeightPx > 1) {
             decodeTarget.updateDecodeTargetSize(drawWidthPx, drawHeightPx, fromLayout = false)
             return
         }
-        val fallback = resolveSessionNoLayoutFallbackDecodeTarget(intrinsicHint) ?: return
+        val sourceForDecodeCap = encodedIntrinsicSize ?: intrinsicHint
+        val fallback = resolveSessionNoLayoutFallbackDecodeTarget(sourceForDecodeCap) ?: return
         decodeTarget.updateDecodeTargetSize(fallback.first, fallback.second, fromLayout = false)
     }
 }

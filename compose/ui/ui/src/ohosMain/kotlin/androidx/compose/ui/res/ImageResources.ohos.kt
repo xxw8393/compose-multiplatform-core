@@ -494,6 +494,16 @@ internal fun shouldStartOhosResourceDecode(
 }
 
 /**
+ * Auto-target size bookkeeping: [measureHint] is capped for layout; [encodedSize] is the raw
+ * header peek so Canvas no-layout decode can apply [OhosImageLoadConfig.autoTargetIntrinsicCapPx]
+ * independently (must not reuse the measure cap).
+ */
+internal data class AutoTargetSizeHints(
+    val measureHint: Size?,
+    val encodedSize: Pair<Int, Int>?,
+)
+
+/**
  * Measure size shared by session auto-target and [rememberOhosResourcePainterBundle].
  *
  * [stableIntrinsicHint] wins when valid. Otherwise use capped encoded header peek so unsized
@@ -511,18 +521,35 @@ internal fun resolveAutoTargetMeasureHint(
     return capped.takeIf { it.width > 0f && it.height > 0f }
 }
 
+internal fun resolveAutoTargetSizeHints(
+    stableIntrinsicHint: Size?,
+    peekedEncodedSize: Pair<Int, Int>?,
+    maxMeasureHintPx: Int,
+): AutoTargetSizeHints {
+    val encoded =
+        peekedEncodedSize?.takeIf { it.first > 0 && it.second > 0 }
+    return AutoTargetSizeHints(
+        measureHint = resolveAutoTargetMeasureHint(
+            stableIntrinsicHint = stableIntrinsicHint,
+            peekedEncodedSize = peekedEncodedSize,
+            maxMeasureHintPx = maxMeasureHintPx,
+        ),
+        encodedSize = encoded,
+    )
+}
+
 /**
- * Shared auto-target measure hint: sync header peek, one deferred retry if ResourceManager is late.
+ * Shared auto-target size hints: sync header peek, one deferred retry if ResourceManager is late.
  * Session [rememberSessionAwareOhosImageBitmap] and painter bundle both call this.
  */
 @Composable
-internal fun rememberAutoTargetMeasureHint(
+internal fun rememberAutoTargetSizeHints(
     enabled: Boolean,
     peekKey: Any?,
     peekEncodedSize: () -> Pair<Int, Int>?,
     stableIntrinsicHint: Size? = null,
     maxMeasureHintPx: Int = OhosImageLoadConfig.autoTargetMaxMeasureHintPx,
-): Size? {
+): AutoTargetSizeHints {
     val latestPeek by rememberUpdatedState(peekEncodedSize)
     var peeked by remember(peekKey, enabled, stableIntrinsicHint) {
         mutableStateOf(
@@ -537,13 +564,30 @@ internal fun rememberAutoTargetMeasureHint(
         }
     }
     return remember(stableIntrinsicHint, peeked, maxMeasureHintPx) {
-        resolveAutoTargetMeasureHint(
+        resolveAutoTargetSizeHints(
             stableIntrinsicHint = stableIntrinsicHint,
             peekedEncodedSize = peeked,
             maxMeasureHintPx = maxMeasureHintPx,
         )
     }
 }
+
+/** Measure-only convenience over [rememberAutoTargetSizeHints]. */
+@Composable
+internal fun rememberAutoTargetMeasureHint(
+    enabled: Boolean,
+    peekKey: Any?,
+    peekEncodedSize: () -> Pair<Int, Int>?,
+    stableIntrinsicHint: Size? = null,
+    maxMeasureHintPx: Int = OhosImageLoadConfig.autoTargetMaxMeasureHintPx,
+): Size? =
+    rememberAutoTargetSizeHints(
+        enabled = enabled,
+        peekKey = peekKey,
+        peekEncodedSize = peekEncodedSize,
+        stableIntrinsicHint = stableIntrinsicHint,
+        maxMeasureHintPx = maxMeasureHintPx,
+    ).measureHint
 
 internal fun buildDecodedBitmapCacheKey(
     sourceKey: String,
@@ -1942,9 +1986,14 @@ internal fun resolveSessionAutoDecodeTarget(
     return null to null
 }
 
-/** Bucketed capped size used when layout/draw never reports (Canvas / non-Image bitmap consumers). */
-internal fun resolveSessionNoLayoutFallbackDecodeTarget(intrinsicHint: Size?): Pair<Int, Int>? {
-    val hint = intrinsicHint ?: return null
+/**
+ * Bucketed decode size when layout/draw never reports (Canvas / non-Image bitmap consumers).
+ *
+ * [encodedIntrinsic] must be the **raw** header size (not [autoTargetMaxMeasureHintPx]-capped
+ * measure hint). Cap here uses only [OhosImageLoadConfig.autoTargetIntrinsicCapPx] (`0` = full).
+ */
+internal fun resolveSessionNoLayoutFallbackDecodeTarget(encodedIntrinsic: Size?): Pair<Int, Int>? {
+    val hint = encodedIntrinsic ?: return null
     // Reject Unspecified / zero / non-finite before roundToInt — NaN throws on KN.
     if (!(hint.width > 0f && hint.height > 0f) ||
         !hint.width.isFinite() ||
@@ -2007,13 +2056,17 @@ private fun rememberSessionAwareOhosImageBitmap(
             targetHeightPx == null &&
             OhosImageLoadConfig.enableAutoLayoutTargetDecode
     val autoTarget = if (useAutoLayoutTarget) rememberOhosImageDecodeTarget() else null
-    // Header measure (capped) + one deferred peek retry — shared with painter auto-target.
+    // Measure (maxMeasureHint) vs raw encoded (Canvas decode cap) — must stay separate.
     val latestIntrinsicSizeHint by rememberUpdatedState(intrinsicSizeHint)
-    val intrinsicHint = rememberAutoTargetMeasureHint(
+    val sizeHints = rememberAutoTargetSizeHints(
         enabled = useAutoLayoutTarget,
         peekKey = Triple(sourceKey, reloadKey, controllerId),
         peekEncodedSize = { latestIntrinsicSizeHint?.invoke() },
     )
+    val intrinsicHint = sizeHints.measureHint
+    val encodedIntrinsicSize = sizeHints.encodedSize?.let { (w, h) ->
+        Size(w.toFloat(), h.toFloat())
+    }
     // Auto layout target: wait for consumer layout or draw size; no frame-guessing races.
     val layoutWidthPx = targetWidthPx ?: autoTarget?.widthPx
     val layoutHeightPx = targetHeightPx ?: autoTarget?.heightPx
@@ -2151,12 +2204,14 @@ private fun rememberSessionAwareOhosImageBitmap(
             decodeTarget = layoutTarget,
             layoutModifier = layoutModifier,
             intrinsicHint = intrinsicHint,
+            encodedIntrinsicSize = encodedIntrinsicSize,
             initialDisplay = placeholder,
         )
     }
     SideEffect {
         host.updateLayoutModifier(layoutModifier)
         host.updateIntrinsicHint(intrinsicHint)
+        host.updateEncodedIntrinsicSize(encodedIntrinsicSize)
         host.updateDisplay(displayBitmap)
     }
     return host
