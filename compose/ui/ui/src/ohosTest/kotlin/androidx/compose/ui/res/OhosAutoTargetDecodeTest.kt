@@ -196,14 +196,14 @@ class OhosAutoTargetDecodeTest {
     @Test
     fun unsizedLazyColumnItem_needsHeaderMeasureHint_toBecomeVisible() {
         assertNull(
-            resolveOhosResourcePainterMeasureHint(
+            resolveAutoTargetMeasureHint(
                 stableIntrinsicHint = null,
                 peekedEncodedSize = null,
                 maxMeasureHintPx = 2048,
             ),
         )
         val hint =
-            resolveOhosResourcePainterMeasureHint(
+            resolveAutoTargetMeasureHint(
                 stableIntrinsicHint = null,
                 peekedEncodedSize = 200 to 100,
                 maxMeasureHintPx = 2048,
@@ -247,7 +247,7 @@ class OhosAutoTargetDecodeTest {
         // Caller stable hint still wins over peek.
         assertEquals(
             Size(64f, 32f),
-            resolveOhosResourcePainterMeasureHint(
+            resolveAutoTargetMeasureHint(
                 stableIntrinsicHint = Size(64f, 32f),
                 peekedEncodedSize = 200 to 100,
                 maxMeasureHintPx = 2048,
