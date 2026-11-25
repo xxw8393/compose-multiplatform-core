@@ -17,11 +17,14 @@
 package androidx.compose.ui.res
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.onSizeChanged
@@ -43,6 +46,24 @@ class OhosImageDecodeTarget internal constructor(
     var visibleForDecode by mutableStateOf(!requireVisibleForDecode)
     /** Set when [updateDecodeTargetSize] received a layout-time size. */
     internal var layoutReported: Boolean = false
+
+    /**
+     * Number of composed layout reporters ([Modifier.ohosImageDecodeTarget] /
+     * [Modifier.ohosImageBitmapAutoDecode]). Canvas.drawImage never attaches these; Image(bitmap)
+     * does via [androidx.compose.ui.graphics.ImageBitmapAutoDecodeModifierBridge].
+     */
+    private var layoutConsumerCount by mutableIntStateOf(0)
+
+    internal val hasLayoutConsumer: Boolean
+        get() = layoutConsumerCount > 0
+
+    internal fun attachLayoutConsumer() {
+        layoutConsumerCount++
+    }
+
+    internal fun detachLayoutConsumer() {
+        if (layoutConsumerCount > 0) layoutConsumerCount--
+    }
 }
 
 @Composable
@@ -64,7 +85,14 @@ internal fun bucketDecodeTargetPx(
 internal fun bucketDecodeTargetSize(widthPx: Int, heightPx: Int): Pair<Int, Int> =
     bucketDecodeTargetPx(widthPx) to bucketDecodeTargetPx(heightPx)
 
-/** Caps encoded intrinsic hint so Lazy measure does not expand to full image pixels. */
+/**
+ * Caps an encoded size when [capPx] > 0; [capPx] <= 0 keeps the source size.
+ *
+ * Call sites must pass the **appropriate** source:
+ * - measure / [OhosSessionAutoTargetImageBitmap.intrinsicHint] → [OhosImageLoadConfig.autoTargetMaxMeasureHintPx]
+ * - Canvas no-layout decode fallback → raw header + [OhosImageLoadConfig.autoTargetIntrinsicCapPx]
+ *   (never feed an already measure-capped size into the decode-cap path).
+ */
 internal fun capEncodedIntrinsicHint(srcWidth: Int, srcHeight: Int, capPx: Int): Size {
     if (srcWidth <= 0 || srcHeight <= 0) return Size.Unspecified
     if (capPx <= 0) return Size(srcWidth.toFloat(), srcHeight.toFloat())
@@ -80,6 +108,7 @@ internal fun OhosImageDecodeTarget.updateDecodeTargetSize(
     fromLayout: Boolean,
 ) {
     if (widthPx <= 0 || heightPx <= 0) return
+    if (layoutReported && !fromLayout) return
     val (bucketW, bucketH) = bucketDecodeTargetSize(widthPx, heightPx)
     if (this.widthPx == bucketW && this.heightPx == bucketH) return
     this.widthPx = bucketW
@@ -95,10 +124,19 @@ internal fun OhosImageDecodeTarget.shouldStartDecode(targetReady: Boolean): Bool
 
 /**
  * Reports laid-out size to [target] (bucketed). Use with explicit [rememberOhosImageDecodeTarget].
+ *
+ * Also marks [target] as having a layout consumer so session auto-target can distinguish
+ * Image(bitmap) (wait for measure) from Canvas.drawImage (capped fallback, no wall-clock guess).
  */
 fun Modifier.ohosImageDecodeTarget(target: OhosImageDecodeTarget): Modifier =
-    onSizeChanged { size: IntSize ->
-        target.updateDecodeTargetSize(size.width, size.height, fromLayout = true)
+    composed {
+        DisposableEffect(target) {
+            target.attachLayoutConsumer()
+            onDispose { target.detachLayoutConsumer() }
+        }
+        Modifier.onSizeChanged { size: IntSize ->
+            target.updateDecodeTargetSize(size.width, size.height, fromLayout = true)
+        }
     }
 
 /**

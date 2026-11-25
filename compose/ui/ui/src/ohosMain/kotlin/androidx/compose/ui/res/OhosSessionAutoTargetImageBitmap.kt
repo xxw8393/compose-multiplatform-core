@@ -24,6 +24,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.DelegatingImageBitmap
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.GpuImageBitmapDrawGate
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapAutoDecodeModifierBridge
 import androidx.compose.ui.graphics.ImageBitmapComposeBridge
@@ -50,11 +51,20 @@ internal class OhosSessionAutoTargetImageBitmap(
     val decodeTarget: OhosImageDecodeTarget,
     layoutModifier: Modifier,
     intrinsicHint: Size?,
+    /**
+     * Raw encoded header size (uncapped). Canvas no-layout decode applies
+     * [OhosImageLoadConfig.autoTargetIntrinsicCapPx] to this — not to [intrinsicHint]
+     * (which may already be shrunk by [OhosImageLoadConfig.autoTargetMaxMeasureHintPx]).
+     */
+    encodedIntrinsicSize: Size? = null,
     initialDisplay: ImageBitmap,
 ) : ImageBitmap, DelegatingImageBitmap {
     var layoutModifier: Modifier by mutableStateOf(layoutModifier)
 
     var intrinsicHint: Size? by mutableStateOf(intrinsicHint)
+        private set
+
+    var encodedIntrinsicSize: Size? by mutableStateOf(encodedIntrinsicSize)
         private set
 
     private var displayState by mutableStateOf(initialDisplay)
@@ -73,6 +83,11 @@ internal class OhosSessionAutoTargetImageBitmap(
     fun updateIntrinsicHint(hint: Size?) {
         if (intrinsicHint == hint) return
         intrinsicHint = hint
+    }
+
+    fun updateEncodedIntrinsicSize(size: Size?) {
+        if (encodedIntrinsicSize == size) return
+        encodedIntrinsicSize = size
     }
 
     fun updateLayoutModifier(modifier: Modifier) {
@@ -108,7 +123,35 @@ internal class OhosSessionAutoTargetImageBitmap(
     }
 
     override fun prepareToDraw() {
+        // Do not seed no-layout fallback here: prepareToDraw can run before Image's
+        // ohosImageBitmapAutoDecode DisposableEffect attaches the layout consumer, which would
+        // start a capped decode and then a second layout-sized decode. Direct Canvas.drawImage
+        // seeds from [seedDecodeTargetForDirectDraw] via GpuImageBitmapDrawGate; Image(bitmap)
+        // Painter.onDraw also calls it when there is still no layout consumer.
         displayState.prepareToDraw()
+    }
+
+    /**
+     * Single no-layout decode-size entry for both Painter.onDraw and direct [Canvas.drawImage]
+     * (SkiaBackedCanvas → [GpuImageBitmapDrawGate.notifyBeforeNoCopyDraw]).
+     *
+     * Prefer a real destination larger than the pending 1×1 placeholder; otherwise use the capped
+     * intrinsic hint. No-ops once a layout consumer attached or a size was already reported.
+     */
+    internal fun seedDecodeTargetForDirectDraw(drawWidthPx: Int, drawHeightPx: Int) {
+        if (decodeTarget.hasLayoutConsumer || decodeTarget.layoutReported || decodeTarget.widthPx != null) {
+            return
+        }
+        // Canvas.drawImage(bitmap) uses image.width/height as dst; while still on the 1×1
+        // placeholder that is not a useful decode target — fall through to decode-cap on
+        // **raw** encoded size (not the measure-capped intrinsicHint).
+        if (drawWidthPx > 1 && drawHeightPx > 1) {
+            decodeTarget.updateDecodeTargetSize(drawWidthPx, drawHeightPx, fromLayout = false)
+            return
+        }
+        val sourceForDecodeCap = encodedIntrinsicSize ?: intrinsicHint
+        val fallback = resolveSessionNoLayoutFallbackDecodeTarget(sourceForDecodeCap) ?: return
+        decodeTarget.updateDecodeTargetSize(fallback.first, fallback.second, fromLayout = false)
     }
 }
 
@@ -148,14 +191,12 @@ internal class OhosSessionHostAutoTargetPainter(
     }
 
     override fun DrawScope.onDraw() {
-        val decodeTarget = host.decodeTarget
-        if (!decodeTarget.layoutReported) {
-            decodeTarget.updateDecodeTargetSize(
-                widthPx = size.width.fastRoundToInt(),
-                heightPx = size.height.fastRoundToInt(),
-                fromLayout = false,
-            )
-        }
+        // Image(bitmap) attaches a layout consumer before draw, so seed stays idle there.
+        // Direct Canvas.drawImage seeds via GpuImageBitmapDrawGate instead (see install below).
+        host.seedDecodeTargetForDirectDraw(
+            size.width.fastRoundToInt(),
+            size.height.fastRoundToInt(),
+        )
         val bmp = host.displayBitmap
         drawImage(
             image = bmp,
@@ -184,6 +225,13 @@ internal fun installOhosImageBitmapComposeBridge() {
         }
         ImageBitmapAutoDecodeModifierBridge.resolve = { bitmap ->
             (bitmap as? OhosSessionAutoTargetImageBitmap)?.layoutModifier ?: Modifier
+        }
+        // Direct Canvas.drawImage / DrawScope.drawImage → SkiaBackedCanvas, not Painter.onDraw.
+        val previousNotify = GpuImageBitmapDrawGate.notifyBeforeNoCopyDraw
+        GpuImageBitmapDrawGate.notifyBeforeNoCopyDraw = { image, dstW, dstH ->
+            previousNotify?.invoke(image, dstW, dstH)
+            (image as? OhosSessionAutoTargetImageBitmap)
+                ?.seedDecodeTargetForDirectDraw(dstW, dstH)
         }
     }
 }

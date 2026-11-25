@@ -47,6 +47,11 @@ internal class OhosSkiaDirectContextSession(
         val directContextReady: Boolean = false,
         val eglReady: Boolean = false,
         val cacheInvalidationVersion: Int = 0,
+        /**
+         * Bumped on every DirectContext create (serial or parallel). Survives parallel mode where
+         * [directContextState] stays null so Main can still detect destroy→recreate.
+         */
+        val contextCreationSequence: Int = 0,
     )
 
     internal val directContextState = mutableStateOf<DirectContext?>(null)
@@ -105,24 +110,29 @@ internal class OhosSkiaDirectContextSession(
     @Volatile private var eglRecoverBlockedUntilShow: Boolean = false
 
     /**
-     * Set by [scheduleGpuPurge]; consumed by the render pipeline so the unlocked-resource purge
-     * runs on the GL-owning path rather than on the Main thread.
+     * Set by [scheduleGpuPurge] / [scheduleGpuPurgeSoft]; consumed on the GL-owning path.
+     * Hard = invalidate Compose GPU refs then purgeUnlocked; Soft = purgeUnlocked only (safe while
+     * the session stays active / visible — scroll-settle / budget probe).
      */
-    @Volatile private var pendingGpuPurge = false
+    @Volatile private var pendingGpuPurgeHard = false
+    @Volatile private var pendingGpuPurgeSoft = false
 
     /**
      * DirectContext identity at the last composition refresh. -1 when this session has not refreshed
-     * yet. Used to detect a recreated DirectContext so the refresh goes full (text + image) instead
-     * of image-only — a recreated context holds no GPU caches.
+     * yet. Diagnostic / serial-path complement to [lastRefreshContextCreationSequence].
      */
     @Volatile private var lastRefreshContextIdentity: Int = -1
 
     /**
-     * Set when a DirectContext is published **after** a refresh already ran on this session, i.e. the
-     * GPU caches that refresh cleared belonged to a context that is now dead. A session's first
-     * DirectContext is not a recreation: nothing is stale yet, so it must not force the full (text)
-     * tier onto a visible instance — that cleared text/font caches under on-screen glyphs and left
-     * smeared text until the page was re-entered.
+     * [GpuSessionSnapshot.contextCreationSequence] recorded at the last composition refresh.
+     * -1 when this session has not refreshed yet (first live context is not a recreation).
+     */
+    @Volatile private var lastRefreshContextCreationSequence: Int = -1
+
+    /**
+     * Set when Main publishes a non-null DirectContext that differs from [lastRefreshContextIdentity]
+     * (serial Skia). Parallel Skia never publishes into [directContextState]; recreation there is
+     * detected via [lastRefreshContextCreationSequence] vs the render-thread creation sequence.
      */
     @Volatile private var contextRepublishedSinceRefresh = false
 
@@ -131,19 +141,84 @@ internal class OhosSkiaDirectContextSession(
     val isDirectContextValid: Boolean
         get() = gpuSnapshot.get().let { it.eglReady && it.directContextReady }
 
-    /** True when the DirectContext was recreated (or is absent) since the last composition refresh. */
-    internal fun directContextRecreatedSinceLastRefresh(): Boolean {
-        val current = directContextState.value ?: return true
-        if (contextRepublishedSinceRefresh) return true
-        // No refresh on this session yet → this context is not a recreation, it is the first one.
-        if (lastRefreshContextIdentity == -1) return false
-        return identityHashCode(current) != lastRefreshContextIdentity
+    /** Current create-epoch; test / diagnostics. */
+    internal fun contextCreationSequence(): Int = gpuSnapshot.get().contextCreationSequence
+
+    /**
+     * True when a **live** DirectContext was (re)published since the last composition refresh.
+     *
+     * Distinguishes:
+     * - **First create:** [lastRefreshContextCreationSequence] still -1 → false (image_only OK).
+     * - **Temporarily not ready:** [isDirectContextValid] false → false (caller must defer; do not
+     *   force `full_text_image` / FontMgr on the hole before `ensureSurface`).
+     * - **Destroy → recreate:** creation sequence advanced while a prior refresh recorded an older
+     *   sequence → true (`full_text_image`). Works when parallel Skia keeps [directContextState]
+     *   null and only [renderDirectContext] holds the new object.
+     *
+     * Prefer [captureDirectContextRefreshSnapshot] + [recordRefreshContextIdentity] with that
+     * same snapshot when deciding soft vs full refresh — a parallel create between two separate
+     * reads must not advance [lastRefreshContextCreationSequence] past the classified sequence.
+     */
+    internal fun directContextRecreatedSinceLastRefresh(): Boolean =
+        captureDirectContextRefreshSnapshot().contextRecreated
+
+    /**
+     * Single-read classify + bookkeeping payload for composition refresh.
+     *
+     * Capture once, branch on [DirectContextRefreshSnapshot.contextRecreated], then pass the
+     * **same** instance to [recordRefreshContextIdentity]. Re-reading [gpuSnapshot] at record time
+     * would let a parallel recreate publish a newer creation sequence and mark it "already
+     * refreshed" without ever running `full_text_image`.
+     */
+    internal fun captureDirectContextRefreshSnapshot(): DirectContextRefreshSnapshot {
+        val snapshot = gpuSnapshot.get()
+        val live = directContextState.value ?: renderDirectContext
+        val identity = if (live != null) identityHashCode(live) else -1
+        val valid = snapshot.eglReady && snapshot.directContextReady
+        val recreated = when {
+            !valid -> false
+            contextRepublishedSinceRefresh -> true
+            else -> isDirectContextCreationRecreated(
+                creationSequence = snapshot.contextCreationSequence,
+                lastRefreshCreationSequence = lastRefreshContextCreationSequence,
+            )
+        }
+        return DirectContextRefreshSnapshot(
+            contextRecreated = recreated,
+            creationSequence = snapshot.contextCreationSequence,
+            contextIdentity = identity,
+        )
     }
 
-    /** Record the current DirectContext identity so the next refresh can detect recreation. */
-    internal fun recordRefreshContextIdentity() {
-        lastRefreshContextIdentity = identityHashCode(directContextState.value)
+    /**
+     * Record create-epoch (+ optional Main/render DC identity) after a composition refresh.
+     *
+     * [snapshot] must be the value from [captureDirectContextRefreshSnapshot] used for the soft /
+     * full branch — do not re-sample live GPU state here.
+     */
+    internal fun recordRefreshContextIdentity(snapshot: DirectContextRefreshSnapshot) {
+        lastRefreshContextIdentity = snapshot.contextIdentity
+        lastRefreshContextCreationSequence = snapshot.creationSequence
         contextRepublishedSinceRefresh = false
+    }
+
+    /**
+     * Test helper: advance creation sequence / readiness without a Skia [DirectContext]
+     * (mirrors parallel Skia keeping [directContextState] null).
+     */
+    internal fun testingSetGpuCreationState(
+        creationSequence: Int,
+        eglReady: Boolean = true,
+        directContextReady: Boolean = true,
+    ) {
+        updateGpuSnapshot { current ->
+            current.copy(
+                lifecycleEpoch = current.lifecycleEpoch + 1,
+                contextCreationSequence = creationSequence,
+                eglReady = eglReady,
+                directContextReady = directContextReady,
+            )
+        }
     }
 
     fun markEglReady(ready: Boolean, bumpGeneration: Boolean = true) {
@@ -232,7 +307,7 @@ internal class OhosSkiaDirectContextSession(
 
     /** System font-weight scale changed; remeasure text without clearing global Skia caches. */
     internal fun notifyFontWeightConfigurationChanged() {
-        textLayoutRefreshEpochState.value++
+        bumpTextLayoutRefreshEpoch()
     }
 
     /**
@@ -243,10 +318,24 @@ internal class OhosSkiaDirectContextSession(
      * `FontCache`/`FontCollection` (`createFontFamilyResolver()`), which drops every resolved
      * typeface and makes text remeasure asynchronously — with an alive DirectContext that renders
      * glyph-less/smeared text on screen until the page is re-entered.
+     *
+     * Coalesced (~100ms): full_text_image bump + Critical [OhosTextSkiaReloadScheduler] refresh
+     * would otherwise create two FontMgrs in the same reclaim.
      */
     internal fun bumpTextLayoutRefreshEpoch() {
+        val now = currentNanoTime()
+        val last = lastTextLayoutEpochBumpNanos
+        if (last != 0L && now - last < TEXT_LAYOUT_EPOCH_COALESCE_NANOS) {
+            return
+        }
+        lastTextLayoutEpochBumpNanos = now
         textLayoutRefreshEpochState.value++
     }
+
+    private var lastTextLayoutEpochBumpNanos = 0L
+
+    /** Coalesce full_text_image + Critical TextSkiaReload bumps in one reclaim (~6 frames). */
+    private val TEXT_LAYOUT_EPOCH_COALESCE_NANOS = 100_000_000L
 
     fun onDirectContextCreated(context: DirectContext) {
         renderDirectContext = context
@@ -288,21 +377,36 @@ internal class OhosSkiaDirectContextSession(
         directContextState.value ?: renderDirectContext
 
     /**
-     * Requests an unlocked-GPU-resource purge consumed later by the render pipeline (never on the
-     * Main thread): Skia's `flush`/`submit` on a render-owned context stalls input and trips
-     * APP_INPUT_BLOCK.
+     * Requests a **hard** unlocked-GPU purge (invalidate Compose GPU refs, then purgeUnlocked),
+     * consumed later on the GL-owning path — never on Main (APP_INPUT_BLOCK risk).
      */
     fun scheduleGpuPurge() {
-        pendingGpuPurge = true
+        pendingGpuPurgeHard = true
     }
 
-    /** Consumes a previously [scheduleGpuPurge]d request. Returns true exactly once per request. */
-    fun consumePendingGpuPurge(): Boolean {
-        if (pendingGpuPurge) {
-            pendingGpuPurge = false
+    /**
+     * Requests a **soft** unlocked-only purge (no invalidate / no `@gen` bump). Safe for active
+     * sessions; locked textures stay; scratch / unlocked cache can drop.
+     */
+    fun scheduleGpuPurgeSoft() {
+        pendingGpuPurgeSoft = true
+    }
+
+    /**
+     * Consumes a pending GPU purge request. Hard wins over soft when both are set.
+     * @return `null` if none; otherwise whether to invalidate before purgeUnlocked.
+     */
+    fun consumePendingGpuPurge(): Boolean? {
+        if (pendingGpuPurgeHard) {
+            pendingGpuPurgeHard = false
+            pendingGpuPurgeSoft = false
             return true
         }
-        return false
+        if (pendingGpuPurgeSoft) {
+            pendingGpuPurgeSoft = false
+            return false
+        }
+        return null
     }
 
     /**
@@ -357,10 +461,12 @@ internal class OhosSkiaDirectContextSession(
 
     private fun recordDirectContextCreated(): GpuSessionSnapshot =
         updateGpuSnapshot { current ->
+            val nextSequence = current.contextCreationSequence + 1
             current.copy(
                 lifecycleEpoch = current.lifecycleEpoch + 1,
                 generation = current.generation + 1,
                 directContextReady = true,
+                contextCreationSequence = if (nextSequence <= 0) 1 else nextSequence,
             )
         }
 
@@ -471,6 +577,29 @@ internal class OhosSkiaDirectContextSession(
             OhosImageCache.clearForController(controllerId)
         }
     }
+}
+
+/**
+ * Values captured once for soft/`full_text_image` selection and the matching
+ * [OhosSkiaDirectContextSession.recordRefreshContextIdentity] write.
+ */
+internal data class DirectContextRefreshSnapshot(
+    val contextRecreated: Boolean,
+    val creationSequence: Int,
+    val contextIdentity: Int,
+)
+
+/**
+ * Pure recreate probe for composition-refresh tier selection.
+ *
+ * @param lastRefreshCreationSequence -1 means no refresh has run yet on this session.
+ */
+internal fun isDirectContextCreationRecreated(
+    creationSequence: Int,
+    lastRefreshCreationSequence: Int,
+): Boolean {
+    if (lastRefreshCreationSequence < 0) return false
+    return creationSequence != lastRefreshCreationSequence
 }
 
 /**
@@ -771,10 +900,7 @@ internal object OhosSkiaDirectContextRegistry {
         val controller = BasicArkUIViewController.getController(controllerId)
         val surfaceDestroyed = (controller as? ComposeArkUIViewContainer)?.nativeSurfaceHasBeenDestroyed == true
         if (
-            surfaceDestroyed || (
-                session.directContextState.value != null &&
-                    session.directContextRecreatedSinceLastRefresh()
-            )
+            surfaceDestroyed || session.directContextRecreatedSinceLastRefresh()
         ) {
             invalidateImageCacheSession(controllerId)
         } else {

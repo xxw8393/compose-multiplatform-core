@@ -336,6 +336,11 @@ object OhosImageMemoryPolicy {
         // after disposeMediator.
     }
 
+    private var lastDisposeGcTimeMs: Long = 0L
+    private var burstStartTimeMs: Long = 0L
+    private var pendingDisposeFinalizerSweepJob: kotlinx.coroutines.Job? = null
+    private const val MAX_DEFERRED_GC_BURST_MS = 1800L
+
     /**
      * Kotlin/Native GC after the Compose mediator/composition is gone.
      *
@@ -346,13 +351,54 @@ object OhosImageMemoryPolicy {
      */
     fun requestGcAfterMediatorDisposed(controllerId: String) {
         if (!proactiveReclaimActive() || !requestGcAfterRouteTrim) return
-        // Immediate collect for newly unreachable composition. A deferred second pass lets
-        // K/N finalizers / Skia Managed close() finish so jemalloc Heap Alloc can drop (one
-        // collect often leaves SafeAlloc/SkData slabs until finalizers run).
-        requestNativeGc("controller_dispose_post_mediator")
-        reclaimScope.launch {
-            kotlinx.coroutines.delay(50)
-            requestNativeGc("controller_dispose_finalizer_sweep")
+
+        val now = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
+        val peerControllers = androidx.compose.ui.arkui.BasicArkUIViewController.getControllerCount()
+        val isUnderMemoryPressure = !OhosMemoryBudget.isHealthy()
+        val timeSinceLastGc = now - lastDisposeGcTimeMs
+
+        // 1. Memory pressure fast-path: reclaim immediately without waiting for transition settling
+        // as long as the minimum 500ms cooldown is met.
+        if (isUnderMemoryPressure && timeSinceLastGc >= 500L) {
+            lastDisposeGcTimeMs = now
+            burstStartTimeMs = 0L
+            pendingDisposeFinalizerSweepJob?.cancel()
+            composeMemoryReclaimLog {
+                "requestGcAfterMediatorDisposed: urgent collect under memory pressure controllerId=$controllerId"
+            }
+            requestNativeGc("controller_dispose_urgent_pressure")
+            return
+        }
+
+        // 2. Anti-starvation guard: if rapid popping continues beyond MAX_DEFERRED_GC_BURST_MS,
+        // force a collection instead of postponing indefinitely.
+        if (burstStartTimeMs > 0L && (now - burstStartTimeMs) >= MAX_DEFERRED_GC_BURST_MS && timeSinceLastGc >= 500L) {
+            lastDisposeGcTimeMs = now
+            burstStartTimeMs = 0L
+            pendingDisposeFinalizerSweepJob?.cancel()
+            composeMemoryReclaimLog {
+                "requestGcAfterMediatorDisposed: forced collect hitting max burst window controllerId=$controllerId"
+            }
+            requestNativeGc("controller_dispose_max_burst")
+            return
+        }
+
+        if (burstStartTimeMs == 0L) {
+            burstStartTimeMs = now
+        }
+
+        // 3. Normal transition-aware trailing debounce
+        val targetDelayMs = if (peerControllers <= 0) 150L else 600L
+        pendingDisposeFinalizerSweepJob?.cancel()
+        pendingDisposeFinalizerSweepJob = reclaimScope.launch {
+            kotlinx.coroutines.delay(targetDelayMs)
+            lastDisposeGcTimeMs = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
+            burstStartTimeMs = 0L
+            val tag = if (peerControllers <= 0) "controller_dispose_all_idle" else "controller_dispose_settled"
+            composeMemoryReclaimLog {
+                "requestGcAfterMediatorDisposed executing $tag delay=${targetDelayMs}ms controllerId=$controllerId"
+            }
+            requestNativeGc(tag)
         }
     }
 
@@ -374,10 +420,15 @@ object OhosImageMemoryPolicy {
     /**
      * Soft clear after a density / fontScale / fontWeight / locale configuration change.
      *
-     * Correctness-first: drop the stale [TextPlatformLayoutCache] then schedule a Normal
+     * Correctness-first: drop the stale [TextPlatformLayoutCache]. Optionally schedule a Normal
      * [OhosTextSkiaReloadScheduler] reshape. Does **not** bump the image `@gen`, does **not** run a
      * Critical TextSkiaReload, and is **not** gated on [proactiveReclaimActive] (stale paragraph
      * metrics would be wrong after a fontScale/density change).
+     *
+     * Set [scheduleTextSkiaReload] to false when the caller already drove a Skia resolver rebuild
+     * (e.g. [fontWeightScaleState] / text-layout epoch in ProvideSkiaCompositionLocals). A deferred
+     * Normal reload ~300ms later would bump the epoch again past the 100ms coalesce window and
+     * construct a second FontFamilyResolver + glyph prewarm for the same config change.
      *
      * Theme-only updates should not call this. Rotation uses a separate lightweight path.
      */
@@ -385,13 +436,16 @@ object OhosImageMemoryPolicy {
         controllerId: String,
         densityOrFontChanged: Boolean,
         localeChanged: Boolean = false,
+        scheduleTextSkiaReload: Boolean = true,
     ) {
         if (!densityOrFontChanged && !localeChanged) return
         composeMemoryReclaimLog {
             "softClearOnConfigurationChanged controllerId=$controllerId " +
-                "densityOrFont=$densityOrFontChanged locale=$localeChanged action=text_layout_clear"
+                "densityOrFont=$densityOrFontChanged locale=$localeChanged " +
+                "scheduleReload=$scheduleTextSkiaReload action=text_layout_clear"
         }
         TextPlatformLayoutCache.clear()
+        if (!scheduleTextSkiaReload) return
         OhosTextSkiaReloadScheduler.markAfterCacheReclaim(
             reason = "config",
             controllerId = controllerId,
@@ -470,8 +524,11 @@ object OhosImageMemoryPolicy {
         val drained =
             OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport(controllerId) { dc ->
                 val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
+                // Hard fence once here; purge must not syncCpu again (would stall owner twice).
                 runCatching { dc.submit(syncCpu = true) }
-                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                runCatching {
+                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc, syncCpu = false)
+                }
                 SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                     ?: runCatching { drainOhosSurfaceBufferReleases() }
                 val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(dc)
@@ -536,15 +593,20 @@ object OhosImageMemoryPolicy {
                 // Squeeze the cache budget so unlocked BorrowTextureFrom entries leave the cache
                 // and
                 // reach OhosTextureReleaseProc, then drain twice (the first purge only enqueues).
+                // Fence already done above — purge stays async.
                 val prevLimit = runCatching { dc.resourceCacheLimit }.getOrNull()
                 if (prevLimit != null) {
                     runCatching { dc.resourceCacheLimit = 0 }
                 }
                 runCatching { SkiaMemoryCompat.performDeferredCleanupOrPurge(dc, msNotUsed = 0L) }
-                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                runCatching {
+                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc, syncCpu = false)
+                }
                 SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                     ?: runCatching { drainOhosSurfaceBufferReleases() }
-                runCatching { SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc) }
+                runCatching {
+                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(dc, syncCpu = false)
+                }
                 SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                     ?: runCatching { drainOhosSurfaceBufferReleases() }
                 if (prevLimit != null) {
@@ -683,3 +745,12 @@ object OhosImageMemoryPolicy {
         }
     }
 }
+
+/**
+ * Skia composition locals already rebuild FontFamilyResolver on font/density/locale keys.
+ * Scheduling a Normal TextSkiaReload for the same config change would bump the text-layout
+ * epoch again after ~300ms (past the 100ms coalesce window) and construct a second resolver.
+ */
+internal fun shouldScheduleTextSkiaReloadAfterConfigurationSoftClear(
+    skiaOwnsFontFamilyResolver: Boolean,
+): Boolean = !skiaOwnsFontFamilyResolver

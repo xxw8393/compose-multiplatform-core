@@ -265,10 +265,16 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   /** Guard against duplicate release across aboutToDisappear and dispose */
   private hubRetained: boolean = false
 
+  private isComponentAppeared: boolean = false
+
   /**
    * Hub fanout entry point: re-check aggregated switches across instance messenger on system a11y state change.
+   * Only active/visible instances need to process and forward system a11y events to Kotlin.
    */
   onSystemAccessibilityEvent(source: string): void {
+    if (!this.isComponentAppeared) {
+      return
+    }
     // Avoid single event override: must re-evaluate global|touchGuide|screenReader aggregated state
     syncAccessibilityEnabledToKotlin(this.messenger, source)
   }
@@ -299,6 +305,7 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   aboutToAppear(): void {
+    this.isComponentAppeared = true
     // When registration fails (system service is not bound, etc.), retry here to keep receiving
     // state change events throughout the page lifecycle.
     this.attachSystemListeners()
@@ -306,6 +313,7 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   aboutToDisappear(): void {
+    this.isComponentAppeared = false
     // P0 Cleanup: Unconditionally notify Kotlin of accessibility disabled to clean up residual resources
     syncAccessibilityEnabledToKotlin(this.messenger, 'disappearClosed', false)
 

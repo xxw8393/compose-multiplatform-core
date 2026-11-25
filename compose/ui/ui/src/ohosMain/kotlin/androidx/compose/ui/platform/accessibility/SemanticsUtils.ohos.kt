@@ -30,11 +30,340 @@ internal class SemanticsNodeWithAdjustedBounds(
     val adjustedBounds: Rect
 )
 
+/**
+ * Inspect / FindById cache policy for a single semantics id (local entry refresh, not full rebuild).
+ *
+ * When [contentInvalidated] (structure-query soft invalidate after onSemanticsChange), the cached
+ * wrapper for that id may still hold the previous ContentDescription / actions (e.g. play→pause with
+ * a stable id). Prefer [live] from the current tree; never fall back to [cached] for semantic
+ * payload. Caller should `put(id, live)` to refresh only that map entry. When content is still
+ * valid, [cached] may be reused for geometry-only refresh.
+ */
+internal fun <T> selectSemanticsNodeForIdQuery(
+    contentInvalidated: Boolean,
+    cached: T?,
+    live: T?,
+): T? {
+    if (contentInvalidated) return live
+    return cached ?: live
+}
+
+/**
+ * Whether [androidx.compose.ui.platform.accessibility] id lookup may run an O(n) live tree walk.
+ *
+ * Soft-invalidate correctness (play→pause) needs live resolve for **single-id** FindById.
+ * After that id is refreshed for the current invalidate generation, repeat queries must reuse
+ * the map entry (UI Viewer re-queries the same tail id without walking from root each time).
+ * Bulk builders (visual / DFS order, initial-focus scan) must warm once and use the map —
+ * never N× live walks on the main thread (THREAD_BLOCK_6S).
+ */
+internal fun shouldLiveResolveSemanticsId(
+    contentInvalidated: Boolean,
+    inBulkTraversal: Boolean,
+    idAlreadyRefreshedSinceInvalidate: Boolean = false,
+): Boolean = contentInvalidated && !inBulkTraversal && !idAlreadyRefreshedSinceInvalidate
+
+/** Shared window for layout-driven focus-rect PAGE_CONTENT + coalesced catch-up. */
+internal const val LAYOUT_FOCUS_BOUNDS_COALESCE_MS: Long = 50L
+
+/**
+ * Layout hot path ([AccessibilityMediator.onLayoutChange]) must decide PAGE_CONTENT
+ * refresh **without** live tree walks. Prefer [isSemanticsIdOnAncestorChain] via
+ * [SemanticsOwner.get] (LayoutNode parentInfo, O(depth)); a11y map / changedNode are
+ * fallbacks only — never [resolveLiveSemanticsNodeById] on the sync path.
+ */
+internal fun shouldRefreshAccessibilityBoundsOnLayoutChange(
+    focusedId: Int,
+    layoutSemanticsId: Int,
+    layoutIsAncestorOfFocused: Boolean,
+    focusedIsAncestorOfLayout: Boolean,
+): Boolean {
+    if (focusedId == -1) return false
+    if (layoutSemanticsId == focusedId) return true
+    return layoutIsAncestorOfFocused || focusedIsAncestorOfLayout
+}
+
+/**
+ * Walk [parentOf] from [startId] toward root. Used with Owner LayoutNode.semanticsId
+ * chains (O(depth), no semantics-map / hierarchicalTraversal).
+ */
+internal fun isSemanticsIdOnAncestorChain(
+    ancestorId: Int,
+    startId: Int,
+    parentOf: (Int) -> Int?,
+): Boolean {
+    if (ancestorId == startId) return true
+    var id = parentOf(startId)
+    var guard = 0
+    while (id != null && guard++ < 256) {
+        if (id == ancestorId) return true
+        id = parentOf(id)
+    }
+    return false
+}
+
+/**
+ * Focus id absent from the a11y snapshot map: coalesce one catch-up so later layout
+ * frames can O(1) refresh bounds. Does not restore per-callback live walks.
+ */
+internal fun shouldScheduleCoalescedFocusBoundsRefresh(
+    focusedId: Int,
+    focusedPresentInMap: Boolean,
+): Boolean = focusedId > 0 && !focusedPresentInMap
+
+/**
+ * Over-cap / no durable map: layout miss must still gate on Owner ancestor relation to focus.
+ * Unrelated Spacer / sibling geometry must not schedule focus catch-up or PAGE_CONTENT.
+ * Same predicate as [shouldRefreshAccessibilityBoundsOnLayoutChange].
+ */
+internal fun shouldRefreshFocusBoundsOnLayoutMapMiss(
+    focusedId: Int,
+    layoutSemanticsId: Int,
+    layoutIsAncestorOfFocused: Boolean,
+    focusedIsAncestorOfLayout: Boolean,
+): Boolean =
+    shouldRefreshAccessibilityBoundsOnLayoutChange(
+        focusedId = focusedId,
+        layoutSemanticsId = layoutSemanticsId,
+        layoutIsAncestorOfFocused = layoutIsAncestorOfFocused,
+        focusedIsAncestorOfLayout = focusedIsAncestorOfLayout,
+    )
+
+/**
+ * After refreshing the focused entry, emit PAGE_CONTENT only when the clipped rect meaningfully
+ * changed (or there was no prior rect). Avoids spam from coalesced catch-up that re-resolved the
+ * same geometry.
+ */
+internal fun shouldEmitFocusBoundsPageContent(
+    previousBounds: androidx.compose.ui.geometry.Rect?,
+    nextBounds: androidx.compose.ui.geometry.Rect?,
+): Boolean {
+    if (nextBounds == null) return false
+    if (previousBounds == null) return true
+    return shouldInvalidateNavigationOrderOnBoundsChange(previous = previousBounds, next = nextBounds)
+}
+
+/**
+ * Coalesce catch-up: full warm only when it can rebuild an under-cap table.
+ * Over-cap sticky / already-valid map → skip warm, go straight to single-id live.
+ */
+internal fun shouldWarmBeforeCoalescedFocusLiveResolve(
+    mapPresent: Boolean,
+    contentInvalidated: Boolean,
+    overCapAlreadySyncedThisEpoch: Boolean,
+): Boolean {
+    if (overCapAlreadySyncedThisEpoch) return false
+    if (mapPresent && !contentInvalidated) return false
+    return true
+}
+
+/**
+ * Soft-invalidate per-id refresh bookkeeping: [refreshedAtEpoch] matches [structureEpoch] only
+ * when this id was live-resolved since the last content invalidate (cleared on each mark).
+ */
+internal fun isSemanticsIdRefreshedAtStructureEpoch(
+    refreshedAtEpoch: Int?,
+    structureEpoch: Int,
+): Boolean = refreshedAtEpoch != null && refreshedAtEpoch == structureEpoch
+
+/**
+ * Where to store a single-id live refresh when soft-invalidate FindById succeeds.
+ *
+ * Must **not** fabricate a sparse [_allSemanticsNodes]: map presence means "durable full
+ * table" for warm / UseCachedMap. UI Viewer with no table yet uses a separate per-id cache
+ * cleared with the structure-epoch refresh marks.
+ */
+internal enum class SemanticsIdQueryStoreTarget {
+    DurableMap,
+    SparseLiveCache,
+}
+
+internal fun semanticsIdQueryStoreTarget(
+    durableMapPresent: Boolean,
+): SemanticsIdQueryStoreTarget =
+    if (durableMapPresent) {
+        SemanticsIdQueryStoreTarget.DurableMap
+    } else {
+        SemanticsIdQueryStoreTarget.SparseLiveCache
+    }
+
+/**
+ * Reuse after this id was live-refreshed for the current structure epoch: durable map entry
+ * first, else sparse live cache (map-absent UI Viewer / over-cap). Null → caller may live once.
+ */
+internal fun <T> reusedSemanticsNodeAfterIdRefresh(
+    durableMapEntry: T?,
+    sparseLiveEntry: T?,
+): T? = durableMapEntry ?: sparseLiveEntry
+
+/**
+ * Visual/DFS navigation pools are keyed by [requestRootId]. A cache hit requires both a present
+ * list and matching root — subtree searches must not reuse / poison the page-root pool.
+ */
+internal fun navigationOrderCacheHit(
+    cachedRootId: Int,
+    hasCache: Boolean,
+    requestRootId: Int,
+): Boolean = hasCache && cachedRootId == requestRootId
+
+/**
+ * Layout-only geometry updates must drop visual/DFS order pools: they are keyed only by rootId,
+ * so a same-id B↔C coordinate swap would still cache-hit A→B→C after rects move.
+ *
+ * [previous] null (no prior map entry) always invalidates — cannot prove order is still valid.
+ *
+ * Prefer [shouldInvalidateNavigationOrderOnLayoutBounds] on the layout path: compare against
+ * **sort-time** rects (pool), not the last per-callback map put — otherwise 1px steps never
+ * cross [epsilon] while still swapping neighbors.
+ */
+internal fun shouldInvalidateNavigationOrderOnBoundsChange(
+    previous: Rect?,
+    next: Rect,
+    epsilon: Float = 1f,
+): Boolean {
+    if (previous == null) return true
+    return kotlin.math.abs(previous.left - next.left) > epsilon ||
+        kotlin.math.abs(previous.top - next.top) > epsilon ||
+        kotlin.math.abs(previous.width - next.width) > epsilon ||
+        kotlin.math.abs(previous.height - next.height) > epsilon
+}
+
+/**
+ * Layout hot-path order-cache policy: baseline is bounds captured when the visual/DFS pool was
+ * built ([sortTimeBounds]); fall back to last map put only when the id is absent from pools.
+ * Both null (map miss / over-cap, no durable table) → invalidate.
+ */
+internal fun shouldInvalidateNavigationOrderOnLayoutBounds(
+    sortTimeBounds: Rect?,
+    lastLayoutBounds: Rect?,
+    next: Rect,
+    epsilon: Float = 1f,
+): Boolean =
+    shouldInvalidateNavigationOrderOnBoundsChange(
+        previous = sortTimeBounds ?: lastLayoutBounds,
+        next = next,
+        epsilon = epsilon,
+    )
+
+/**
+ * Over-cap sticky / map miss: cannot compare rects. Drop order pools only when one is present
+ * (clear is cheap; avoids forcing a full map rebuild).
+ */
+internal fun shouldInvalidateNavigationOrderOnMapMiss(
+    hasNavigationOrderCache: Boolean,
+): Boolean = hasNavigationOrderCache
+
+/**
+ * Sibling reading-order compare for visual navigation (TraversalIndex, then same-row LTR/RTL).
+ * [rowTolerance] matches [AccessibilityMediator.getNodesInVisualOrder] (10px).
+ */
+internal fun compareVisualReadingOrder(
+    aLeft: Float,
+    aTop: Float,
+    aRight: Float,
+    bLeft: Float,
+    bTop: Float,
+    bRight: Float,
+    traversalIndexA: Float = 0f,
+    traversalIndexB: Float = 0f,
+    rtl: Boolean = false,
+    rowTolerance: Float = 10f,
+): Int {
+    if (traversalIndexA != traversalIndexB) return traversalIndexA.compareTo(traversalIndexB)
+    val topDiff = aTop - bTop
+    if (kotlin.math.abs(topDiff) > rowTolerance) return topDiff.compareTo(0f)
+    return if (rtl) bRight.compareTo(aRight) else aLeft.compareTo(bLeft)
+}
+
+/** Linear forward step in a visual-order id list (e.g. A→ next after fixed-id button swap). */
+internal fun nextFocusableIdInOrder(orderedIds: List<Int>, fromId: Int): Int? {
+    val index = orderedIds.indexOf(fromId)
+    if (index < 0 || index + 1 >= orderedIds.size) return null
+    return orderedIds[index + 1]
+}
+
+/**
+ * Stable-scan host landing id after deferred navigation-order flush + re-resolve.
+ *
+ * Same-count A→B replacements during the scan only set [pendingInvalidate]; a stale order
+ * pool can still yield removed id A. Emit to the host only when [presentInCurrentTree].
+ */
+internal fun confirmStableLandingFocusIdForHost(
+    resolvedLandingId: Int,
+    presentInCurrentTree: Boolean,
+): Int {
+    if (resolvedLandingId <= 0 || !presentInCurrentTree) return -1
+    return resolvedLandingId
+}
+
+/**
+ * Warm / allSemanticsNodes policy when the tree may exceed [TREE_SIZE_CAP]-style limits.
+ *
+ * Over-cap deliberately leaves the full map unset; without sticky epoch tracking, every layout
+ * warm would rebuild an ephemeral map. [SkipOverCapAlreadySynced] avoids that when structure is
+ * unchanged since the last over-cap ExportTree sync.
+ *
+ * **Preferred callers (warm / allSemanticsNodes):**
+ * 1. Early probe with a dummy [nodeCount] (e.g. `0`): only act on [UseCachedMap] /
+ *    [SkipOverCapAlreadySynced] (those branches ignore [nodeCount]).
+ * 2. Build **one** hierarchical snapshot, then call again with `snapshot.size` and honor
+ *    [RebuildUnderCap] / [SyncExportOnlyOverCap] — avoid a prior `countSemanticsNodesInHierarchy()`
+ *    walk that would double-traverse the tree.
+ */
+internal enum class SemanticsWarmCapDecision {
+    UseCachedMap,
+    SkipOverCapAlreadySynced,
+    RebuildUnderCap,
+    SyncExportOnlyOverCap,
+}
+
+internal fun decideSemanticsWarmCap(
+    mapPresent: Boolean,
+    contentInvalidated: Boolean,
+    nodeCount: Int,
+    cap: Int,
+    structureEpoch: Int,
+    overCapSyncedEpoch: Int,
+): SemanticsWarmCapDecision {
+    if (mapPresent && !contentInvalidated) return SemanticsWarmCapDecision.UseCachedMap
+    if (!contentInvalidated &&
+        !mapPresent &&
+        overCapSyncedEpoch == structureEpoch
+    ) {
+        return SemanticsWarmCapDecision.SkipOverCapAlreadySynced
+    }
+    return if (nodeCount > cap) {
+        SemanticsWarmCapDecision.SyncExportOnlyOverCap
+    } else {
+        SemanticsWarmCapDecision.RebuildUnderCap
+    }
+}
+
+/**
+ * Durable map presence after applying a warm decision.
+ *
+ * [SemanticsWarmCapDecision.SyncExportOnlyOverCap] must clear any prior under-cap table: leaving
+ * it would make the next early probe return [SemanticsWarmCapDecision.UseCachedMap] and miss
+ * nodes that only exist in the over-cap snapshot (e.g. button X added as the tree crossed the
+ * cap).
+ */
+internal fun mapPresentAfterSemanticsWarmCap(
+    decision: SemanticsWarmCapDecision,
+    mapPresentBefore: Boolean,
+): Boolean =
+    when (decision) {
+        SemanticsWarmCapDecision.SyncExportOnlyOverCap,
+        SemanticsWarmCapDecision.SkipOverCapAlreadySynced -> false
+        SemanticsWarmCapDecision.RebuildUnderCap -> true
+        SemanticsWarmCapDecision.UseCachedMap -> mapPresentBefore
+    }
+
 internal val DefaultFakeNodeBounds = Rect(0f, 0f, 10f, 10f)
 
 /**
- * Counts semantics nodes without computing bounds (cheap). Used to avoid calling
- * [getAllHierarchicalTraversalSemanticsNodesToMap] on huge trees when the count already exceeds our cap.
+ * Counts semantics nodes without computing bounds (cheap). Prefer a single
+ * [getAllHierarchicalTraversalSemanticsNodesToMap] + `size` for warm/allSemanticsNodes;
+ * keep this for size-stability probes (e.g. stable scan) that must not build adjusted bounds.
  */
 internal fun SemanticsOwner.countSemanticsNodesInHierarchy(): Int =
     unmergedRootSemanticsNode
@@ -165,12 +494,13 @@ internal fun SemanticsNode.toSemanticsNodeWithAdjustedBounds(): SemanticsNodeWit
 internal fun SemanticsNode.hierarchicalTraversal(predicate: (SemanticsNode) -> Boolean) =
     hierarchicalTraversal(predicate) { replacedChildren }
 
-// hierarchical traversal.
+// hierarchical traversal (ArrayDeque: avoid MutableList.removeFirst O(n) per pop → O(n²) BFS).
 private fun <T> T.hierarchicalTraversal(
     predicate: (T) -> Boolean,
     children: T.() -> Collection<T>
 ) = sequence {
-    val queue = mutableListOf(this@hierarchicalTraversal)
+    val queue = ArrayDeque<T>()
+    queue.add(this@hierarchicalTraversal)
     while (queue.isNotEmpty()) {
         val node = queue.removeFirst()
         if (predicate(node)) {

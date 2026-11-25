@@ -19,11 +19,9 @@ package androidx.compose.ui.res
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateObserver
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.asSkiaBitmap
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -117,26 +115,53 @@ class OhosImageCacheBehaviorTest {
     }
 
     @Test
-    fun storingSameBitmapClearsRecentDisposal() {
-        val recentEvictionEnabled = OhosImageCache.recentWindowEvictionEnabled
-        OhosImageCache.recentWindowEvictionEnabled = true
+    fun markDisposedOnMatchingKey_enablesRecentWindowEviction() {
+        val prevEnabled = OhosImageCache.recentWindowEvictionEnabled
+        val prevWindowMs = OhosImageCache.recentWindowMs
         try {
             OhosImageCache.setMaxSize(1024L)
-            val key = "reused"
-            val bitmap = ImageBitmap(1, 1)
-            val disposedAtNanos = 1L
-            OhosImageCache.put(key, bitmap)
-            OhosImageCache.markDisposed(key, disposedAtNanos)
-            OhosImageCache.put(key, bitmap)
+            OhosImageCache.recentWindowEvictionEnabled = true
+            OhosImageCache.recentWindowMs = 1L
 
-            OhosImageCache.evictStaleRecent(
-                nowNanos = disposedAtNanos + OhosImageCache.recentWindowMs * 1_000_000L
+            val putKey = buildSessionAwareDecodedBitmapCacheKey(
+                sourceKey = "path_rawfile/photo.jpg",
+                cacheOwnerKey = "controller",
+                targetWidthPx = 200,
+                targetHeightPx = 120,
+                contentScale = null,
+                targetSizeDecodeEnabled = false,
+                directContextGeneration = 0,
+            )
+            val mismatchedLeaveKey = buildSessionAwareDecodedBitmapCacheKey(
+                sourceKey = "path_rawfile/photo.jpg",
+                cacheOwnerKey = "controller",
+                targetWidthPx = 200,
+                targetHeightPx = 120,
+                contentScale = null,
+                targetSizeDecodeEnabled = true,
+                directContextGeneration = 0,
+            )
+            assertNotEquals(putKey, mismatchedLeaveKey)
+
+            val bitmap = ImageBitmap(1, 1)
+            assertEquals(
+                OhosImageCachePutResult.Stored,
+                OhosImageCache.putIfCurrentEpoch(putKey, bitmap, OhosImageCache.snapshot().epoch),
             )
 
-            assertSame(bitmap, OhosImageCache.get(key))
-            assertFalse(bitmap.asSkiaBitmap().isClosed)
+            // Leave with the wrong @targetDecode bit never stamps the real entry.
+            OhosImageCache.markDisposed(mismatchedLeaveKey, disposedAtNanos = 1L)
+            OhosImageCache.evictStaleRecent(nowNanos = 10_000_000L)
+            assertSame(bitmap, OhosImageCache.get(putKey))
+
+            // Matching leave key stamps disposed time → recent trim removes the entry.
+            OhosImageCache.markDisposed(putKey, disposedAtNanos = 1L)
+            OhosImageCache.evictStaleRecent(nowNanos = 10_000_000L)
+            assertNull(OhosImageCache.get(putKey))
         } finally {
-            OhosImageCache.recentWindowEvictionEnabled = recentEvictionEnabled
+            OhosImageCache.recentWindowEvictionEnabled = prevEnabled
+            OhosImageCache.recentWindowMs = prevWindowMs
+            OhosImageCache.setMaxSize(0L)
         }
     }
 

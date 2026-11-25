@@ -51,23 +51,22 @@ internal fun ProvideSkiaCompositionLocals(
     val textLayoutRefreshEpoch by skiaSession.textLayoutRefreshEpochState
     val fontWeightScale by container.fontWeightScaleState
     val locale by OhosAppLocaleHolder.localeState
-    // Recreate the resolver on a *recreated* DirectContext, a text-cache refresh, font config or
-    // locale change so Text remeasures without key() { content() } (which would reset navigation
-    // remember state). Never key it on `skiaDirectContextGeneration`: that counter is image-cache
-    // bookkeeping (L2/`@gen` invalidation on hide/route/scroll-settle bumps it while the
-    // DirectContext stays alive), and `createFontFamilyResolver()` builds a fresh
-    // FontCache/FontCollection — so a bare `@gen` bump would drop every resolved typeface and
-    // leave on-screen text glyph-less/smeared until the page is re-entered. Font-weight scale
-    // still recreates the resolver, so the wght fix does not depend on the image generation.
+    // Recreate the resolver on text-cache refresh, font-weight scale, or locale — not on
+    // DirectContext identity. DC object churn (hide→show / ensureSurface) used to rebuild
+    // FontCache/FontMgr on every republish while `@gen` stays image bookkeeping only. Text
+    // invalidation must bump [textLayoutRefreshEpoch] (full_text_image / font-weight bridge).
     val skiaGenerationFontFamilyResolver = remember(
-        skiaDirectContext,
         textLayoutRefreshEpoch,
         fontWeightScale,
         locale,
     ) {
-        createFontFamilyResolver().also {
+        createFontFamilyResolver().also { resolver ->
+            // Keep Container.fontFamilyResolver identical so config / TextSkiaReload paths do not
+            // allocate a second FontMgr alongside this CompositionLocal.
+            container.adoptSkiaFontFamilyResolver(resolver)
+            OhosFontGlyphPrewarm.schedule(resolver)
             androidx.compose.ui.graphics.kLog.d(
-                "FONT_DIAG resolver controller=${container.id} resolver=${it.hashCode()} " +
+                "FONT_DIAG resolver controller=${container.id} resolver=${resolver.hashCode()} " +
                     "generation=$skiaDirectContextGeneration epoch=$textLayoutRefreshEpoch " +
                     "scale=$fontWeightScale locale=$locale"
             )

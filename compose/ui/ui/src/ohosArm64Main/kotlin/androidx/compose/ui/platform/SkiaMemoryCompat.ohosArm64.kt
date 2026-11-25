@@ -17,24 +17,13 @@ import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Graphics
 
 // Leaf actuals for Skiko entry points declared in `ohosMain/.../SkiaMemoryCompat.kt`.
-// In official Skiko `0.150.1-0.1.0-06`, fork-only entry points are not published on DirectContext.
-// Use soft no-op if unavailable so callers degrade safely without crashing or breaking compilation.
+// Per-context usage bytes are optional metering only — reclaim does not require them.
+// Keep null until/unless skiko publishes getResourceBytes; purgeUnlocked still works.
 
 internal actual fun directPurgeUnlockedResources(context: DirectContext) {
     context.purgeUnlockedResources()
 }
 
-/**
- * Best-effort GPU resource bytes for [context].
- * Official Skiko `0.150.1-0.1.0-06` does not publish `DirectContext.getResourceBytes()`.
- * Return null explicitly so callers know per-context bytes are unmeasurable and ignore probe thresholds.
- * `SkiaMemoryCompat.resourceBytesOrNull` then WARNs once per process and logs `unavailable`, so a
- * blind probe can never be mistaken for a valid measurement (e.g. `before=null` in hilog).
- */
 internal actual fun directResourceBytesOrNull(context: DirectContext): Long? = null
 
-/**
- * Soft no-op: official Skiko releases do not publish `Graphics.purgeFontFaceCache()`.
- * Degrades gracefully without compilation errors when building against public Skiko.
- */
 internal actual fun graphicsPurgeFontFaceCache() {}

@@ -29,6 +29,7 @@ import androidx.compose.ui.platform.SelfRenderBackendHooks
 import androidx.compose.ui.platform.SkiaMemoryCompat
 import androidx.compose.ui.platform.composeMemoryReclaimLog
 import androidx.compose.ui.platform.directPurgeUnlockedResources
+import androidx.compose.ui.platform.gpuPurgeSubmitSyncCpu
 import androidx.compose.ui.res.OhosNoCopyImageBitmapPins
 import org.jetbrains.skia.BackendRenderTarget
 import org.jetbrains.skia.Color
@@ -638,23 +639,38 @@ class ComposeSceneRender(
         // Consume a reclaim-requested unlocked-GPU purge here, on the GL-owning path. Never do this
         // on Main: a Main-thread GL flush/submit stalls input (>8s → APP_INPUT_BLOCK) and a
         // render-owned DirectContext is not published to the session at all.
-        if (skiaSession.consumePendingGpuPurge()) {
-            // EGL can be torn down while a purge request is in flight; purgeUnlocked on a dead
-            // context touches the same freed driver state the guards above avoid.
-            if (skiaSession.isEglReady && skiaSession.isDirectContextValid && !ctx.isClosed) {
-                OhosTrace.traceSync("ComposeSceneRender:gpuPurge") {
-                    // Ported from github (ComposeSceneRender:979): the invalidation must run at the
-                    // consumption point too, so Compose no longer references L2 no-copy textures /
-                    // offscreen snapshots when the purge executes below (stale ImageBitmaps are
-                    // reloaded instead of drawing freed textures).
-                    OhosSkiaDirectContextRegistry.invalidateComposeGpuResourcesBeforePurge(
-                        controllerId
-                    )
-                    val released = SkiaMemoryCompat.purgeUnlockedOrSqueeze(ctx)
-                    kLog.i("MEMPROBE:", "gpuPurge controllerId=$controllerId released=$released") // MEMPROBE(remove)
+        // Hard (invalidateFirst=true): drop Compose GPU refs then purgeUnlocked.
+        // Soft (false): purgeUnlocked only — safe while the session stays active/visible.
+        when (val invalidateFirst = skiaSession.consumePendingGpuPurge()) {
+            null -> Unit
+            else -> {
+                if (skiaSession.isEglReady && skiaSession.isDirectContextValid && !ctx.isClosed) {
+                    OhosTrace.traceSync("ComposeSceneRender:gpuPurge") {
+                        if (invalidateFirst) {
+                            OhosSkiaDirectContextRegistry.invalidateComposeGpuResourcesBeforePurge(
+                                controllerId
+                            )
+                        }
+                        // Soft (and hard) in-pipeline: never syncCpu — this runs inside flush
+                        // on Main (serial) or render thread (parallel).
+                        val released =
+                            SkiaMemoryCompat.purgeUnlockedOrSqueeze(
+                                ctx,
+                                syncCpu = gpuPurgeSubmitSyncCpu(foregroundInPipeline = true),
+                            )
+                        kLog.i(
+                            "MEMPROBE:",
+                            "gpuPurge controllerId=$controllerId soft=${!invalidateFirst} " +
+                                "released=$released syncCpu=false",
+                        ) // MEMPROBE(remove)
+                    }
+                } else {
+                    kLog.i(
+                        "MEMPROBE:",
+                        "gpuPurge controllerId=$controllerId skipped egl=${skiaSession.isEglReady} " +
+                            "dc=${skiaSession.isDirectContextValid} closed=${ctx.isClosed}",
+                    ) // MEMPROBE(remove)
                 }
-            } else {
-                kLog.i("MEMPROBE:", "gpuPurge controllerId=$controllerId skipped egl=${skiaSession.isEglReady} dc=${skiaSession.isDirectContextValid} closed=${ctx.isClosed}") // MEMPROBE(remove)
             }
         }
         // Do not drain per-frame — races with live no-copy ImageBitmaps on screen (multi-image

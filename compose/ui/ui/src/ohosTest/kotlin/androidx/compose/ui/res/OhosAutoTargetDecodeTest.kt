@@ -71,10 +71,129 @@ class OhosAutoTargetDecodeTest {
     }
 
     @Test
+    fun capEncodedIntrinsicHintRespectsMaxMeasureHintCap() {
+        // Multi-megapixel camera original (4000x3000) scaled to max 2048px keeping 4:3 aspect ratio
+        val capped = capEncodedIntrinsicHint(4000, 3000, capPx = 2048)
+        assertEquals(Size(2048f, 1536f), capped)
+    }
+
+    @Test
     fun capHandlesDegenerateInput() {
         assertEquals(Size.Unspecified, capEncodedIntrinsicHint(0, 100, capPx = 256))
         assertEquals(Size.Unspecified, capEncodedIntrinsicHint(100, 0, capPx = 256))
         assertEquals(Size(400f, 200f), capEncodedIntrinsicHint(400, 200, capPx = 0))
+    }
+
+    @Test
+    fun sessionAutoDecodeWaitsForLayoutOnly_noImmediateCappedPreview() {
+        // Header size is measure-only; resolve must not start a capped decode that later re-decodes.
+        assertEquals(
+            null to null,
+            resolveSessionAutoDecodeTarget(
+                useAutoLayoutTarget = true,
+                explicitWidthPx = null,
+                explicitHeightPx = null,
+                layoutWidthPx = null,
+                layoutHeightPx = null,
+            ),
+        )
+        assertEquals(
+            96 to 48,
+            resolveSessionAutoDecodeTarget(
+                useAutoLayoutTarget = true,
+                explicitWidthPx = null,
+                explicitHeightPx = null,
+                layoutWidthPx = 96,
+                layoutHeightPx = 48,
+            ),
+        )
+        // Zero-height layout (Lazy) is not ready — still wait / use deferred no-layout fallback.
+        assertEquals(
+            null to null,
+            resolveSessionAutoDecodeTarget(
+                useAutoLayoutTarget = true,
+                explicitWidthPx = null,
+                explicitHeightPx = null,
+                layoutWidthPx = 96,
+                layoutHeightPx = 0,
+            ),
+        )
+    }
+
+    @Test
+    fun layoutConsumerAttachDetachTracksImageVersusCanvas() {
+        val target = OhosImageDecodeTarget()
+        assertFalse(target.hasLayoutConsumer)
+        target.attachLayoutConsumer()
+        assertTrue(target.hasLayoutConsumer)
+        target.attachLayoutConsumer()
+        target.detachLayoutConsumer()
+        assertTrue(target.hasLayoutConsumer)
+        target.detachLayoutConsumer()
+        assertFalse(target.hasLayoutConsumer)
+        // Extra detach is safe.
+        target.detachLayoutConsumer()
+        assertFalse(target.hasLayoutConsumer)
+    }
+
+    @Test
+    fun noLayoutFallbackIsSingleCappedDecodeSize() {
+        val previousCap = OhosImageLoadConfig.autoTargetIntrinsicCapPx
+        OhosImageLoadConfig.autoTargetIntrinsicCapPx = 256
+        try {
+            assertEquals(
+                256 to 128,
+                resolveSessionNoLayoutFallbackDecodeTarget(Size(400f, 200f)),
+            )
+            assertEquals(
+                96 to 48,
+                resolveSessionNoLayoutFallbackDecodeTarget(Size(96f, 48f)),
+            )
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(null))
+            // Zero / Unspecified must return null without roundToInt(NaN).
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(Size(0f, 48f)))
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(Size(48f, 0f)))
+            assertNull(resolveSessionNoLayoutFallbackDecodeTarget(Size.Unspecified))
+        } finally {
+            OhosImageLoadConfig.autoTargetIntrinsicCapPx = previousCap
+        }
+    }
+
+    /**
+     * P2: autoTargetIntrinsicCapPx=0 means full encoded size for Canvas fallback. Measure may
+     * still be capped at 2048 — that size must not be fed into the decode-cap path.
+     */
+    @Test
+    fun noLayoutFallbackUsesRawEncoded_notMeasureCappedSize() {
+        val previousDecodeCap = OhosImageLoadConfig.autoTargetIntrinsicCapPx
+        val previousMeasureCap = OhosImageLoadConfig.autoTargetMaxMeasureHintPx
+        OhosImageLoadConfig.autoTargetIntrinsicCapPx = 0
+        OhosImageLoadConfig.autoTargetMaxMeasureHintPx = 2048
+        try {
+            val hints =
+                resolveAutoTargetSizeHints(
+                    stableIntrinsicHint = null,
+                    peekedEncodedSize = 4096 to 3072,
+                    maxMeasureHintPx = 2048,
+                )
+            assertEquals(Size(2048f, 1536f), hints.measureHint)
+            assertEquals(4096 to 3072, hints.encodedSize)
+            // Decode fallback from raw encoded + capPx=0 → full (bucketed) size.
+            assertEquals(
+                4096 to 3072,
+                resolveSessionNoLayoutFallbackDecodeTarget(
+                    hints.encodedSize!!.let { (w, h) -> Size(w.toFloat(), h.toFloat()) },
+                ),
+            )
+            // Wrong input (measure-capped) would incorrectly stay at 2048 even with decodeCap=0.
+            assertEquals(
+                2048 to 1536,
+                resolveSessionNoLayoutFallbackDecodeTarget(hints.measureHint),
+            )
+        } finally {
+            OhosImageLoadConfig.autoTargetIntrinsicCapPx = previousDecodeCap
+            OhosImageLoadConfig.autoTargetMaxMeasureHintPx = previousMeasureCap
+        }
     }
 
     @Test
@@ -89,9 +208,10 @@ class OhosAutoTargetDecodeTest {
         assertEquals(480, target.heightPx)
         assertTrue(target.layoutReported)
 
-        // Draw-time (non-layout) updates must not raise the layout flag again.
+        // Once layout has reported, non-layout updates must NOT override the layout size.
         target.updateDecodeTargetSize(100, 100, fromLayout = false)
-        assertEquals(112, target.widthPx)
+        assertEquals(304, target.widthPx)
+        assertEquals(480, target.heightPx)
         assertTrue(target.layoutReported)
     }
 
@@ -103,6 +223,73 @@ class OhosAutoTargetDecodeTest {
         target.updateDecodeTargetSize(300, -1, fromLayout = true)
         assertNull(target.widthPx)
         assertFalse(target.layoutReported)
+    }
+
+    /**
+     * Ordinary LazyColumn + Image(painter) without explicit height: Unspecified intrinsic →
+     * measured 0 height → onSizeChanged cannot seed decode target → stays blank forever.
+     * Encoded header measure hint breaks the deadlock so layout can report a positive size.
+     */
+    @Test
+    fun unsizedLazyColumnItem_needsHeaderMeasureHint_toBecomeVisible() {
+        assertNull(
+            resolveAutoTargetMeasureHint(
+                stableIntrinsicHint = null,
+                peekedEncodedSize = null,
+                maxMeasureHintPx = 2048,
+            ),
+        )
+        val hint =
+            resolveAutoTargetMeasureHint(
+                stableIntrinsicHint = null,
+                peekedEncodedSize = 200 to 100,
+                maxMeasureHintPx = 2048,
+            )
+        assertEquals(Size(200f, 100f), hint)
+
+        // No hint: Lazy reports 0-height → ignored (deadlock).
+        val blankTarget = OhosImageDecodeTarget()
+        blankTarget.updateDecodeTargetSize(widthPx = 360, heightPx = 0, fromLayout = true)
+        assertNull(blankTarget.widthPx)
+        assertFalse(
+            shouldStartOhosResourceDecode(
+                useAutoLayoutTarget = true,
+                targetReady = resolveTargetSizeState(blankTarget.widthPx, blankTarget.heightPx) ==
+                    TargetSizeState.READY,
+                visibilityTarget = null,
+            ),
+        )
+
+        // Header hint → painter intrinsic non-zero → Lazy measures height → layout seeds target.
+        val target = OhosImageDecodeTarget()
+        val painter =
+            OhosAutoTargetPainter(
+                decodeTarget = target,
+                bitmap = null,
+                intrinsicHint = hint,
+                preferIntrinsicHintAfterDecode = true,
+            )
+        assertEquals(Size(200f, 100f), painter.intrinsicSize)
+        // Parent width 360 with 2:1 aspect → height 180.
+        target.updateDecodeTargetSize(widthPx = 360, heightPx = 180, fromLayout = true)
+        assertEquals(TargetSizeState.READY, resolveTargetSizeState(target.widthPx, target.heightPx))
+        assertTrue(
+            shouldStartOhosResourceDecode(
+                useAutoLayoutTarget = true,
+                targetReady = true,
+                visibilityTarget = null,
+            ),
+        )
+
+        // Caller stable hint still wins over peek.
+        assertEquals(
+            Size(64f, 32f),
+            resolveAutoTargetMeasureHint(
+                stableIntrinsicHint = Size(64f, 32f),
+                peekedEncodedSize = 200 to 100,
+                maxMeasureHintPx = 2048,
+            ),
+        )
     }
 
     @Test

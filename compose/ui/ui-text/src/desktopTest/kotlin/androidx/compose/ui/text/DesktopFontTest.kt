@@ -94,6 +94,20 @@ class DesktopFontTest {
     }
 
     @Test
+    fun createFontFamilyResolver_repeated_resolvesDefaultFamily() {
+        // Smoke: N× resolver rebuild (hide/full_text_image path) must keep resolving system fonts.
+        // Process-shared system FontMgr identity is asserted in skiko FontMgrWithFallbackShareTest.
+        val resolvers =
+            List(5) { androidx.compose.ui.text.font.createFontFamilyResolver() }
+        val results =
+            resolvers.map { resolver ->
+                resolver.resolve(FontFamily.Default).value
+            }
+        Truth.assertThat(results).hasSize(5)
+        results.forEach { Truth.assertThat(it).isNotNull() }
+    }
+
+    @Test
     fun loadedFontFamily_sameAlias_independentFontCaches_keepDistinctTypefaces() {
         val typefaceA = loadResourceTypeface("font_desktop/sample_font.ttf")
         val typefaceB = loadResourceTypeface("font/test_400_italic.ttf")
