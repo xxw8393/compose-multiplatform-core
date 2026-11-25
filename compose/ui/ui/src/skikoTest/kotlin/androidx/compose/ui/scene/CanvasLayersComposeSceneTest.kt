@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -273,6 +274,8 @@ class CanvasLayersComposeSceneTest {
     fun disposedLayersAreIgnoredInMeasureAndLayout() = runTest(StandardTestDispatcher()) {
         val frameRecomposer = FrameRecomposer(coroutineContext)
         val surface = Surface.makeRasterN32Premul(100, 100)
+        var popupComposed = false
+        var popupDisposed = false
         CanvasLayersComposeScene(
             frameRecomposer = frameRecomposer,
             size = IntSize(100, 100),
@@ -281,6 +284,10 @@ class CanvasLayersComposeSceneTest {
                 BoxWithConstraints(Modifier.fillMaxSize()) {
                     if (constraints.maxWidth > 50) {
                         Popup {
+                            popupComposed = true
+                            DisposableEffect(Unit) {
+                                onDispose { popupDisposed = true }
+                            }
                             Text("Hello, World!")
                         }
                     }
@@ -289,11 +296,18 @@ class CanvasLayersComposeSceneTest {
 
             scene.measureAndLayout()
             scene.draw(surface.canvas.asComposeCanvas())
+            // The regression only reproduces if the popup owner exists before the resize;
+            // assert it so the test fails loudly instead of passing vacuously if the popup
+            // stops being composed during the first measure pass.
+            assertTrue(popupComposed)
 
             scene.size = IntSize(49, 49)  // Cause `BoxWithConstraints` content to be recomposed
 
             scene.measureAndLayout()
             scene.draw(surface.canvas.asComposeCanvas())
+            // The popup must leave composition synchronously inside the measure loop above
+            // (not merely at scene close) for the stale-owner crash path to be exercised.
+            assertTrue(popupDisposed)
         }
         frameRecomposer.close()
     }
