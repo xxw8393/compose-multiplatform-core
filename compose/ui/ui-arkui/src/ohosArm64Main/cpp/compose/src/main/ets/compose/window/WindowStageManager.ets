@@ -65,6 +65,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private static readonly MSG_GET_PREFERRED_ORIENTATION = "compose.ui:WindowStage.getPreferredOrientation"
   private static readonly MSG_SET_PREFERRED_ORIENTATION = "compose.ui:WindowStage.setPreferredOrientation"
   private static readonly MSG_GET_WINDOW_ID = "compose.ui:WindowStage.getWindowId"
+  private static readonly MSG_GET_WINDOW_RECT = "compose.ui:WindowStage.getWindowRect"
   private windowStage: window.WindowStage
   private messenger: Messenger
   private componentLifecycle: ComponentLifecycle
@@ -84,6 +85,12 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private disposed: boolean = false
   /** Last rotation sent by the display-change fallback; -1 = nothing sent yet. */
   private lastFallbackRotation: number = -1
+  private windowRectChangeRegistered: boolean = false
+  /** Avoid duplicate Kotlin updates when size, rotation, and rect callbacks report one change. */
+  private lastPublishedWindowRect: string | null = null
+  private readonly windowRectChangeCallback: Callback<window.RectChangeOptions> = (_change) => {
+    this.publishWindowRect()
+  }
   private readonly retryScheduler: WindowReadyRetryScheduler
   private windowStageEventCallback: Callback<window.WindowStageEventType> = (event) => {
     const eventString = this.eventToString(event)
@@ -94,6 +101,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
   private windowSizeChangeCallback: Callback<window.Size> = (size: window.Size) => {
     this.reportWindowSize(size.width, size.height)
     this.updateRefreshRate()
+    this.publishWindowRect()
     if (Number.isFinite(size.width) && Number.isFinite(size.height) && size.width > 0 && size.height > 0 &&
       (size.width !== this.lastWindowWidth || size.height !== this.lastWindowHeight)) {
       this.lastWindowWidth = size.width
@@ -128,6 +136,7 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     const orientation = info.orientation
     if (!this.disposed && typeof orientation === 'number' && orientation >= 0 && orientation <= 3) {
       this.messenger.send("compose.ui:WindowStage.onRotationChanged", String(orientation))
+      this.publishWindowRect()
       if (info.type === window.RotationChangeType.WINDOW_DID_ROTATE) {
         this.scheduleWindowChromeRefresh()
       }
@@ -279,10 +288,22 @@ export class WindowStageManager implements ComponentLifecycleObserver {
         return
       }
 
+      // Register window rect change listener for fold crease display geometry mapping.
+      try {
+        mainWindow.on('windowRectChange', this.windowRectChangeCallback)
+        this.windowRectChangeRegistered = true
+      } catch (err) {
+        ComposeLogger.w(TAG, `WindowStageManager: windowRectChange unavailable - ${err}`)
+      }
+      if (this.disposed) {
+        return
+      }
+
       // Publish readiness only after the window and request handlers are available.
       this.windowReady = true
       this.cancelWindowReadyRetry()
       this.windowReadyRetryDelayMs = WINDOW_READY_RETRY_INITIAL_MS
+      this.publishWindowRect()
       this.sendRotationRegistration()
       // Resume can precede the first successful window attachment.
       this.updateRefreshRate()
@@ -357,10 +378,20 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       } catch (err) {
         ComposeLogger.e(TAG, `WindowStageManager: Failed to unregister rotationChange listener - ${err}`)
       }
-      
+
+      if (this.windowRectChangeRegistered) {
+        try {
+          this.mainWindow.off('windowRectChange', this.windowRectChangeCallback)
+        } catch (err) {
+          ComposeLogger.w(TAG, `WindowStageManager: failed to remove windowRectChange listener - ${err}`)
+        }
+        this.windowRectChangeRegistered = false
+      }
+
       this.mainWindow = null
     }
     this.cachedWindowId = null
+    this.lastPublishedWindowRect = null
   }
 
   private registerPreferredOrientationHandlers(): void {
@@ -374,6 +405,43 @@ export class WindowStageManager implements ComponentLifecycleObserver {
     this.messenger.onReceive(WindowStageManager.MSG_GET_WINDOW_ID, () => {
       return this.getWindowIdValue();
     })
+    this.messenger.onReceive(WindowStageManager.MSG_GET_WINDOW_RECT, () => {
+      return this.getWindowRectValue();
+    })
+  }
+
+  /**
+   * Publishes the current window rect so the Kotlin side can map fold creases
+   * from display coordinates into the Compose host. Deduplicated: size, rotation,
+   * and rect callbacks may all report the same geometry change.
+   */
+  private publishWindowRect(): void {
+    if (!this.disposed && this.windowReady) {
+      const snapshot = this.getWindowRectValue()
+      if (snapshot !== this.lastPublishedWindowRect) {
+        this.lastPublishedWindowRect = snapshot
+        this.messenger.send('compose.ui:WindowStage.onWindowRectChange', snapshot)
+      }
+    }
+  }
+
+  /** Returns "left,top,width,height,displayId,displayWidth,displayHeight" or '' when unavailable. */
+  private getWindowRectValue(): string {
+    if (this.disposed) {
+      return ''
+    }
+    try {
+      const properties = this.getMainWindowSyncSafe()?.getWindowProperties()
+      const rect = properties?.windowRect
+      if (!properties || !rect) { return '' }
+      const displayId = properties.displayId ?? display.getDefaultDisplaySync().id
+      const activeDisplay = display.getDisplayByIdSync(displayId)
+      return activeDisplay.id === displayId ?
+        `${rect.left},${rect.top},${rect.width},${rect.height},${displayId},${activeDisplay.width},${activeDisplay.height}` : ''
+    } catch (err) {
+      ComposeLogger.w(TAG, `WindowStageManager: getWindowRect unavailable - ${err}`)
+      return ''
+    }
   }
 
   /** Main window id used as the CAPI parameter of page-level DPI notification. */

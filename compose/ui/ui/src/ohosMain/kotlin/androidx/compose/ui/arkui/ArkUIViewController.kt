@@ -490,6 +490,10 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     // The host sends its window origin in pixels, matching accessibility coordinates.
     // Fusion uses the same offset to position native selection overlays.
     internal val fusionWindowOffsetPx = mutableStateOf(IntOffset.Zero)
+    /** Compose host position within its ArkUI window, in physical pixels. */
+    internal val foldHostOffsetPx = mutableStateOf<IntOffset?>(null)
+    /** Last window and display geometry pushed by ArkTS for fold mapping. */
+    internal val foldWindowGeometryReply = mutableStateOf<String?>(null)
 
     @OptIn(InternalComposeUiApi::class)
     override fun setSplitModeEnabled(enabled: Boolean) {
@@ -699,6 +703,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                     val x = parts[0].toIntOrNull() ?: 0
                     val y = parts[1].toIntOrNull() ?: 0
                     val offset = IntOffset(x, y)
+                    foldHostOffsetPx.value = offset
                     if (fusionWindowOffsetPx.value != offset) {
                         fusionWindowOffsetPx.value = offset
                         kLog.i("FusionInteropWindow: hostOffsetPx=$offset controller=$id")
@@ -716,6 +721,11 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                 ""
             }
 
+            onReceive("compose.ui:WindowStage.onWindowRectChange") { message ->
+                foldWindowGeometryReply.value = message.takeIf { it.isNotEmpty() }
+                ""
+            }
+
             onReceive("compose.ui:CoordinateOffsets.update") { message ->
                 // Format: "windowX,windowY,screenX,screenY" in physical pixels.
                 val parts = message.split(",")
@@ -724,6 +734,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                     val positionInWindow = Offset(values[0], values[1])
                     val positionOnScreen = Offset(values[2], values[3])
                     val windowOffset = IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt())
+                    foldHostOffsetPx.value = windowOffset
                     if (fusionWindowOffsetPx.value != windowOffset) {
                         fusionWindowOffsetPx.value = windowOffset
                         kLog.i("FusionInteropWindow: hostOffsetPx=$windowOffset controller=$id")
@@ -1015,6 +1026,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     @MainThread
     override fun aboutToAppear() {
         OhosPageLifecycleTrace.aboutToAppear(id)
+        foldHostOffsetPx.value = null
         lifecycle.addObserver(architectureLifecycleObserver)
         architectureComponentsOwner.navigationEventDispatcher.addHandler(fallbackBackHandler)
         hostLifecycleState = Lifecycle.State.CREATED
@@ -1032,6 +1044,8 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     override fun aboutToDisappear() {
         // Retire routing before lifecycle observers can issue reentrant orientation requests.
         WindowStageManager.clearActiveManager(windowStageManager)
+        foldHostOffsetPx.value = null
+        foldWindowGeometryReply.value = null
         detachNavigationEventInput()
         fallbackBackHandler.remove()
         onWindowStageEventDisposable?.invoke()
