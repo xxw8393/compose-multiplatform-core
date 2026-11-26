@@ -16,6 +16,7 @@
 
 # Published OHOS klib ABI gate (KGP abiValidation).
 # Catalog: abi-guard/baselines/published/artifacts.txt
+# Catalog must match settings.gradle OHOS modules (46). Drift fails dump/check/update like CMP.
 # Dump targets: ohosArm64, ohosX64, plus iosArm64 and iosSimulatorArm64 when declared.
 # Usage:
 #   ./scripts/ohos-klib-abi.sh dump
