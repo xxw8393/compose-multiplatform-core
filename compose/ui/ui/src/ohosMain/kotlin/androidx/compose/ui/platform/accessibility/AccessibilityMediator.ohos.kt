@@ -567,7 +567,7 @@ internal class AccessibilityMediator(
     /**
      * Whether the accessibility tree exports this node, from geometry and layer only.
      * [SemanticsProperties.HideFromAccessibility] is not part of this check.
-     * Hide only affects the service side, such as screen reading and focus.
+     * Hide only affects the service side, such as the reader and focus.
      * Treating Hide as visible=false would collide with [SemanticsProperties.InvisibleToUser].
      * DevEco Layout Inspector could not select the node, and [fillChildList] would drop its children.
      * Screen-reader handling of Hide is in [SemanticsNode.isFocusableForAccessibility] and
@@ -3112,7 +3112,8 @@ internal class AccessibilityMediator(
         }
     }
 
-    /** ArkUI / There are multiple spellings of action parameter key in the document, which is aligned with the system screen reading analysis. */
+    /** ArkUI docs use several spellings for the action argument key.
+     * Parse them the same way the system reader does. */
     private fun accessibilityArgInt(
         arguments: ArkUIAccessibilityActionArguments,
         vararg keys: String,
@@ -3197,7 +3198,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Screen Reading "Swipe Up and Down" is often mapped to SCROLL_FORWARD/BACKWARD;TextField has no ScrollBy, so SetSelection is needed to move the cursor by character
+     * A reader swipe up or down often maps to SCROLL_FORWARD or SCROLL_BACKWARD.
+     * TextField has no ScrollBy, so SetSelection moves the cursor by character.
      * Match the traversal used for a text field on mobile.
      */
     private fun tryMoveEditableCursorOnVerticalScroll(elementId: Int, forward: Boolean): Boolean {
@@ -4639,7 +4641,8 @@ internal class AccessibilityMediator(
                 actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SET_CURSOR_POSITION to it.label)
             }
         }
-        // Material Slider Usually only SetProgress + range, no ScrollBy; still must declare SCROLL_*, the screen reading will map the vertical slide to the same value as execute.
+        // A Material Slider usually has SetProgress and range, not ScrollBy. Still declare
+        // SCROLL_* so a vertical swipe maps to the same value change as execute.
         if (isAdjustableProgressNode && isEnabled) {
             if (actions.none { it.first == ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD }) {
                 actions.add(ARKUI_ACCESSIBILITY_NATIVE_ACTION_TYPE_SCROLL_FORWARD to null)
@@ -5370,7 +5373,9 @@ internal class AccessibilityMediator(
                 break
             }
         }
-        // Incremental changes: only send ** once ** PAGE_CONTENT at root level, avoid sending one for each changedRoot, resulting in NDK/reading screen receiving dozens of same semantic updates in a short window (the same id is repeated in the log).
+        // Incremental changes: send one root PAGE_CONTENT, not one per changedRoot.
+        // Otherwise the host and the reader get dozens of the same update in a short window
+        // (the same id repeats in the log).
         // Pass the current reader focus as requestFocusId. A whole-page content update
         // would otherwise move focus to the first DFS node, TopBar Back.
         if (changedRoots.isNotEmpty()) {
@@ -7476,17 +7481,18 @@ internal class AccessibilityMediator(
         private const val COMPOSE_A11Y_GAIN_FOCUS_REUSE_CURRENT_FOCUS_WINDOW_MS = A11Y_TIME_LONG_MS
 
         // ---------------------------------------------------------------------------
-        // Screen reading finger leaves XComponent: HOVER_EXIT guardrail
+        // Reader finger leaves the XComponent: HOVER_EXIT guard.
         // ---------------------------------------------------------------------------
         /**
-         * HOVER_EXIT Guardrails: Neglecting the clear focus caused by a short boundary exit when continuously cutting the focus in the inner rolling container,
-         * the host is prevent from continuing that subsequent sequential navigation anchor point to the external node chain.
+         * HOVER_EXIT guard: while focus moves inside an inner scroll container, ignore a
+         * brief boundary exit that would clear focus. That keeps the host from moving the
+         * sequential-navigation anchor onto an outside node chain.
          */
         private const val COMPOSE_A11Y_HOVER_EXIT_CLEAR_GUARD_ENABLED = true
         private const val COMPOSE_A11Y_HOVER_EXIT_NATIVE_HANDOFF_FRESH_WINDOW_MS = A11Y_TIME_MEDIUM_MS
 
         // ---------------------------------------------------------------------------
-        // Nested Scrolling: A Strategy for Sending ScroLLED to the Outside
+        // Nested scroll: when to send SCROLLED for an outer container.
         // ---------------------------------------------------------------------------
         /**
          * Typical case: an outer `Column.verticalScroll` plus an inner `LazyColumn`
@@ -7616,7 +7622,8 @@ internal class AccessibilityMediator(
          */
         private const val COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED = true
 
-        /** If true: Page_STATE is sent again on top of Replace (only for comparison screen reading behavior). */
+        /** When true, send PAGE_STATE again on top of Replace.
+         * Only for comparing reader behavior. */
         private const val COMPOSE_A11Y_OVERLAY_PAGE_EVENT_STACK = false
 
         // ---------------------------------------------------------------------------
@@ -7707,7 +7714,8 @@ internal class AccessibilityMediator(
          */
         private const val COMPOSE_A11Y_SCROLL_RECOVERY_TIE_SLACK_FRACTION_OF_MIN = 0.06f
 
-        /** the square of that additional distance (approx sqrt(extra) Pixel), used for multi-line Lazy almost equidistant when reading screen slot rectification. */
+        /** Extra distance squared (about sqrt(extra) pixels). Used when several Lazy rows
+         * are almost equidistant and the reader slot needs correction. */
         private const val COMPOSE_A11Y_SCROLL_RECOVERY_TIE_EXTRA_DIST_SQ = 28_000f
 
         /**

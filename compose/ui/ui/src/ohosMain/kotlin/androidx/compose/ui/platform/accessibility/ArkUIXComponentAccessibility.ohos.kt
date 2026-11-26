@@ -512,7 +512,8 @@ internal class SemanticsOwnerListenerImpl(
             computeGlobalNavigationWinnerMain(heuristicPageFocusOwnerControllerId())
 
 
-        /** Only heuristic owner in [androidx.compose.ui.scene.ComposeSceneMediator.onPageShow] Trigger global defocus when there is no master; skip when there is no master. */
+        /** Only the heuristic owner runs a global focus clear in
+         * ComposeSceneMediator.onPageShow. Skip when there is no owner. */
         internal fun shouldRunPageShowGlobalFocusClear(controllerId: String): Boolean {
             val owner = heuristicPageFocusOwnerControllerId()
             return owner != null && owner == controllerId
@@ -573,7 +574,7 @@ internal class SemanticsOwnerListenerImpl(
         @Volatile
         private var asyncFullEnablePending = false
 
-        /** Increment to void queued asynchronous full start (off reading screen/changed to synchronous full start). */
+        /** Bump to cancel a queued async full-enable (reader off, or switch to sync full-enable). */
         @Volatile
         private var asyncFullEnableSeq = 0
 
