@@ -86,6 +86,16 @@ def out_root():
 OUT_DIR = out_root() / "build" / "ohos-published-abi"
 
 
+def read_project_build_script(project_path):
+    """Prefer build.gradle.kts, then build.gradle. Shared by catalog drift and Module."""
+    relative = project_path.lstrip(":").replace(":", "/")
+    for name in ("build.gradle.kts", "build.gradle"):
+        build = ROOT / relative / name
+        if build.is_file():
+            return build.read_text(encoding="utf-8")
+    return ""
+
+
 class Module:
     def __init__(self, short_name, project_path):
         self.short_name = short_name
@@ -95,12 +105,7 @@ class Module:
         self.project_dir = ROOT / relative
         self.dump = out_root() / relative / "build/kotlin/abi" / (self.name + ".klib.api")
         self.baseline = "%s/%s/%s.klib.api" % (BASELINE_ROOT, short_name, self.name)
-        script = ""
-        for name in ("build.gradle", "build.gradle.kts"):
-            build = self.project_dir / name
-            if build.is_file():
-                script = build.read_text(encoding="utf-8")
-                break
+        script = read_project_build_script(project_path)
         self.requires_both = bool(
             OHOS_BOTH_DECLARATION.search(script)
             or (OHOS_ARM_DECLARATION.search(script) and OHOS_X64_DECLARATION.search(script))
@@ -146,15 +151,6 @@ def included_projects(settings_text):
         if match:
             projects.append(match.group(1))
     return projects
-
-
-def read_project_build_script(project_path):
-    relative = project_path.lstrip(":").replace(":", "/")
-    for name in ("build.gradle.kts", "build.gradle"):
-        build = ROOT / relative / name
-        if build.is_file():
-            return build.read_text(encoding="utf-8")
-    return ""
 
 
 def is_catalog_candidate(project_path, script):

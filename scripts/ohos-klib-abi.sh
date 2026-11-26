@@ -24,7 +24,7 @@
 #   ./scripts/ohos-klib-abi.sh update
 #
 # check prints a summary banner.
-# Exit codes: 0 match, 1 ABI diff or ohosArm64/ohosX64 fork, 2 missing dump or baseline.
+# Exit codes: 0 match, 1 ABI diff or ohosArm64/ohosX64 fork / catalog drift, 2 missing dump or baseline.
 # Implementation: scripts/ohos_klib_abi.py
 set -euo pipefail
 
