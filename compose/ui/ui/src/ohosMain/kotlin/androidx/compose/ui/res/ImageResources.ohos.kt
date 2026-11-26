@@ -243,7 +243,7 @@ object OhosImageLoadConfig {
 
     /**
      * Controls CMP Composable auto layout-target (no explicit [targetWidthPx]/[targetHeightPx]):
-     * - **true (default):** decode **once** at layout/draw size. Header size is used for measure
+     * - **false (default)** If true, decode **once** at layout/draw size. Header size is used for measure
      *   only. Non-layout callers (e.g. [Canvas.drawImage]) seed a single decode target from
      *   SkiaBackedCanvas via GpuImageBitmapDrawGate.notifyBeforeNoCopyDraw (dst size when larger
      *   than the 1×1 placeholder, else capped [autoTargetIntrinsicCapPx]). Image(bitmap) waits for
@@ -254,7 +254,7 @@ object OhosImageLoadConfig {
      * Explicit targets still follow [enableTargetSizeDecodeExperimental]. Imperative external-loader
      * APIs ([loadImageBitmapWithNativeDma], non-Composable [loadImageBitmap], …) never read this flag.
      */
-    var enableAutoLayoutTargetDecode: Boolean = true
+    var enableAutoLayoutTargetDecode: Boolean = false
 
     /**
      * Max long-edge (px) for the **no-layout fallback** decode when auto layout-target is on but
@@ -349,7 +349,7 @@ internal data class OhosImageDecodeConfigSnapshot(
     val yuvDecodeEnabled: Boolean = true,
     val skipNativeDmaForSmallIntrinsic: Boolean = false,
     val minNativeDmaDimensionPx: Int = 64,
-    val autoLayoutTargetDecodeEnabled: Boolean = true,
+    val autoLayoutTargetDecodeEnabled: Boolean = false,
 )
 
 internal fun OhosImageLoadConfig.snapshot(): OhosImageDecodeConfigSnapshot =
