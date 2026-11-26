@@ -20,25 +20,25 @@ import androidx.compose.runtime.Composable
 import kotlin.jvm.JvmStatic
 
 // region Tencent Code
-// Define proxy function types
+// Define the delegate function type.
 @DelicateComposeApi
 typealias GlobalContent = @Composable ((content: @Composable () -> Unit) -> Unit)
 
 /**
- * Proxy function to register custom Composable functions in Compose
- * Mainly used to add custom interceptions to all entry Composable methods
+ * Delegate registered around every entry Composable.
+ * It wraps the content so callers can intercept composition at those entries.
  */
 @DelicateComposeApi
 object GlobalContentScope {
 
     internal var content: GlobalContent = @Composable { content -> content() }
-    // Is the tag initialized
+    // Whether [initialize] has already run.
     private var isInitialized = false
 
     /**
-     * Initialize Global Composable Agent
-     * @param content Composable agent to set up
-     * @throws IllegalStateException If it's already initialized
+     * Install the global Composable delegate.
+     * @param content delegate to install
+     * @throws IllegalStateException if [initialize] has already run
      */
     @DelicateComposeApi
     @JvmStatic

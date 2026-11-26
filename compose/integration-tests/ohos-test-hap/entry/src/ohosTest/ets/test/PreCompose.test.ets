@@ -105,7 +105,7 @@ export default function preComposeTestSuite() {
       expect(entry).assertNull()
     })
 
-    // 2. PreCompose: non-fusion → early departure return empty string(Do not trigger the main process)
+    // 2. PreCompose: non-fusion returns an empty string immediately and does not run the main path.
     it('PreCompose_nonFusion_returnsEmptyString', 0, () => {
       const ctrl = new FakePreComposeController(0, 'uuid-pc-early')
       const result = PreCompose(
@@ -170,7 +170,7 @@ export default function preComposeTestSuite() {
       DisposePreCompose(uuid)
     })
 
-    // 9. PreCompose: normal size(mistake 0)→ Don't take the screenSize branch
+    // 9. PreCompose: a non-zero size does not take the screenSize branch.
     it('PreCompose_normalSize_skipsScreenSize', 0, () => {
       const uuid = 'uuid-pc-normalsize'
       DisposePreCompose(uuid)

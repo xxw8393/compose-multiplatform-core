@@ -29,7 +29,7 @@ import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
 /**
- * Embedded locale tables for Kotlin degradation paths (IR006 acceptance languages).
+ * Embedded locale tables for the Kotlin fallback path (IR006 acceptance languages).
  * Static strings live under [androidx.compose.ui.text.platform.l10n] (Compose l10n pattern).
  *
  * Weekday lists are always Monday..Sunday; [firstDayOfWeek] selects the calendar column start.

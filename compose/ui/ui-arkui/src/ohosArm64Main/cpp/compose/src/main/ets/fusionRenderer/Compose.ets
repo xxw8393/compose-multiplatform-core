@@ -50,7 +50,7 @@ const XAXIS_GATE_CONFIRM_PX: number = 8;
 
 interface InternalUIContext {
   getFrameNodeByUniqueId(id: number): FrameNode | null;
-  /** ExportTree Bind owner：Parse FrameNode after host attach (API depends on SDK) */
+  /** ExportTree bind owner: resolve the FrameNode after the host attaches. The API depends on the SDK. */
   getAttachedFrameNodeById?(id: string): FrameNode | null | undefined;
   getFrameNodeById?(id: string): FrameNode | null | undefined;
 }
@@ -111,7 +111,7 @@ export struct FusionRendererCompose {
   private mediaQueryProxy: MediaQueryProxy | null = null;
   private foldDisplayHandler: FoldDisplayHandler | null = null;
   private hostInitialized: boolean = false;
-  /** ExportTree Bind owner（Host FrameNode) has been written g_nodeHandles */
+  /** Whether the ExportTree bind owner FrameNode has been written into g_nodeHandles. */
   private accessibilityOwnerFrameNodeRegistered: boolean = false;
   // Opt-in cross-axis nested-scroll gate, passed through from the public Compose (see gateAllowsInner).
   public nestedScrollInnerAxis: string | undefined = undefined;

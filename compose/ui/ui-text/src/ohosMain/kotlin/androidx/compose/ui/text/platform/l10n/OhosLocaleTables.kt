@@ -17,7 +17,8 @@
 package androidx.compose.ui.text.platform.l10n
 
 /**
- * Marker for OHOS Kotlin-degradation locale tables (pattern aligned with [androidx.compose.material.l10n.Translations]).
+ * Marker for the OHOS Kotlin fallback locale tables.
+ * The pattern matches the material l10n Translations marker.
  */
 internal object OhosLocaleTables
 

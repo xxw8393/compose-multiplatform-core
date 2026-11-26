@@ -7,21 +7,22 @@ package androidx.compose.ui.platform.accessibility
 import kotlin.concurrent.Volatile
 
 /**
- * Unattended Inspect latch（System accessibility OFF structural query latch).
+ * Inspect latch for structural queries while system accessibility is off.
  *
- * When system accessibility is not enabled, Compose does not provide semantic trees by default (to avoid hot path overhead). DevEco UI Viewer /
- * hidumper CMP nodes are still read when a11y is closed, so by default ** pre-open ** Inspect latch when Mediator is created:
- * `FindById` / `FindText` / `FindNext` ElementInfo can be returned while ** not ** enabled Full session
- * （No focus/PAGE events, no debounce scans, no event hot path overhead).
+ * With system accessibility disabled, Compose does not build a semantics tree, so the event path stays quiet.
+ * DevEco UI Viewer and hidumper still read CMP nodes in that state. The latch therefore opens when the
+ * Mediator is created: `FindById` / `FindText` / `FindNext` can return element info without enabling the
+ * full session (no focus or page events, no debounced scans, no event-path work).
  *
- * - `true`（Default, product behavior): Latch opens upon Mediator creation, does not rely on ArkTS soft-off messages, and does not rely on
- *   the first `Find*` Arrive (the latter will be missed when "soft-off is created earlier than Mediator + the system will not send Find*");
- * - `false`（Contrast/Regression Positioning): Revert Lazy Semantics--Only by ArkTS `setEnabled(false)` Soft Off or First
- *   `Find*` Callback is on.
+ * - `true` (default): open the latch when the Mediator is created. Do not wait for an ArkTS soft-off
+ *   message or for the first `Find*`. Waiting misses the query when soft-off happens before the
+ *   Mediator exists and the system sends no `Find*`.
+ * - `false`: restore the lazy behavior. The latch opens only on ArkTS `setEnabled(false)` or on the
+ *   first `Find*` callback.
  *
- * set `false` Reproduce "CMP node is not visible in UI Viewer when a11y is closed"; if set `true` After still can't see,
- * Indicates that the query has not reached the Provider at all (the system does not send the query to the lower XComponent Provider when a11y is not activated
- * `Find*`），Need to change the ExportTree binding direction.
+ * `false` reproduces "CMP nodes stay invisible in UI Viewer while accessibility is off". If they stay
+ * invisible with `true`, the query never reached this Provider: while accessibility is off the system
+ * does not forward `Find*` to the lower XComponent Provider, so the ExportTree binding direction has to change.
  */
 @Volatile
 var accessibilityInspectLatchUnattended: Boolean = true

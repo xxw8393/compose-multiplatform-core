@@ -31,17 +31,19 @@ import org.jetbrains.skia.drainOhosSurfaceBufferReleases
 import org.jetbrains.skia.makeFromOhosSurfaceBuffer
 
 /**
- * HarmonyOS **native DMA decode + Skiko `Image.makeFromOhosSurfaceBuffer`** to the public,
- * supply [androidx.compose.ui.res.loadImageBitmap] And business layer image loading (such as Coil custom `Decoder`）Reuse.
+ * HarmonyOS native DMA decode plus Skiko `Image.makeFromOhosSurfaceBuffer`.
+ * Shared by `loadImageBitmap` and app-level loaders such as a custom Coil `Decoder`.
  *
- * **Threading model **(asynchronous path recommended):
- * 1. [decodeNativePhase] — `DecodeToPixelmapNative` / native buffer，**Any thread **(typically Default）
- * 2. [importToImageBitmap] — `makeFromOhosSurfaceBuffer` + drain，**Main / EGL thread**
+ * **Threading** (prefer the asynchronous path):
+ * 1. [decodeNativePhase] runs `DecodeToPixelmapNative` on any thread, typically `Default`.
+ * 2. [importToImageBitmap] runs `makeFromOhosSurfaceBuffer` and drain on the main / EGL thread.
  *
- * synchronization [decodeToImageBitmap] Still in one place to call two phase (for `decodeOnBackgroundThread=false` or simple integration).
+ * [decodeToImageBitmap] still runs both phases on the calling thread. Use it when
+ * `decodeOnBackgroundThread` is false, or for a simple integration.
  *
- * **policy switch **: Do not read for this object [androidx.compose.ui.res.OhosImageLoadConfig]；Compose The resource path is defined by
- * `loadImageBitmap` examine `useNativeDmaDecodeWhenAvailable`；Third-party loaders switch on and off themselves at the integration layer.
+ * **Switch**: this object does not read `OhosImageLoadConfig`.
+ * `loadImageBitmap` checks `useNativeDmaDecodeWhenAvailable` itself.
+ * Third-party loaders turn the path on or off at their own integration point.
  */
 internal object SkiaNativeImageDecoder {
     private const val DMA_LOG_ENABLED = false

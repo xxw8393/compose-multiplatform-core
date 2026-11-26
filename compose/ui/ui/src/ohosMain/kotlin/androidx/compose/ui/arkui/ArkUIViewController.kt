@@ -2368,16 +2368,19 @@ fun _InitJsRenderNodeContext(
     JsRenderNodeBridge.tryInit(env, nodeConstructor, statusModifyConstructor, ratio, fixed)
 }
 
-/** Kotlin → ArkTS：Request press Accessibility Kit to review the extension list and push back AccessibilityKit `compose.ui:Accessibility.setEnabled`。 */
+/** Kotlin to ArkTS: ask Accessibility Kit to re-read the extension list
+ * and send `compose.ui:Accessibility.setEnabled` back. */
 internal const val COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC = "compose.ui:Accessibility.requestSync"
 
-/** ArkTS → Kotlin：XComponent/Fusion root FrameNode Registered as ExportTree Bind owner, retry pending binds。 */
+/** ArkTS to Kotlin: the XComponent or Fusion root FrameNode is the ExportTree bind owner.
+ * Retry binds that are still waiting. */
 internal const val COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY =
     "compose.ui:Accessibility.ownerFrameNodeReady"
 internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED =
     "compose.ui:Accessibility.notifyPageChanged"
 
-/** ArkTS → Kotlin：Active defocus before clipboard read permission pop-up window to avoid Huawei IME zombie state after permission window. */
+/** ArkTS to Kotlin: clear focus before the clipboard-read permission dialog,
+ * so the IME does not stick after that dialog. */
 internal const val COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION =
     "compose.ui:Ime.proactiveClearFocusBeforePasteboardPermission"
 

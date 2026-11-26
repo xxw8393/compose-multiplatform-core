@@ -24,14 +24,15 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 
 /**
- * Kotlin administrative [napi_value]；Held by Kotlin Yeah [napi_value] and automatically releases the Kotlin [napi_value] references
+ * A [napi_value] owned by Kotlin. The reference is dropped when this Kotlin object is destroyed.
  *
  * @author gavinbaoliu
  * @since 2024/11/29
  */
 interface NapiValue {
     /**
-     * obtain the original [napi_value]，Because of the memory defragmentation that occurs when JavaScript is running, the [napi_value] It should not be stored for long periods of time, and should only be used on the current call stack
+     * The raw [napi_value]. JavaScript may compact memory, so do not keep it.
+     * Use it only on the current call stack.
      */
     val rawValue: napi_value
 }

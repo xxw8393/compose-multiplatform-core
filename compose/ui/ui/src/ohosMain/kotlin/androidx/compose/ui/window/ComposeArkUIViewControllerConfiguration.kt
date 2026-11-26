@@ -58,10 +58,12 @@ class ComposeArkUIViewControllerConfiguration {
     /**
      * Set a unique identifier for the controller, used for log differentiation and multi-instance management.
      *
-     * Default blank: in [ComposeArkUIViewContainer] Initialized by [OhosComposeControllerIdAllocator] allocation
-     * `` Compose_0 ``、`` Compose_1 ``、…（In-process monotonic increment, compatible with previous default first instance Composite_0). Compose_0
-     * You can also explicitly set unoccupied specifications id `` Compose_<n> ``。Explicit ids that are illegal or already occupied by surviving instances are ignored by the framework instead
-     * The same process-level auto-incrementing allocator generates the actual id and writes the result back to this configuration.
+     * Left blank by default. [OhosComposeControllerIdAllocator] assigns it when
+     * [ComposeArkUIViewContainer] initializes: `Compose_0`, `Compose_1`, and so on.
+     * The value increments inside the process. The first id stays `Compose_0`.
+     * A caller may set an unused id of the form `Compose_<n>`.
+     * An explicit id that is illegal, or already held by a live instance, is ignored.
+     * The same process-level allocator then creates the real id and writes it back here.
      */
     var id: String = ""
 

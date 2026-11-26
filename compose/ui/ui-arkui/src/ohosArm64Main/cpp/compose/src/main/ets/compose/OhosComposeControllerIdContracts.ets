@@ -15,19 +15,22 @@
  */
 
 /**
- * Kotlin Mirrors:`androidx.compose.ui.arkui.OhosComposeControllerIdContracts`。
+ * Mirrors the Kotlin OhosComposeControllerIdContracts.
  *
- * **Stability contract (do not change the initial package id rule)**
- * - The default id comes from the Kotlin Controller's process-level allocator to avoid module counters conflicting across multiple HARs or render entries.
- * - Use the bottom allocator of this file only if Controller has not provided id; first return must be `OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID`。
- * - Kotlin [FrameController] will `Compose_0` Treat as a "non-multi-instance" primary surface; the barrier-free multi-surface first focus heuristic also takes precedence over the id。
- * If the name is changed or the counting starting point is changed, the modification must be carried out simultaneously Kotlin `OhosComposeControllerIdContracts.kt` and `FrameController` / `SemanticsOwnerListenerImpl`。
+ * **Stability contract (do not change the first auto-generated id rule)**
+ * - The default id comes from the Controller's process-level allocator,
+ *   so counters do not collide across HARs or render entries.
+ * - Use this file's fallback allocator only when the Controller has not provided an id.
+ *   The first value must be `OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID`.
+ * - FrameController treats `Compose_0` as the primary surface.
+ *   The accessibility first-focus heuristic also prefers this id.
+ * If this rule changes, update the Kotlin contracts, FrameController, and SemanticsOwnerListenerImpl together.
  */
 
-/** and Kotlin `OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID` The same. */
+/** Same value as Kotlin `OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID`. */
 export const OHOS_COMPOSE_AUTO_GENERATED_PRIMARY_SURFACE_ID: string = 'Compose_0';
 
-/** automatic id prefix; template is `${OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX}${index}`。 */
+/** Prefix for automatic ids. The template is `${OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX}${index}`. */
 export const OHOS_COMPOSE_AUTO_GENERATED_ID_PREFIX: string = 'Compose_';
 
 let fallbackGeneratedIndex = 0;

@@ -42,12 +42,13 @@ interface AxisAlignedWindowRect {
 }
 
 interface InternalAccessibilityProperty {
-  /** It may not be assigned at runtime; when it coexists with getAccessibilityId, it will log and print out the a11y tree for easy comparison system. */
+  /** May be unset at runtime. When both this field and getAccessibilityId exist,
+   * log both so they can be compared with the system accessibility tree. */
   accessibilityId?: number;
   getBounds?(): InternalRect;
-  /** Some SDKs expose accessibility only through getters element id */
+  /** Some SDK declarations omit this getter, but the runtime may still have it. */
   getAccessibilityId?(): number;
-  /** and declarative .accessibilityLevel() Alignment; different SDKs may expose only one of them */
+  /** Matches declarative .accessibilityLevel(). Different SDKs may expose only one of the two. */
   accessibilityLevel?: string;
   /** If the runtime provides a getter */
   getAccessibilityLevel?(): string;
@@ -79,8 +80,10 @@ interface InternalFrameNode {
   getParent?(): FrameNode | null;
   getUniqueId?(): number;
   /**
-   * and ace_engine `FrameNode::GetAccessibilityId()` Alignment (accessibility element id); some SDK type declarations are not listed but runtimes may exist.
-   * prior to `getAccessibilityProperty().accessibilityId` / `getUniqueId()` use for `requestFocusForAccessibility`。
+   * Matches ace_engine FrameNode::GetAccessibilityId, the accessibility element id.
+   * Some SDK declarations omit it, but the runtime may still have it.
+   * Prefer it over getAccessibilityProperty().accessibilityId and getUniqueId()
+   * when calling requestFocusForAccessibility.
    */
   getAccessibilityId?(): number;
   /**
@@ -92,26 +95,27 @@ interface InternalFrameNode {
 
 interface InternalUIContext {
   getFrameNodeByUniqueId(id: number): FrameNode | null;
-  /** ExportTree Bind owner：XComponent attach Parse its FrameNode afterwards (API depends on SDK) */
+  /** ExportTree bind owner: resolve this XComponent's FrameNode after attach. The API depends on the SDK. */
   getAttachedFrameNodeById?(id: string): FrameNode | null | undefined;
   getFrameNodeById?(id: string): FrameNode | null | undefined;
 }
 
 /**
- * General switch for debug output related to accessibility hit/ handoff (CompositeA 11yHitDebug, handoff, hitTest, etc. in this file). ComposeA11yHitDebug
- * - implemented as `console.info`，not directly import `@ohos.hilog`；On HarmonyOS generally forwarded by runtime to HiLog。
- * - Set to false to turn off the above output once;`ComposeA11y Search Error` still walked `console.error`，Not affected by this.
+ * Master switch for accessibility hit and handoff debug logs in this file (`ComposeA11yHitDebug`).
+ * Logs use `console.info` and do not import `@ohos.hilog`. HarmonyOS forwards that call to HiLog.
+ * Set to false to silence those logs. `ComposeA11y Search Error` still uses `console.error` and stays on.
  */
 const COMPOSE_A11Y_HIT_DEBUG_ENABLED = false;
 
 /**
  * True: Turns on the "Handoff" logic for Compose accessibility hit tests to native ArkUI nodes.
  * Suitable for Compose and native ArkUI mixed "sandwich" layout.
- * False: only supports barrier-free exploration of Compose internal nodes, and does not penetrate to the underlying native nodes.
+ * False: accessibility exploration stays inside Compose nodes and does not pass through to native nodes below.
  */
 const COMPOSE_A11Y_ENABLE_HYBRID_HANDOFF = false;
 
-/** Single unobstructed hover hit debugging: FrameNode vs. hover point coordinates (upper limit on log entries to avoid overshooting; effective only when COMPOSE_A11Y_HIT_DEBUG_ENABLED is true) */
+/** Debug one accessibility hover hit: FrameNode against the hover point.
+ * Log volume is capped. Effective only when COMPOSE_A11Y_HIT_DEBUG_ENABLED is true. */
 const COMPOSE_A11Y_HIT_DEBUG_MAX_LINES = 800;
 
 function composeA11yHitConsoleInfo(message: string): void {
@@ -156,7 +160,7 @@ export struct SkiaRenderCompose {
   private hostInitialized: boolean = false;
   /** Known valid native node ID cache for accelerated Fallback scanning */
   private knownNativeIds: Set<number> = new Set();
-  /** ExportTree Bind owner（XComponent FrameNode）Is it written? g_nodeHandles */
+  /** Whether the XComponent FrameNode owner has been written into g_nodeHandles. */
   private accessibilityOwnerFrameNodeRegistered: boolean = false;
 
   private composeA11yHitDebugLog(message: string): void {
@@ -315,8 +319,9 @@ export struct SkiaRenderCompose {
           .size({ width: '100%', height: '100%' })
           .renderFit(RenderFit.TOP_LEFT)
           .onAttach(() => {
-            // ExportTree Bind needs owner in g_nodeHandles; Skia Provider Take XComponent straight,
-            // But BindExportTree still depends on composeId → FrameNode registration, otherwise constant-10002 cannot enter OS。
+            // ExportTree bind needs the owner in g_nodeHandles. The Skia provider reads the
+            // XComponent directly, but BindExportTree still needs composeId mapped to a
+            // FrameNode. Otherwise the call returns -10002 and never reaches the system.
             this.registerAccessibilityOwnerFrameNode('onAttach');
           })
           .onAreaChange((oldArea: Area, newArea: Area) => {
@@ -514,8 +519,10 @@ export struct SkiaRenderCompose {
                   composeA11yHitConsoleInfo(`[ComposeA11yHitDebug] after scan nativeId=${nativeId} bestRank=${bestRank}`);
                 }
 
-                // findNodeIdAt=-1：When semantic blank/only root is suppressed, tree traversal often leaves only full screen CustomFrameNode（typeRank=20），
-                // pickBest Will fall to XComponent shell id (such as 19) → read screen performance as root focus; true·native control should take uniqueId scan branch.
+                // findNodeIdAt=-1: when semantics are blank or only the root is suppressed, the
+                // walk often leaves a full-screen CustomFrameNode (typeRank=20). pickBest
+                // then lands on the XComponent shell id (for example 19), and the reader
+                // focuses the root. A real native control must come from the uniqueId scan.
                 if (nativeId !== -1 && !nativeIdFromUniqueIdScan && treePickCand !== undefined &&
                   this.shouldSuppressBlankSemanticsShellHandoff(treePickCand)) {
                   composeA11yHitConsoleInfo(
@@ -664,8 +671,10 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * ArkUI FrameNode.hitTest（Window coordinates): consistent with touch distribution chain (HitTestMode, stacking, etc.).
-   * It is only used to add a "touch chain" reference to the candidate pool, and does not determine the final selection separately, so as to avoid skipping geometric candidates such as Checkbox when hitting the parent Row.
+   * ArkUI FrameNode.hitTest, in window coordinates. Same rules as touch dispatch
+   * (HitTestMode and stacking). It only adds a touch-chain candidate. It does not
+   * choose the winner alone, so a hit on a parent Row does not drop a Checkbox
+   * geometric candidate.
    */
   private tryGetFrameNodeFromHitTest(
     rootsFrontToBack: (FrameNode | null | undefined)[],
@@ -758,7 +767,9 @@ export struct SkiaRenderCompose {
 
   /**
    * When a "non-container" candidate has been hit (typeRank less than 40, aligned with Row/Column in classifyArkUiNodeTypeRank, etc. 40),
-   * Remove pure layout containers (typeRank greater than or equal to 40), avoid row (Inspector common) id=45）When competing with the pool, it still falls to the parent container.
+   * When a non-container candidate exists (typeRank below 40; Row and Column are 40),
+   * drop pure layout containers so the pool does not fall through to the parent Row.
+   * Inspector often shows that Row as id 45.
    */
   private pruneRedundantLayoutContainersFromHitCandidates(candidates: NativeHitCandidate[]): NativeHitCandidate[] {
     if (candidates.length === 0) {
@@ -785,8 +796,9 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * When Compose semantic misses (Kotlin findNodeIdAt=-1）and the optimal solution of tree traversal is only the shell node of "default file + close to whole screen",
-   * Do not requestFocus to the system: otherwise focus on XComponent/CustomFrameNode (common in logs id=19），Read the screen image point root。
+   * When Kotlin findNodeIdAt is -1 and the best tree hit is only the default tier
+   * plus a nearly full-screen shell, do not requestFocus. Otherwise focus lands on
+   * the XComponent or CustomFrameNode (log id 19) and the reader treats the point as the root.
    */
   private shouldSuppressBlankSemanticsShellHandoff(cand: NativeHitCandidate): boolean {
     if (cand.typeRank !== 20) {
@@ -802,7 +814,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * Barrier-free hits: interactive components take precedence over containers such as Row/Column; the same file breaks the tie by area, depth and suborder.
+   * Accessibility hits: interactive components take precedence over Row/Column.
+   * Ties in the same file use area, then depth, then child order.
    * When the same focusId has multiple duplicate roots, a better one is reserved.
    */
   private pickBestAccessibilityCandidate(candidates: NativeHitCandidate[]): NativeHitCandidate | undefined {
@@ -840,7 +853,7 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * Reading accessibility from FrameNode hosts element id（`GetAccessibilityId`）；Returns if non-existent or non-positive -1。
+   * Read GetAccessibilityId from the FrameNode host. Return -1 if it is missing or not positive.
    */
   private readFrameNodeHostAccessibilityId(ifn: InternalFrameNode): number {
     const fn = ifn.getAccessibilityId;
@@ -858,7 +871,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * Print all readable sources of the accessibility id of the current node, which is used to compare the accessibilityId in the system log (for example, whether Checkbox is 46）。
+   * Print every readable accessibility id source, to compare with the system log
+   * (for example, whether a Checkbox is 46).
    */
   private describeAccessibilityIdsForLog(ifn: InternalFrameNode, aprop: InternalAccessibilityProperty | undefined): string {
     const uid = ifn.getUniqueId?.() ?? -1;
@@ -893,7 +907,8 @@ export struct SkiaRenderCompose {
 
   /**
    * SendAccessibilityEvent /System Accessibility Tree `accessibilityId` Alignment.
-   * Sequence:FrameNode.getAccessibilityId() → property.getAccessibilityId() → property.accessibilityId field → getUniqueId()。
+   * Order: FrameNode.getAccessibilityId(), then property.getAccessibilityId(),
+   * then the property.accessibilityId field, then getUniqueId().
    */
   private resolveAccessibilityFocusId(ifn: InternalFrameNode, aprop: InternalAccessibilityProperty | undefined): number {
     const fromFrame = this.readFrameNodeHostAccessibilityId(ifn);
@@ -920,7 +935,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * hit rectangle: accessibility priority getBounds (some child control layout measures are 0 when there is still a valid accessibility area), otherwise position+size。
+   * Prefer accessibility getBounds. A child can have a useful accessibility rect
+   * when layout measure is 0. Otherwise use position plus size.
    */
   private frameNodeWindowHitRect(ifn: InternalFrameNode): AxisAlignedWindowRect | null {
     const aprop = ifn.getAccessibilityProperty?.();
@@ -1028,7 +1044,7 @@ export struct SkiaRenderCompose {
     }
 
     // Child nodes participate in hits first (avoid a parent blocking a child when accessibilityGroup is included).
-    // Leaves without position/size may still have only barrier-free bounds and cannot be advanced;
+    // Leaves without position or size may still have only accessibility bounds, so they cannot be advanced;
     // in that case, fall back to accessibilityGroup.
     const hitRect = this.frameNodeWindowHitRect(ifn);
     const inside = hitRect !== null && this.rectContainsPoint(hitRect, targetX, targetY);
@@ -1099,16 +1115,17 @@ export struct SkiaRenderCompose {
     return prop.accessibilityGroup === true;
   }
 
-  /** false：The entire subtree does not participate in unobstructed hits (no-hide-descendants） */
+  /** false: the whole subtree is excluded from accessibility hits (no-hide-descendants). */
   private isAccessibilitySubtreeVisible(prop: InternalAccessibilityProperty | undefined): boolean {
     const level = this.readAccessibilityLevel(prop);
     return level !== 'no-hide-descendants';
   }
 
   /**
-   * Whether the current node can be hit as an independent obstacle free target.
-   * accessibilityLevel Default penetration when no; but interactive controls such as Checkbox under some SDK/mix-up will still be marked as no，
-   * Inconsistent with the system accessibility tree, it is still allowed to participate in handoff candidates for typical control types.
+   * Whether this node can be an accessibility hit on its own.
+   * accessibilityLevel "no" normally means the hit passes through. Some SDK and mixed
+   * layouts still mark Checkbox and similar controls as "no", which disagrees with
+   * the system tree, so those control types stay in the handoff candidates.
    */
   private isNodeAccessibilitySelectable(prop: InternalAccessibilityProperty | undefined, nodeType: string): boolean {
     const level = this.readAccessibilityLevel(prop);

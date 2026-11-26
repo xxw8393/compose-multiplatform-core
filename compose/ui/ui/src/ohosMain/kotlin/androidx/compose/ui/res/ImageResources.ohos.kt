@@ -209,12 +209,12 @@ internal val EmptyEncodedBytes = ByteArray(0)
 /**
  * OHOS Resource Image Loading Strategy ([painterResource] / [loadImageBitmap] , etc.).
  *
- * Resource bytes usually come from [OhosAssetReader]（rawfile Compose Multiplatform `ResourceReader` Host-side usage alignment.
+ * Resource bytes usually come from [OhosAssetReader], matching the host-side rawfile `ResourceReader`.
  */
 object OhosImageLoadConfig {
     /**
-     * If true, bitmap takes precedence. `Image.makeFromEncoded` + [toComposeImageBitmapNoCopy]，Avoid reprinting the whole picture `toBitmap()` CPU copy;
-     * Fall back when decoding fails [ByteArray.decodeToImageBitmap]。
+     * When true, import encoded bytes with `Image.makeFromEncoded` and [toComposeImageBitmapNoCopy],
+     * skipping the full `toBitmap()` copy. If that decode fails, fall back to [ByteArray.decodeToImageBitmap].
      */
     var useSkiaEncodedNoCopy: Boolean = true
 
@@ -243,13 +243,13 @@ object OhosImageLoadConfig {
 
     /**
      * Controls CMP Composable auto layout-target (no explicit [targetWidthPx]/[targetHeightPx]):
-     * - **false (default)** If true, decode **once** at layout/draw size. Header size is used for measure
+     * - **true:** decode **once** at the layout or draw size. Header size is used for measure
      *   only. Non-layout callers (e.g. [Canvas.drawImage]) seed a single decode target from
      *   SkiaBackedCanvas via GpuImageBitmapDrawGate.notifyBeforeNoCopyDraw (dst size when larger
      *   than the 1×1 placeholder, else capped [autoTargetIntrinsicCapPx]). Image(bitmap) waits for
      *   layout only — prepareToDraw must not seed a capped size ahead of the layout consumer.
-     * - **false:** skip auto layout-target; decode the **full encoded intrinsic** as soon as the
-     *   session is ready (earlier first frame, higher memory).
+     * - **false (default):** skip the auto layout target and decode the **full encoded intrinsic**
+     *   as soon as the session is ready (earlier first frame, higher memory).
      *
      * Explicit targets still follow [enableTargetSizeDecodeExperimental]. Imperative external-loader
      * APIs ([loadImageBitmapWithNativeDma], non-Composable [loadImageBitmap], …) never read this flag.

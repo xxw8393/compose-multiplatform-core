@@ -6,7 +6,7 @@ package androidx.compose.runtime
 
 import androidx.compose.runtime.platform.SynchronizedObject
 import androidx.compose.runtime.platform.makeSynchronizedObject
-//region eazytec exposemakeSynchronizedObject
+//region eazytec makeSynchronizedObject
 public class Lock @PublishedApi internal constructor(
     @PublishedApi internal val impl: SynchronizedObject
 )

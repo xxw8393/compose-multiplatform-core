@@ -37,7 +37,7 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 /**
- * Create a ComposeArkUIViewController containing Compose UI components for accessing the Hongmeng ArkUI view system
+ * Creates a ComposeArkUIViewController that hosts Compose UI in the HarmonyOS ArkUI view system.
  *
  * @return [ArkUIViewController] of [napi_value]
  * @author gavinbaoliu
@@ -50,7 +50,7 @@ fun ComposeArkUIViewController(
 ): napi_value = ComposeArkUIViewController(env, configure = {}, content = content)
 
 /**
- * Create a ComposeArkUIViewController containing Compose UI components for accessing the Hongmeng ArkUI view system
+ * Creates a ComposeArkUIViewController that hosts Compose UI in the HarmonyOS ArkUI view system.
  *
  * @return [ArkUIViewController] of [napi_value]
  */

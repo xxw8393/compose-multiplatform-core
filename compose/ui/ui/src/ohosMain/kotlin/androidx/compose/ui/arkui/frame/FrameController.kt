@@ -46,8 +46,9 @@ internal class FrameController(
     }
 
     /**
-     * and [OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID] Alignment:
-     * First pack auto id as "whole page main surface," deferred unregister policy and embedding `Compose_n` Distinction.
+     * Matches [OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID].
+     * The first auto-generated id is the whole-page main surface. Its deferred unregister
+     * policy differs from an embedded `Compose_n`.
      */
     private fun isMultiInstance(): Boolean {
         return controllerId.startsWith(OhosComposeControllerIdContracts.AUTO_GENERATED_CONTROLLER_ID_PREFIX) && controllerId != OhosComposeControllerIdContracts.AUTO_GENERATED_PRIMARY_SURFACE_CONTROLLER_ID
