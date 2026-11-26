@@ -14,9 +14,11 @@ import androidx.compose.ui.arkui.ArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
+import androidx.compose.ui.napi.JsFunction
 import androidx.compose.ui.napi.asBoolean
 import androidx.compose.ui.napi.asInt
 import androidx.compose.ui.napi.asJsObject
+import androidx.compose.ui.napi.jsFunction
 import androidx.compose.ui.platform.Context
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.DefaultLifecycleObserver
@@ -33,6 +35,10 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ok
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_valuetype
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_valueVar
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_call_function
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_coerce_to_string
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_named_property
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_typeof
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 /**
  * Set whether the layout of the application's main window or sub-window is immersive layout (HarmonyOS implementation)
@@ -59,6 +65,96 @@ fun setWindowLayoutFullScreen(context: Context, isLayoutFullScreen: Boolean) {
         if (status != napi_ok) {
             val errMsg = clearNapiException()
             kLog.e("Window: setWindowLayoutFullScreen - NAPI call failed: $errMsg")
+            return@memScoped
+        }
+
+        var onSuccess: JsFunction<Unit, Unit>? = null
+        var onFailure: JsFunction<Unit, Unit>? = null
+        fun disposeCallbacks() {
+            onSuccess?.dispose()
+            onFailure?.dispose()
+        }
+        try {
+            onSuccess = jsFunction<Unit, Unit> {
+                try {
+                    // Read the current state after completion, including every active Compose host.
+                    WindowChromeChangeNotifier.notifyChanged()
+                } finally {
+                    disposeCallbacks()
+                }
+            }
+            onFailure = JsFunction<Unit, Unit> { callbackContext ->
+                try {
+                    val reason = windowLayoutFailureReason(callbackContext.arguments.getOrNull(0))
+                    kLog.w("Window: setWindowLayoutFullScreen - asynchronous request failed: $reason")
+                } finally {
+                    disposeCallbacks()
+                }
+            }
+            val promise = result.value.asJsObject()
+            val callbackStatus = napi_call_function(
+                JsEnv.env(),
+                promise.jsValue,
+                promise["then"],
+                2UL,
+                arrayOf(onSuccess?.jsValue, onFailure?.jsValue).toCValues(),
+                result.ptr
+            )
+            if (callbackStatus != napi_ok) {
+                val errMsg = clearNapiException()
+                disposeCallbacks()
+                kLog.e("Window: setWindowLayoutFullScreen - callback registration failed: $errMsg")
+            }
+        } catch (e: Throwable) {
+            clearNapiException()
+            disposeCallbacks()
+            kLog.e("Window: setWindowLayoutFullScreen - callback registration failed: ${e.message}")
+        }
+    }
+}
+
+private fun windowLayoutFailureReason(reason: napi_value?): String {
+    if (reason == null) return "unknown"
+    return memScoped {
+        fun valueType(value: napi_value?): napi_valuetype {
+            val type = alloc<napi_valuetype.Var>()
+            check(napi_typeof(JsEnv.env(), value, type.ptr) == napi_ok)
+            return type.value
+        }
+
+        fun text(value: napi_value?): String? = when (valueType(value)) {
+            napi_valuetype.napi_string -> JsEnv.getValueStringUtf8(value)
+            napi_valuetype.napi_number -> {
+                val result = alloc<napi_valueVar>()
+                check(napi_coerce_to_string(JsEnv.env(), value, result.ptr) == napi_ok)
+                JsEnv.getValueStringUtf8(result.value)
+            }
+            else -> null
+        }
+
+        fun property(name: String): napi_value? {
+            val result = alloc<napi_valueVar>()
+            check(napi_get_named_property(JsEnv.env(), reason, name, result.ptr) == napi_ok)
+            return result.value
+        }
+
+        try {
+            when (valueType(reason)) {
+                napi_valuetype.napi_object -> {
+                    val code = text(property("code")) ?: "unknown"
+                    val message = text(property("message")) ?: "unknown"
+                    "code=$code, message=$message"
+                }
+                napi_valuetype.napi_string, napi_valuetype.napi_number ->
+                    text(reason) ?: "unknown"
+                else -> "unknown"
+            }
+        } catch (_: Throwable) {
+            "unavailable (error while reading rejection reason)"
+        } finally {
+            // Property getters may throw JS exceptions; logging must not leave one pending.
+            val exception = alloc<napi_valueVar>()
+            napi_get_and_clear_last_exception(JsEnv.env(), exception.ptr)
         }
     }
 }
