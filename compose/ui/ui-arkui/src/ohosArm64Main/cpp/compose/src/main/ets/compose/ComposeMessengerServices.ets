@@ -87,7 +87,8 @@ export class ComposeMessengerServices {
     this.dispose();
     ctrl.initMessenger(this.messenger);
     this.messenger.controller = ctrl;
-    // Kotlin onPageShow / The lifecycle side requests a review of the accessibility extension list (see BasicArkUIViewController.onPageShow）
+    // Kotlin onPageShow asks ArkTS to re-read the accessibility extension list.
+    // See BasicArkUIViewController.onPageShow.
     this.messenger.onReceive('compose.ui:Accessibility.requestSync', (_msg: string) => {
       syncAccessibilityEnabledToKotlin(this.messenger, 'kotlinPageShow');
       return '';
@@ -95,7 +96,8 @@ export class ComposeMessengerServices {
     this.messenger.onReceive('compose.ui:Accessibility.notifyPageChanged', (msg: string) => {
       const trimmed = (msg ?? '').trim();
       ComposeLogger.i(TAG, `Messenger received notifyPageChanged: msg=${msg}`);
-      // Full Payload Delivered to AccessibilityStateManager.parsePageNotifyPayload "103" and "103;rf=1000000103"）
+      // AccessibilityStateManager.parsePageNotifyPayload reads the full payload.
+      // Both "103" and "103;rf=1000000103" are valid.
       this.accessibilityStateManager?.dispatchPageUpdateEvent(trimmed.length > 0 ? trimmed : undefined);
       return '';
     });

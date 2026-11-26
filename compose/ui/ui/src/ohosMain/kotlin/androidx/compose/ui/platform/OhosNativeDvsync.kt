@@ -22,18 +22,21 @@ import kotlin.concurrent.Volatile
 /**
  * OHOS Native DVSync (`OH_NativeVSync_DVSyncSwitch`).
  *
- * **Strategy **: Only if [scrollPriorityOrdinal] act as **`MutatePriority.Default.ordinal`**（* *
- * [blockKindOrdinal] act as **`ScrollGesturePerformanceHook.BLOCK_KIND_VELOCITY_FLING`** the switch native。
- * drag (`UserInput`）、accessible `semanticsScrollBy`（`SEMANTICS_ANIMATED`）、`animateScrollBy` Wait for the fling-free label.
- * `Default` **Do not ** open to avoid misuse DVSync。
+ * **Strategy**: turn the native switch on only when [scrollPriorityOrdinal] is
+ * `MutatePriority.Default.ordinal` (currently 0) and [blockKindOrdinal] is
+ * `ScrollGesturePerformanceHook.BLOCK_KIND_VELOCITY_FLING`.
+ * Drag (`UserInput`), accessibility `semanticsScrollBy` (`SEMANTICS_ANIMATED`),
+ * `animateScrollBy`, and other `Default` scrolls without the fling tag stay off.
  *
- * **minimum API**：`OH_NativeVSync_DVSyncSwitch` Document initial version **14**; see `docs/docs/engineering/capi-native-vsync-h.md`。
+ * **Minimum API**: `OH_NativeVSync_DVSyncSwitch` starts at version 14.
+ * See `docs/docs/engineering/capi-native-vsync-h.md`.
  *
- * **Logging**：When [LOG_NATIVE_DVSYNC] is `true`, lifecycle and skip reasons go to [kLog] (tag `OhosNativeDvsync:`).
+ * **Logging**: When [LOG_NATIVE_DVSYNC] is `true`, lifecycle and skip reasons go to [kLog] (tag `OhosNativeDvsync:`).
  * Set to `false` for release builds where string literals should be dropped (DCE-friendly).
  *
- * **Skia Native DVSync is invalid**： [NATIVE_DVSYNC_ENABLED] act as `false` The entire path no-op (release available) DCE）。
- * C++/NAPI Reserved for future retest;Fusion path is not used`render == null`）。
+ * **Skia Native DVSync is retired**: when [NATIVE_DVSYNC_ENABLED] is `false`,
+ * the whole path is a no-op and a release build can drop it.
+ * The C++/NAPI entry stays for a later retest. Fusion does not use it (`render == null`).
  */
 @OptIn(ExperimentalForeignApi::class)
 internal object OhosNativeDvsync {

@@ -19,7 +19,7 @@ package androidx.compose.ui.input.pointer
 
 private data class OhosCursor(val id: String) : PointerIcon
 
-// TODO("API supplement; possible reference in the futureimport pointer from '@ohos.multimodalInput.pointer'）
+// TODO: add the pointer API. A later change may use `import pointer from '@ohos.multimodalInput.pointer'`.
 internal actual val pointerIconDefault: PointerIcon = OhosCursor("default")
 internal actual val pointerIconCrosshair: PointerIcon = OhosCursor("crosshair")
 internal actual val pointerIconText: PointerIcon = OhosCursor("text")

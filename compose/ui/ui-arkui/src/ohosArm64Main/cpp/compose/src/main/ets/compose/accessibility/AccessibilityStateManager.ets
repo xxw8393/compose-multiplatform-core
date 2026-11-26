@@ -21,7 +21,8 @@ import ComposeLogger from '../logger/ComposeLogger';
 
 const TAG = "A11yStateManager"
 const MESSAGE_SET_ENABLED = "compose.ui:Accessibility.setEnabled"
-/** Tail debounce: Kotlin stable scan may trigger onNavigationStable (different findInitialFocusCandidate ids) multiple times for the same round of navigation, merged into one native requestFocus。 */
+/** Tail debounce: one navigation can fire onNavigationStable several times.
+ * Merge those findInitialFocusCandidate ids into one requestFocus. */
 const PAGE_UPDATE_DEBOUNCE_MS = 160
 
 /** and Kotlin [ComposeSceneMediator] notifyPageChanged consistent rf offset */
@@ -34,7 +35,7 @@ interface PageNotifyPayload {
   skipAccessibilityFocusClear: boolean
 }
 
-/** Agreed with Kotlin:enabled;extensionCount;source;screenReader;animationReduce;touchMode;seniorMode。 */
+/** Payload agreed with Kotlin: enabled;extensionCount;source;screenReader;animationReduce;touchMode;seniorMode. */
 function buildSetEnabledPayload(
   enabled: boolean,
   extensionCount: number,
@@ -48,7 +49,7 @@ function buildSetEnabledPayload(
 }
 
 /**
- * analysis Kotlin [COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED] The load.
+ * Parse the payload of Kotlin COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED.
  */
 function parsePageNotifyPayload(raw: string): PageNotifyPayload | undefined {
   const trimmed = (raw ?? "").trim()
@@ -80,7 +81,7 @@ function parsePageNotifyPayload(raw: string): PageNotifyPayload | undefined {
 }
 
 /**
- * Synchronize current accessibility enable status to Kotlin Mediator（compose.ui:Accessibility.setEnabled）。
+ * Send the current accessibility enabled state to the Kotlin Mediator (compose.ui:Accessibility.setEnabled).
  */
 export function syncAccessibilityEnabledToKotlin(
   messenger: Messenger,
@@ -326,9 +327,10 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   }
 
   /**
-   * sen a native page refresh event to that system (pageUpdate）。
-   * Called from Kotlin onNavigationStable via Messenger; the same round of navigation may have multiple payloads in succession, which is performed only once after tail debounce.
-   * @param payload Kotlin String sent: pure virtual id or `virtual;rf=hostId`（see [parsePageNotifyPayload]）。
+   * Send a page refresh event (pageUpdate) to the system.
+   * Kotlin calls this from onNavigationStable through Messenger. One navigation may send
+   * several payloads; tail debounce keeps only the last one.
+   * @param payload string from Kotlin: a virtual id, or `virtual;rf=hostId`. See parsePageNotifyPayload.
    */
   dispatchPageUpdateEvent(payload?: string): void {
     this.pendingPageUpdatePayload = payload
@@ -416,7 +418,7 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
 
       if (requestFocusElementId > 0) {
         // Suppress double focus: Skip if immediate requestFocus has sent a request to the same node within 500 ms.
-        // Scene: hover hits native node → immediate requestFocus; same frame Kotlin also sends pageUpdate，
+        // A hover on a native node sends requestFocus at once. The same frame, Kotlin also sends pageUpdate.
         // debounce: after flushPageUpdateEvent, sending the same id again reads the screen twice (cursor shakes).
         const nowMs = Date.now()
         const recentDuplicate =

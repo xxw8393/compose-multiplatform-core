@@ -37,8 +37,9 @@ internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_CUSTOM = "CustomFrameNode"
 internal const val ARKUI_ACCESSIBILITY_COMPONENT_TYPE_UNKNOWN = "Unknown"
 
 /**
- * Matches the in-repo Flutter OHOS bridge `OhosAccessibilityBridge::FlutterSetElementInfoOperationActions`
- * common 分支一致（CLICK → `"点击动作"`），作 [SemanticsActions.OnClick] 无 label 时的回退。
+ * Same fallback as the common branch of the in-repo Flutter OHOS bridge
+ * `OhosAccessibilityBridge::FlutterSetElementInfoOperationActions`.
+ * When [SemanticsActions.OnClick] has no label, CLICK uses the description below.
  */
 internal const val ARKUI_ACCESSIBILITY_DEFAULT_CLICK_ACTION_DESCRIPTION = "点击动作"
 

@@ -72,7 +72,7 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
   /* Get the render backend selected at build time; returns "skia" or "fusion-renderer". */
   getRenderBackend(): string
 
-  /* Get render backend for build time selection id：0=skia，1=fusion-renderer */
+  /* Build-time render backend id: 0 is skia, 1 is fusion-renderer. */
   getRenderBackendId(): number
 
   /* Find the Compose accessibility node id at (x, y), in pixels. */
