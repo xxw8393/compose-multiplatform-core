@@ -20,9 +20,10 @@ package androidx.compose.ui.napi
 import kotlinx.atomicfu.atomic
 
 /**
- * Used to hold a reference to an object and can be invoked when not needed [dispose] Function releases reference to
+ * Holds a reference that [dispose] releases.
  *
- * This class is designed for the interaction between Kotlin and Hongmeng JS. Since Hongmeng cannot always recycle JS objects in time, it is necessary to actively disconnect JS's reference to Kotlin object in some cases
+ * Used where Kotlin meets HarmonyOS JS. JS objects are not always collected promptly,
+ * so some paths must drop the JS reference to the Kotlin object explicitly.
  *
  * @author gavinbaoliu
  * @since 2024/11/25

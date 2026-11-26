@@ -231,7 +231,8 @@ internal class SemanticsOwnerListenerImpl(
         val existingBeforeAppend = mediatorsInInstance?.toList() ?: emptyList()
 
         if (!repairing && accessibilitySessionEnabled) {
-            // Before attaching a Dialog/Popup, write down the barrier-free virtual id of the current top-level Mediator for rollback after the overlay is closed (the stack supports nested layers).
+            // Before a Dialog or Popup attaches, record the top Mediator's accessibility virtual id.
+            // Restore it when the overlay closes. The stack allows nested layers.
             val allMediators = AccessibilityMediatorsByInstance.values.flatten().toList()
             if (allMediators.isNotEmpty()) {
                 val topId = allMediators.asReversed()
@@ -559,7 +560,8 @@ internal class SemanticsOwnerListenerImpl(
             CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
         /**
-         * and [ClearFocusedFocusAccessibilityNode] Consistency: priority is given to the top Mediator that still holds the unobstructed focus id。
+         * Matches [ClearFocusedFocusAccessibilityNode]: prefer the top Mediator
+         * that still holds the accessibility focus id.
          * 
          * Multi-instance optimization: If none of the instances holds focus, the default value is returned to the value corresponding to "Master Mediator."
          */

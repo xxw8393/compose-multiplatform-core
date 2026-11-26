@@ -98,20 +98,21 @@ interface InternalUIContext {
 }
 
 /**
- * General switch for debug output related to accessibility hit/ handoff (CompositeA 11yHitDebug, handoff, hitTest, etc. in this file). ComposeA11yHitDebug
- * - implemented as `console.info`，not directly import `@ohos.hilog`；On HarmonyOS generally forwarded by runtime to HiLog。
- * - Set to false to turn off the above output once;`ComposeA11y Search Error` still walked `console.error`，Not affected by this.
+ * Master switch for accessibility hit and handoff debug logs in this file (`ComposeA11yHitDebug`).
+ * Logs use `console.info` and do not import `@ohos.hilog`. HarmonyOS forwards that call to HiLog.
+ * Set to false to silence those logs. `ComposeA11y Search Error` still uses `console.error` and stays on.
  */
 const COMPOSE_A11Y_HIT_DEBUG_ENABLED = false;
 
 /**
  * True: Turns on the "Handoff" logic for Compose accessibility hit tests to native ArkUI nodes.
  * Suitable for Compose and native ArkUI mixed "sandwich" layout.
- * False: only supports barrier-free exploration of Compose internal nodes, and does not penetrate to the underlying native nodes.
+ * False: accessibility exploration stays inside Compose nodes and does not pass through to native nodes below.
  */
 const COMPOSE_A11Y_ENABLE_HYBRID_HANDOFF = false;
 
-/** Single unobstructed hover hit debugging: FrameNode vs. hover point coordinates (upper limit on log entries to avoid overshooting; effective only when COMPOSE_A11Y_HIT_DEBUG_ENABLED is true) */
+/** Debug one accessibility hover hit: FrameNode against the hover point.
+ * Log volume is capped. Effective only when COMPOSE_A11Y_HIT_DEBUG_ENABLED is true. */
 const COMPOSE_A11Y_HIT_DEBUG_MAX_LINES = 800;
 
 function composeA11yHitConsoleInfo(message: string): void {
@@ -802,7 +803,8 @@ export struct SkiaRenderCompose {
   }
 
   /**
-   * Barrier-free hits: interactive components take precedence over containers such as Row/Column; the same file breaks the tie by area, depth and suborder.
+   * Accessibility hits: interactive components take precedence over Row/Column.
+   * Ties in the same file use area, then depth, then child order.
    * When the same focusId has multiple duplicate roots, a better one is reserved.
    */
   private pickBestAccessibilityCandidate(candidates: NativeHitCandidate[]): NativeHitCandidate | undefined {
@@ -1028,7 +1030,7 @@ export struct SkiaRenderCompose {
     }
 
     // Child nodes participate in hits first (avoid a parent blocking a child when accessibilityGroup is included).
-    // Leaves without position/size may still have only barrier-free bounds and cannot be advanced;
+    // Leaves without position or size may still have only accessibility bounds, so they cannot be advanced;
     // in that case, fall back to accessibilityGroup.
     const hitRect = this.frameNodeWindowHitRect(ifn);
     const inside = hitRect !== null && this.rectContainsPoint(hitRect, targetX, targetY);
@@ -1099,14 +1101,14 @@ export struct SkiaRenderCompose {
     return prop.accessibilityGroup === true;
   }
 
-  /** false：The entire subtree does not participate in unobstructed hits (no-hide-descendants） */
+  /** false: the whole subtree is excluded from accessibility hits (no-hide-descendants). */
   private isAccessibilitySubtreeVisible(prop: InternalAccessibilityProperty | undefined): boolean {
     const level = this.readAccessibilityLevel(prop);
     return level !== 'no-hide-descendants';
   }
 
   /**
-   * Whether the current node can be hit as an independent obstacle free target.
+   * Whether this node can be an accessibility hit on its own.
    * accessibilityLevel Default penetration when no; but interactive controls such as Checkbox under some SDK/mix-up will still be marked as no，
    * Inconsistent with the system accessibility tree, it is still allowed to participate in handoff candidates for typical control types.
    */

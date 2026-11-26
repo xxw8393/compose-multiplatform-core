@@ -100,8 +100,8 @@ import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_SEARCH_MODE_PREFETCH_PREDECESSO
 import platform.arkui.ARKUI_ACCESSIBILITY_NATIVE_SEARCH_MODE_PREFETCH_SIBLINGS
 
 /**
- * Consistent with 0abbe66: transition time [AccessibilityMediator.createNodeInfo] When failing, you must still use the placeholder element to walk. NDK，
- * Otherwise, the whole paragraph is blank [OH_ArkUI_SendAccessibilityAsyncEvent]。
+ * Same rule as 0abbe66: if [AccessibilityMediator.createNodeInfo] fails during a transition,
+ * still send the placeholder element. Otherwise [OH_ArkUI_SendAccessibilityAsyncEvent] is skipped.
  */
 private fun isStructuralAccessibilityBroadcast(eventType: platform.arkui.ArkUI_AccessibilityEventType): Boolean {
     return eventType == ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_OPEN ||
@@ -111,9 +111,11 @@ private fun isStructuralAccessibilityBroadcast(eventType: platform.arkui.ArkUI_A
 }
 
 /**
- * [sendEvent] placeholder [ArkUIAccessibilityElementInfo] without [AccessibilityMediator.createNodeInfo] Time still needs to be filled CAPI
- * [setAccessibilityLevel] / [setHitTestBehavior]，and [SemanticsNode.populateArkUIAccessibilityElementInfo] centre
- * sandwich The penetration strategy is consistent, avoiding that only real nodes can penetrate and placeholder nodes default to barrier-free hits.
+ * A placeholder [ArkUIAccessibilityElementInfo] passed to [sendEvent] without
+ * [AccessibilityMediator.createNodeInfo] still needs CAPI [setAccessibilityLevel] and
+ * [setHitTestBehavior], matching [SemanticsNode.populateArkUIAccessibilityElementInfo].
+ * Real nodes and placeholders use the same hit-test penetration,
+ * so a placeholder is not an accessibility hit by default.
  */
 private fun ArkUIAccessibilityElementInfo.applySyntheticA11yHitAttrs(
     accessibilityLevel: String = "no",
@@ -124,9 +126,10 @@ private fun ArkUIAccessibilityElementInfo.applySyntheticA11yHitAttrs(
 }
 
 /**
- * Common "semantic virtualId + millisecond time anchor" sentinel in barrier-free bridge (inactive: id is [UNSET] or atMs==0），
- * facilitate [AccessibilityMediator.requestIdentityRefresh]、[clearStaleLocalAccessibilityFocusForInactiveEmbed] and other unified [clear]，
- * Avoid multiple pairs `private var … = -1` / `0L` Scattered duplicate assignments.
+ * Sentinel used on the accessibility bridge: a semantics virtual id plus a millisecond timestamp.
+ * Inactive when the id is [UNSET] or atMs == 0.
+ * [AccessibilityMediator.requestIdentityRefresh] and [clearStaleLocalAccessibilityFocusForInactiveEmbed]
+ * share [clear], so the `… = -1` / `0L` pairs are not assigned in several places.
  */
 private class A11yVirtualIdMillisAnchor {
     var virtualId: Int = UNSET
@@ -142,7 +145,7 @@ private class A11yVirtualIdMillisAnchor {
         atMs = timeMs
     }
 
-    /** Consistent with historical judgment: time anchor written (before dt comparison). */
+    /** True once the timestamp is written. Used before a dt comparison. Matches the historical check. */
     fun hasTimestampAnchor(): Boolean = atMs > 0L
 
     companion object {
@@ -151,7 +154,7 @@ private class A11yVirtualIdMillisAnchor {
 }
 
 /**
- * OHOS XComponent Barrier-free bridging
+ * OHOS XComponent accessibility bridge.
  */
 internal class AccessibilityMediator(
     internal val semanticsOwner: SemanticsOwner,
@@ -172,15 +175,18 @@ internal class AccessibilityMediator(
     private val harmonyApiVersion: Int by lazy { androidx_compose_ui_arkui_utils_getHarmonyApiVersion() }
 
     /**
-     * API 24+ Slider：rangeInfo Separation from accessibilityText, synchronous override, atomic node export;
-     * Adjust the value and announce it TEXT_UPDATE(16)+setRangeInfo，Not ELEMENT_INFO_CHANGE. API ≤23 Maintain historical behavior.
+     * API 24+ Slider: rangeInfo stays separate from accessibilityText.
+     * Overrides stay in sync, and the node is exported together.
+     * A value change is announced with TEXT_UPDATE (16) plus setRangeInfo, not ELEMENT_INFO_CHANGE.
+     * API 23 and below keep the previous behavior.
      */
     private val useApi24SliderRangeInfoPath: Boolean
         get() = harmonyApiVersion >= COMPOSE_A11Y_SLIDER_RANGE_INFO_PATH_MIN_API
 
     /**
-     * API 22 and below: only when hide focusable=false Not enough, exploration may still hit level=yes / hitTest=Block。
-     * API 23+ Maintain historical focusable-only to avoid conflict with trade-offs such as mixed row/penetration at that time.
+     * API 22 and below: focusable=false is not enough while the node is hidden.
+     * Exploration can still hit level=yes / hitTest=Block.
+     * API 23+ keeps focusable-only, so it does not fight the mixed-layout and hit-test choices from that version.
      */
     private val suppressHideFromAccessibilityExplorationHit: Boolean
         get() = harmonyApiVersion < COMPOSE_A11Y_HIDE_FROM_A11Y_EXPLORATION_SUPPRESS_MIN_API
@@ -232,8 +238,9 @@ internal class AccessibilityMediator(
      * Inspect latch: allow FindById/FindText/FindNext structure dump without Full a11y session
      * (no focus events / sync). UI Viewer / hidumper need this while system a11y is OFF.
      *
-     * Default By [accessibilityInspectLatchUnattended] Pre-open to avoid "ArkTS soft-off created earlier than Mediator
-     * And the system will not be issued when a11y OFF Find*"cause the latch will never open, UI Viewer can't read the tree.
+     * Opened by default via [accessibilityInspectLatchUnattended]. If ArkTS soft-off happens before the
+     * Mediator exists and the system sends no Find* while accessibility is off, the latch never opens
+     * and UI Viewer cannot read the tree.
      */
     @Volatile
     private var structureQueryEnabled = accessibilityInspectLatchUnattended
@@ -277,8 +284,11 @@ internal class AccessibilityMediator(
     private var sortedNodesPool: List<SemanticsNodeWithAdjustedBounds>? = null
     private var sortedNodesPoolRootId: Int = Int.MIN_VALUE
     /**
-     * Same source/invalidation contract as [sortedNodesPool], but keeps bound ExportTree placeholders
-     * (non-focusable still count) for [shouldHandoffForBoundExportTree] to detect a native subtree between two visually adjacent focusable nodes.
+     * Same source and invalidation contract as [sortedNodesPool], but bound ExportTree placeholders stay
+     * (a non-focusable slot still counts). [shouldHandoffForBoundExportTree] uses that to see whether a
+     * native subtree sits between two focusable nodes that are adjacent on screen.
+     * Drop this cache when the main sequence is rebuilt or cleared
+     * (`sortedNodesPool = null`). See [getNodesInVisualOrder].
      */
     private var sortedNodesPoolWithBoundSlots: List<SemanticsNodeWithAdjustedBounds>? = null
     private var sortedNodesPoolWithBoundSlotsRootId: Int = Int.MIN_VALUE
@@ -304,8 +314,8 @@ internal class AccessibilityMediator(
     /** Focus recovery task after rotation (including double pulse), cancel and restart for each rotation to prevent the old Pulse 2 from overwriting the new focus during multiple rapid rotations. */
     private var rotationFocusJob: kotlinx.coroutines.Job? = null
     /**
-     * General Focus Lock:[focusLockUntilMs] Inside, the system to the [focusLockTargetId] GAIN requests from the node are intercepted.
-     * Set while rotating to cover the entire double pulse recovery window (~1500ms); automatically expires after the time expires without manual clearing.
+     * Focus lock: until [focusLockUntilMs], a GAIN for any node other than [focusLockTargetId] is rejected.
+     * Set on rotation for the whole double-pulse recovery window (~1500ms). It expires on its own.
      */
     private var focusLockTargetId: Int = -1
     private var focusLockUntilMs: Long = 0L
@@ -317,91 +327,116 @@ internal class AccessibilityMediator(
     private var windowOffset: IntOffset = IntOffset.Zero
 
     /**
-     * Sticky Bounds Mechanism: Cache the last valid (>1px) adjustedBounds。
-     * When LazyGrid is in a two-finger rolling race (valid when FOCUSED is issued and 0x0 when ArkUI checks back after 8ms),
-     * in [STICKY_FOCUS_BOUNDS_GRACE_MS] Window to prevent ArkUI from triggering a built-in DFS restore (→ Title）。
-     * Grace period after the [findNearestVisibleAlternativeInTree] In the next frame checkForSemanticsChanges to take over.
+     * Sticky bounds: cache the last valid (>1px) adjustedBounds of the focused node.
+     * A two-finger LazyGrid scroll can race: bounds are valid when FOCUSED is sent,
+     * then 0x0 when ArkUI reads them about 8ms later.
+     * Inside [STICKY_FOCUS_BOUNDS_GRACE_MS], return the cached rect so ArkUI does not DFS-restore focus to the title.
+     * After that window, [findNearestVisibleAlternativeInTree] takes over on the next checkForSemanticsChanges frame.
      */
     private var stickyFocusBounds: androidx.compose.ui.geometry.Rect? = null
     private var stickyFocusBoundsId: Int = -1
     private var stickyFocusBoundsCachedAtMs: Long = 0L
-    /** Record the id/time of the last time the current focus was CLEAR, which is used to identify the ArkUI error in returning the next focus to the top title. */
+    /** Id and time of the last CLEAR of the current focus.
+     * Detects ArkUI sending the next focus back to the top title. */
     private var lastClearedFocusedIdForSequentialTraversal: Int = -1
     private var lastClearedFocusedAtMs: Long = 0L
-    /** Record id/time of last Secondary CLEAR not in current focus (host may clear neighbors before reassigning GAIN）。 */
+    /** Id and time of the last CLEAR that was not the current focus.
+     * The host may clear a neighbor before the next GAIN. */
     private var lastAuxiliaryClearedIdForSequentialTraversal: Int = -1
     private var lastAuxiliaryClearedAtMs: Long = 0L
-    /** The last explicit user action (click/hold) target is used to distinguish "user active cut-out" from "sequential navigation error jump out". */
+    /** Last explicit user-action target (click or long-press).
+     * Separates an intentional move from a bad sequential jump. */
     private var lastExplicitUserActionTargetId: Int = -1
     private var lastExplicitUserActionAtMs: Long = 0L
     /** The timestamp of the last override that occurred. */
     private var lastGainOverrideAtMs: Long = 0L
-    /** Internal effective id of last override to; used to advance in an internal sequence for consecutive overrides to avoid skipping items. */
+    /** Effective id from the last override. Later overrides step one item in that order instead of skipping. */
     private var lastGainOverrideEffectiveId: Int = -1
     /**
-     * arbitrarily [requestFocusId] The next most recent successful semantic root sent to the host [PAGE_CONTENT_UPDATE] Time;
-     * use for [checkForSemanticsChanges] null Branches, block, follow [requestIdentityRefresh] repeating 32+2048（1.log ~692ms）。
+     * Time of the latest semantics-root [PAGE_CONTENT_UPDATE] sent to the host for any [requestFocusId].
+     * The null branch of [checkForSemanticsChanges] drops the duplicate 32+2048
+     * that follows [requestIdentityRefresh] (1.log ~692ms).
      */
     private var lastRootPageContentUpdateSentAtMs: Long = 0L
-    /** If the host refills the same id GAIN immediately after CLEAR, use one-time token suppression to avoid coexistence of external blue box and Compose green box on UI. */
+    /** If the host replays GAIN for the same id right after CLEAR, drop that one event
+     * so the blue box and the green box are not both shown. */
     private var lastHostClearActionElementId: Int = -1
     /**
-     * [requestIdentityRefresh] After this frame Initial [suppressStaleRegainAfterClear] swallowed GAIN virtualId；
-     * The host may have made reading/focusing attempts on several nodes (including title). If the Initial lightweight path is reissued to ** the same ** candidate,
-     * [ACCESSIBILITY_FOCUSED] Easy to overlap. Use sets instead of single ids: Multiple rounds of CLEAR/GAIN will overwrite records causing candidates to misalign with single ids.
+     * GAIN virtual ids swallowed by [suppressStaleRegainAfterClear] after [requestIdentityRefresh]
+     * and before this frame's Initial pass.
+     * The host may already have spoken or focused some of them, including the title.
+     * Sending [ACCESSIBILITY_FOCUSED] again
+     * for that same candidate on the lightweight Initial path speaks it twice.
+     * A set is required: later CLEAR/GAIN rounds overwrite a single id, so the candidate would no longer match.
      */
     private val hostStaleRegainSuppressedIdsThisRefresh: MutableSet<Int> = linkedSetOf()
     /**
-     * [COMPOSE_A11Y_SUPPRESS_HOST_GAIN_REPLAY_MS_AFTER_STALE_SUPPRESS]：[suppressStaleRegainAfterClear] Under the condition of "true clarity and current focus"
-     * Set anchor; after clearing CLEAR token, host may still send the same id GAIN within hundreds of ms (1.log second pass title), and continue to swallow when there is no new CLEAR token in window.
+     * [COMPOSE_A11Y_SUPPRESS_HOST_GAIN_REPLAY_MS_AFTER_STALE_SUPPRESS]:
+     * [suppressStaleRegainAfterClear] sets this anchor
+     * only when the current focus was really cleared. After the host drops the CLEAR token it may still send the same
+     * id as GAIN within a few hundred milliseconds (second title pass in 1.log).
+     * Swallow those while this window is open and no new CLEAR token exists.
      */
     private val staleRegainReplayGuard = A11yVirtualIdMillisAnchor()
     /**
-     * [COMPOSE_A11Y_SUPPRESS_HOST_DUPLICATE_GAIN_SAME_REQUESTED_ID_MS]：After the host GAIN sends FOCUSED in the whole path, it sends anchor again to the same request id;
-     * independent of [staleRegainReplayGuard] Whether it has been erected (replay anchor may not be erected).
+     * [COMPOSE_A11Y_SUPPRESS_HOST_DUPLICATE_GAIN_SAME_REQUESTED_ID_MS]:
+     * after a host GAIN has sent FOCUSED on the full path,
+     * this anchors a later dispatch of the same requested id. It does not require [staleRegainReplayGuard] to be set.
      */
     private val hostExecutedGainBroadcastDedup = A11yVirtualIdMillisAnchor()
-    /** overlay Focus anchor point just restored to parent page after closing, used to resist host fallback in short window Back。 */
+    /** Focus id just restored on the parent page after an overlay closed.
+     * For a short window, reject a host fallback to Back. */
     private var lastOverlayDismissRestoredFocusId: Int = -1
     private var lastOverlayDismissRestoredAtMs: Long = 0L
-    /** The time of the last overlay restore guard correction GAIN; used for "continuous storm renewable, exit as soon as possible after silence". */
+    /** Time of the last GAIN correction from the overlay restore guard.
+     * A continuing burst can renew the window; once quiet, leave it. */
     private var lastOverlayDismissGuardOverrideAtMs: Long = 0L
-    /** Last reissue to host 2048(requestFocus) Time; decoupled from FOCUSED/32768 to avoid throttling when the host is still parked at Back and the click is corrected to the anchor point. */
+    /** Time of the last 2048 (requestFocus) resent to the host. Kept apart from FOCUSED and 32768
+     * so a throttle does not leave the host on Back while the click is moved to the anchor. */
     private var lastOverlayDismissPageContentReanchorSentAtMs: Long = 0L
-    /** overlay restore guard One-time click protection token issued after GAIN correction. */
+    /** One-shot click guard issued by the overlay restore guard after it corrects a GAIN. */
     private var pendingOverlayDismissGuardClickRequestedId: Int = -1
     private var pendingOverlayDismissGuardClickAnchorId: Int = -1
-    /** page show One-time gain protection after recovery: prevent the host from automatically falling back to the first time Back。 */
+    /** One-shot GAIN guard after page-show recovery. Stops the host falling back to Back on the first pass. */
     private var pendingPageShowGainGuardAnchorId: Int = -1
     private var pendingPageShowGainGuardAtMs: Long = 0L
-    /** pageShow No focus recovery, record an automatic focus id, used to ignore the subsequent passive CLEAR。 */
+    /** When page show has no focus to restore, record the id that was focused automatically.
+     * A later passive CLEAR of that id is ignored. */
     private var pendingPageShowAutoFocusedIdForClearSuppress: Int = -1
     private var pendingPageShowAwaitingAutoFocusSeed: Boolean = false
-    /** The ACCESSIBILITY_FOCUSED node that was successfully sent to the host last time is used for global de-duplication of the same node's repeated broadcast. */
+    /** Last ACCESSIBILITY_FOCUSED node successfully sent to the host.
+     * Used to drop a repeated announcement of that same node. */
     private var lastSentAccessibilityFocusedEventId: Int = -1
-    /** Absolute physical timestamp (ms) of the most recent successful ACCESSIBILITY_FOCUSED Open-mouth Broadcast event sent to the host, used for robust deduplication within 2500 ms. */
+    /** Wall-clock time in ms of the last ACCESSIBILITY_FOCUSED announcement sent to the host.
+     * Repeats of that announcement inside 2500 ms are dropped. */
     private var lastSentAccessibilityFocusedEventTimeMs: Long = 0L
-    /** Strongly-typed physical horizontal/vertical screen status after the latest physical screen switching. Used to remove root cause duplication at onOrientationChanged entry and swallow system redundancy confirmation notification. */
+    /** Portrait or landscape after the last physical orientation change.
+     * [onOrientationChanged] drops a duplicate system confirmation of the same value. */
     private var lastPhysicalOrientation: androidx.compose.ui.platform.InterfaceOrientation? = null
 
     /**
-     * and [lastCoalescedAccessibilityFocusedVirtualId] Pairing: Only in [requestIdentityRefresh] Success in the body;
-     * [lastCoalesced*] Updated on successful FOCUSED; set when host CLEAR [pendingAllowOneFocusedAfterHostClearVirtualId]。
-     * [shouldSuppressCoalescedRepeatFocused]：Under the same broadcast key, if the ID is the same as that of FOCUSED issued last time, it is suppressed;
-     * But if the id is equal to the pending (host just for the current node CLEAR), the consumption of pending and release time, so that a new round of CLEAR-> GAIN can still synchronization Kit。
+     * Paired with [lastCoalescedAccessibilityFocusedVirtualId].
+     * Incremented only when [requestIdentityRefresh] succeeds.
+     * [lastCoalesced*] updates when FOCUSED is sent. A host CLEAR sets [pendingAllowOneFocusedAfterHostClearVirtualId].
+     * [shouldSuppressCoalescedRepeatFocused] drops a FOCUSED whose id matches
+     * the last one under the same broadcast key.
+     * If that id equals the pending id (the host just CLEARed the current node), consume pending and allow one event,
+     * so the next CLEAR then GAIN can still sync the host.
      */
     private var accessibilityFocusedBroadcastCoalesceKey: Int = 0
     private var lastCoalescedAccessibilityFocusedVirtualId: Int = -1
     private var lastCoalescedAccessibilityFocusedBroadcastKey: Int = -1
-    /** host [CLEAR_ACCESSIBILITY_FOCUS] Clear off after the current focal, allow the next time id [FOCUSED] Through coalesce (avoid Kit and internal out of sync). */
+    /** After the host [CLEAR_ACCESSIBILITY_FOCUS] clears the current focus, allow the next
+     * [FOCUSED] for that same id through the coalesce filter, so the host and local state stay aligned. */
     private var pendingAllowOneFocusedAfterHostClearVirtualId: Int = -1
     /**
-     * After successfully sending to the host virtualId [ACCESSIBILITY_FOCUSED] Short-term throttle anchor point;
-     * CLEAR after [accessibilityFocusedId] Often-1, only [COMPOSE_A11Y_DEBOUNCE_DUPLICATE_FOCUSED_EVENT] Can't stop the storm (1.log）。
+     * Short throttle anchor for a repeat [ACCESSIBILITY_FOCUSED] of the same virtual id after a successful send.
+     * After CLEAR, [accessibilityFocusedId] is often -1, so [COMPOSE_A11Y_DEBOUNCE_DUPLICATE_FOCUSED_EVENT] alone
+     * does not stop the storm (1.log).
      */
-    /** [COMPOSE_A11Y_THROTTLE_REPEAT_FOCUSED_SAME_ID_MS]：id FOCUSED Short-term throttle anchor. */
+    /** Anchor for [COMPOSE_A11Y_THROTTLE_REPEAT_FOCUSED_SAME_ID_MS], the short same-id FOCUSED throttle. */
     private val throttledAccessibilityFocusedEmit = A11yVirtualIdMillisAnchor()
-    /** [COMPOSE_A11Y_SAME_VIRTUAL_ID_FOCUSED_GLOBAL_COOLDOWN_MS]：Global Same id FOCUSED Cooling Anchor. */
+    /** Anchor for [COMPOSE_A11Y_SAME_VIRTUAL_ID_FOCUSED_GLOBAL_COOLDOWN_MS], the global same-id FOCUSED cooldown. */
     private val globalSameVirtualIdFocusedCooldown = A11yVirtualIdMillisAnchor()
 
     private var tempChildIds = LongArray(16)
@@ -410,13 +445,15 @@ internal class AccessibilityMediator(
     private var _previousSemanticsNodes: Map<Int, SemanticsNodeWithAdjustedBounds>? = null
 
     /**
-     * Semantic id of last transient-only Snackbar inserted frame (with [addedIds] is consistent).
-     * exit [_previousSemanticsNodes] What's in there is alive [SemanticsNode]，unmergedConfig may have been cleared before the key disappeared,
-     * cannot rely solely on [removedSubtreeContainedTransientSnackBarHost]；dismiss use [removedIds] Intersection with this set is sufficient.
+     * Semantics ids from the last frame that inserted a transient-only Snackbar. Same ids as [addedIds].
+     * On dismiss, [_previousSemanticsNodes] still holds the live [SemanticsNode],
+     * but unmergedConfig may already be cleared.
+     * [removedSubtreeContainedTransientSnackBarHost] is not enough. Intersect [removedIds] with this set.
      */
     private val transientSnackBarTrackedSemanticsIds = mutableSetOf<Int>()
 
-    /** and [COMPOSE_A11Y_BOUNDS_DIAG] Match: continuous findNodeById / createNodeInfo when comparing setScreenRect whether change (RECT_CHANGED_AFTER_PREV）。 */
+    /** With [COMPOSE_A11Y_BOUNDS_DIAG]: compare setScreenRect across findNodeById / createNodeInfo.
+     * A change is logged as RECT_CHANGED_AFTER_PREV. */
     private var lastBoundsDiagFocusId: Int = -1
     private var lastBoundsDiagSetScreenRect: androidx.compose.ui.unit.IntRect? = null
     
@@ -528,12 +565,15 @@ internal class AccessibilityMediator(
     // Extension properties for SemanticsNode - accessible in instance methods
     private val SemanticsNode.isEnabled get() = !config.contains(SemanticsProperties.Disabled)
     /**
-     * Geometry/layer sense "Whether the accessibility tree exports this node."
-     * [SemanticsProperties.HideFromAccessibility] **NOT ** Involved here: It should only be in effect for the "service side" such as screen reading/focus.
-     * If incorporated visible=false，with [SemanticsProperties.InvisibleToUser] Confusion leading to DevEco Layout Inspector
-     * Tools that rely on accessible element trees cannot be selected, sublists are [fillChildList] Cut it off.
-     * Hide The screen reading behavior of the [SemanticsNode.isFocusableForAccessibility]、[populateArkUIAccessibilityElementInfo]
-     * Internal focusable (false when hide);API 22 and below set separately level=no、hitTest=None（[suppressHideFromAccessibilityExplorationHit]）。
+     * Whether the accessibility tree exports this node, from geometry and layer only.
+     * [SemanticsProperties.HideFromAccessibility] is not part of this check.
+     * Hide only affects the service side, such as screen reading and focus.
+     * Treating Hide as visible=false would collide with [SemanticsProperties.InvisibleToUser].
+     * DevEco Layout Inspector could not select the node, and [fillChildList] would drop its children.
+     * Screen-reader handling of Hide is in [SemanticsNode.isFocusableForAccessibility] and
+     * [populateArkUIAccessibilityElementInfo]: focusable is false while hidden.
+     * API 22 and below also set level=no and hitTest=None.
+     * See [suppressHideFromAccessibilityExplorationHit].
      */
     private val SemanticsNode.isVisible: Boolean get() {
         if (config.contains(SemanticsProperties.InvisibleToUser)) return false
@@ -1244,9 +1284,11 @@ internal class AccessibilityMediator(
     operator fun contains(elementId: Int): Boolean = getSemanticsNode(elementId) != null
 
     /**
-     * Users or systems through NDK [executeAccessibilityAction] When changing the accessibility focus, cancel the "navigation landing correction" coordination
-     * or else [navigationProtectionJob] still holds [pendingInitialFocusId]，Forcing the focus back from the user's new position in about 1s
-     * The log appears as two virtual ids alternating [findNodeById]（focus).
+     * When the user or the system moves accessibility focus through [executeAccessibilityAction],
+     * cancel the navigation-landing correction.
+     * Otherwise [navigationProtectionJob] still holds [pendingInitialFocusId] and pulls focus
+     * back from the new position within about 1s.
+     * The log then shows two virtual ids alternating in [findNodeById].
      */
     private fun cancelNavigationLandingProtection(reason: String) {
         if (navigationProtectionJob == null && pendingInitialFocusId == -1) return
@@ -1271,9 +1313,11 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Multiple instances/embedded layers that do not send navigation signals to the host: if not cleaned up in the early departure path [accessibilityFocusedId]，
-     * [populateArkUIAccessibilityElementInfo] The old id will still be set `hasAccessibilityFocus=true`（Green box),
-     * Coexists with the host foreground focus (blue box). Only local state is cleared here, no reissue to the host CLEAR/FOCUSED。
+     * Extra instances and embedded layers that do not send navigation to the host.
+     * If [accessibilityFocusedId] stays set on the early return,
+     * [populateArkUIAccessibilityElementInfo] still marks that old id
+     * `hasAccessibilityFocus=true` (green box), next to the host focus (blue box).
+     * This clears local state only. It does not send CLEAR or FOCUSED to the host.
      */
     private fun clearStaleLocalAccessibilityFocusForInactiveEmbed(reason: String) {
         if (accessibilityFocusedId <= 0 &&
@@ -1301,9 +1345,12 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Determine if STICKY focus is still geometrically significant:[adjustedBounds] is 0×0, rolls back the clipping coordinates in the current root container,
-     * and historical [effectiveArkUiScreenRect] Consistent; if both are empty, you can no longer answer ArkUI as "current focus", otherwise the green box is anchored on the empty rectangle,
-     * and with ArkTS [flushPageUpdateEvent] / requestFocus Out of sync, manifested as focus jumping.
+     * Rect used to decide whether sticky focus still has geometry.
+     * When [adjustedBounds] is 0x0, fall back to the clipped rect in the current root.
+     * That matches [effectiveArkUiScreenRect].
+     * If both are empty, do not report this node to ArkUI as the current focus.
+     * The green box would sit on an empty rect and drift from ArkTS [flushPageUpdateEvent]
+     * and requestFocus, so focus jumps.
      */
     private fun SemanticsNodeWithAdjustedBounds.effectiveRectForAccessibilityFocusSticky(): IntRect {
         val adj = adjustedBounds.roundToIntRect()
@@ -1319,7 +1366,8 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * supply [SemanticsOwnerListenerImpl] in multiple [SemanticsOwner] Record/restore accessibility focus before overlay closure.
+     * Lets [SemanticsOwnerListenerImpl] record and restore accessibility focus
+     * before an overlay closes, when more than one [SemanticsOwner] is active.
      */
     internal fun peekAccessibilityFocusVirtualId(): Int = accessibilityFocusedId
 
@@ -1379,13 +1427,16 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * [restoreAccessibilityFocusAfterOverlayDismiss] has been sent to the host 2048/32768/FOCUS_NODE；
-     * After the bullet layer is removed, the host may still send multiple shots to the nodes in front of DFS (such as Back). GAIN；[maybeOverrideGainFocusTargetAfterOverlayDismiss] will
-     * **requested** Correction to anchor point **effective**. If this time inside [accessibilityFocusedId] It is already an anchor point, and then go to "Align Host" to reissue
-     * When the id of the host request is the same as the effective, it may be repeated, so it can be skipped in a short window.
+     * [restoreAccessibilityFocusAfterOverlayDismiss] already sent 2048, 32768, and FOCUS_NODE.
+     * After the popup is removed, the host may still GAIN nodes earlier in DFS order, such as Back.
+     * [maybeOverrideGainFocusTargetAfterOverlayDismiss] corrects requested to the anchor, effective.
+     * If [accessibilityFocusedId] is already that anchor, a later "align with host" send speaks twice
+     * when the host's requested id equals effective. Skip it inside the short window.
      *
-     * when **requested != effective**（Typical: when the host still issues GAIN to Back, effective is already the button before the bullet layer),
-     * only for **2048(requestFocus)** Do short interval throttling;FOCUSED/32768/announce still reissue, avoid "box/read aloud=Back、Double-click anchor point dislocation.
+     * When requested != effective (GAIN still targets Back, effective is the button from before the popup),
+     * throttle only 2048 (requestFocus) for a short interval.
+     * Still send FOCUSED, 32768, and the announcement, so the box and speech do not stay on Back
+     * while a double-click acts on the anchor.
      */
     private fun shouldSuppressRedundantHostReanchorAfterOverlayRestore(
         requestedElementId: Int,
@@ -3090,7 +3141,7 @@ internal class AccessibilityMediator(
     }
 
     /**
-     * Key protection: After the user explicitly performs barrier-free operations (click, long slide, value adjustment, etc.),
+     * Guard: after an explicit accessibility action (click, long-press, scroll, or value change),
      * Not only do we suppress root-level PAGE_CONTENT, but we also explicitly record an "internal focus assignment" that activates the STICKY_FOCUS_BOUNDS protection.
      * thus, even if that bound of the component is instantly changed to 0x0 due to animation/redrawing aft the operation, the findNodeById can still return the cached coordinates to the host, bounds
      * Prevents the host from returning the focus to the top "back" because the coordinates cannot be read.
@@ -4112,7 +4163,8 @@ internal class AccessibilityMediator(
             }
             role == Role.Image -> ARKUI_ACCESSIBILITY_COMPONENT_TYPE_IMAGE
             
-            // Clickable + Text: More consistent with Hongmeng "Text" class, and avoid falling to Button just because OnClick; explicit Role.Button is already in Tier 2
+            // Clickable + Text stays in the HarmonyOS Text class.
+            // OnClick alone must not turn it into a Button. An explicit Role.Button is already Tier 2.
             hasOnClick &&
                 (unmergedConfig.contains(SemanticsProperties.Text) || config.contains(SemanticsProperties.Text)) -> {
                 ARKUI_ACCESSIBILITY_COMPONENT_TYPE_TEXT
@@ -5857,7 +5909,7 @@ internal class AccessibilityMediator(
         return false
     }
 
-    /** Bounds dithering of sub-pixel/animation intermediate frames should not trigger a full page unobstructed refresh. */
+    /** Sub-pixel or in-animation bounds jitter must not refresh the whole accessibility tree. */
     private fun adjustedBoundsMeaningfullyChanged(
         a: androidx.compose.ui.geometry.Rect,
         b: androidx.compose.ui.geometry.Rect,
@@ -6849,7 +6901,7 @@ internal class AccessibilityMediator(
             pendingAllowOneFocusedAfterHostClearVirtualId = -1
         }
         
-        // Since the time gear has been unified, throttle protection is always in effect, removing redundant judgments> 0L
+        // The time tiers are unified, so the throttle always applies and the extra `> 0L` check is gone.
         throttledAccessibilityFocusedEmit.clear()
         globalSameVirtualIdFocusedCooldown.clear()
 
@@ -7014,7 +7066,8 @@ internal class AccessibilityMediator(
         val rotationSavedFocusId = savedFocusId
         
         // Set focus lock: guard the target node in both directions during rotation (CLEAR false success + GAIN block), and refresh the coordinates by Pulse and rebroadcast after expiration.
-        // window length = rotation animation(~300ms) + Barrier-free re-scanning(~200ms) + safety margin(~500ms) ≈ A11Y_TIME_LONG_MS。
+        // Window = rotation (~300ms) + accessibility rescan (~200ms) + margin (~500ms).
+        // That sum is about A11Y_TIME_LONG_MS.
         // The time window expires automatically and does not require manual clearing.
         if (rotationSavedFocusId > 0) {
             focusLockTargetId = rotationSavedFocusId
@@ -7104,7 +7157,7 @@ internal class AccessibilityMediator(
         private const val COMPOSE_A11Y_SEMANTICS_CONTENT_DIFF_DIAG = false
 
         // ---------------------------------------------------------------------------
-        // Barrier-free standard time gear (A11y Time Tiers)
+        // Accessibility time tiers.
         // ---------------------------------------------------------------------------
         /** Precision anti-shake window (48ms)：Corresponding to a time of about 3 frames, minimal anti-shake for semantic tree refresh. */
         private const val A11Y_TIME_DEBOUNCE_MS = 48L
@@ -7314,8 +7367,10 @@ internal class AccessibilityMediator(
         private const val COMPOSE_A11Y_ENSURE_VISIBLE_PREFETCH_LINEAR_NEIGHBOR = false
 
         /**
-         * Auxiliary CLEAR (cleared ≠ current unobstructed focus): only if cleared is in [linearFocusableNodesForNavigation] superior
-         * Index distance ≤ this value will be pre-rolled cleared, to avoid the whole page being rolled by mistake when the host clears the distant id. If it is greater than this value, skip (1.log: 61 and 72 are always separated by 2~4 items).
+         * Extra CLEAR path: the cleared id is not the current accessibility focus.
+         * Prefetch-scroll that id only when its distance in [linearFocusableNodesForNavigation]
+         * is at most this value. A larger gap is skipped so a distant clear does not scroll the page.
+         * Logs show ids 61 and 72 stay 2 to 4 items apart.
          */
         private const val COMPOSE_A11Y_AUXILIARY_CLEAR_PREFETCH_MAX_LINEAR_DISTANCE = 8
 
