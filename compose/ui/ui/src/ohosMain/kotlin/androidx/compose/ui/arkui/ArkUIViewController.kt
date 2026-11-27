@@ -22,9 +22,9 @@ package androidx.compose.ui.arkui
 
 import androidx.annotation.CallSuper
 import androidx.annotation.MainThread
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.annotation.InternalComposeApi
 import androidx.compose.ui.arkui.backhandler.OnBackPressedDispatcher
@@ -172,7 +172,8 @@ sealed interface ArkUIViewController :
     //  * Restricts this controller's lifecycle without overriding the state requested by its host.
     //  *
     //  * Multiple limits can coexist. The most restrictive active limit wins until its handle is
-    //  * disposed. Temporary limits support [Lifecycle.State.CREATED] and [Lifecycle.State.STARTED].
+    //  * disposed. Temporary limits support [Lifecycle.State.CREATED] and
+    // [Lifecycle.State.STARTED].
     //  */
     // @MainThread fun acquireLifecycleLimit(maxState: Lifecycle.State): LifecycleLimitHandle
 }
@@ -550,9 +551,10 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
 
     /**
      * Usually comes from ArkTS `Compose_${n}` or
-     * [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]. The first automatic id
-     * is defined by [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]. Do not rename it,
-     * or it will disagree with [androidx.compose.ui.arkui.frame.FrameController] and the multi-surface accessibility initial-focus heuristic.
+     * [androidx.compose.ui.window.ComposeArkUIViewControllerConfiguration.id]. The first automatic
+     * id is defined by [androidx.compose.ui.arkui.OhosComposeControllerIdContracts]. Do not rename
+     * it, or it will disagree with [androidx.compose.ui.arkui.frame.FrameController] and the
+     * multi-surface accessibility initial-focus heuristic.
      */
     override var id: String = ""
         set(value) {
@@ -733,7 +735,8 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                 if (parts.size == 4 && values.size == 4) {
                     val positionInWindow = Offset(values[0], values[1])
                     val positionOnScreen = Offset(values[2], values[3])
-                    val windowOffset = IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt())
+                    val windowOffset =
+                        IntOffset(positionInWindow.x.toInt(), positionInWindow.y.toInt())
                     foldHostOffsetPx.value = windowOffset
                     if (fusionWindowOffsetPx.value != windowOffset) {
                         fusionWindowOffsetPx.value = windowOffset
@@ -934,12 +937,18 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         }
     }
 
+    internal open fun onRenderRequest() = Unit
+
+    internal fun hasPendingRenderRequest(): Boolean = invalid
+
     override fun invalidate() {
+        onRenderRequest()
         invalid = true
         frameController?.requireFrameCallback("invalidate")
     }
 
     override fun requestSyncRefresh(): Int {
+        onRenderRequest()
         val id = ++syncRefreshId
         invalid = true
         syncInvalid = true
@@ -2368,23 +2377,32 @@ fun _InitJsRenderNodeContext(
     JsRenderNodeBridge.tryInit(env, nodeConstructor, statusModifyConstructor, ratio, fixed)
 }
 
-/** Kotlin to ArkTS: ask Accessibility Kit to re-read the extension list
- * and send `compose.ui:Accessibility.setEnabled` back. */
+/**
+ * Kotlin to ArkTS: ask Accessibility Kit to re-read the extension list and send
+ * `compose.ui:Accessibility.setEnabled` back.
+ */
 internal const val COMPOSE_UI_ACCESSIBILITY_REQUEST_SYNC = "compose.ui:Accessibility.requestSync"
 
-/** ArkTS to Kotlin: the XComponent or Fusion root FrameNode is the ExportTree bind owner.
- * Retry binds that are still waiting. */
+/**
+ * ArkTS to Kotlin: the XComponent or Fusion root FrameNode is the ExportTree bind owner. Retry
+ * binds that are still waiting.
+ */
 internal const val COMPOSE_UI_ACCESSIBILITY_OWNER_FRAME_NODE_READY =
     "compose.ui:Accessibility.ownerFrameNodeReady"
 internal const val COMPOSE_UI_ACCESSIBILITY_NOTIFY_PAGE_CHANGED =
     "compose.ui:Accessibility.notifyPageChanged"
 
-/** ArkTS to Kotlin: clear focus before the clipboard-read permission dialog,
- * so the IME does not stick after that dialog. */
+/**
+ * ArkTS to Kotlin: clear focus before the clipboard-read permission dialog, so the IME does not
+ * stick after that dialog.
+ */
 internal const val COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION =
     "compose.ui:Ime.proactiveClearFocusBeforePasteboardPermission"
 
-/** ArkTS payload: legacy `true`/`false`, or the newer `enabled;extensionCount;source` (source such as appear or foreground). */
+/**
+ * ArkTS payload: legacy `true`/`false`, or the newer `enabled;extensionCount;source` (source such
+ * as appear or foreground).
+ */
 internal data class AccessibilityEnabledPayload(
     val enabled: Boolean,
     val extensionCount: Int,

@@ -49,8 +49,8 @@ export default class EntryAbility extends UIAbility {
   onWindowStageCreate(windowStage: window.WindowStage): void {
     hilog.info(0x0001, TAG, 'EntryAbility onWindowStageCreate');
     try {
-      windowStage.loadContent('pages/Index');
-      hilog.info(0x0001, TAG, 'EntryAbility loadContent pages/Index requested');
+      windowStage.loadContent('pages/TestPage');
+      hilog.info(0x0001, TAG, 'EntryAbility loadContent pages/TestPage requested');
     } catch (e) {
       hilog.error(0x0001, TAG, `EntryAbility loadContent failed: ${e}`);
       throw new Error(String(e));

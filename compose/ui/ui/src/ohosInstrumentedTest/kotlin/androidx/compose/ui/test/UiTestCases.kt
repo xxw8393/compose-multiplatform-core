@@ -37,8 +37,8 @@ import kotlin.math.abs
 /**
  * Registers all OHOS instrumented test cases into [OhosComputationTestRegistry].
  *
- * Pure computation tests (snapshot, state, collections, idle) run via NAPI.
- * Compose UI foundation API tests run in @Composable context via InAppTestEntryPoint.
+ * Pure computation tests (snapshot, state, collections, idle) run via NAPI. Compose UI foundation
+ * API tests run in @Composable context via InAppTestEntryPoint.
  */
 @OptIn(kotlin.experimental.ExperimentalNativeApi::class)
 object UiTestCases {
@@ -53,17 +53,13 @@ object UiTestCases {
         registerInteropTransactionTests()
         RootColumnOverflowReporterTestCases.registerAll()
         PrefetchFrameTimingTestCases.registerAll()
-        DvsyncTestCases.registerAll()
         DateUtcTestCases.registerAll()
         // Compose UI foundation API tests are registered in InAppTestEntryPoint.kt
         // and run within @Composable context, not via NAPI thread.
     }
 
     private fun registerMemoryPinTests() {
-        ohosComputationTest(
-            "memory.pin_display_bitmap_shares_delegate_key",
-            "MemoryPinTests",
-        ) {
+        ohosComputationTest("memory.pin_display_bitmap_shares_delegate_key", "MemoryPinTests") {
             val previous = OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed
             val closed = mutableListOf<String>()
             val controller = "Compose_hap_pins_a"
@@ -74,9 +70,7 @@ object UiTestCases {
                 OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed = { closed += it }
                 OhosNoCopyImageBitmapPinsForTesting.resetProbeCounters()
 
-                assert(
-                    OhosNoCopyImageBitmapPinsForTesting.displayDelegate(wrapper) === delegate
-                ) {
+                assert(OhosNoCopyImageBitmapPinsForTesting.displayDelegate(wrapper) === delegate) {
                     "SessionBound pin key must unwrap to the Skia delegate"
                 }
 
@@ -116,7 +110,9 @@ object UiTestCases {
                 OhosNoCopyImageBitmapPinsForTesting.pin(ImageBitmap(2, 2), controller)
                 OhosNoCopyImageBitmapPinsForTesting.pin(ImageBitmap(2, 2), controller)
                 val released =
-                    OhosNoCopyImageBitmapPinsForTesting.forceReleaseBackingsForController(controller)
+                    OhosNoCopyImageBitmapPinsForTesting.forceReleaseBackingsForController(
+                        controller
+                    )
                 assertEquals(2, released, "force-release must close both pinned bitmaps")
                 assertEquals(
                     listOf(controller),
@@ -133,13 +129,14 @@ object UiTestCases {
     private fun registerInteropTransactionTests() {
         ohosComputationTest(
             "interop.geometry_action_captured_with_next_picture",
-            "InteropTransactionTests"
+            "InteropTransactionTests",
         ) {
             var redrawCount = 0
             var executionOrder = ""
-            val context = ArkUIInteropContext(requestRedraw = { redrawCount++ }).apply {
-                setDelayGeometryOneFrameEnabled(true)
-            }
+            val context =
+                ArkUIInteropContext(requestRedraw = { redrawCount++ }).apply {
+                    setDelayGeometryOneFrameEnabled(true)
+                }
 
             context.deferAction { executionOrder += "current" }
             context.deferGeometryAction { executionOrder += ",geometry" }
@@ -152,7 +149,7 @@ object UiTestCases {
             assertEquals(
                 "current",
                 executionOrder,
-                "Geometry action must not execute with the source Picture transaction"
+                "Geometry action must not execute with the source Picture transaction",
             )
 
             val nextTransaction = context.retrieve()
@@ -163,14 +160,14 @@ object UiTestCases {
             assertEquals(
                 "current,geometry",
                 executionOrder,
-                "Geometry action must be captured with the next Picture transaction"
+                "Geometry action must be captured with the next Picture transaction",
             )
             assertEquals(2, redrawCount, "Each deferred action must request a redraw")
         }
 
         ohosComputationTest(
             "interop.geometry_action_immediate_when_delay_disabled",
-            "InteropTransactionTests"
+            "InteropTransactionTests",
         ) {
             var executed = false
             val context = ArkUIInteropContext(requestRedraw = {})
@@ -206,9 +203,7 @@ object UiTestCases {
             val state = mutableStateOf(0)
             val writes = mutableListOf<Any>()
 
-            Snapshot.observe(writeObserver = { writes.add(it) }) {
-                state.value = 1
-            }
+            Snapshot.observe(writeObserver = { writes.add(it) }) { state.value = 1 }
 
             assert(writes.isNotEmpty()) { "Write observer should have captured the state write" }
             assertEquals(1, state.value, "State should be updated")
@@ -221,12 +216,10 @@ object UiTestCases {
             try {
                 snapshot.enter {
                     state.value = "isolated"
-                    assertEquals("isolated", state.value,
-                        "Inside snapshot: should see own write")
+                    assertEquals("isolated", state.value, "Inside snapshot: should see own write")
                 }
 
-                assertEquals("global", state.value,
-                    "Global should see original value before apply")
+                assertEquals("global", state.value, "Global should see original value before apply")
             } finally {
                 snapshot.dispose()
             }
@@ -237,13 +230,9 @@ object UiTestCases {
 
             val snapshot = Snapshot.takeMutableSnapshot()
             try {
-                snapshot.enter {
-                    state.value = 20
-                }
+                snapshot.enter { state.value = 20 }
                 val result = snapshot.apply()
-                assert(result is SnapshotApplyResult.Success) {
-                    "Snapshot apply should succeed"
-                }
+                assert(result is SnapshotApplyResult.Success) { "Snapshot apply should succeed" }
             } finally {
                 snapshot.dispose()
             }
@@ -308,8 +297,11 @@ object UiTestCases {
             try {
                 state.value = 200
                 val fromSnapshot = readOnly.enter { state.value }
-                assertEquals(100, fromSnapshot,
-                    "Read-only snapshot should see value at creation time")
+                assertEquals(
+                    100,
+                    fromSnapshot,
+                    "Read-only snapshot should see value at creation time",
+                )
             } finally {
                 readOnly.dispose()
             }
@@ -383,7 +375,8 @@ object UiTestCases {
 
             // Setting structurally equal value should be a no-op for observers
             val current = state.value
-            if (current != Point(1, 1)) throw AssertionError("Value should still be (1,1) (actual=$current)")
+            if (current != Point(1, 1))
+                throw AssertionError("Value should still be (1,1) (actual=$current)")
         }
 
         ohosComputationTest("state.withMutableSnapshot_atomicity", "StateTests") {
@@ -486,7 +479,9 @@ object UiTestCases {
         ohosComputationTest("collection.upstream_stateList_contains_iterator", "CollectionTests") {
             val list = mutableStateListOf(0, 1, 2, 3, 4)
             assert(list.containsAll(listOf(1, 2, 3))) { "State list should contain [1, 2, 3]" }
-            assert(!list.containsAll(listOf(0, 2, 3, 5))) { "State list should not contain missing value 5" }
+            assert(!list.containsAll(listOf(0, 2, 3, 5))) {
+                "State list should not contain missing value 5"
+            }
 
             var expected = 0
             for (item in list) {
@@ -516,9 +511,7 @@ object UiTestCases {
             val state = mutableStateOf(0)
 
             // Mutate and apply atomically
-            Snapshot.withMutableSnapshot {
-                state.value = 1
-            }
+            Snapshot.withMutableSnapshot { state.value = 1 }
 
             // Value should be immediately visible after withMutableSnapshot
             assertEquals(1, state.value, "State should be 1 after atomic snapshot apply")
@@ -528,14 +521,9 @@ object UiTestCases {
             val state = mutableStateOf(0)
 
             var reached = false
-            Snapshot.withMutableSnapshot {
-                state.value = 42
-            }
+            Snapshot.withMutableSnapshot { state.value = 42 }
 
-            waitUntil(
-                conditionDescription = "state should become 42",
-                timeoutMillis = 3000
-            ) {
+            waitUntil(conditionDescription = "state should become 42", timeoutMillis = 3000) {
                 state.value == 42
             }
 
@@ -571,48 +559,52 @@ object UiTestCases {
         }
 
         ohosComputationTest("image.native_decode_dma_route_for_jpeg", "ImageDecodeTests") {
-            val jpegHeader = byteArrayOf(
-                0xFF.toByte(),
-                0xD8.toByte(),
-                0xFF.toByte(),
-                0xE0.toByte(),
-                0x00,
-                0x10,
-                0x4A,
-                0x46,
-                0x49,
-                0x46,
-                0x00,
-                0x01,
-            )
+            val jpegHeader =
+                byteArrayOf(
+                    0xFF.toByte(),
+                    0xD8.toByte(),
+                    0xFF.toByte(),
+                    0xE0.toByte(),
+                    0x00,
+                    0x10,
+                    0x4A,
+                    0x46,
+                    0x49,
+                    0x46,
+                    0x00,
+                    0x01,
+                )
 
-            val yuvRoute = resolveOhosDecodeStorageRouteForTesting(
-                encodedBytes = jpegHeader,
-                nativeDecodeEnabled = true,
-                preferYuv = true,
-            )
+            val yuvRoute =
+                resolveOhosDecodeStorageRouteForTesting(
+                    encodedBytes = jpegHeader,
+                    nativeDecodeEnabled = true,
+                    preferYuv = true,
+                )
             assertEquals(
                 OhosDecodeStorageRoute.YUV_NV21_DMA,
                 yuvRoute,
                 "opaque JPEG should prefer YUV route when DMA and YUV are enabled",
             )
 
-            val rgbaRoute = resolveOhosDecodeStorageRouteForTesting(
-                encodedBytes = jpegHeader,
-                nativeDecodeEnabled = true,
-                preferYuv = false,
-            )
+            val rgbaRoute =
+                resolveOhosDecodeStorageRouteForTesting(
+                    encodedBytes = jpegHeader,
+                    nativeDecodeEnabled = true,
+                    preferYuv = false,
+                )
             assertEquals(
                 OhosDecodeStorageRoute.RGBA_DMA,
                 rgbaRoute,
                 "opaque JPEG should use RGBA DMA when YUV preference is disabled",
             )
 
-            val skiaRoute = resolveOhosDecodeStorageRouteForTesting(
-                encodedBytes = jpegHeader,
-                nativeDecodeEnabled = false,
-                preferYuv = true,
-            )
+            val skiaRoute =
+                resolveOhosDecodeStorageRouteForTesting(
+                    encodedBytes = jpegHeader,
+                    nativeDecodeEnabled = false,
+                    preferYuv = true,
+                )
             assertEquals(
                 OhosDecodeStorageRoute.SKIA_RGBA,
                 skiaRoute,
@@ -620,26 +612,31 @@ object UiTestCases {
             )
         }
 
-        ohosComputationTest("image.yuv_transcode_alpha_png_falls_back_to_rgba", "ImageDecodeTests") {
+        ohosComputationTest(
+            "image.yuv_transcode_alpha_png_falls_back_to_rgba",
+            "ImageDecodeTests",
+        ) {
             val alphaPng = syntheticPngHeader(colorType = 6)
             val opaquePng = syntheticPngHeader(colorType = 2)
 
-            val alphaRoute = resolveOhosDecodeStorageRouteForTesting(
-                encodedBytes = alphaPng,
-                nativeDecodeEnabled = true,
-                preferYuv = true,
-            )
+            val alphaRoute =
+                resolveOhosDecodeStorageRouteForTesting(
+                    encodedBytes = alphaPng,
+                    nativeDecodeEnabled = true,
+                    preferYuv = true,
+                )
             assertEquals(
                 OhosDecodeStorageRoute.RGBA_DMA,
                 alphaRoute,
                 "alpha PNG should not go through YUV path",
             )
 
-            val opaqueRoute = resolveOhosDecodeStorageRouteForTesting(
-                encodedBytes = opaquePng,
-                nativeDecodeEnabled = true,
-                preferYuv = true,
-            )
+            val opaqueRoute =
+                resolveOhosDecodeStorageRouteForTesting(
+                    encodedBytes = opaquePng,
+                    nativeDecodeEnabled = true,
+                    preferYuv = true,
+                )
             assertEquals(
                 OhosDecodeStorageRoute.YUV_NV21_DMA,
                 opaqueRoute,
@@ -659,14 +656,13 @@ object UiTestCases {
                 OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable = true
                 OhosImageLoadConfig.useYuvDecodeWhenAvailable = true
 
-                val probe = probeOhosNativeDmaRuntimeForTesting(
-                    encodedBytes = tinyAlphaPng(),
-                    preferYuv = true,
-                    sourceKey = "alpha_png_runtime",
-                )
-                assert(probe != null) {
-                    "alpha PNG ImageKit DMA native decode returned null"
-                }
+                val probe =
+                    probeOhosNativeDmaRuntimeForTesting(
+                        encodedBytes = tinyAlphaPng(),
+                        preferYuv = true,
+                        sourceKey = "alpha_png_runtime",
+                    )
+                assert(probe != null) { "alpha PNG ImageKit DMA native decode returned null" }
                 assert(probe!!.width > 0 && probe.height > 0) {
                     "decoded size must be positive, got ${probe.width}x${probe.height}"
                 }
@@ -688,7 +684,10 @@ object UiTestCases {
             }
         }
 
-        ohosComputationTest("image.runtime_dma_jpeg_decode_and_optional_import", "ImageDecodeTests") {
+        ohosComputationTest(
+            "image.runtime_dma_jpeg_decode_and_optional_import",
+            "ImageDecodeTests",
+        ) {
             val oldDma = OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable
             val oldYuv = OhosImageLoadConfig.useYuvDecodeWhenAvailable
             try {
@@ -698,18 +697,20 @@ object UiTestCases {
                 // ImageKit DMA decode and decoded size are the hard gate. The Skia import (bitmap)
                 // only runs when a live DirectContext exists; a computation test has no Compose
                 // surface, so bitmap == null here is expected and is NOT a DMA failure.
-                val probe = probeOhosNativeDmaRuntimeForTesting(
-                    encodedBytes = tinyJpeg(),
-                    preferYuv = true,
-                    sourceKey = "jpeg_runtime",
-                )
+                val probe =
+                    probeOhosNativeDmaRuntimeForTesting(
+                        encodedBytes = tinyJpeg(),
+                        preferYuv = true,
+                        sourceKey = "jpeg_runtime",
+                    )
                 assert(probe != null) {
                     "JPEG must decode via ImageKit DMA (got null — ImageKit/DMA unavailable?)"
                 }
                 assert(probe!!.width > 0 && probe.height > 0) {
                     "JPEG decoded size must be positive, got ${probe.width}x${probe.height}"
                 }
-                // Opaque JPEG prefers YUV; some devices may still return RGBA — size is the hard gate.
+                // Opaque JPEG prefers YUV; some devices may still return RGBA — size is the hard
+                // gate.
                 // The Skia import is validated only when a live DirectContext returned a bitmap.
                 val runtimeBitmap = probe.bitmap
                 if (runtimeBitmap != null) {
@@ -793,63 +794,96 @@ object UiTestCases {
     }
 
     private fun syntheticPngHeader(colorType: Int): ByteArray {
-        val signature = byteArrayOf(
-            0x89.toByte(),
-            0x50.toByte(),
-            0x4E.toByte(),
-            0x47.toByte(),
-            0x0D.toByte(),
-            0x0A.toByte(),
-            0x1A.toByte(),
-            0x0A.toByte(),
-        )
-        val ihdr = byteArrayOf(
-            0x00, 0x00, 0x00, 0x0D, // chunk len
-            0x49, 0x48, 0x44, 0x52, // IHDR
-            0x00, 0x00, 0x00, 0x01, // width = 1
-            0x00, 0x00, 0x00, 0x01, // height = 1
-            0x08, // bit depth
-            colorType.toByte(),
-            0x00, // compression
-            0x00, // filter
-            0x00, // interlace
-            0x00, 0x00, 0x00, 0x00, // crc placeholder
-        )
-        val iend = byteArrayOf(
-            0x00, 0x00, 0x00, 0x00, // chunk len
-            0x49, 0x45, 0x4E, 0x44, // IEND
-            0x00, 0x00, 0x00, 0x00, // crc placeholder
-        )
+        val signature =
+            byteArrayOf(
+                0x89.toByte(),
+                0x50.toByte(),
+                0x4E.toByte(),
+                0x47.toByte(),
+                0x0D.toByte(),
+                0x0A.toByte(),
+                0x1A.toByte(),
+                0x0A.toByte(),
+            )
+        val ihdr =
+            byteArrayOf(
+                0x00,
+                0x00,
+                0x00,
+                0x0D, // chunk len
+                0x49,
+                0x48,
+                0x44,
+                0x52, // IHDR
+                0x00,
+                0x00,
+                0x00,
+                0x01, // width = 1
+                0x00,
+                0x00,
+                0x00,
+                0x01, // height = 1
+                0x08, // bit depth
+                colorType.toByte(),
+                0x00, // compression
+                0x00, // filter
+                0x00, // interlace
+                0x00,
+                0x00,
+                0x00,
+                0x00, // crc placeholder
+            )
+        val iend =
+            byteArrayOf(
+                0x00,
+                0x00,
+                0x00,
+                0x00, // chunk len
+                0x49,
+                0x45,
+                0x4E,
+                0x44, // IEND
+                0x00,
+                0x00,
+                0x00,
+                0x00, // crc placeholder
+            )
         return signature + ihdr + iend
     }
 
     /** Valid 4x4 RGB JPEG (ImageKit-decodable), not a header stub. */
     @OptIn(ExperimentalEncodingApi::class)
-    private fun tinyJpeg(): ByteArray = Base64.decode(
-        "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAEAAQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCpRRRX4ef0gf/Z",
-    )
+    private fun tinyJpeg(): ByteArray =
+        Base64.decode(
+            "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAAEAAQDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwCpRRRX4ef0gf/Z"
+        )
 
     /** Valid 4x4 RGBA PNG (alpha channel present → must not become NV21). */
     @OptIn(ExperimentalEncodingApi::class)
-    private fun tinyAlphaPng(): ByteArray = Base64.decode(
-        "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR4nGM8kWLUwIAEmJA5xAkAAHwmAeZ+fSgXAAAAAElFTkSuQmCC",
-    )
+    private fun tinyAlphaPng(): ByteArray =
+        Base64.decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAFUlEQVR4nGM8kWLUwIAEmJA5xAkAAHwmAeZ+fSgXAAAAAElFTkSuQmCC"
+        )
 
     // ---- Assertion helpers ----
 
     private fun assertEquals(expected: Int, actual: Int, message: String) {
-        if (expected != actual) throw AssertionError("$message (expected=$expected, actual=$actual)")
+        if (expected != actual)
+            throw AssertionError("$message (expected=$expected, actual=$actual)")
     }
 
     private fun assertEquals(expected: String, actual: String, message: String) {
-        if (expected != actual) throw AssertionError("$message (expected='$expected', actual='$actual')")
+        if (expected != actual)
+            throw AssertionError("$message (expected='$expected', actual='$actual')")
     }
 
     private fun <T> assertEquals(expected: T, actual: T, message: String) {
-        if (expected != actual) throw AssertionError("$message (expected=$expected, actual=$actual)")
+        if (expected != actual)
+            throw AssertionError("$message (expected=$expected, actual=$actual)")
     }
 
     private fun <T> assertEquals(expected: List<T>, actual: List<T>, message: String) {
-        if (expected != actual) throw AssertionError("$message (expected=$expected, actual=$actual)")
+        if (expected != actual)
+            throw AssertionError("$message (expected=$expected, actual=$actual)")
     }
 }

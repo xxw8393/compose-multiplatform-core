@@ -30,7 +30,7 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 @OptIn(ExperimentalForeignApi::class)
 internal class FusionRendererSurfaceLifecycleHandler(
     private val container: ComposeArkUIViewContainer,
-    private val context: FusionRendererContext
+    private val context: FusionRendererContext,
 ) : SurfaceLifecycleHandler {
     private var surfaceTeardownComplete = false
     private var contentBoundMediator: ComposeSceneMediator? = null
@@ -70,14 +70,17 @@ internal class FusionRendererSurfaceLifecycleHandler(
         if (!pendingSurfaceChange) return
         pendingSurfaceChange = false
         if (surfaceWidth > 0 && surfaceHeight > 0) {
-            kLog.d("FusionRendererSurfaceLifecycleHandler applyPendingSurfaceChange ${surfaceWidth}x$surfaceHeight")
+            kLog.d(
+                "FusionRendererSurfaceLifecycleHandler applyPendingSurfaceChange ${surfaceWidth}x$surfaceHeight"
+            )
             applySurfaceChanged(surfaceWidth, surfaceHeight)
         }
     }
 
     override fun syncAfterDensityConfigurationChange(): IntSize? {
         syncFusionRendererDensityAfterConfigurationChange(container, surfaceWidth, surfaceHeight)
-        return if (surfaceWidth > 0 && surfaceHeight > 0) IntSize(surfaceWidth, surfaceHeight) else null
+        return if (surfaceWidth > 0 && surfaceHeight > 0) IntSize(surfaceWidth, surfaceHeight)
+        else null
     }
 
     override fun reapplyCachedSurfaceSizeIfNeeded() {
@@ -91,7 +94,9 @@ internal class FusionRendererSurfaceLifecycleHandler(
         container.createMediatorIfNeeded(null)
         val mediator = container.mediator ?: return
         val needsContentBinding = contentBoundMediator !== mediator
-        kLog.d("FusionRendererSurfaceLifecycleHandler applySurfaceChanged ${width}x${height} needsContentBinding=$needsContentBinding")
+        kLog.d(
+            "FusionRendererSurfaceLifecycleHandler applySurfaceChanged ${width}x${height} needsContentBinding=$needsContentBinding"
+        )
         mediator.setSize(width, height)
         if (context.enableCApi) {
             context.resize(width, height)
@@ -126,14 +131,10 @@ internal class FusionRendererSurfaceLifecycleHandler(
             }
         }
 
-        runCatching { container.frameDispatcher.dispose() }
-            .onFailure(::recordFailure)
-        runCatching { container.superOnSurfaceDestroyed() }
-            .onFailure(::recordFailure)
-        runCatching { context.onSurfaceDestroyed() }
-            .onFailure(::recordFailure)
-        runCatching { container.disposeMediator() }
-            .onFailure(::recordFailure)
+        runCatching { container.frameDispatcher.dispose() }.onFailure(::recordFailure)
+        runCatching { container.superOnSurfaceDestroyed() }.onFailure(::recordFailure)
+        runCatching { context.onSurfaceDestroyed() }.onFailure(::recordFailure)
+        runCatching { container.disposeMediator() }.onFailure(::recordFailure)
         surfaceWidth = 0
         surfaceHeight = 0
         failure?.let { throw it }
@@ -142,7 +143,7 @@ internal class FusionRendererSurfaceLifecycleHandler(
 
 internal class FusionRendererFrameDispatcher(
     private val container: ComposeArkUIViewContainer,
-    private val context: FusionRendererContext
+    private val context: FusionRendererContext,
 ) : FrameDispatcher {
     private var targetTimestampMissingLogged = false
     private var hiddenRefreshScope = CoroutineScope(Job() + Dispatchers.Main)
@@ -243,10 +244,12 @@ internal class FusionRendererFrameDispatcher(
     override fun invalidate() {
         if (
             !container.isActive() ||
-            container.surfaceCallbacksClosed ||
-            container.nativeSurfaceHasBeenDestroyed ||
-            container.fusionRendererInvalid
-        ) return
+                container.surfaceCallbacksClosed ||
+                container.nativeSurfaceHasBeenDestroyed
+        )
+            return
+        container.onRenderRequest()
+        if (container.fusionRendererInvalid) return
         container.fusionRendererInvalid = true
         context.frameMgr?.postFrameCallback()
         if (context.frameMgr == null) {
@@ -257,7 +260,10 @@ internal class FusionRendererFrameDispatcher(
     @OptIn(ExperimentalForeignApi::class)
     override fun onFrame(timestamp: Long, targetTimestamp: Long) {
         OhosTrace.traceSync("FusionRendererStrategy:onFrame") {
-            OhosTrace.traceValue("compose:fusion_renderer:render_node_id", context.renderNodeId?.toLong() ?: 0L)
+            OhosTrace.traceValue(
+                "compose:fusion_renderer:render_node_id",
+                context.renderNodeId?.toLong() ?: 0L,
+            )
             val canonicalTimestamp = ChoreographerManager.onVsync(timestamp)
             if (targetTimestamp <= 0L && !targetTimestampMissingLogged) {
                 targetTimestampMissingLogged = true
@@ -308,9 +314,8 @@ internal class FusionRendererFrameDispatcher(
     }
 }
 
-internal class FusionRendererDrawPipeline(
-    private val container: ComposeArkUIViewContainer
-) : DrawPipeline {
+internal class FusionRendererDrawPipeline(private val container: ComposeArkUIViewContainer) :
+    DrawPipeline {
 
     override fun onDraw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long) {
         if (container.surfaceCallbacksClosed || container.nativeSurfaceHasBeenDestroyed) return
@@ -348,15 +353,15 @@ internal class FusionRendererDrawPipeline(
 }
 
 @OptIn(ExperimentalForeignApi::class)
-internal class FusionRendererInputStrategy(
-    private val container: ComposeArkUIViewContainer
-) : InputStrategy {
+internal class FusionRendererInputStrategy(private val container: ComposeArkUIViewContainer) :
+    InputStrategy {
 
     override fun shouldDispatchTouch(): Boolean = container.isActive()
 
     override fun onDispatchTouch(nativeTouchEvent: napi_value): Boolean {
         if (!container.isActive()) return true
-        return container.mediator?.sendPointerEvent(container.requiredEnv, nativeTouchEvent) ?: false
+        return container.mediator?.sendPointerEvent(container.requiredEnv, nativeTouchEvent)
+            ?: false
     }
 
     override fun onDispatchComposeMouse(nativeMouseEvent: napi_value): Boolean {
@@ -383,13 +388,13 @@ internal class FusionRendererInteropContentWrappingDelegate(
         }
     }
 
-    override fun shouldSkipKeyboardShow(): Boolean =
-        !InputMethodManager.hasActiveSession()
+    override fun shouldSkipKeyboardShow(): Boolean = !InputMethodManager.hasActiveSession()
 
     // Reset the stale external IME session, then clear focus so the next tap on the field is a
     // fresh focus-gain that triggers a full startInput restart (the only path that reliably
     // re-summons the keyboard on OHOS after a genuine external close — a show-only re-tap does
-    // not). The caller skips this when focus already moved to a non-text-input (e.g. Tab to Button).
+    // not). The caller skips this when focus already moved to a non-text-input (e.g. Tab to
+    // Button).
     override fun onKeyboardHide(focusManager: ComposeSceneFocusManager) {
         InputMethodManager.invalidateExternalSession()
         focusManager.clearFocus(force = true)
@@ -402,14 +407,16 @@ internal class FusionRendererContentBindingStrategy : ContentBindingStrategy {
         content: @Composable () -> Unit,
     ) = Unit
 
-    override fun onFirstSurfaceChanged(mediator: ComposeSceneMediator, content: @Composable () -> Unit) {
+    override fun onFirstSurfaceChanged(
+        mediator: ComposeSceneMediator,
+        content: @Composable () -> Unit,
+    ) {
         mediator.setContent(content)
     }
 }
 
-internal class FusionRendererMediatorDelegate(
-    private val container: ComposeArkUIViewContainer,
-) : MediatorRenderDelegate {
+internal class FusionRendererMediatorDelegate(private val container: ComposeArkUIViewContainer) :
+    MediatorRenderDelegate {
     override fun setRenderSize(width: Int, height: Int) = Unit
 
     override fun draw(canvas: Canvas?, id: String, timestamp: Long, targetTimestamp: Long) {
@@ -419,8 +426,11 @@ internal class FusionRendererMediatorDelegate(
     }
 
     override fun dispose() = Unit
+
     override fun resetSurface() = Unit
+
     override fun close() = Unit
+
     override fun ensureSurface() = Unit
 }
 
@@ -431,8 +441,11 @@ internal class FusionRendererContextBackendAdapter(
     private val context: FusionRendererContext
         get() = getOrCreateFusionRendererContext(container)!!
 
-    override val enableCApi: Boolean get() = context.enableCApi
-    override val renderNodeId: Int? get() = context.renderNodeId
+    override val enableCApi: Boolean
+        get() = context.enableCApi
+
+    override val renderNodeId: Int?
+        get() = context.renderNodeId
 
     override fun initNode(enableCApi: Boolean, rootContent: napi_value?, frameMgr: napi_value?) =
         context.initNode(enableCApi, rootContent, frameMgr)
