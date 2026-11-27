@@ -305,7 +305,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
 
 Skia 的 invalidate 经现有分发器进入下面的基类方法；同步刷新 requestSyncRefresh 也调用同一 onRenderRequest 钩子。Fusion 在合并重复 invalidate 之前通知，保证请求合并时仍能通知触摸投票控制器。
 
-源码：[ArkUIViewController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/arkui/ArkUIViewController.kt#L944)。
+源码：[ArkUIViewController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/arkui/ArkUIViewController.kt#L941)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-014 -->
 ```kotlin
@@ -316,17 +316,16 @@ Skia 的 invalidate 经现有分发器进入下面的基类方法；同步刷新
     }
 ```
 
-源码：[FusionRendererStrategyImpl.kt](../../compose/ui/ui/src/ohosMain/fusionRenderer/kotlin/androidx/compose/ui/platform/FusionRendererStrategyImpl.kt#L244)。
+源码：[FusionRendererStrategyImpl.kt](../../compose/ui/ui/src/ohosMain/fusionRenderer/kotlin/androidx/compose/ui/platform/FusionRendererStrategyImpl.kt#L243)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-015 -->
 ```kotlin
     override fun invalidate() {
         if (
             !container.isActive() ||
-                container.surfaceCallbacksClosed ||
-                container.nativeSurfaceHasBeenDestroyed
-        )
-            return
+            container.surfaceCallbacksClosed ||
+            container.nativeSurfaceHasBeenDestroyed
+        ) return
         container.onRenderRequest()
         if (container.fusionRendererInvalid) return
         container.fusionRendererInvalid = true
@@ -339,7 +338,7 @@ Skia 的 invalidate 经现有分发器进入下面的基类方法；同步刷新
 
 容器把渲染请求交给触摸投票控制器。VSync 回调本身不作为触摸投票需求。
 
-源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L273)。
+源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L268)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-016 -->
 ```kotlin
@@ -350,16 +349,15 @@ Skia 的 invalidate 经现有分发器进入下面的基类方法；同步刷新
 
 Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。后续渲染需求由当前后端的待绘制标记判断：Fusion 使用 `fusionRendererInvalid`，Skia 使用 `hasPendingRenderRequest()`。动画等待下一帧、快照变化等需要继续绘制的状态，通过场景的 `updateInvalidations()` 调用后端 `invalidate()`，设置这些标记。场景中的普通协程任务不保留触摸票。外部原生 Surface 独立绘制不会自动设置这些 CMP 标记。
 
-源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L277)。
+源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L272)。
 
 ```kotlin
     private fun hasPendingLtpoRenderRequest(): Boolean {
-        val pendingFrame =
-            if (rendererBackendIdExplicitlySet && !frameDispatcher.requiresPostDrawFlush()) {
-                fusionRendererInvalid
-            } else {
-                hasPendingRenderRequest()
-            }
+        val pendingFrame = if (rendererBackendIdExplicitlySet && !frameDispatcher.requiresPostDrawFlush()) {
+            fusionRendererInvalid
+        } else {
+            hasPendingRenderRequest()
+        }
         // Pending backend requests include invalidations from animations awaiting the next frame.
         if (OhosLtpoDiagnostics.TRACE_ENABLED) {
             OhosTrace.traceValue("compose:ltpo:pending_frame", if (pendingFrame) 1L else 0L)
@@ -372,7 +370,7 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
     }
 ```
 
-源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L1122)。
+源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L1115)。
 
 ```kotlin
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
@@ -403,7 +401,7 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
 
 页面或 Surface 隐藏后，先关闭 ArkTS 提交，再清触摸状态和暂停业务输出。顺序可以避免“先清业务 72，短暂露出自动 120，再停止”的中间提交。
 
-源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L295)。
+源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L289)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-017 -->
 ```kotlin

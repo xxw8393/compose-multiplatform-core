@@ -151,8 +151,8 @@ import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.ComposeSceneContext
 import androidx.compose.ui.scene.ComposeSceneLayer
 import androidx.compose.ui.scene.ComposeSceneMediator
-import androidx.compose.ui.scene.PlatformLayersComposeScene
 import androidx.compose.ui.scene.hasInvalidations
+import androidx.compose.ui.scene.PlatformLayersComposeScene
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.intl.Locale
@@ -255,32 +255,26 @@ internal class ComposeArkUIViewContainer(
     private var ltpoSurfaceVisible = true
     private var ltpoDisposed = false
     private val ltpoScope = CoroutineScope(SupervisorJob() + MainDispatcherFactory.getDispatcher())
-    private val touchFrameRateVoteController =
-        OhosTouchFrameRateVoteController(
-            nowMillis = { currentNanoTime() / 1_000_000L },
-            schedule = { delayMillis, callback ->
-                val job =
-                    ltpoScope.launch {
-                        delay(delayMillis)
-                        callback()
-                    }
-                val cancel: () -> Unit = { job.cancel() }
-                cancel
-            },
-            onVoteChanged = { ltpoFrameRateController?.voteTouchFrameRate(it) },
-        )
+    private val touchFrameRateVoteController = OhosTouchFrameRateVoteController(
+        nowMillis = { currentNanoTime() / 1_000_000L },
+        schedule = { delayMillis, callback ->
+            val job = ltpoScope.launch { delay(delayMillis); callback() }
+            val cancel: () -> Unit = { job.cancel() }
+            cancel
+        },
+        onVoteChanged = { ltpoFrameRateController?.voteTouchFrameRate(it) },
+    )
 
     internal override fun onRenderRequest() {
         touchFrameRateVoteController.onRenderRequest()
     }
 
     private fun hasPendingLtpoRenderRequest(): Boolean {
-        val pendingFrame =
-            if (rendererBackendIdExplicitlySet && !frameDispatcher.requiresPostDrawFlush()) {
-                fusionRendererInvalid
-            } else {
-                hasPendingRenderRequest()
-            }
+        val pendingFrame = if (rendererBackendIdExplicitlySet && !frameDispatcher.requiresPostDrawFlush()) {
+            fusionRendererInvalid
+        } else {
+            hasPendingRenderRequest()
+        }
         // Pending backend requests include invalidations from animations awaiting the next frame.
         if (OhosLtpoDiagnostics.TRACE_ENABLED) {
             OhosTrace.traceValue("compose:ltpo:pending_frame", if (pendingFrame) 1L else 0L)
@@ -300,7 +294,6 @@ internal class ComposeArkUIViewContainer(
         businessFrameRateVoteController.setActive(active)
         if (active) ltpoFrameRateController?.setHostActive(true)
     }
-
     private val frameRateSink =
         object : OhosFrameRateSink {
             override fun onTouchActive(active: Boolean) {
@@ -360,8 +353,9 @@ internal class ComposeArkUIViewContainer(
             }
         }
 
-    internal val businessFrameRateVoteController =
-        OhosBusinessFrameRateVoteController(onFrameRateChanged = frameRateSink::onBusinessFrameRate)
+    internal val businessFrameRateVoteController = OhosBusinessFrameRateVoteController(
+        onFrameRateChanged = frameRateSink::onBusinessFrameRate,
+    )
 
     private var onRotationChangedDisposable: (() -> Unit)? = null
     private var onFoldDisplayModeChangedDisposable: (() -> Unit)? = null
@@ -667,8 +661,7 @@ internal class ComposeArkUIViewContainer(
         if (densityChanged || fontWeightScaleChanged || localeChanged) {
             val skiaOwnsResolver = skiaOwnsFontFamilyResolver()
             if (skiaOwnsResolver) {
-                // Weight already bumped epoch via OhosFontWeightScaleBridge; density/locale need
-                // one.
+                // Weight already bumped epoch via OhosFontWeightScaleBridge; density/locale need one.
                 // ProvideSkiaCompositionLocals recreates the shared resolver (coalesced).
                 if (densityChanged || localeChanged) {
                     OhosSkiaDirectContextRegistry.sessionFor(id).bumpTextLayoutRefreshEpoch()
@@ -727,8 +720,8 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is
-     * inactive. chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
+     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is inactive.
+     * chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
      * [onConfigurationUpdate] so [DensityManager]'s cache and [fontWeightScaleState] stay stale.
      */
     private fun resyncFontWeightScaleAfterForegroundIfStale() {
@@ -1337,7 +1330,7 @@ internal class ComposeArkUIViewContainer(
         if (OhosLtpoDiagnostics.LOG_ENABLED) {
             androidx.compose.ui.graphics.kLog.i(
                 "CMP_LTPO initLtpoFrameRateController id=$id",
-                "available=${ltpoFrameRateController != null}",
+                "available=${ltpoFrameRateController != null}"
             )
         }
     }

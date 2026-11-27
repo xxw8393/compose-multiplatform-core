@@ -16,8 +16,8 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 /**
  * Common LTPO bridge for renderer backends that provide ArkTS RenderFrameManager.
  *
- * FusionRenderer already passes RenderFrameManager for render-node frame dispatch. SkiaRenderer
- * passes the same manager only for LTPO frame-rate voting.
+ * FusionRenderer already passes RenderFrameManager for render-node frame dispatch.
+ * SkiaRenderer passes the same manager only for LTPO frame-rate voting.
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class OhosLtpoFrameRateController(private var instance: napi_ref?) {
@@ -33,7 +33,7 @@ internal class OhosLtpoFrameRateController(private var instance: napi_ref?) {
         if (OhosLtpoDiagnostics.LOG_ENABLED) {
             kLog.i(
                 "CMP_LTPO OhosLtpoFrameRateController.voteTranslateVelocity pxPerSecond=$pxPerSecond",
-                "densityScale=$densityScale",
+                "densityScale=$densityScale"
             )
         }
         instance?.call("voteTranslateVelocity", pxPerSecond.nApiValue(), densityScale.nApiValue())

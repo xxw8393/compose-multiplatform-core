@@ -17,10 +17,7 @@ package androidx.compose.ui.platform
 
 internal interface OhosFrameRateSink {
     fun onTouchActive(active: Boolean)
-
     fun onTranslateVelocity(pxPerSecond: Float, densityScale: Float)
-
     fun onAnimateFrameRate(frameRate: Int)
-
     fun onBusinessFrameRate(frameRate: Int)
 }
