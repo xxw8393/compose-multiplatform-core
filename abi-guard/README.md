@@ -45,11 +45,12 @@ markers listed in `OhosPublishedAbi.kt` (`Experimental*`, `Internal*Compose*`,
 
 ## What is checked
 
-1. **Catalog.** `baselines/published/artifacts.txt` lists the 46 published modules.
-   Each non-comment line is `shortName<TAB>gradlePath`. The module's `build.gradle` or
-   `build.gradle.kts` must declare `ohos()`, `ohosArm64`, or `ohosX64`
-   (`ohos()` / `ohosArm64 { }` both match). A module that merely calls `ohos()` elsewhere in
-   the tree is not gated until it is added to this file.
+1. **Catalog drift.** Same idea as compose_multiplatform: `artifacts.txt` must
+   list the same OHOS modules as the settings-derived set (currently the published
+   46). Each line is `shortName<TAB>gradlePath` (`shortName` = last path segment).
+   File order does not need to match `settings.gradle` include order. Deleting or
+   adding a row without matching settings makes `dump` / `check` / `update` fail
+   with exit `1`, e.g. `drifted from settings.gradle OHOS modules (45 vs 46)`.
 2. **Byte compare.** `check` runs `:checkKotlinAbi` once for every catalog module.
    Kotlin Gradle Plugin compares the raw dump with a license-stripped copy of the baseline.
    A mismatch is `DIFF`.
@@ -120,7 +121,7 @@ Extra arguments after the action are passed to `./gradlew`. The script always ad
 | Code | Meaning |
 | --- | --- |
 | 0 | Every module matches and no OHOS fork was found. Banner `result=OK`. |
-| 1 | At least one `DIFF` or `FORK`, or `update` refused to copy because of a fork. Banner `result=FAILED` on `check`. |
+| 1 | Catalog entry drifted (missing from settings / no OHOS / bad shortName), at least one `DIFF` or `FORK`, or `update` refused to copy because of a fork. Banner `result=FAILED` on `check`. |
 | 2 | Usage error, missing dump, or missing baseline file. Banner `result=ENV` on `check`. |
 
 The banner ends with `OHOS_PUBLISHED_ABI_EXIT=<code>` and a totals line:
@@ -140,69 +141,20 @@ Per-module lines are `OK`, `DIFF`, `MISSING`, and `FORK`.
 
 ## Adding or removing a module
 
-1. Confirm the module publishes an OHOS klib and its build script declares `ohos()` or
-   `ohosArm64` / `ohosX64`.
-2. Add or remove one tab-separated line in `baselines/published/artifacts.txt`.
-   `shortName` is the baseline directory name. `gradlePath` is the Gradle project path.
-3. Run `./scripts/ohos-klib-abi.sh update` for a new module, review the `.klib.api` diff,
-   then run `./scripts/ohos-klib-abi.sh check`.
+1. Add `includeProject` + `JetBrainsAndroidXPlugin` + `ohos()` / `ohosArm64` / `ohosX64`
+   (or remove them). Drift is computed from that set.
+2. Update `baselines/published/artifacts.txt` to match (`shortName` = last path segment).
+   `dump` fails until the file is aligned.
+3. Run `./scripts/ohos-klib-abi.sh update`, review the `.klib.api` diff, then `check`.
 
 An intentional public-ABI change uses the same `update` then `check` sequence.
 `update` rewrites every catalog baseline, so review the diff before committing it.
 
 ## Catalog
 
-`artifacts.txt` is the list the script and `OhosPublishedAbi.kt` both read.
-Every module below declares `ohos()`, so the dump contains `ohosArm64` and `ohosX64`.
-Every module except `ui-arkui` also declares `ios()`, so the dump also contains
-`iosArm64` and `iosSimulatorArm64`. `ui-arkui` declares `ohosArm64 { }` and `ohosX64 { }`
-and has no iOS target.
+`artifacts.txt` must stay identical to `expected_catalog()` in `scripts/ohos_klib_abi.py`
+(currently 46 modules). Dump targets:
 
-| shortName | Gradle path | Dump targets |
-| --- | --- | --- |
-| `adaptive` | `:compose:material3:adaptive:adaptive` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `adaptive-layout` | `:compose:material3:adaptive:adaptive-layout` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `adaptive-navigation` | `:compose:material3:adaptive:adaptive-navigation` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `animation` | `:compose:animation:animation` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `animation-core` | `:compose:animation:animation-core` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `animation-graphics` | `:compose:animation:animation-graphics` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `annotation` | `:annotation:annotation` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `collection` | `:collection:collection` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `export` | `:compose:export:export` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `foundation` | `:compose:foundation:foundation` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `foundation-layout` | `:compose:foundation:foundation-layout` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `lifecycle-common` | `:lifecycle:lifecycle-common` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `lifecycle-runtime` | `:lifecycle:lifecycle-runtime` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `lifecycle-runtime-compose` | `:lifecycle:lifecycle-runtime-compose` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `lifecycle-viewmodel` | `:lifecycle:lifecycle-viewmodel` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `lifecycle-viewmodel-compose` | `:lifecycle:lifecycle-viewmodel-compose` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `lifecycle-viewmodel-navigation3` | `:lifecycle:lifecycle-viewmodel-navigation3` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `lifecycle-viewmodel-savedstate` | `:lifecycle:lifecycle-viewmodel-savedstate` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `material` | `:compose:material:material` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `material-navigation` | `:compose:material:material-navigation` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `material-ripple` | `:compose:material:material-ripple` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `material3` | `:compose:material3:material3` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `material3-adaptive-navigation-suite` | `:compose:material3:material3-adaptive-navigation-suite` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `material3-window-size-class` | `:compose:material3:material3-window-size-class` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `navigation-common` | `:navigation:navigation-common` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `navigation-compose` | `:navigation:navigation-compose` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `navigation-runtime` | `:navigation:navigation-runtime` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `navigation3-runtime` | `:navigation3:navigation3-runtime` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `navigation3-ui` | `:navigation3:navigation3-ui` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `navigationevent` | `:navigationevent:navigationevent` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `navigationevent-compose` | `:navigationevent:navigationevent-compose` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `runtime` | `:compose:runtime:runtime` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `runtime-annotation` | `:compose:runtime:runtime-annotation` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `runtime-saveable` | `:compose:runtime:runtime-saveable` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `savedstate` | `:savedstate:savedstate` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `savedstate-compose` | `:savedstate:savedstate-compose` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui` | `:compose:ui:ui` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui-adaptive` | `:compose:ui:ui-adaptive` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui-arkui` | `:compose:ui:ui-arkui` | `ohosArm64`, `ohosX64` |
-| `ui-backhandler` | `:compose:ui:ui-backhandler` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui-geometry` | `:compose:ui:ui-geometry` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui-graphics` | `:compose:ui:ui-graphics` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui-text` | `:compose:ui:ui-text` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui-unit` | `:compose:ui:ui-unit` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `ui-util` | `:compose:ui:ui-util` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
-| `window-core` | `:window:window-core` | `ohosArm64`, `ohosX64`, `iosArm64`, `iosSimulatorArm64` |
+- Modules that declare `ohos()` / both `ohosArm64` and `ohosX64`: `ohosArm64`, `ohosX64`
+- Plus `iosArm64`, `iosSimulatorArm64` when the module also declares `ios()`
+- `ui-arkui` declares `ohosArm64 { }` / `ohosX64 { }` only, so its dump stays OHOS-only

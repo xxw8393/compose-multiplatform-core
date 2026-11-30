@@ -18,12 +18,13 @@
 
 abiValidation for the catalog in abi-guard/baselines/published/artifacts.txt is enabled by the
 JetBrains AndroidX plugin. Gradle produces the dumps and runs checkKotlinAbi; this file validates
-the catalog, rejects ohosArm64/ohosX64 forks, copies baselines and prints the summary.
+the catalog against settings.gradle (same drift rule as compose_multiplatform), rejects
+ohosArm64/ohosX64 forks, copies baselines and prints the summary.
 Dump inputs are ohosArm64, ohosX64 and, when the module declares ios(), iosArm64 and
 iosSimulatorArm64. Modules such as ui-arkui stay OHOS-only. License headers live on the committed
 baselines; checkKotlinAbi compares a stripped copy. Every file under build/kotlin/abi/ is part of
 the baseline.
-Exit codes: 0 match, 1 ABI diff or ohosArm64/ohosX64 fork, 2 missing dump or baseline.
+Exit codes: 0 match, 1 ABI diff or ohosArm64/ohosX64 fork / catalog drift, 2 missing dump or baseline.
 """
 
 import os
@@ -37,16 +38,29 @@ ROOT = Path(__file__).resolve().parent.parent
 ROOT_NAME = "compose-multiplatform-core"
 BASELINE_ROOT = "abi-guard/baselines/published"
 ARTIFACTS = BASELINE_ROOT + "/artifacts.txt"
+SETTINGS = "settings.gradle"
 OHOS_ARM = "ohosArm64"
 OHOS_X64 = "ohosX64"
 
 TARGETS_LINE = re.compile(r"// Targets:\s*\[([^\]]*)]")
 ALIAS_LINE = re.compile(r"// Alias:\s*(\S+)\s*=>\s*\[([^]]*)]")
+INCLUDE_PROJECT_LINE = re.compile(r'includeProject\(\s*"([^"]+)"')
+JETBRAINS_ANDROIDX_PLUGIN = re.compile(r"""id\(['"]JetBrainsAndroidXPlugin['"]\)""")
 # Groovy/Kotlin DSL: ohosArm64() or ohosArm64 { ... }
+OHOS_TARGET_DECLARATION = re.compile(r"\b(ohos|ohosArm64|ohosX64)\s*[({]")
 OHOS_ARM_DECLARATION = re.compile(r"\bohosArm64\s*[({]")
 OHOS_X64_DECLARATION = re.compile(r"\bohosX64\s*[({]")
 OHOS_BOTH_DECLARATION = re.compile(r"\bohos\s*[({]")
 CHECK_FAILED = re.compile(r"> Task (:[\w:-]*):checkKotlinAbi FAILED")
+# Declares OHOS + JetBrainsAndroidXPlugin but is outside the published 46-module gate for now.
+ABI_CATALOG_EXCLUSIONS = frozenset(
+    {
+        ":compose:material3:adaptive:adaptive-navigation3",
+        ":compose:runtime:runtime-retain",
+        ":compose:ui:ui-tooling-preview",
+        ":graphics:graphics-shapes",
+    }
+)
 LICENSE_MARKER = "// Copyright (c) 2026 Huawei Device Co., Ltd."
 LICENSE_HEADER = """// Copyright (c) 2026 Huawei Device Co., Ltd.
 // Licensed under the Apache License, Version 2.0 (the "License");
@@ -72,6 +86,16 @@ def out_root():
 OUT_DIR = out_root() / "build" / "ohos-published-abi"
 
 
+def read_project_build_script(project_path):
+    """Prefer build.gradle.kts, then build.gradle. Shared by catalog drift and Module."""
+    relative = project_path.lstrip(":").replace(":", "/")
+    for name in ("build.gradle.kts", "build.gradle"):
+        build = ROOT / relative / name
+        if build.is_file():
+            return build.read_text(encoding="utf-8")
+    return ""
+
+
 class Module:
     def __init__(self, short_name, project_path):
         self.short_name = short_name
@@ -81,12 +105,7 @@ class Module:
         self.project_dir = ROOT / relative
         self.dump = out_root() / relative / "build/kotlin/abi" / (self.name + ".klib.api")
         self.baseline = "%s/%s/%s.klib.api" % (BASELINE_ROOT, short_name, self.name)
-        script = ""
-        for name in ("build.gradle", "build.gradle.kts"):
-            build = self.project_dir / name
-            if build.is_file():
-                script = build.read_text(encoding="utf-8")
-                break
+        script = read_project_build_script(project_path)
         self.requires_both = bool(
             OHOS_BOTH_DECLARATION.search(script)
             or (OHOS_ARM_DECLARATION.search(script) and OHOS_X64_DECLARATION.search(script))
@@ -99,6 +118,11 @@ class Module:
 def fail(message, code):
     print(message, file=sys.stderr)
     sys.exit(code)
+
+
+def module_short_name(project_path):
+    """Baseline directory name: last Gradle path segment (matches existing published dirs)."""
+    return project_path.rsplit(":", 1)[-1]
 
 
 def read_catalog():
@@ -114,6 +138,66 @@ def read_catalog():
         if len(parts) != 2 or not parts[0] or not parts[1]:
             fail("Invalid artifacts.txt line: '%s'" % line, 1)
         modules.append(Module(parts[0], parts[1]))
+    return modules
+
+
+def included_projects(settings_text):
+    projects = []
+    for line in settings_text.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        match = INCLUDE_PROJECT_LINE.search(stripped)
+        if match:
+            projects.append(match.group(1))
+    return projects
+
+
+def is_catalog_candidate(project_path, script):
+    """OHOS includes that belong in the published ABI gate (settings-derived expected set)."""
+    low = project_path.lower()
+    if "demo" in low or "integration-tests" in low:
+        return False
+    name = project_path.rsplit(":", 1)[-1].lower()
+    if name.endswith("-testing") or name.endswith("-test-utils") or name == "ui-test":
+        return False
+    if project_path in ABI_CATALOG_EXCLUSIONS:
+        return False
+    # JetBrainsAndroidXImplPlugin registers abiValidation; AndroidXPlugin alone is not enough
+    # (e.g. :kruth:kruth declares OHOS but has no internalDumpKotlinAbi).
+    if not JETBRAINS_ANDROIDX_PLUGIN.search(script):
+        return False
+    return bool(OHOS_TARGET_DECLARATION.search(script))
+
+
+def expected_catalog():
+    """settings.gradle includeProject order: JetBrains AndroidX modules that declare OHOS."""
+    expected = []
+    settings = ROOT / SETTINGS
+    text = settings.read_text(encoding="utf-8") if settings.is_file() else ""
+    for path in included_projects(text):
+        script = read_project_build_script(path)
+        if is_catalog_candidate(path, script):
+            expected.append((module_short_name(path), path))
+    return expected
+
+
+def load_modules():
+    """Drift rule like compose_multiplatform: artifacts.txt membership must match expected_catalog().
+
+    Order in artifacts.txt is preserved as authored; only the set of modules is compared.
+    """
+    modules = read_catalog()
+    if not modules:
+        fail("[OHOS-PUBLISHED-ABI-CONFIG] %s lists no modules" % ARTIFACTS, 1)
+    expected = expected_catalog()
+    catalog_pairs = [(module.short_name, module.project_path) for module in modules]
+    if set(catalog_pairs) != set(expected) or len(catalog_pairs) != len(expected):
+        fail(
+            "[OHOS-PUBLISHED-ABI-CONFIG] %s drifted from %s OHOS modules (%d vs %d)."
+            % (ARTIFACTS, SETTINGS, len(modules), len(expected)),
+            1,
+        )
     return modules
 
 
@@ -337,13 +421,7 @@ def main(argv):
     if action not in ("dump", "check", "update"):
         fail("Usage: %s {dump|check|update}" % prog, 2)
 
-    modules = read_catalog()
-    if not modules:
-        fail("[OHOS-PUBLISHED-ABI-CONFIG] %s lists no modules" % ARTIFACTS, 1)
-    for module in modules:
-        if not module.declares_ohos:
-            fail("[OHOS-PUBLISHED-ABI-CONFIG] %s does not declare ohos() / ohosArm64 / ohosX64"
-                 % module.project_path, 1)
+    modules = load_modules()
     exit_file = OUT_DIR / "exit-code"
     if action == "check" and exit_file.exists():
         exit_file.unlink()
