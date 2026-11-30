@@ -1,5 +1,7 @@
 # CMP LTPO 本次优化：新增票源、按需触摸票与撤票仲裁
 
+[English](../en/ltpo-demand-optimization-user-manual.md)
+
 ## 简介
 
 本次优化包括：**恢复业务票；触摸期间及抬手后 100ms 内有渲染请求才投 120；渲染需求结束立即清除触摸票，抬手满 100ms 时结束触摸投票资格**。Skia 和 Fusion 使用同一套投票规则。
@@ -72,7 +74,7 @@ interface BusinessFrameRateVote {
 
 申请时验证 24～120 范围，用新 token 保存请求值并重新计算。销毁后的实例不再建立有效票据。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L33)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L34)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-003 -->
 ```kotlin
@@ -89,7 +91,7 @@ interface BusinessFrameRateVote {
 
 票据把更新和释放转给所属实例。释放后 owner 置空，重复释放不再影响状态；其他实例的票据不受影响。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L85)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L87)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-004 -->
 ```kotlin
@@ -111,7 +113,7 @@ interface BusinessFrameRateVote {
 
 控制器更新或删除对应 token。删除的只是一张业务票，后续仍要计算其他业务票。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L66)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L68)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-005 -->
 ```kotlin
@@ -123,7 +125,7 @@ interface BusinessFrameRateVote {
     }
 ```
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L73)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L75)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-006 -->
 ```kotlin
@@ -135,21 +137,21 @@ interface BusinessFrameRateVote {
 
 取同实例业务票最大值；全部释放时为 0。0 是内部清业务票信号，公开参数不能用 0 替代 release。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L78)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L80)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-007 -->
 ```kotlin
     private fun dispatchResolvedFrameRate(force: Boolean = false) {
         val resolvedFrameRate = if (isActive) votes.values.maxOrNull() ?: 0 else 0
         if (!force && resolvedFrameRate == lastDispatchedFrameRate) return
-        onFrameRateChanged(resolvedFrameRate)
+        frameRateSink?.invoke(resolvedFrameRate)
         lastDispatchedFrameRate = resolvedFrameRate
     }
 ```
 
 隐藏时把 isActive 置为 false，向下输出 0，票据表保留；恢复输出未释放票据的最大值。业务票没有 100ms 自动到期。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L43)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L44)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-008 -->
 ```kotlin
@@ -196,7 +198,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
 
 按下时会计入已经排队的渲染需求。最后触点抬起时设置窗口截止时间；已有触摸票仍随需求状态变化。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L31)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L41)。
 
 ```kotlin
     fun onTouchActive(active: Boolean, hasPendingRenderRequest: Boolean = false) {
@@ -216,7 +218,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
 
 收到请求时检查触摸资格。按住期间保持有效票；抬手后申请的票受固定窗口截止时间限制。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L45)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L55)。
 
 ```kotlin
     fun onRenderRequest() {
@@ -233,7 +235,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
 
 绘制完成后，若没有后续需求，立即清除触摸票；若仍有下一帧需求，则保留票，直到需求结束或抬手窗口结束。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L56)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L66)。
 
 ```kotlin
     fun onRenderCompleted(hasPendingRenderRequest: Boolean) {
@@ -246,7 +248,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
 
 抬手满 100ms 后关闭触摸投票资格。这个计时任务不会被后续渲染请求延长。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L84)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L94)。
 
 ```kotlin
     private fun scheduleExpiry(delayMillis: Long) {
@@ -263,7 +265,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
 
 清除票时取消窗口计时，`generation` 隔离已经取消的回调。变化通过 `onVoteChanged(false)` 通知 ArkTS，随后重新计算业务票、滑动票和动画票。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L101)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L111)。
 
 ```kotlin
     private fun clearVote() {
@@ -272,7 +274,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
     }
 ```
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L106)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L116)。
 
 ```kotlin
     private fun cancelExpiry() {
@@ -282,7 +284,7 @@ ArkTS 接收到 0 清业务票，接收到有效正数设置业务票，随后�
     }
 ```
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L112)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L122)。
 
 ```kotlin
     private fun setVoting(active: Boolean) {
@@ -316,7 +318,7 @@ Skia 的 invalidate 经现有分发器进入下面的基类方法；同步刷新
     }
 ```
 
-源码：[FusionRendererStrategyImpl.kt](../../compose/ui/ui/src/ohosMain/fusionRenderer/kotlin/androidx/compose/ui/platform/FusionRendererStrategyImpl.kt#L243)。
+源码：[FusionRendererStrategyImpl.kt](../../compose/ui/ui/src/ohosMain/fusionRenderer/kotlin/androidx/compose/ui/platform/FusionRendererStrategyImpl.kt#L245)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-015 -->
 ```kotlin
@@ -353,11 +355,12 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
 
 ```kotlin
     private fun hasPendingLtpoRenderRequest(): Boolean {
-        val pendingFrame = if (rendererBackendIdExplicitlySet && !frameDispatcher.requiresPostDrawFlush()) {
-            fusionRendererInvalid
-        } else {
-            hasPendingRenderRequest()
-        }
+        val pendingFrame =
+            if (rendererBackendIdExplicitlySet) {
+                frameDispatcher.hasPendingRenderRequest()
+            } else {
+                hasPendingRenderRequest()
+            }
         // Pending backend requests include invalidations from animations awaiting the next frame.
         if (OhosLtpoDiagnostics.TRACE_ENABLED) {
             OhosTrace.traceValue("compose:ltpo:pending_frame", if (pendingFrame) 1L else 0L)
@@ -370,7 +373,7 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
     }
 ```
 
-源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L1115)。
+源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L1116)。
 
 ```kotlin
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
@@ -401,7 +404,7 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
 
 页面或 Surface 隐藏后，先关闭 ArkTS 提交，再清触摸状态和暂停业务输出。顺序可以避免“先清业务 72，短暂露出自动 120，再停止”的中间提交。
 
-源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L289)。
+源码：[ComposeArkUIViewContainer.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/window/ComposeArkUIViewContainer.kt#L290)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-017 -->
 ```kotlin
@@ -417,7 +420,7 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
 
 触摸控制器清理资格与计时，并增加 generation；恢复后旧回调不能清掉新票。业务控制器仍保存未释放的业务请求。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L63)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L73)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-018 -->
 ```kotlin
@@ -428,7 +431,7 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
     }
 ```
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L95)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L105)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-019 -->
 ```kotlin
@@ -439,7 +442,7 @@ Skia 和 Fusion 均通过容器 `onDraw()` 的 `finally` 通知绘制完成。�
     }
 ```
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L101)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L111)。
 
 <!-- source-excerpt: ltpo-demand-optimization-user-manual.md-020 -->
 ```kotlin
@@ -498,8 +501,8 @@ Kotlin 的 onVoteChanged 最终调用下面的 ArkTS 方法。false 只清触摸
 下面的函数是本次撤票改动的核心：
 
 1. 宿主隐藏，或者所有票为 0：当前已启动才调用 `sync.stop()`。
-2. 仍有票且当前值没变：不重复提交。
-3. 仍有票且值变化，或之前已经 stop：提交新的期望范围。
+2. 仍有票、DisplaySync 正在运行、最近一次提交成功且票值相同，跳过重复提交。
+3. 仍有票且票值变化、之前已停止或提交失败，重新提交期望范围。
 
 判断重复提交时同时检查 isSyncStart，因此 120→stop→120 可以再次正常启动。触摸票过期后还有动画 60，则更新成 60；业务 72 有效时则继续保持 72。
 
@@ -525,7 +528,7 @@ Kotlin 的 onVoteChanged 最终调用下面的 ArkTS 方法。false 只清触摸
       this.publishVoteStatus()
       return
     }
-    if (this.isSyncStart && expected === this.lastAppliedExpected) {
+    if (this.isSyncStart && !this.voteSubmissionFailed && expected === this.lastAppliedExpected) {
       this.lastVoteSource = this.resolveVoteSource()
       this.publishVoteStatus()
       return

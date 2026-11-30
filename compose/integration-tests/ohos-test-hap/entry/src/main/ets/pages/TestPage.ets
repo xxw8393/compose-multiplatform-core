@@ -9,11 +9,9 @@ import {
   InAppTestArkUIViewController
 } from 'libentry.so'
 import { ArkUIViewController, Compose } from '@cpf-kmp-cmp/compose'
-import { InternalArkUIViewController } from 'libcompose_arkui_utils.so'
 import { hilog } from '@kit.PerformanceAnalysisKit'
 import { registerOhosTestInteropBuilders } from './TestInterops'
 import { TestLaunchOptions } from './TestLaunchOptions'
-import { LtpoVoteStatusPanel } from './LtpoVoteStatusPanel'
 import { TestEnv } from '../entryability/EntryAbility'
 
 const TAG = 'ComposeTest'
@@ -128,11 +126,6 @@ struct TestPage {
     }
 
     this.loadRenderingVisualTests()
-    // A normal icon launch opens LTPO. Explicit host-driven test selection remains available.
-    if (!TestLaunchOptions.isHostDrivenRenderingVisualTest()) {
-      const ltpoIndex = this.renderingVisualTests.findIndex(item => item.id === 'compose.ltpo.demand.business')
-      if (ltpoIndex >= 0) TestLaunchOptions.setHostDrivenRenderingVisualTest(ltpoIndex, 'ltpo-default')
-    }
 
     try {
       this.testCount = getComputationTestCount()
@@ -727,19 +720,7 @@ struct TestPage {
   }
 
   build() {
-    if (this.renderingVisualTests[this.activeRenderingVisualTestIndex]?.id === 'compose.ltpo.demand.business') {
-      Column() {
-        if (this.controller !== undefined) {
-          LtpoVoteStatusPanel({ controllerId: (this.controller as InternalArkUIViewController).getId(), backend: getRenderBackendName() })
-        }
-        Column() { this.StageContent() }
-          .width('100%')
-          .layoutWeight(1)
-      }
-      .width('100%')
-      .height('100%')
-      .backgroundColor(Color.White)
-    } else if (DEBUG_VISUAL_PANEL) {
+    if (DEBUG_VISUAL_PANEL) {
       this.DebugDashboard()
     } else {
       Stack() {

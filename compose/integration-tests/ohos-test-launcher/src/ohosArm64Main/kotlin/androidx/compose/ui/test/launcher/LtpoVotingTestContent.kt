@@ -1,7 +1,17 @@
 /*
  * Copyright (c) 2026 Huawei Device Co., Ltd.
- * SPDX-License-Identifier: Apache-2.0
- * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *      http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
 @file:OptIn(androidx.compose.ui.ExperimentalTencentComposeUiApi::class)
 
@@ -33,7 +43,6 @@ import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +60,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.test.ohosRenderingVisualContentComposed
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -61,11 +69,10 @@ import kotlinx.coroutines.launch
 
 /** Manual/HDC target using standard CMP animation and scrolling without extra vote calls. */
 @Composable
-internal fun LtpoVotingTestContent(casePrefix: String) {
+internal fun LtpoVotingTestContent() {
     val controller = LocalBusinessFrameRateVoteController.current
     val handle = remember { arrayOfNulls<BusinessFrameRateVote>(1) }
     DisposableEffect(controller) { onDispose { handle[0]?.release() } }
-    SideEffect { ohosRenderingVisualContentComposed(casePrefix) }
     Column(Modifier.fillMaxSize()) {
         Box(
             Modifier.fillMaxWidth().height(34.dp).background(Color(0xFFEEEEEE)).pointerInput(Unit) {

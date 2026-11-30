@@ -18,9 +18,15 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.BusinessFrameRateVote
+import kotlin.experimental.ExperimentalNativeApi
+import kotlin.native.ref.WeakReference
+import kotlin.native.runtime.GC
+import kotlin.native.runtime.NativeRuntimeApi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 
 class OhosBusinessFrameRateVoteControllerTest {
     @Test
@@ -72,6 +78,27 @@ class OhosBusinessFrameRateVoteControllerTest {
         vote.release()
 
         assertEquals(listOf(60, 0), dispatched)
+    }
+
+    @OptIn(NativeRuntimeApi::class, ExperimentalNativeApi::class)
+    @Test
+    fun retainedHandleDoesNotKeepDisposedHostAlive() {
+        val (handle, host) = retainHandleAfterDisposal()
+        GC.collect()
+        assertNull(host.get())
+        handle.updateFrameRate(90)
+        handle.release()
+    }
+
+    @OptIn(ExperimentalNativeApi::class)
+    private fun retainHandleAfterDisposal():
+        Pair<BusinessFrameRateVote, WeakReference<MutableList<Int>>> {
+        val host = mutableListOf<Int>()
+        val controller = OhosBusinessFrameRateVoteController(host::add)
+        val handle = controller.requestFrameRate(72)
+        controller.dispose()
+        assertEquals(listOf(72, 0), host)
+        return handle to WeakReference(host)
     }
 
     @Test

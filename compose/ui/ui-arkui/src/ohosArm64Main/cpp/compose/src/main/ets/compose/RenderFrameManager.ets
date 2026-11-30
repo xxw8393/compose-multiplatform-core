@@ -479,7 +479,7 @@ export class RenderFrameManager {
       this.publishVoteStatus()
       return
     }
-    if (this.isSyncStart && expected === this.lastAppliedExpected) {
+    if (this.isSyncStart && !this.voteSubmissionFailed && expected === this.lastAppliedExpected) {
       this.lastVoteSource = this.resolveVoteSource()
       this.publishVoteStatus()
       return
@@ -543,9 +543,17 @@ export class RenderFrameManager {
     }
   }
 
+  protected scheduleVoteTimeout(callback: () => void, delayMs: number): number {
+    return setTimeout(callback, delayMs)
+  }
+
+  protected cancelVoteTimeout(id: number): void {
+    clearTimeout(id)
+  }
+
   private scheduleTranslateVoteReset() {
     this.clearTranslateVoteReset()
-    this.translateVoteTimeoutId = setTimeout(() => {
+    this.translateVoteTimeoutId = this.scheduleVoteTimeout(() => {
       this.translateVoteTimeoutId = undefined
       this.ltpoVoteManager.clearTranslateVote()
       if (RenderFrameManager.LTPO_DIAGNOSTICS_ENABLED) {
@@ -557,14 +565,14 @@ export class RenderFrameManager {
 
   private clearTranslateVoteReset() {
     if (this.translateVoteTimeoutId !== undefined) {
-      clearTimeout(this.translateVoteTimeoutId)
+      this.cancelVoteTimeout(this.translateVoteTimeoutId)
       this.translateVoteTimeoutId = undefined
     }
   }
 
   private scheduleAnimateVoteReset() {
     this.clearAnimateVoteReset()
-    this.animateVoteTimeoutId = setTimeout(() => {
+    this.animateVoteTimeoutId = this.scheduleVoteTimeout(() => {
       this.animateVoteTimeoutId = undefined
       this.ltpoVoteManager.clearAnimateVote()
       if (RenderFrameManager.LTPO_DIAGNOSTICS_ENABLED) {
@@ -576,7 +584,7 @@ export class RenderFrameManager {
 
   private clearAnimateVoteReset() {
     if (this.animateVoteTimeoutId !== undefined) {
-      clearTimeout(this.animateVoteTimeoutId)
+      this.cancelVoteTimeout(this.animateVoteTimeoutId)
       this.animateVoteTimeoutId = undefined
     }
   }

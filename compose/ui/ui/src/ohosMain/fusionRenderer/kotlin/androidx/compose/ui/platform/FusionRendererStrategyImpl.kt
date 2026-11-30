@@ -238,6 +238,8 @@ internal class FusionRendererFrameDispatcher(
     override fun onPageInactive() = cancelHiddenRefresh("page_hide")
 
     // RenderNode-based pipeline does not use EGL; no post-draw flush needed.
+    override fun hasPendingRenderRequest(): Boolean = container.fusionRendererInvalid
+
     override fun requiresPostDrawFlush(): Boolean = false
 
     override fun invalidate() {

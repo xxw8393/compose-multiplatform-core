@@ -26,6 +26,13 @@
             "actions": ["ohos.want.action.home"]
           }
         ]
+      },
+      {
+        "name": "LtpoDemoAbility",
+        "srcEntry": "./ets/entryability/LtpoDemoAbility.ets",
+        "startWindowIcon": "$media:icon",
+        "startWindowBackground": "$color:start_window_background",
+        "exported": true
       }
     ]
   }

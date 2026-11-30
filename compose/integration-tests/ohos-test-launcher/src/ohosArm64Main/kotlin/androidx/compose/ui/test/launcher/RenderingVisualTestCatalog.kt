@@ -233,12 +233,6 @@ internal object OhosRenderingVisualTestCatalog {
             composeContent = { casePrefix -> SkiaParallelSingleInstanceRenderingVisualTestCase(casePrefix) }
         ),
         ohosComposeRenderingVisualTest(
-            id = "compose.ltpo.demand.business",
-            suite = "LTPO",
-            title = "LTPO Touch And Business Votes",
-            composeContent = { casePrefix -> LtpoVotingTestContent(casePrefix) }
-        ),
-        ohosComposeRenderingVisualTest(
             id = "navigation3.split.parent_container.force_single_pane",
             suite = "Navigation3 SplitMode",
             title = "Parent container forces single pane",

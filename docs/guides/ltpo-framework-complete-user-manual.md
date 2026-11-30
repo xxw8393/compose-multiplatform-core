@@ -1,5 +1,7 @@
 # CMP LTPO：票源、计算与取消、最终仲裁
 
+[English](../en/ltpo-framework-complete-user-manual.md)
+
 ## 简介
 
 当前 LTPO 由四类票源组成：**业务票、触摸渲染票、滑动票、动画票**。同一 CMP 实例中，业务票优先；没有业务票时，三类自动票取最大值；没有有效票或宿主隐藏时，停止该实例的系统投票。
@@ -56,7 +58,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 申请时把业务给出的 FPS 保存到这张票的 token，再计算所有业务票的结果。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L33)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L34)。
 
 <!-- source-excerpt: ltpo-framework-complete-user-manual.md-002 -->
 ```kotlin
@@ -73,21 +75,21 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 控制器把每张业务票存入 `votes[token]`，最终输出其中最大值。宿主隐藏时输出 0，但保留票据；相同聚合结果不重复下发。这里计算的是业务票内部结果，稍后才与自动票仲裁。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L78)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L80)。
 
 <!-- source-excerpt: ltpo-framework-complete-user-manual.md-003 -->
 ```kotlin
     private fun dispatchResolvedFrameRate(force: Boolean = false) {
         val resolvedFrameRate = if (isActive) votes.values.maxOrNull() ?: 0 else 0
         if (!force && resolvedFrameRate == lastDispatchedFrameRate) return
-        onFrameRateChanged(resolvedFrameRate)
+        frameRateSink?.invoke(resolvedFrameRate)
         lastDispatchedFrameRate = resolvedFrameRate
     }
 ```
 
 释放对应 token 后重新计算；还有别的业务票就继续使用剩余最大值，全部释放才输出 0。业务票没有 100ms 或 160ms 自动过期。
 
-源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L73)。
+源码：[OhosBusinessFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosBusinessFrameRateVoteController.kt#L75)。
 
 <!-- source-excerpt: ltpo-framework-complete-user-manual.md-004 -->
 ```kotlin
@@ -110,7 +112,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 按下时会计入已经排队的渲染需求。最后触点抬起时设置窗口截止时间；已有触摸票仍随需求状态变化。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L31)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L41)。
 
 ```kotlin
     fun onTouchActive(active: Boolean, hasPendingRenderRequest: Boolean = false) {
@@ -130,7 +132,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 收到请求时检查触摸资格。按住期间保持有效票；抬手后申请的票受固定窗口截止时间限制。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L45)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L55)。
 
 ```kotlin
     fun onRenderRequest() {
@@ -147,7 +149,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 绘制完成后，若没有后续需求，立即清除触摸票；若仍有下一帧需求，则保留票，直到需求结束或抬手窗口结束。 后续需求使用当前后端的待绘制标记；动画等待下一帧等状态通过场景失效通知生成后端请求。场景中的普通协程任务不保留触摸票。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L56)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L66)。
 
 ```kotlin
     fun onRenderCompleted(hasPendingRenderRequest: Boolean) {
@@ -160,7 +162,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 抬手满 100ms 后关闭触摸投票资格。这个计时任务不会被后续渲染请求延长。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L84)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L94)。
 
 ```kotlin
     private fun scheduleExpiry(delayMillis: Long) {
@@ -177,7 +179,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 清除票时取消窗口计时，`generation` 隔离已经取消的回调。变化通过 `onVoteChanged(false)` 通知 ArkTS，随后重新计算业务票、滑动票和动画票。
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L101)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L111)。
 
 ```kotlin
     private fun clearVote() {
@@ -186,7 +188,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
     }
 ```
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L106)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L116)。
 
 ```kotlin
     private fun cancelExpiry() {
@@ -196,7 +198,7 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
     }
 ```
 
-源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L112)。
+源码：[OhosTouchFrameRateVoteController.kt](../../compose/ui/ui/src/ohosMain/kotlin/androidx/compose/ui/platform/OhosTouchFrameRateVoteController.kt#L122)。
 
 ```kotlin
     private fun setVoting(active: Boolean) {
@@ -278,13 +280,13 @@ internal fun validateBusinessFrameRate(expectedFramesPerSecond: Int) {
 
 每次收到有效正数速度票后，都调用下面的过期函数，先取消上次计时再安排新的 160ms 计时。停稳后零速度不会直接清票，因此依赖最后有效报告后的 160ms 过期；到期把 translateFrameRate 清成 0，再仲裁。
 
-源码：[RenderFrameManager.ets](../../compose/ui/ui-arkui/src/ohosArm64Main/cpp/compose/src/main/ets/compose/RenderFrameManager.ets#L546)。
+源码：[RenderFrameManager.ets](../../compose/ui/ui-arkui/src/ohosArm64Main/cpp/compose/src/main/ets/compose/RenderFrameManager.ets#L554)。
 
 <!-- source-excerpt: ltpo-framework-complete-user-manual.md-012 -->
 ```typescript
   private scheduleTranslateVoteReset() {
     this.clearTranslateVoteReset()
-    this.translateVoteTimeoutId = setTimeout(() => {
+    this.translateVoteTimeoutId = this.scheduleVoteTimeout(() => {
       this.translateVoteTimeoutId = undefined
       this.ltpoVoteManager.clearTranslateVote()
       if (RenderFrameManager.LTPO_DIAGNOSTICS_ENABLED) {
@@ -527,13 +529,13 @@ internal fun <T, V : AnimationVector> reportLtpoAnimationVelocity(
   }
 ```
 
-源码：[RenderFrameManager.ets](../../compose/ui/ui-arkui/src/ohosArm64Main/cpp/compose/src/main/ets/compose/RenderFrameManager.ets#L565)。
+源码：[RenderFrameManager.ets](../../compose/ui/ui-arkui/src/ohosArm64Main/cpp/compose/src/main/ets/compose/RenderFrameManager.ets#L573)。
 
 <!-- source-excerpt: ltpo-framework-complete-user-manual.md-022 -->
 ```typescript
   private scheduleAnimateVoteReset() {
     this.clearAnimateVoteReset()
-    this.animateVoteTimeoutId = setTimeout(() => {
+    this.animateVoteTimeoutId = this.scheduleVoteTimeout(() => {
       this.animateVoteTimeoutId = undefined
       this.ltpoVoteManager.clearAnimateVote()
       if (RenderFrameManager.LTPO_DIAGNOSTICS_ENABLED) {
@@ -584,7 +586,7 @@ internal fun <T, V : AnimationVector> reportLtpoAnimationVelocity(
 
 #### 3.2 怎样把结果提交或取消
 
-`applyFrameRateRangeIfNeeded()` 负责三个动作：无票/隐藏时 stop；已启动且值没变时跳过重复提交；有票且需要更新时提交 `{ expected, min: 0, max: 120 }`。停止后再次收到相同的 120，由于 isSyncStart 已为 false，仍会重新提交。
+`applyFrameRateRangeIfNeeded()` 负责三个动作：无票/隐藏时 stop；DisplaySync 正在运行、最近一次提交成功且票值相同时跳过重复提交；有票且需要更新时提交 `{ expected, min: 0, max: 120 }`。停止后再次收到相同的 120，由于 isSyncStart 已为 false，仍会重新提交。
 
 源码：[RenderFrameManager.ets](../../compose/ui/ui-arkui/src/ohosArm64Main/cpp/compose/src/main/ets/compose/RenderFrameManager.ets#L464)。
 
@@ -608,7 +610,7 @@ internal fun <T, V : AnimationVector> reportLtpoAnimationVelocity(
       this.publishVoteStatus()
       return
     }
-    if (this.isSyncStart && expected === this.lastAppliedExpected) {
+    if (this.isSyncStart && !this.voteSubmissionFailed && expected === this.lastAppliedExpected) {
       this.lastVoteSource = this.resolveVoteSource()
       this.publishVoteStatus()
       return

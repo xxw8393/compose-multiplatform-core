@@ -270,11 +270,12 @@ internal class ComposeArkUIViewContainer(
     }
 
     private fun hasPendingLtpoRenderRequest(): Boolean {
-        val pendingFrame = if (rendererBackendIdExplicitlySet && !frameDispatcher.requiresPostDrawFlush()) {
-            fusionRendererInvalid
-        } else {
-            hasPendingRenderRequest()
-        }
+        val pendingFrame =
+            if (rendererBackendIdExplicitlySet) {
+                frameDispatcher.hasPendingRenderRequest()
+            } else {
+                hasPendingRenderRequest()
+            }
         // Pending backend requests include invalidations from animations awaiting the next frame.
         if (OhosLtpoDiagnostics.TRACE_ENABLED) {
             OhosTrace.traceValue("compose:ltpo:pending_frame", if (pendingFrame) 1L else 0L)

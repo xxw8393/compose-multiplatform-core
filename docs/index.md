@@ -25,6 +25,10 @@ For information on library and API design, see the
 
 ## Quick links
 
+### OHOS LTPO frame-rate voting
+
+[English guides](en/README.md#ltpo-frame-rate-voting) · [中文文档](zh/README_zh.md#ltpo-帧率投票)
+
 ### Filing an issue
 
 Have a bug or feature request? Please check our

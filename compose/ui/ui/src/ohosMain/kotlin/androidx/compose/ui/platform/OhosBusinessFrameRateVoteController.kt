@@ -22,8 +22,9 @@ import androidx.compose.ui.BusinessFrameRateVote
 import androidx.compose.ui.BusinessFrameRateVoteController
 import androidx.compose.ui.validateBusinessFrameRate
 
-internal class OhosBusinessFrameRateVoteController(private val onFrameRateChanged: (Int) -> Unit) :
+internal class OhosBusinessFrameRateVoteController(onFrameRateChanged: (Int) -> Unit) :
     BusinessFrameRateVoteController {
+    private var frameRateSink: ((Int) -> Unit)? = onFrameRateChanged
     private val votes = mutableMapOf<Long, Int>()
     private var nextToken = 1L
     private var isActive = true
@@ -54,13 +55,14 @@ internal class OhosBusinessFrameRateVoteController(private val onFrameRateChange
 
     fun dispose() {
         if (isDisposed) return
-        if (isActive && votes.isNotEmpty()) {
-            onFrameRateChanged(0)
-        }
+        val withdraw = isActive && votes.isNotEmpty()
+        val sink = frameRateSink
+        frameRateSink = null
+        isDisposed = true
+        isActive = false
         votes.clear()
         lastDispatchedFrameRate = 0
-        isActive = false
-        isDisposed = true
+        if (withdraw) sink?.invoke(0)
     }
 
     private fun update(token: Long, expectedFramesPerSecond: Int) {
@@ -78,7 +80,7 @@ internal class OhosBusinessFrameRateVoteController(private val onFrameRateChange
     private fun dispatchResolvedFrameRate(force: Boolean = false) {
         val resolvedFrameRate = if (isActive) votes.values.maxOrNull() ?: 0 else 0
         if (!force && resolvedFrameRate == lastDispatchedFrameRate) return
-        onFrameRateChanged(resolvedFrameRate)
+        frameRateSink?.invoke(resolvedFrameRate)
         lastDispatchedFrameRate = resolvedFrameRate
     }
 
