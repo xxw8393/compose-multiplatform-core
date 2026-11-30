@@ -121,6 +121,7 @@ include_directories(${SKIKOBRIDGE_ROOT} ${SKIKOBRIDGE_ROOT}/include ${SKIKOBRIDG
 
 set(SKIKOBRIDGE_SOURCES
     ${SKIKOBRIDGE_ROOT}/napi_init.cpp
+    ${SKIKOBRIDGE_ROOT}/CpfCmpVendorInfo.cpp
     ${SKIKOBRIDGE_ROOT}/src/ohosMain/event/SkikoBridgeTouchEvent.cpp
     ${SKIKOBRIDGE_ROOT}/src/ohosMain/dispatcher/ComposeDispatcher.cpp
     ${SKIKOBRIDGE_ROOT}/src/ohosMain/dispatcher/Performance.cpp
@@ -128,6 +129,23 @@ set(SKIKOBRIDGE_SOURCES
 
 add_library(skikobridge SHARED ${SKIKOBRIDGE_SOURCES})
 target_compile_options(skikobridge PRIVATE -Wno-nonportable-include-path -Wno-unused-command-line-argument)
+target_link_options(skikobridge PRIVATE "LINKER:-u,Compose_cpfCmpVendorInfo")
+
+# Stamp the banner when ninja runs. Configure-time $ENV is not re-read if hvigor
+# incremental keeps .cxx. The stamp target is always built before this library.
+set(CPF_CMP_VERSION_HEADER "${CMAKE_CURRENT_BINARY_DIR}/CpfCmpVersion.h")
+add_custom_target(cpf_cmp_version_header ALL
+    COMMAND ${CMAKE_COMMAND} -DOUT=${CPF_CMP_VERSION_HEADER} -P ${CMAKE_CURRENT_SOURCE_DIR}/write_cpf_cmp_version.cmake
+    BYPRODUCTS ${CPF_CMP_VERSION_HEADER}
+    VERBATIM
+    COMMENT "Stamp CPF CMP vendor version"
+)
+add_dependencies(skikobridge cpf_cmp_version_header)
+target_include_directories(skikobridge PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+set_source_files_properties(
+    ${SKIKOBRIDGE_ROOT}/CpfCmpVendorInfo.cpp
+    PROPERTIES OBJECT_DEPENDS "${CPF_CMP_VERSION_HEADER}"
+)
 string(REPLACE "-Wl,--no-undefined" "" CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
 string(REPLACE "-Wl,--fatal-warnings" "-Wl,--no-fatal-warnings" CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
 
