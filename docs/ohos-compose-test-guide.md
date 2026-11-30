@@ -704,10 +704,18 @@ ohosArkUiInteropRenderingVisualTest(
 
 ## CI 使用方式
 
-本地 parser 自测：
+本地 parser 与产物版本头自测（不需要设备）：
 
 ```bash
 bash busytown/ohos/ohos_compose_tests_self_test.sh
+```
+
+该入口会执行 `ohos_vendor_info_self_test.py` 的 19 项版本头回归检查，覆盖环境变量优先级、空白处理、发布配置回退、增量更新、未变内容不重写、非法字符及缺失/重复/空配置拒绝。测试使用临时目录，通过 `cmake -P` 调用实际版本生成脚本；任何断言失败都会使 `--self-test` 返回非零并记录为失败，缺少 CMake 也不会跳过。
+
+CMake 从 `CMAKE_COMMAND`（可执行文件路径）、`PATH` 或 `OHOS_SDK_HOME/native/build-tools/cmake/bin` 查找。只运行版本头检查时使用：
+
+```bash
+python3 busytown/ohos/ohos_vendor_info_self_test.py
 ```
 
 只构建 HAP/Hypium 运行门禁：
@@ -794,7 +802,7 @@ busytown/ohos/ohos_compose_tests.sh --tier full --gate hap --mode build --render
 | `--visual-case-filter <substr>` | 只运行 id 含该子串的视觉用例。空表示不限。 |
 | `--quarantine-file <path>` | markdown 隔离文件，列出的视觉用例 id 会被硬跳过（不启动 ability）。格式见 `compose/integration-tests/ohos-test-launcher/OHOS_TEST_QUARANTINE.md`；畸形行 fail-loud。 |
 | `--tier custom\|smoke\|expanded\|full` | CI 分层预设（见下）。`custom` 不覆盖用户参数。 |
-| `--self-test` | 运行 Python gate 的 parser/adapter 自测，不需设备。 |
+| `--self-test` | 运行 Python gate 的 parser/adapter 和产物版本头回归自测；需要 Python 3 与 CMake，不需设备。 |
 
 注意：`fusion-renderer` 和 `skia` 模式只表示待测运行时 backend。HAP 测试构建会将 core source set/link 模式与运行时 backend 解耦：默认通过 `COMPOSE_OHOS_CORE_RENDERER_BACKEND=both` 传入 `compose.ohos.rendererbackend=both`，同时通过 `compose.ohos.test.rendererbackend=<fusion-renderer|skia>` 生成 launcher 测试期望值。最终是否真的跑在目标渲染管线上，由运行时 `RENDER_BACKEND id=<id> name=<backend>` marker 强制校验。CI smoke 也采用同样拆分：`COMPOSE_SMOKE_CORE_RENDERER_BACKEND` 默认 `both`，不要把 core renderer 参数直接绑定成当前待测 backend。
 
