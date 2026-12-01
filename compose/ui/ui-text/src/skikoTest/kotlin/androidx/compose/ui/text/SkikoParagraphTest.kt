@@ -25,11 +25,13 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 import kotlin.test.Ignore
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertTrue
 import kotlinx.test.IgnoreJsTarget
 import kotlinx.test.IgnoreWasmTarget
 
@@ -490,6 +492,61 @@ class SkikoParagraphTest {
         }
     }
 
+    /**
+     * Strong LTR text in an RTL paragraph is painted left to right. A blank beside the run is
+     * the visual outer edge: offset 0 sits on the first glyph's left, and the text end sits on
+     * the last glyph's right. An in-glyph tap stays on that glyph.
+     */
+    @Test
+    fun strongLtrInRtlParagraph_blankEdgesUseVisualOuterEdge() {
+        val text = "abc"
+        val paragraph = simpleParagraph(
+            text = text,
+            textStyle = TextStyle(textDirection = TextDirection.Rtl)
+        )
+        val first = paragraph.getBoundingBox(0)
+        val middle = paragraph.getBoundingBox(1)
+        val last = paragraph.getBoundingBox(text.lastIndex)
+        assertTrue(
+            first.left < last.left,
+            "Strong LTR text in an RTL paragraph is painted left to right"
+        )
+
+        val startCaret = paragraph.getCursorRect(0)
+        assertClose(first.left, startCaret.left, "Offset 0 sits on the first glyph's left edge")
+        assertNotEquals(
+            first.right,
+            startCaret.left,
+            "Offset 0 is not the first glyph's inner edge"
+        )
+
+        val endCaret = paragraph.getCursorRect(text.length)
+        assertClose(last.right, endCaret.left, "The text end sits on the last glyph's right edge")
+        assertNotEquals(
+            last.left,
+            endCaret.left,
+            "The text end is not the last glyph's inner edge"
+        )
+
+        val lineY = first.center.y
+        assertEquals(
+            0,
+            paragraph.getOffsetForPosition(Offset(first.left - 8f, lineY)),
+            "A blank tap left of the run is the line start"
+        )
+        assertEquals(
+            text.length,
+            paragraph.getOffsetForPosition(Offset(last.right + 8f, lineY)),
+            "A blank tap right of the run is the text end"
+        )
+
+        val inside = paragraph.getOffsetForPosition(Offset(middle.center.x, middle.center.y))
+        assertTrue(
+            inside in 1 until text.length,
+            "A tap inside a glyph stays on that glyph, not the outer blank. actual=$inside"
+        )
+    }
+
     @Test
     fun getLineForOffset_normal() {
         val text = "abc\ndef"
@@ -553,6 +610,13 @@ class SkikoParagraphTest {
 
         // Should not throw NPE even if lineMetrics is empty
         paragraph.getCursorRect(0)
+    }
+
+    private fun assertClose(expected: Float, actual: Float, message: String) {
+        assertTrue(
+            abs(expected - actual) < 0.5f,
+            "$message expected=$expected actual=$actual"
+        )
     }
 
     private fun simpleParagraph(text: String, textStyle: TextStyle = TextStyle()) = Paragraph(

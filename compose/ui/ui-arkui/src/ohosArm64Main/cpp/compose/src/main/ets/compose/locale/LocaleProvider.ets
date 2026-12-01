@@ -294,7 +294,7 @@ function needsUyghurYmdOverride(skeleton: string, localeTag: string): boolean {
 }
 
 /** First numeric field is the month, e.g. 3/15/2024 for UTC 2024-03-15. */
-function uyghurYmdIsMonthFirst(formatted: string, utcMillis: number): boolean {
+export function uyghurYmdIsMonthFirst(formatted: string, utcMillis: number): boolean {
   const date = new Date(utcMillis);
   const day = date.getUTCDate();
   const month = date.getUTCMonth() + 1;
@@ -329,6 +329,24 @@ function formatUyghurSkeletonManual(utcMillis: number, skeleton: string): string
 }
 
 /**
+ * ug-CN yMd decision shared by the formatter and Hypium tests.
+ * Below API 24 a month-first result is rewritten to d/M/y. When the day and the month are the
+ * same number, or the text has no digits, the system result is kept.
+ */
+export function uyghurYmdOrderForApi(
+  patternResult: string,
+  utcMillis: number,
+  sdkApiVersion: number,
+): string {
+  if (sdkApiVersion < UYGHUR_YMD_CORRECT_SKELETON_API &&
+    uyghurYmdIsMonthFirst(patternResult, utcMillis)) {
+    const manual = formatUyghurSkeletonManual(utcMillis, 'yMd');
+    return manual != null ? manual : patternResult;
+  }
+  return patternResult;
+}
+
+/**
  * ug-CN only: when skeleton API is unavailable, throws, or (below API 24) returns
  * month-first yMd. Prefer i18n pattern, then manual golden aligned with API 24+.
  */
@@ -342,10 +360,7 @@ function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, local
     try {
       if (skeleton === 'yMd') {
         const formatted = i18n.getSimpleDateTimeFormatByPattern('d/M/y', kitLocale).format(date);
-        if (needsUyghurYmdOverride(skeleton, localeTag) && uyghurYmdIsMonthFirst(formatted, utcMillis)) {
-          return formatUyghurSkeletonManual(utcMillis, skeleton);
-        }
-        return formatted;
+        return uyghurYmdOrderForApi(formatted, utcMillis, deviceInfo.sdkApiVersion);
       }
       if (skeleton === 'jm') {
         return i18n.getSimpleDateTimeFormatByPattern('h:mm a', kitLocale).format(date);
