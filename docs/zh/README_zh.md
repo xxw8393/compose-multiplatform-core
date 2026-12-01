@@ -17,13 +17,6 @@
 | 07 | [07-FAQ_zh.md](./07-FAQ_zh.md) | FAQ 与排障（如 skikobridge、libkn、ABI 清理等） |
 | 08 | [08-Architecture-and-Extension_zh.md](./08-Architecture-and-Extension_zh.md) | 进阶：模块与桥接概览、扩展点与工程结构 |
 
-## LTPO 帧率投票
-
-- [CMP 实例业务帧率投票接入指南](../guides/ltpo-business-vote-user-manual.md)
-- [CMP LTPO 本次优化：新增票源、按需触摸票与撤票仲裁](../guides/ltpo-demand-optimization-user-manual.md)
-- [CMP LTPO：票源、计算与取消、最终仲裁](../guides/ltpo-framework-complete-user-manual.md)
-- [LTPO 按需触摸投票实现说明](../design/ltpo-demand-voting-design.md)
-
 ## 本项目用途简述
 
 - **CMP-CORE** 是 Compose Multiplatform 的核心运行时与 UI 层在 **Kotlin Multiplatform（KMP）** 下的实现，支持 Android、Desktop、iOS（UIKit）以及 **OpenHarmony / 鸿蒙（OHOS）**。

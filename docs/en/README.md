@@ -17,13 +17,6 @@ Read the documents in the following order to go from zero to environment setup, 
 | 07 | [07-FAQ.md](./07-FAQ.md) | FAQ and troubleshooting (e.g. skikobridge, libkn, ABI clean) |
 | 08 | [08-Architecture-and-Extension.md](./08-Architecture-and-Extension.md) | Advanced: module and bridge overview, extension points |
 
-## LTPO frame-rate voting
-
-- [Business frame-rate votes for a CMP instance](ltpo-business-vote-user-manual.md)
-- [CMP LTPO demand-based voting](ltpo-demand-optimization-user-manual.md)
-- [CMP LTPO frame-rate voting](ltpo-framework-complete-user-manual.md)
-- [Demand-based LTPO touch voting on OHOS](ltpo-demand-voting-design.md)
-
 ## What this project is for
 
 - **CMP-CORE** is the Compose multiplatform core runtime and UI layer built on **Kotlin Multiplatform (KMP)**, supporting Android, Desktop, iOS (UIKit), and **OpenHarmony / HarmonyOS (OHOS)**.
