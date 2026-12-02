@@ -643,7 +643,8 @@ private fun PopupLayout(
 }
 
 // Canvas-backed hosts can only draw inside their own area of the window.
-internal val LocalPopupHostBounds = compositionLocalOf<IntRect?> { null }
+// Public so Harmony split panes can read the surface origin and height.
+val LocalPopupHostBounds = compositionLocalOf<IntRect?> { null }
 internal val LocalPopupWindowSize = compositionLocalOf<IntSize?> { null }
 
 private val PopupProperties.platformInsets: PlatformInsets
