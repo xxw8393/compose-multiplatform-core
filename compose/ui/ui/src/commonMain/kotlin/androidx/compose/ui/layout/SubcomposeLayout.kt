@@ -507,6 +507,31 @@ interface SubcomposeSlotReusePolicy {
 fun SubcomposeSlotReusePolicy(maxSlotsToRetainForReuse: Int): SubcomposeSlotReusePolicy =
     FixedCountSubcomposeSlotReusePolicy(maxSlotsToRetainForReuse)
 
+// region Ohos(lazy reuse pool far-end hiding, V1.8)
+/**
+ * Optional companion interface for [SubcomposeSlotReusePolicy] implementations that can judge the
+ * DISTANCE of a deactivated reuse-pool slot from the current viewport (lazy layouts can, via their
+ * item provider's key->index mapping). When a policy implements this interface, [SubcomposeLayout]
+ * will, after each measure pass settles the reuse pool, ask it which retained slots should be
+ * FORCED INVISIBLE (the framework-visible "memory-releasable" signal, see
+ * NodeCoordinator.isEffectivelyVisible) and apply/clear that state on the slot content roots. Slots
+ * taken out of the pool for reuse are always restored to visible.
+ *
+ * Not implementing this interface keeps the default behavior: reuse-pool slots never affect the
+ * auto visibility (the V1.6 page-level policy).
+ */
+interface ReusePoolVisibilityPolicy {
+    /**
+     * Given the slot ids currently retained in the reuse pool (in pool order, oldest first) and the
+     * slot ids still ACTIVE in this measure pass (the viewport + prefetch window, in active order),
+     * return the subset of reusable ids that must be forced invisible. Called after
+     * [SubcomposeSlotReusePolicy.getSlotsToRetain] on the same pass.
+     */
+    fun slotsToForceInvisible(reusableSlotIds: List<Any?>, activeSlotIds: List<Any?>): Set<Any?>
+}
+
+// endregion
+
 /**
  * The inner state containing all the information about active slots and their compositions. It is
  * stored inside LayoutNode object as in fact we need to keep 1-1 mapping between this state and the
@@ -845,7 +870,86 @@ internal class LayoutNodeSubcompositionsState(
         }
 
         makeSureStateIsConsistent()
+
+        // region Ohos(V1.8 lazy reuse pool far-end hiding)
+        applyReusePoolVisibility(startIndex)
+        // endregion
     }
+
+    // region Ohos(V1.8 lazy reuse pool far-end hiding)
+    /**
+     * Applies the reuse-pool visibility policy after the pool has been settled by
+     * [disposeOrReuseStartingFromIndex]: the policy (when it implements
+     * [ReusePoolVisibilityPolicy], e.g. LazyLayout's per-contentType distance policy) decides which
+     * deactivated slots are FAR from the viewport; those get their content roots marked with
+     * NodeCoordinator.reusePoolForcedInvisible so they report invisible to the system side (the
+     * framework-visible "memory-releasable" signal) while remaining composed for fast reuse. Slots
+     * left visible stay "hot" and are the first candidates for reuse.
+     *
+     * Slots whose id is [ReusedSlotId] (the whole SubcomposeLayout was deactivated and
+     * re-activated, e.g. a keep-alive page round trip) are always restored to visible: they carry
+     * no index information for a distance judgement and are the most generic reuse candidates, so
+     * flipping them invisible would churn.
+     */
+    private fun applyReusePoolVisibility(startIndex: Int) {
+        if (!androidx.compose.ui.node.purgeableVisibilityEnabled) return
+        val visibilityPolicy = slotReusePolicy as? ReusePoolVisibilityPolicy ?: return
+        if (reusableCount == 0) return
+        val foldedChildren = root.foldedChildren
+        val reusableEnd = foldedChildren.size - precomposedCount
+        val reusableStart = reusableEnd - reusableCount
+        // Distance is judged against the ACTIVE window (viewport + prefetch). Without one
+        // there is no viewport reference — keep the previously applied state untouched.
+        if (startIndex <= 0 || reusableStart < 0) return
+        val reusableIds = ArrayList<Any?>(reusableCount)
+        for (i in reusableStart until reusableEnd) {
+            val node = foldedChildren[i]
+            val nodeState = nodeToNodeState[node] ?: continue
+            if (nodeState.slotId !== ReusedSlotId) {
+                reusableIds.add(nodeState.slotId)
+            }
+        }
+        val activeIds = ArrayList<Any?>(startIndex)
+        for (i in 0 until startIndex) {
+            activeIds.add(getSlotIdAtIndex(foldedChildren, i))
+        }
+        val toHide = visibilityPolicy.slotsToForceInvisible(reusableIds, activeIds)
+        for (i in reusableStart until reusableEnd) {
+            val node = foldedChildren[i]
+            val nodeState = nodeToNodeState[node] ?: continue
+            val hide = nodeState.slotId !== ReusedSlotId && nodeState.slotId in toHide
+            setSlotContentRootsForcedInvisible(node, hide)
+        }
+    }
+
+    /**
+     * The slot host is a virtual LayoutNode; its direct children are the item content roots. The
+     * forced-invisible flag is set on every coordinator of those roots — descendants pick it up via
+     * the ancestor-chain check in NodeCoordinator.isEffectivelyVisible, which also makes an outer
+     * pool's flag dominate any nested lazy pool inside the slot.
+     *
+     * Ohos(V1.8): when the flag flips, a subtree re-evaluation is cascaded from the content root:
+     * descendant layers (e.g. an Image's clipToBounds layer inside the item) get no invalidation of
+     * their own — a deactivated pool item is neither drawn nor re-laid-out — so without the cascade
+     * they would keep reporting the stale pre-pool visibility and the IMAGE nodes of hidden pool
+     * items would never push visible=0.
+     */
+    private fun setSlotContentRootsForcedInvisible(slotNode: LayoutNode, value: Boolean) {
+        slotNode.forEachChild { child ->
+            var changed = false
+            child.forEachCoordinatorIncludingInner {
+                if (it.reusePoolForcedInvisible != value) {
+                    it.reusePoolForcedInvisible = value
+                    changed = true
+                }
+            }
+            if (changed) {
+                child.outerCoordinator.cascadeVisibilityReevalSubtree()
+            }
+        }
+    }
+
+    // endregion
 
     private fun NodeState.deactivateOutOfFrame(executor: OutOfFrameExecutor) {
         executor.schedule {
@@ -992,6 +1096,13 @@ internal class LayoutNodeSubcompositionsState(
             nodeState.activeState = mutableStateOf(true)
             nodeState.forceReuse = true
             nodeState.forceRecompose = true
+            // region Ohos(V1.8 lazy reuse pool far-end hiding)
+            // The slot leaves the pool for reuse — restore its visibility before it is
+            // measured/placed again, so a far-end hidden slot is never reused while still
+            // reporting invisible (the subsequent measure/place/draw re-evaluation would
+            // push visible anyway, but the explicit restore closes the gap immediately).
+            setSlotContentRootsForcedInvisible(node, false)
+            // endregion
             node
         }
     }

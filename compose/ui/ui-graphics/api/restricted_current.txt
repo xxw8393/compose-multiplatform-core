@@ -1963,6 +1963,7 @@ package androidx.compose.ui.graphics.layer {
     method @InaccessibleFromKotlin public float getCameraDistance();
     method @InaccessibleFromKotlin public boolean getClip();
     method @InaccessibleFromKotlin public androidx.compose.ui.graphics.ColorFilter? getColorFilter();
+    method @InaccessibleFromKotlin public int getComponentType();
     method @BytecodeOnly public int getCompositingStrategy-ke2Ky5w();
     method @InaccessibleFromKotlin public long getLayerId();
     method @InaccessibleFromKotlin public androidx.compose.ui.graphics.Outline getOutline();
@@ -1980,6 +1981,7 @@ package androidx.compose.ui.graphics.layer {
     method @BytecodeOnly public long getTopLeft-nOcc-ac();
     method @InaccessibleFromKotlin public float getTranslationX();
     method @InaccessibleFromKotlin public float getTranslationY();
+    method @InaccessibleFromKotlin public boolean getVisible();
     method @InaccessibleFromKotlin public boolean isReleased();
     method @KotlinOnly public void record(androidx.compose.ui.unit.Density density, androidx.compose.ui.unit.LayoutDirection layoutDirection, androidx.compose.ui.unit.IntSize size, kotlin.jvm.functions.Function1<androidx.compose.ui.graphics.drawscope.DrawScope,kotlin.Unit> block);
     method @BytecodeOnly public void record-mL-hObY(androidx.compose.ui.unit.Density, androidx.compose.ui.unit.LayoutDirection, long, kotlin.jvm.functions.Function1<? super androidx.compose.ui.graphics.drawscope.DrawScope!,kotlin.Unit!>);
@@ -1989,6 +1991,7 @@ package androidx.compose.ui.graphics.layer {
     method @InaccessibleFromKotlin public void setCameraDistance(float);
     method @InaccessibleFromKotlin public void setClip(boolean);
     method @InaccessibleFromKotlin public void setColorFilter(androidx.compose.ui.graphics.ColorFilter?);
+    method @InaccessibleFromKotlin public void setComponentType(int);
     method @BytecodeOnly public void setCompositingStrategy-Wpw9cng(int);
     method public void setOutsets(@IntRange(from=0L) int left, @IntRange(from=0L) int top, @IntRange(from=0L) int right, @IntRange(from=0L) int bottom);
     method public void setPathOutline(androidx.compose.ui.graphics.Path path);
@@ -2010,6 +2013,7 @@ package androidx.compose.ui.graphics.layer {
     method @BytecodeOnly public void setTopLeft--gyyYBs(long);
     method @InaccessibleFromKotlin public void setTranslationX(float);
     method @InaccessibleFromKotlin public void setTranslationY(float);
+    method @InaccessibleFromKotlin public void setVisible(boolean);
     method public suspend Object? toImageBitmap(kotlin.coroutines.Continuation<? super androidx.compose.ui.graphics.ImageBitmap>);
     property public float alpha;
     property public androidx.compose.ui.graphics.Color ambientShadowColor;
@@ -2017,6 +2021,7 @@ package androidx.compose.ui.graphics.layer {
     property public float cameraDistance;
     property public boolean clip;
     property public androidx.compose.ui.graphics.ColorFilter? colorFilter;
+    property public int componentType;
     property public androidx.compose.ui.graphics.layer.CompositingStrategy compositingStrategy;
     property public boolean isReleased;
     property public long layerId;
@@ -2036,6 +2041,7 @@ package androidx.compose.ui.graphics.layer {
     property public float translationX;
     property public float translationY;
     field public static final androidx.compose.ui.graphics.layer.GraphicsLayer.Companion Companion;
+    property public boolean visible;
   }
 
   public static final class GraphicsLayer.Companion {

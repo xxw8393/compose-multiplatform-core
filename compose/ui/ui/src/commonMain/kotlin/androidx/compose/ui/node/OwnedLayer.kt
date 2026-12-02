@@ -31,10 +31,19 @@ internal interface OwnedLayer {
     /** Applies the new layer properties, causing this layer to be redrawn. */
     fun updateLayerProperties(scope: ReusableGraphicsLayerScope)
 
-    //region Ohos
+    // region Ohos
     fun setDrawn(drawn: Boolean) {}
+
     fun setTopLayer(isTop: Boolean) {}
-    //endregion
+
+    /**
+     * Reports the framework auto-detected visibility and component type of the node backing this
+     * layer (see [androidx.compose.ui.graphics.NodeComponentType]). Called from position/draw hooks
+     * outside [updateLayerProperties]; default no-op.
+     */
+    fun updateAutoVisibility(visible: Boolean, componentType: Int) {}
+
+    // endregion
 
     /**
      * Returns `false` if [position] is outside the clipped region or `true` if clipping is disabled
@@ -111,9 +120,9 @@ internal interface OwnedLayer {
      */
     fun inverseTransform(matrix: Matrix)
 
-    //region tencent iOS Binding
+    // region tencent iOS Binding
     fun setPlaced(isPlaced: Boolean) = Unit
 
     fun updateParentLayer(parentLayer: OwnedLayer?) = Unit
-    //endregion
+    // endregion
 }

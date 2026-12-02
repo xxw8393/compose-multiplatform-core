@@ -154,6 +154,15 @@ private class PainterNode(
     var colorFilter: ColorFilter? = null,
 ) : LayoutModifierNode, Modifier.Node(), DrawModifierNode {
 
+    // region Ohos(V1.3)
+    // A paint-based component renders image content — type it as IMAGE for the node-type
+    // inference. Covers decorative Images (contentDescription == null) which carry no
+    // semantics and would otherwise be reported as UNKNOWN.
+    override val componentTypeHint: Int
+        get() = androidx.compose.ui.graphics.NodeComponentType.Image
+
+    // endregion
+
     /**
      * Helper property to determine if we should size content to the intrinsic size of the Painter
      * or not. This is only done if [sizeToIntrinsics] is true and the Painter has an intrinsic size
@@ -320,9 +329,12 @@ private class PainterNode(
         // Compute the offset to translate the content based on the given alignment
         // and size to draw based on the ContentScale parameter
         // region Tencent Code Modify
-        val scaledSize = if (size.width != 0f && size.height != 0f && srcSize.width != 0f && srcSize.height != 0f) {
-            // val scaledSize = if (size.width != 0f && size.height != 0f) {
-            // endregion
+        val scaledSize =
+            if (
+                size.width != 0f && size.height != 0f && srcSize.width != 0f && srcSize.height != 0f
+            ) {
+                // val scaledSize = if (size.width != 0f && size.height != 0f) {
+                // endregion
                 srcSize * contentScale.computeScaleFactor(srcSize, size)
             } else {
                 Size.Zero

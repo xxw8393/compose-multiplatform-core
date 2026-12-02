@@ -2318,6 +2318,79 @@ class LayoutNodeTest {
         assertTrue(layoutNode2.innerCoordinator.isTransparent())
     }
 
+    @Test
+    fun purgeablePolicyDisabledPreservesVisibilityAfterReuseAndReattach() {
+        val previousEnabled = purgeableVisibilityEnabled
+        purgeableVisibilityEnabled = false
+        val node = LayoutNode(0, 0, 100, 100, Modifier.graphicsLayer {})
+        try {
+            node.attach(MockOwner())
+            node.place(0, 0)
+            node.outerCoordinator.reusePoolForcedInvisible = true
+            node.outerCoordinator.cascadeVisibilityReevalSubtree()
+            assertFalse(node.innerCoordinator.isTransparent())
+
+            node.detach()
+            node.attach(MockOwner())
+            node.innerCoordinator.updateLayerBlock({ alpha = 1f })
+            assertFalse(node.innerCoordinator.isTransparent())
+        } finally {
+            if (node.isAttached) node.detach()
+            purgeableVisibilityEnabled = previousEnabled
+        }
+    }
+
+    @Test
+    fun purgeableReusePoolHidesDescendantsAndRestoresThem() {
+        val previousEnabled = purgeableVisibilityEnabled
+        purgeableVisibilityEnabled = true
+        val root = LayoutNode(0, 0, 100, 100)
+        val child = LayoutNode(0, 0, 20, 20, Modifier.graphicsLayer {})
+        try {
+            root.insertAt(0, child)
+            root.attach(MockOwner())
+            root.place(0, 0)
+            child.place(0, 0)
+            root.outerCoordinator.cascadeVisibilityReevalSubtree()
+            assertFalse(child.innerCoordinator.isTransparent())
+
+            root.outerCoordinator.reusePoolForcedInvisible = true
+            root.outerCoordinator.cascadeVisibilityReevalSubtree()
+            assertTrue(child.innerCoordinator.isTransparent())
+
+            root.outerCoordinator.reusePoolForcedInvisible = false
+            root.outerCoordinator.cascadeVisibilityReevalSubtree()
+            assertFalse(child.innerCoordinator.isTransparent())
+        } finally {
+            if (root.isAttached) root.detach()
+            purgeableVisibilityEnabled = previousEnabled
+        }
+    }
+
+    @Test
+    fun purgeableScrollingInvisibleParentBackRestoresDescendants() {
+        val previousEnabled = purgeableVisibilityEnabled
+        purgeableVisibilityEnabled = true
+        val root = LayoutNode(0, 0, 100, 100, Modifier.graphicsLayer {})
+        val child = LayoutNode(0, 0, 20, 20, Modifier.graphicsLayer {})
+        try {
+            root.insertAt(0, child)
+            root.attach(MockOwner())
+            root.place(0, 0)
+            child.place(0, 0)
+            root.outerCoordinator.cascadeVisibilityReevalSubtree()
+            assertFalse(child.innerCoordinator.isTransparent())
+
+            root.place(-200, 0)
+            assertTrue(child.innerCoordinator.isTransparent())
+            root.place(0, 0)
+            assertFalse(child.innerCoordinator.isTransparent())
+        } finally {
+            if (root.isAttached) root.detach()
+            purgeableVisibilityEnabled = previousEnabled
+        }
+    }
+
     private fun createSimpleLayout(): Triple<LayoutNode, LayoutNode, LayoutNode> {
         val layoutNode = ZeroSizedLayoutNode()
         val child1 = ZeroSizedLayoutNode()

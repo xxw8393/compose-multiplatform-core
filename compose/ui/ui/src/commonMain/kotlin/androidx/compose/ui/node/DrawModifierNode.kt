@@ -31,6 +31,16 @@ interface DrawModifierNode : DelegatableNode {
     fun ContentDrawScope.draw()
 
     fun onMeasureResultChanged() {}
+
+    // region Ohos(V1.3)
+    // Optional component-type hint for the framework's node-type inference
+    // (NodeCoordinator.getLayerComponentType). PainterNode overrides this to Image so a
+    // decorative Image (contentDescription == null, no semantics) is still typed without
+    // polluting the accessibility semantics tree. Default 0 (Unknown) keeps every existing
+    // implementation source/binary compatible.
+    val componentTypeHint: Int
+        get() = 0
+    // endregion
 }
 
 /**
