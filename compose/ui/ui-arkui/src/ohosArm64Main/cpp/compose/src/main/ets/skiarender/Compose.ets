@@ -330,6 +330,11 @@ export struct SkiaRenderCompose {
             this.componentGlobalX = newArea.globalPosition.x as number;
             this.componentGlobalY = newArea.globalPosition.y as number;
             this.host.reportCoordinateOffsets(this.componentId);
+            // Window chrome state (isImmersiveLayout etc.) can flip when the host area changes
+            // because setWindowLayoutFullScreen was toggled at runtime; the windowSizeChange
+            // path does not always deliver a chrome refresh for that transition, so nudge
+            // every Kotlin host to re-query its window chrome on area changes.
+            this.host.msgService.messenger?.send('compose.ui:WindowChrome.refresh', '');
 
             // Fallback: some SDKs resolve FrameNode only after first layout.
             if (!this.accessibilityOwnerFrameNodeRegistered) {
