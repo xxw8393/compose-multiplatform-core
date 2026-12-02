@@ -17,6 +17,7 @@
 
 package androidx.compose.ui.platform.textinput
 
+import androidx.compose.ui.focus.FocusOwner
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.JsFunction
 import androidx.compose.ui.napi.JsObject
@@ -58,7 +59,9 @@ internal object InputMethodManager {
     private var activeToken: Long = 0
     private var listenedToken: Long = 0
     private var previewListenedToken: Long = 0
-    // Keep the Compose editor until endInput, even if the system closes its IME connection.
+    // A dialog has its own focus owner even when it shares the page's platform input service.
+    private val editorsByLayer = mutableMapOf<FocusOwner, Editor>()
+    // The system IME can serve only one of the live editors at a time.
     private var currentEditor: Editor? = null
     private var attachedEditor: Editor? = null
     private val connectedEditor
@@ -91,10 +94,20 @@ internal object InputMethodManager {
         config: OhosTextConfig,
         connection: InputConnection,
     ) {
-        currentEditor = Editor(owner, config, connection)
+        val editor = Editor(owner, config, connection)
+        if (owner is TextInputService) {
+            editorsByLayer[owner.focusedLayer()] = editor
+        }
+        currentEditor = editor
+    }
+
+    fun selectEditor(layer: FocusOwner) {
+        editorsByLayer[layer]?.let { currentEditor = it }
     }
 
     fun endInput(config: OhosTextConfig, hideKeyboard: Boolean = true) {
+        // The dialog may already be gone. Remove the session that ended, not the focused layer.
+        editorsByLayer.entries.removeAll { it.value.config === config }
         val editor = currentEditor ?: return
         if (editor.config !== config) return
         currentEditor = null
@@ -129,6 +142,7 @@ internal object InputMethodManager {
                             currentEditor !== editor ||
                             attachedEditor !== editor
                     ) {
+                        if (activeToken == token && attachedEditor === editor) attachedEditor = null
                         unregisterPreviewTextListeners(token)
                         return@jsFunction
                     }
@@ -146,18 +160,26 @@ internal object InputMethodManager {
             }
 
         // Always request soft-keyboard panel; physical keyboard presence only affects focus policy.
+        var submitted = false
         try {
-            JsEnv.callFunction(
-                controller,
-                attachFunc,
-                JsEnv.getBoolean(true),
-                jsTextConfig,
-                attachCallback?.jsValue,
-            )
-        } catch (t: Throwable) {
-            attachCallback?.dispose()
-            attachCallback = null
-            throw t
+            val result =
+                JsEnv.callFunction(
+                    controller,
+                    attachFunc,
+                    JsEnv.getBoolean(true),
+                    jsTextConfig,
+                    attachCallback?.jsValue,
+                )
+            submitted = clearNapiException() == null && result != null
+        } finally {
+            if (!submitted) {
+                attachCallback?.dispose()
+                attachCallback = null
+                if (activeToken == token) {
+                    attachedEditor = null
+                    unregisterPreviewTextListeners(token)
+                }
+            }
         }
 
         return token
@@ -169,7 +191,38 @@ internal object InputMethodManager {
     ): Long? {
         val editor = currentEditor ?: return null
         if (owner != null && editor.owner !== owner) return null
+        if (owner is TextInputService && editorsByLayer[owner.focusedLayer()] !== editor) return null
         if (!allowReconnect && attachedEditor !== editor) return null
+        if (owner != null && attachedEditor === editor) {
+            val token = activeToken
+            if (!allowReconnect) return token // startInputMethod already requested the keyboard.
+            pendingHideToken = 0
+            if (listenedToken != token) return token // attach is still in progress.
+
+            fun reconnectIfCurrent(): Long =
+                if (token == activeToken && connectedEditor === editor && pendingHideToken != token) {
+                    attach(editor)
+                } else token
+
+            val controller = getController()
+            val show = JsEnv.getProperty(controller, JsEnv.createStringUtf8("showTextInput"))
+            lateinit var callback: JsFunction<InputMethodManager, Unit>
+            callback = jsFunction(this, name = "ime.showTextInput") { error: JsObject? ->
+                callback.dispose()
+                if (error != null && !JsEnv.isUndefined(error.jsValue)) {
+                    reconnectIfCurrent()
+                }
+            }
+            var submitted = false
+            try {
+                val result = JsEnv.callFunction(controller, show, callback.jsValue)
+                submitted = clearNapiException() == null && result != null
+            } finally {
+                if (!submitted) callback.dispose()
+            }
+            if (submitted) return token
+            return reconnectIfCurrent()
+        }
         return attach(editor)
     }
 

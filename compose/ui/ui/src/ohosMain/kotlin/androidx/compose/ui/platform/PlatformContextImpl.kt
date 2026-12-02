@@ -182,11 +182,12 @@ internal class PlatformContextImpl(
             }
         }
 
-        InputMethodManager.prepareInput(textInputService, textConfig, inputConnection)
-        val token = InputMethodManager.showCurrentKeyboard(textInputService, allowReconnect = true)
-        kLog.e("CMP_IME_DIAG PlatformContextImpl startInputMethod token=$token")
-
+        var token: Long? = null
         try {
+            InputMethodManager.prepareInput(textInputService, textConfig, inputConnection)
+            token = InputMethodManager.showCurrentKeyboard(textInputService, allowReconnect = true)
+            kLog.e("CMP_IME_DIAG PlatformContextImpl startInputMethod token=$token")
+
             coroutineScope {
                 launch {
                     snapshotFlow { editGeneration.intValue to request.value() }
@@ -203,8 +204,8 @@ internal class PlatformContextImpl(
                 awaitCancellation()
             }
         } finally {
-            kLog.e("CMP_IME_DIAG PlatformContextImpl finishInputMethod token=$token")
             InputMethodManager.endInput(textConfig)
+            kLog.e("CMP_IME_DIAG PlatformContextImpl finishInputMethod token=$token")
         }
     }
 
