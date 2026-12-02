@@ -9,6 +9,7 @@ import {
   PermissionRequestResult,
 } from '@kit.AbilityKit';
 import pasteboard from '@ohos.pasteboard';
+import { deviceInfo } from '@kit.BasicServicesKit';
 import ComposeLogger from '../logger/ComposeLogger';
 import { Messenger } from '../messenger/Messenger';
 
@@ -284,6 +285,30 @@ function isUyghurLocale(localeTag: string): boolean {
   return lang === 'ug';
 }
 
+/** ug-CN yMd is d/M/y from API 24. Earlier releases return M/d/y and do not throw. */
+const UYGHUR_YMD_CORRECT_SKELETON_API = 24;
+
+function needsUyghurYmdOverride(skeleton: string, localeTag: string): boolean {
+  return skeleton === 'yMd' && isUyghurLocale(localeTag) &&
+    deviceInfo.sdkApiVersion < UYGHUR_YMD_CORRECT_SKELETON_API;
+}
+
+/** First numeric field is the month, e.g. 3/15/2024 for UTC 2024-03-15. */
+export function uyghurYmdIsMonthFirst(formatted: string, utcMillis: number): boolean {
+  const date = new Date(utcMillis);
+  const day = date.getUTCDate();
+  const month = date.getUTCMonth() + 1;
+  if (day === month) {
+    return false;
+  }
+  const match = formatted.match(/\d+/);
+  if (match == null || match.length === 0) {
+    return false;
+  }
+  const first = parseInt(match[0], 10);
+  return first === month && first !== day;
+}
+
 /** API 26 i18n skeleton golden for ug-CN (API 17 has no i18n date formatters). */
 function formatUyghurSkeletonManual(utcMillis: number, skeleton: string): string | null {
   const date = new Date(utcMillis);
@@ -304,8 +329,26 @@ function formatUyghurSkeletonManual(utcMillis: number, skeleton: string): string
 }
 
 /**
- * ug-CN only: when skeleton API is unavailable (API 17) or throws, prefer i18n pattern
- * then manual golden so yMd/jm match Harmony i18n on API 26.
+ * ug-CN yMd decision shared by the formatter and Hypium tests.
+ * Below API 24 a month-first result is rewritten to d/M/y. When the day and the month are the
+ * same number, or the text has no digits, the system result is kept.
+ */
+export function uyghurYmdOrderForApi(
+  patternResult: string,
+  utcMillis: number,
+  sdkApiVersion: number,
+): string {
+  if (sdkApiVersion < UYGHUR_YMD_CORRECT_SKELETON_API &&
+    uyghurYmdIsMonthFirst(patternResult, utcMillis)) {
+    const manual = formatUyghurSkeletonManual(utcMillis, 'yMd');
+    return manual != null ? manual : patternResult;
+  }
+  return patternResult;
+}
+
+/**
+ * ug-CN only: when skeleton API is unavailable, throws, or (below API 24) returns
+ * month-first yMd. Prefer i18n pattern, then manual golden aligned with API 24+.
  */
 function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, localeTag: string): string | null {
   if (!isUyghurLocale(localeTag)) {
@@ -316,7 +359,8 @@ function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, local
   if (typeof i18n.getSimpleDateTimeFormatByPattern === 'function') {
     try {
       if (skeleton === 'yMd') {
-        return i18n.getSimpleDateTimeFormatByPattern('d/M/y', kitLocale).format(date);
+        const formatted = i18n.getSimpleDateTimeFormatByPattern('d/M/y', kitLocale).format(date);
+        return uyghurYmdOrderForApi(formatted, utcMillis, deviceInfo.sdkApiVersion);
       }
       if (skeleton === 'jm') {
         return i18n.getSimpleDateTimeFormatByPattern('h:mm a', kitLocale).format(date);
@@ -951,6 +995,12 @@ export function initLocaleAndStringProviders(
 
     __date_formatSkeleton: (utcMillis: number, skeleton: string, localeTag: string): string => {
       const date = dateForSkeleton(utcMillis, skeleton);
+      if (needsUyghurYmdOverride(skeleton, localeTag)) {
+        const ugFormatted = formatUyghurSkeletonFallback(utcMillis, skeleton, localeTag);
+        if (ugFormatted != null) {
+          return ugFormatted;
+        }
+      }
       try {
         if (typeof i18n.getSimpleDateTimeFormatBySkeleton === 'function') {
           const formatter = i18n.getSimpleDateTimeFormatBySkeleton(skeleton, toKitLocale(localeTag));
