@@ -660,6 +660,13 @@ internal fun queryImmersiveLayoutOrNull(context: Context): Boolean? {
             )
             null
         }
+    // A failed isLayoutFullScreen query can leave a pending NAPI exception (JS TypeError when
+    // getWindowProperties is not callable). The NAPI wrappers check status codes without
+    // throwing, so the catch above does not clear it; without an explicit clear here the
+    // follow-up napi_get_property / napi_call_function would both fail with
+    // napi_pending_exception and the immersive-mode query could never succeed. No-op when
+    // nothing is pending, keeping the two queries independent.
+    clearNapiException()
     val func = win["getImmersiveModeEnabledState"]
     val immersiveModeEnabled: Boolean? = memScoped {
         val result = alloc<napi_valueVar>()
@@ -839,7 +846,7 @@ class WindowDecorManager internal constructor(val owner: ArkUIViewController) {
     private val onWindowChromeChanged: () -> Unit = { refreshWindowChrome() }
 
     private fun registerMessengerListeners() { // Need to convert owner to
-                                               // InternalArkUIViewController to access messenger
+        // InternalArkUIViewController to access messenger
         val internalOwner = owner as? InternalArkUIViewController
         if (internalOwner == null) {
             kLog.e(
