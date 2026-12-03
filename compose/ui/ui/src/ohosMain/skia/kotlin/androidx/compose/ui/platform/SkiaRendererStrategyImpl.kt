@@ -125,6 +125,8 @@ internal class SkiaRendererFrameDispatcher(
     private val context: SkiaRendererContext,
 ) : FrameDispatcher {
     // EGL requires finishDraw to flush the GL surface after onDraw.
+    override fun hasPendingRenderRequest(): Boolean = container.hasPendingRenderRequest()
+
     override fun requiresPostDrawFlush(): Boolean = true
 
     override fun onPageActive() {

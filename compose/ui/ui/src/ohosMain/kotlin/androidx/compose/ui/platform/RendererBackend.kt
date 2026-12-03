@@ -27,6 +27,7 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 // Render Backend Strategy Contracts
 internal interface FrameDispatcher {
     fun invalidate()
+    fun hasPendingRenderRequest(): Boolean
     fun onFrame(timestamp: Long, targetTimestamp: Long)
     fun onIdle(timeLeft: Long)
     fun dispose()

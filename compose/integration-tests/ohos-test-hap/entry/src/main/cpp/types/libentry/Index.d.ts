@@ -4,6 +4,7 @@ export const getComputationTestSuite: (index: number) => string;
 export const runComputationTest: (index: number) => number;
 export const getComputationTestError: () => string;
 export const InAppTestArkUIViewController: () => object;
+export const LtpoDemoArkUIViewController: () => object;
 export const getInAppTestResultCount: () => number;
 export const getInAppTestResultName: (index: number) => string;
 export const getInAppTestResultPassed: (index: number) => number;

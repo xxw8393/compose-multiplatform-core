@@ -213,6 +213,7 @@ export struct SkiaRenderCompose {
     );
 
     this.frameMgr = new RenderFrameManager(this.getUIContext(), displaySync.create());
+    this.frameMgr.setControllerId(ctrl.getId());
     ctrl.initLtpoFrameRateController(this.frameMgr);
 
     /*
