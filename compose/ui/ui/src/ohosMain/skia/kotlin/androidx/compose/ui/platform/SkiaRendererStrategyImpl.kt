@@ -32,6 +32,7 @@ internal class SkiaRendererSurfaceLifecycleHandler(
 
     @OptIn(InternalComposeApi::class)
     override fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
+        if (container.surfaceCallbacksClosed || container.isDisposed) return
         container.nativeSurfaceHasBeenDestroyed = false
         val currentEnv = env()
         if (currentEnv != null) {
