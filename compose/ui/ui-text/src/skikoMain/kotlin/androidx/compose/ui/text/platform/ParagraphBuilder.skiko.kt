@@ -20,6 +20,7 @@
 
 package androidx.compose.ui.text.platform
 
+import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -356,7 +357,11 @@ private fun ComputedStyle(
 // Building of SkTextStyle is a relatively expensive operation. We enable simple caching by
 // mapping SpanStyle to SkTextStyle. To increase the efficiency of this mapping we are making
 // most of the computations before converting Compose paragraph styles to Skia paragraph
+// OHOS pushStyle synchronizes the native style in place. A cached handle belongs to its thread.
+@OhosThreadLocal
 private val skTextStylesCache = WeakKeysCache<ComputedStyle.Immutable, SkTextStyle>()
+
+@VisibleForTesting internal fun currentSkTextStyleCacheIdentity(): Any = skTextStylesCache
 
 internal class ParagraphBuilder(
     val fontFamilyResolver: FontFamily.Resolver,
