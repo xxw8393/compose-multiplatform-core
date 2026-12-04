@@ -245,7 +245,14 @@ internal class ParagraphLayoutCache(
             }
 
         val localDensity = density
-        val prefetchedKey =
+        val useBtm = btmEnabled
+        if (useBtm && paragraph == null && localDensity != null &&
+            applyBtmLayout(finalConstraints, layoutDirection, localDensity)) {
+            trace("compose:text:prefetch:fast_path") { observeFontChanges }
+            traceTextMeasureOutcome(textMeasureAttemptId, nodeId, "paragraph_reused")
+            return true
+        }
+        val prefetchedKey = if (useBtm) null else
             buildPrefetchKeyOrNull(
                 text = text,
                 style = style,
@@ -343,6 +350,37 @@ internal class ParagraphLayoutCache(
             nodeId,
             if (intrinsicsPrefetchResultId != null) "intrinsics_reused" else "fallback_no_prefetch",
         )
+        return true
+    }
+
+    private fun applyBtmLayout(
+        constraints: Constraints, direction: LayoutDirection, density: Density,
+    ): Boolean {
+        val key = btmPlainKey(text, style, density, direction, fontFamilyResolver,
+            overflow, softWrap, maxLines, minLines)
+        val prepared = TextPreparationCoordinator.consumePlainForLayout(key) ?: return false
+        val intrinsics = prepared.paragraphIntrinsics
+        if (intrinsics.hasStaleResolvedFonts) {
+            TextPreparationCoordinator.invalidateKey(key, prepared)
+            return false
+        }
+        paragraphIntrinsics = intrinsics
+        intrinsicsLayoutDirection = direction
+        intrinsicsPrefetchResultId = if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) {
+            LazyPrefetchTrace.shortId(prepared.paragraph)
+        } else 0L
+        val result = prepared.paragraph
+        val target = finalConstraints(constraints, softWrap, overflow, intrinsics.maxIntrinsicWidth)
+        if (!canReuseBtmParagraph(result.width.ceilToIntPx(), result.height.ceilToIntPx(), target)) {
+            trace("btm_plain:intrinsics_only:textHash=${text.hashCode()}") {}
+            return false
+        }
+        paragraph = result
+        paragraphPrefetchResultId = intrinsicsPrefetchResultId
+        prevConstraints = constraints
+        layoutSize = constraints.constrain(IntSize(result.width.ceilToIntPx(), result.height.ceilToIntPx()))
+        didOverflow = overflow != TextOverflow.Visible &&
+            (layoutSize.width < result.width || layoutSize.height < result.height)
         return true
     }
 

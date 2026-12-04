@@ -91,7 +91,13 @@ object ComposeFoundationFlags {
      */
     @Suppress("MutableBareField")
     @JvmField
-    var isTextLayoutOffloadInPrefetchEnabled = false
+    var isTextLayoutOffloadInPrefetchEnabled =
+        androidx.compose.foundation.text.modifiers.isOhosBtmPlatform
+
+    /** Enables composition-time background text preparation during OHOS lazy prefetch. */
+    @Suppress("MutableBareField")
+    @JvmField
+    var isBtmTextPreparationEnabled = androidx.compose.foundation.text.modifiers.isOhosBtmPlatform
 
     /**
      * Whether OHOS scrollable flings are allowed to acquire the ArkUI UI DVSync resource.

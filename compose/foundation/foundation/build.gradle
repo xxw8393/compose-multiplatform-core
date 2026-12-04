@@ -211,6 +211,9 @@ androidXMultiplatform {
         }
 
         configureEach {
+            if (name in ["androidMain", "desktopMain", "macosMain", "linuxMain", "iosMain", "tvosMain", "jsMain", "wasmJsMain"]) {
+                kotlin.srcDir("src/nonOhosMain/kotlin")
+            }
             languageSettings.optIn("androidx.compose.foundation.ExperimentalFoundationApi")
         }
     }

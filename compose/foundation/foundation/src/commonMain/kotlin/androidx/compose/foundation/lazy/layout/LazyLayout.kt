@@ -128,6 +128,7 @@ fun LazyLayout(
                     // clean up prefetch handle provider
                     prefetchState.prefetchHandleProvider?.onDisposed()
                     prefetchState.prefetchHandleProvider = null
+                    prefetchState.onPrefetchProviderDisposed?.invoke()
                 }
             }
         }

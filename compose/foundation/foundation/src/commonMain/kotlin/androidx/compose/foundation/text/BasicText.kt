@@ -16,6 +16,9 @@
 
 package androidx.compose.foundation.text
 
+import androidx.compose.foundation.text.modifiers.PrepareBtmRichText
+import androidx.compose.foundation.text.modifiers.PreparePlainTextDuringComposition
+import androidx.compose.foundation.text.modifiers.btmEnabled
 import androidx.compose.foundation.text.modifiers.SelectableTextAnnotatedStringElement
 import androidx.compose.foundation.text.modifiers.SelectionController
 import androidx.compose.foundation.text.modifiers.TextAnnotatedStringElement
@@ -124,12 +127,20 @@ fun BasicText(
 
     val fontFamilyResolver = LocalFontFamilyResolver.current
 
-    BackgroundTextMeasurement(
-        text = text,
-        style = style,
-        fontFamilyResolver = fontFamilyResolver,
-        softWrap = softWrap,
-    )
+    if (btmEnabled) {
+        if (selectionController == null && onTextLayout == null && autoSize == null) {
+            PreparePlainTextDuringComposition(text, style, fontFamilyResolver, overflow, softWrap, maxLines, minLines)
+        } else if (autoSize == null) {
+            PrepareBtmRichText(AnnotatedString(text), style, fontFamilyResolver, softWrap)
+        }
+    } else {
+        BackgroundTextMeasurement(
+            text = text,
+            style = style,
+            fontFamilyResolver = fontFamilyResolver,
+            softWrap = softWrap,
+        )
+    }
 
     val finalModifier =
         if (selectionController != null || onTextLayout != null || autoSize != null) {
@@ -246,13 +257,17 @@ fun BasicText(
     val fontFamilyResolver = LocalFontFamilyResolver.current
 
     if (!hasInlineContent && !hasLinks) {
-        BackgroundTextMeasurement(
-            text = text,
-            style = style,
-            fontFamilyResolver = fontFamilyResolver,
-            placeholders = null,
-            softWrap = softWrap,
-        )
+        if (btmEnabled && autoSize == null) {
+            PrepareBtmRichText(text, style, fontFamilyResolver, softWrap)
+        } else {
+            BackgroundTextMeasurement(
+                text = text,
+                style = style,
+                fontFamilyResolver = fontFamilyResolver,
+                placeholders = null,
+                softWrap = softWrap,
+            )
+        }
 
         // this is the same as text: String, use all the early exits
         Layout(

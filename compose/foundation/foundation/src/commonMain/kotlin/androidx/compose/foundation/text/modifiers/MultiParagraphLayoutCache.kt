@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.trace
 import kotlin.math.min
 
 /**
@@ -327,6 +328,19 @@ internal class MultiParagraphLayoutCache(
         markDirty()
     }
 
+    private fun consumeBtmIntrinsics(direction: LayoutDirection): MultiParagraphIntrinsics? {
+        if (!btmEnabled || autoSize != null || !placeholders.isNullOrEmpty()) return null
+        val key = buildRichTextPreparationKey(text, style, density ?: return null,
+            direction, fontFamilyResolver, softWrap)
+        val prepared = TextPreparationCoordinator.tryConsumeRichText(key) ?: return null
+        if (prepared.hasStaleResolvedFonts) {
+            TextPreparationCoordinator.invalidateRichTextKey(key, prepared)
+            return null
+        }
+        androidx.compose.ui.util.trace("btm_rich:consume_hit:textHash=${key.textHash}") {}
+        return prepared
+    }
+
     /**
      * Minimum information required to compute [MultiParagraphIntrinsics].
      *
@@ -341,6 +355,10 @@ internal class MultiParagraphLayoutCache(
                     localIntrinsics.hasStaleResolvedFonts
             ) {
                 intrinsicsLayoutDirection = layoutDirection
+                consumeBtmIntrinsics(layoutDirection)?.let {
+                    paragraphIntrinsics = it
+                    return it
+                }
                 // Cached intrinsics must not retain a measure scope, even before culling is enabled.
                 val layoutDensity = density!!
                 val intrinsicsDensity = if (CurrentPlatform == PlatformType.HARMONY) {
@@ -348,14 +366,16 @@ internal class MultiParagraphLayoutCache(
                 } else {
                     layoutDensity
                 }
-                MultiParagraphIntrinsics(
-                    annotatedString = text,
-                    style = resolveDefaults(style, layoutDirection),
-                    density = intrinsicsDensity,
-                    fontFamilyResolver = fontFamilyResolver,
-                    placeholders = placeholders.orEmpty(),
-                    softWrap = softWrap,
-                )
+                trace("compose:text:multi:create_intrinsics") {
+                    MultiParagraphIntrinsics(
+                        annotatedString = text,
+                        style = resolveDefaults(style, layoutDirection),
+                        density = intrinsicsDensity,
+                        fontFamilyResolver = fontFamilyResolver,
+                        placeholders = placeholders.orEmpty(),
+                        softWrap = softWrap,
+                    )
+                }
             } else {
                 localIntrinsics
             }
@@ -382,6 +402,44 @@ internal class MultiParagraphLayoutCache(
             localParagraphIntrinsics.maxIntrinsicWidth,
         )
         val finalMaxLines = finalMaxLines(softWrap, overflow, maxLines)
+
+        if (
+            btmEnabled &&
+                autoSize == null &&
+                placeholders.isNullOrEmpty() &&
+                text.length in 1..768 &&
+                !localParagraphIntrinsics.hasStaleResolvedFonts
+        ) {
+            val reuseCache = richTextLayoutReuseCache()
+            if (reuseCache != null) {
+                val key = RichTextLayoutKey(
+                    text = text,
+                    style = style,
+                    density = density!!.density,
+                    fontScale = density!!.fontScale,
+                    constraints = finalConstraints,
+                    maxLines = finalMaxLines,
+                    overflow = overflow,
+                    softWrap = softWrap,
+                    direction = layoutDirection,
+                    resolver = fontFamilyResolver,
+                )
+                reuseCache.get(key)?.let {
+                    trace("compose:text:multi:cache_hit") {}
+                    return it
+                }
+                val newMultiParagraph = trace("compose:text:multi:create_paragraph") {
+                    MultiParagraph(
+                        intrinsics = localParagraphIntrinsics,
+                        constraints = finalConstraints,
+                        maxLines = finalMaxLines,
+                        overflow = overflow,
+                    )
+                }
+                reuseCache.put(key, newMultiParagraph)
+                return newMultiParagraph
+            }
+        }
 
         if (TextLayoutCacheConfig.useGlobalMultiParagraphCache) {
             val key = MultiParagraphCacheKey(

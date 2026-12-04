@@ -329,10 +329,23 @@ constructor(
             with(prefetchStrategy) {
                 onNestedPrefetch(Snapshot.withoutReadObservation { firstVisibleItemIndex })
             }
+        }.also {
+            if (androidx.compose.foundation.text.modifiers.isOhosBtmPlatform) {
+                it.onPrefetchProviderDisposed = prefetchStrategy::resetOnLayoutDisposal
+            }
         }
 
     private val prefetchScope: LazyListPrefetchScope =
-        object : LazyListPrefetchScope {
+        object : LazyListWindowScope {
+            override val prefetchConstraints: Constraints
+                get() = Snapshot.withoutReadObservation { layoutInfoState.value.childConstraints }
+
+            override fun itemKey(index: Int): Any? =
+                Snapshot.withoutReadObservation { prefetchState.prefetchHandleProvider?.itemKey(index) }
+
+            override fun scheduleLookahead(index: Int): LazyLayoutPrefetchState.PrefetchHandle =
+                prefetchState.scheduleLookahead(index, prefetchConstraints)
+
             override fun schedulePrefetch(
                 index: Int,
                 onPrefetchFinished: (LazyListPrefetchResultScope.() -> Unit)?,

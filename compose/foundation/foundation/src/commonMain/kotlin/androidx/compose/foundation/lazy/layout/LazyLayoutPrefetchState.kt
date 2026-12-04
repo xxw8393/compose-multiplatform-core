@@ -28,6 +28,10 @@ import androidx.compose.foundation.internal.requirePrecondition
 import androidx.compose.foundation.internal.requirePreconditionNotNull
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState.PrefetchHandle
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState.PrefetchResultScope
+import androidx.compose.foundation.text.modifiers.OwnerToken
+import androidx.compose.foundation.text.modifiers.RichTextPreparationSession
+import androidx.compose.foundation.text.modifiers.btmEnabled
+import androidx.compose.foundation.text.modifiers.withRichTextPreparationSession
 import androidx.compose.foundation.text.modifiers.PrefetchTextNode
 import androidx.compose.foundation.text.modifiers.TextPrefetchKey
 import androidx.compose.foundation.text.modifiers.TextPrefetchSupport
@@ -100,6 +104,8 @@ class LazyLayoutPrefetchState() {
     private var onNestedPrefetch: (NestedPrefetchScope.() -> Unit)? = null
 
     private val prefetchMetrics: PrefetchMetrics = PrefetchMetrics()
+    internal var onPrefetchProviderDisposed: (() -> Unit)? = null
+
     @OptIn(ExperimentalFoundationApi::class)
     internal var prefetchHandleProvider: PrefetchHandleProvider? = null
 
@@ -206,6 +212,10 @@ class LazyLayoutPrefetchState() {
             onItemPremeasured,
         ) ?: DummyHandle
     }
+
+    @OptIn(ExperimentalFoundationApi::class)
+    internal fun scheduleLookahead(index: Int, constraints: Constraints): PrefetchHandle =
+        prefetchHandleProvider?.scheduleLookahead(index, constraints, prefetchMetrics) ?: DummyHandle
 
     @OptIn(ExperimentalFoundationApi::class)
     internal fun collectNestedPrefetchRequests(): List<PrefetchRequest> {
@@ -457,6 +467,44 @@ internal class Averages {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
+internal interface PromotablePrefetchHandle : PrefetchHandle {
+    fun promote()
+}
+
+// The low-priority queue entry becomes a no-op after promotion. The high-priority entry
+// resumes the same request, including any paused composition and its BTM session.
+@Suppress("DEPRECATION")
+@OptIn(ExperimentalFoundationApi::class)
+internal class LookaheadPrefetchRequest(
+    private val request: PrefetchRequest,
+    private val handle: PrefetchHandle,
+    private val scheduler: PriorityPrefetchScheduler,
+) : PrefetchRequest, PromotablePrefetchHandle {
+    private var pendingLowPriority = true
+
+    override fun PrefetchRequestScope.execute(): Boolean {
+        if (!pendingLowPriority) return false
+        val more = with(request) { execute() }
+        if (!more) pendingLowPriority = false
+        return more
+    }
+
+    override fun markAsUrgent() = handle.markAsUrgent()
+
+    override fun promote() {
+        if (pendingLowPriority) {
+            pendingLowPriority = false
+            scheduler.scheduleHighPriorityPrefetch(request)
+        }
+    }
+
+    override fun cancel() {
+        pendingLowPriority = false
+        handle.cancel()
+    }
+}
+
 private object DummyHandle : PrefetchHandle {
     override fun cancel() {}
 
@@ -485,12 +533,22 @@ internal class PrefetchHandleProvider(
         return lazyPrefetchTraceOwnerId
     }
 
+    // Prefetch and disposal run on the UI thread. Only sessions owned by this provider are released here.
+    private var activeBtmSessions: MutableSet<RichTextPreparationSession>? = null
+
     // cleared during onDisposed.
     private var isStateActive: Boolean = true
 
     // when true we will pause the request with "has more work to do" before doing premeasure
     // if we performed precomposed within the same execution.
-    @VisibleForTesting internal var shouldPauseBetweenPrecompositionAndPremeasure = false
+    @VisibleForTesting
+    internal var shouldPauseBetweenPrecompositionAndPremeasure =
+        btmEnabled && ComposeFoundationFlags.isPausableCompositionInPrefetchEnabled
+
+    fun itemKey(index: Int): Any? {
+        val provider = itemContentFactory.itemProvider()
+        return if (index in 0 until provider.itemCount) provider.getKey(index) else null
+    }
 
     fun schedulePrecomposition(
         index: Int,
@@ -509,6 +567,8 @@ internal class PrefetchHandleProvider(
 
     fun onDisposed() {
         isStateActive = false
+        activeBtmSessions?.forEach { it.release() }
+        activeBtmSessions = null
     }
 
     fun schedulePremeasure(
@@ -533,6 +593,21 @@ internal class PrefetchHandleProvider(
                     traceValue("compose:lazy:schedule_prefetch:index", index.toLong())
                 }
         }
+
+    fun scheduleLookahead(
+        index: Int,
+        constraints: Constraints,
+        metrics: PrefetchMetrics,
+    ): PrefetchHandle {
+        if (!ComposeFoundationFlags.isLazyLayoutPrefetchEnabled) return DummyHandle
+        val priorityScheduler = executor as? PriorityPrefetchScheduler
+            ?: return schedulePremeasure(index, constraints, metrics, false, null)
+        val request = HandleAndRequestImpl(index, constraints, metrics, priorityScheduler, null)
+        val queued = LookaheadPrefetchRequest(request, request, priorityScheduler)
+        priorityScheduler.scheduleLowPriorityPrefetch(queued)
+        traceValue("compose:lazy:schedule_prefetch:index", index.toLong())
+        return queued
+    }
 
     fun PrefetchScheduler.executeWithPriority(request: PrefetchRequest, isHighPriority: Boolean) {
         if (this is PriorityPrefetchScheduler) {
@@ -718,21 +793,56 @@ internal class PrefetchHandleProvider(
         private inline fun <T> traceRequestEvent(event: String, block: () -> T): T =
             trace("compose:lazy:prefetch:$event:index=$index") { block() }
 
-        override fun PrefetchRequestScope.execute(): Boolean {
+        private var ownedBtmSession: RichTextPreparationSession? = null
+        private var btmWaitCount = 0
+
+        private fun releaseBtmSession() {
+            val session = ownedBtmSession ?: return
+            ownedBtmSession = null
+            activeBtmSessions?.remove(session)
+            session.release()
+        }
+
+        private inline fun <T> composeWithSession(session: RichTextPreparationSession?, block: () -> T): T {
+            if (!btmEnabled) return block()
+            val ownsBudget = session != null && session === ownedBtmSession
+            if (ownsBudget) session?.beginCompositionPass(availableTimeNanos)
+            return try {
+                withRichTextPreparationSession(session, block).also {
+                    if (session != null && !ownsBudget && isComposed) {
+                        trace("btm:nested_composition_end:item=$index:owner=${session.owner.id}") {}
+                    }
+                }
+            } finally {
+                if (ownsBudget) session?.endCompositionPass()
+            }
+        }
+
+        override fun PrefetchRequestScope.execute(): Boolean = executeWithSession(null)
+
+        private fun PrefetchRequestScope.executeWithSession(inherited: RichTextPreparationSession?): Boolean {
             // check if the state that generated this request is still active.
-            if (!isStateActive) return false
-            return if (isUrgent) {
-                    trace("compose:lazy:prefetch:execute:urgent") { executeRequest() }
+            if (!isStateActive) {
+                releaseBtmSession()
+                return false
+            }
+            try {
+                val more = if (isUrgent) {
+                    trace("compose:lazy:prefetch:execute:urgent") { executeRequest(inherited) }
                 } else {
-                    executeRequest()
+                    executeRequest(inherited)
                 }
-                .also {
-                    // execution for this item finished, reset the trace value
-                    traceValue("compose:lazy:prefetch:execute:item", -1)
-                }
+                if (!more) releaseBtmSession()
+                traceValue("compose:lazy:prefetch:execute:item", -1)
+                return more
+            } catch (failure: Throwable) {
+                releaseBtmSession()
+                throw failure
+            }
         }
 
         private fun cleanUp() {
+            releaseBtmSession()
             pausedPrecomposition?.cancel()
             pausedPrecomposition = null
             precomposeHandle?.dispose()
@@ -747,7 +857,7 @@ internal class PrefetchHandleProvider(
             shouldSkipItemPremeasureForTextPrefetch = false
         }
 
-        private fun PrefetchRequestScope.executeRequest(): Boolean {
+        private fun PrefetchRequestScope.executeRequest(inherited: RichTextPreparationSession?): Boolean {
             traceValue("compose:lazy:prefetch:execute:item", index.toLong())
             val itemProvider = itemContentFactory.itemProvider()
             val isValid = !isCanceled && index in 0 until itemProvider.itemCount
@@ -777,6 +887,17 @@ internal class PrefetchHandleProvider(
 
             val contentType = itemProvider.getContentType(index)
             val average = prefetchMetrics.getAverage(contentType)
+            val session = when {
+                !btmEnabled || isUrgent -> null
+                premeasureConstraints == null -> inherited?.takeIf { it.isActive }
+                else -> ownedBtmSession ?: RichTextPreparationSession(OwnerToken.next(), index).also {
+                    ownedBtmSession = it
+                    val owners = activeBtmSessions ?: mutableSetOf<RichTextPreparationSession>().also { sessions ->
+                        activeBtmSessions = sessions
+                    }
+                    owners.add(it)
+                }
+            }
             val wasComposedAtStart = isComposed
 
             // we save the value we get from availableTimeNanos() into a local variable once
@@ -792,7 +913,7 @@ internal class PrefetchHandleProvider(
                         )
                     ) {
                         trace("compose:lazy:prefetch:compose") {
-                            performPausableComposition(key, contentType, average)
+                            composeWithSession(session) { performPausableComposition(key, contentType, average) }
                         }
                     }
                 } else {
@@ -806,7 +927,7 @@ internal class PrefetchHandleProvider(
                                     "r=$traceRequestId|a=$traceCurrentStageAttemptId|p=$tracePrecomposeId"
                                 },
                             ) {
-                                performFullComposition(key, contentType)
+                                composeWithSession(session) { performFullComposition(key, contentType) }
                             }
                         }
                         updateElapsedAndAvailableTime()
@@ -833,7 +954,7 @@ internal class PrefetchHandleProvider(
             }
 
             val constraints = premeasureConstraints
-            if (ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled &&
+            if (!btmEnabled && ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled &&
                 constraints != null && !textPrefetchCollectionComplete) {
                 if (!shouldExecute("text_collect", availableTimeNanos, average.textCollectTimeNanos)) {
                     traceRequestEvent("defer_text_collect_window") {
@@ -874,7 +995,13 @@ internal class PrefetchHandleProvider(
             }
             val hasMoreWork =
                 nestedPrefetchController?.run {
-                    executeNestedPrefetches(average.nestedPrefetchCount, isUrgent)
+                    val ownsBudget = session != null && session === ownedBtmSession
+                    if (ownsBudget) session?.beginCompositionPass(availableTimeNanos())
+                    try {
+                        executeNestedPrefetches(average.nestedPrefetchCount, isUrgent, session)
+                    } finally {
+                        if (ownsBudget) session?.endCompositionPass()
+                    }
                 } ?: false
             if (hasMoreWork) {
                 traceRequestEvent("defer_nested_children") {
@@ -895,6 +1022,10 @@ internal class PrefetchHandleProvider(
                 if (shouldPauseBetweenPrecompositionAndPremeasure && !wasComposedAtStart) {
                     traceRequestEvent("defer_pause_after_compose") { return true }
                 }
+                if (session != null && session === ownedBtmSession) {
+                    session.retryBtmDemands(availableTimeNanos)
+                    updateElapsedAndAvailableTime()
+                }
                 if (shouldSkipItemPremeasureForTextPrefetch && !isUrgent) {
                     val keys = textPrefetchKeys
                     if (!keys.isNullOrEmpty() && !TextPrefetchSupport.areReady(keys)) {
@@ -902,6 +1033,16 @@ internal class PrefetchHandleProvider(
                     }
                 }
                 if (shouldExecute("measure", availableTimeNanos, average.measureTimeNanos)) {
+                    if (session != null && btmWaitCount < 4) {
+                        if (!trace("btm:check_ready:item=$index") { session.areBtmDemandsReady() }) {
+                            btmWaitCount++
+                            traceRequestEvent("defer_btm_ready") { return true }
+                        }
+                        updateElapsedAndAvailableTime()
+                        if (!shouldExecute("measure", availableTimeNanos, average.measureTimeNanos)) {
+                            traceRequestEvent("defer_measure") { return true }
+                        }
+                    }
                     trace("compose:lazy:prefetch:measure") { performMeasure(constraints) }
                     updateElapsedAndAvailableTime()
                     average.saveMeasureTimeNanos(elapsedTimeNanos)
@@ -1066,6 +1207,7 @@ internal class PrefetchHandleProvider(
         }
 
         private fun scheduleTextPrefetchAfterApply() {
+            if (btmEnabled) return
             if (!ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled) return
             textPrefetchKeys = null
             textPrefetchCandidateNodes = null
@@ -1186,6 +1328,7 @@ internal class PrefetchHandleProvider(
             fun PrefetchRequestScope.executeNestedPrefetches(
                 nestedPrefetchCount: Int,
                 isUrgent: Boolean,
+                inherited: RichTextPreparationSession?,
             ): Boolean {
                 if (stateIndex >= states.size) {
                     return false
@@ -1223,7 +1366,11 @@ internal class PrefetchHandleProvider(
                                         (this as? HandleAndRequestImpl)?.markAsUrgent()
                                     }
                                     executedNestedPrefetch = true
-                                    execute()
+                                    if (inherited != null && this is HandleAndRequestImpl) {
+                                        executeWithSession(inherited)
+                                    } else {
+                                        execute()
+                                    }
                                 }
                             if (hasMoreWork) {
                                 return true
