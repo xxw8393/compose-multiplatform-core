@@ -26,8 +26,10 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotSame
+import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlinx.coroutines.delay
@@ -35,6 +37,8 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 
 class BtmTextPreparationTest {
+    private val requests = TextPreparationCoordinator.requests
+
     @Test
     fun multilinePlainResultUsesRealWidthAndPreservesLineBreaks() = runBlocking {
         val text = "回复：这是一段需要换行的评论。\nNext line with emoji ☀"
@@ -42,15 +46,14 @@ class BtmTextPreparationTest {
         val density = Density(2f, 1f)
         val resolver = createFontFamilyResolver()
         val dir = LayoutDirection.Ltr
-        val session =
-            RichTextPreparationSession(OwnerToken.next(), 2, TextPreparationSubmissionBudget { 0L })
+        val owner = requests.open(2, TextPreparationSubmissionBudget { 0L })
         val key = btmPlainKey(text, style, density, dir, resolver, TextOverflow.Clip, true, 8, 1)
         fun cache() =
             ParagraphLayoutCache(text, style, resolver, maxLines = 8).also { it.density = density }
         try {
-            session.beginCompositionPass(1_000_000)
+            requests.beginPass(owner, 1_000_000)
             assertTrue(
-                session.submitBtmPlain(key) {
+                requests.registerPlain(owner, key) {
                     createPrefetchedParagraphLayout(
                         key.layout,
                         text,
@@ -67,8 +70,8 @@ class BtmTextPreparationTest {
                     )
                 }
             )
-            session.endCompositionPass()
-            withTimeout(5000) { while (!session.areBtmDemandsReady()) delay(1) }
+            requests.endPass(owner)
+            withTimeout(5000) { while (!requests.isReady(owner)) delay(1) }
             val natural = checkNotNull(TextPreparationCoordinator.tryConsume(key)).paragraph
             val wide = cache()
             val w = natural.width.ceilToIntPx()
@@ -86,7 +89,7 @@ class BtmTextPreparationTest {
                 assertEquals(reference.getLineEnd(line), actual.getLineEnd(line))
             }
         } finally {
-            session.release()
+            requests.release(owner)
         }
     }
 
@@ -98,19 +101,18 @@ class BtmTextPreparationTest {
         val resolver = createFontFamilyResolver()
         val key =
             buildRichTextPreparationKey(text, TextStyle.Default, density, direction, resolver, true)
-        val session =
-            RichTextPreparationSession(OwnerToken.next(), 1, TextPreparationSubmissionBudget { 0L })
+        val owner = requests.open(1, TextPreparationSubmissionBudget { 0L })
         try {
-            session.beginCompositionPass(0)
-            withRichTextPreparationSession(session) { assertFalse(session.submitBtmRich(key)) }
-            session.endCompositionPass()
-            assertFalse(session.areBtmDemandsReady())
-            session.retryBtmDemands(1_000_000)
-            withTimeout(5000) { while (!session.areBtmDemandsReady()) delay(1) }
+            requests.beginPass(owner, 0)
+            withBtmOwner(owner) { assertFalse(requests.registerRich(owner, key)) }
+            requests.endPass(owner)
+            assertFalse(requests.isReady(owner))
+            requests.retry(owner, 1_000_000)
+            withTimeout(5000) { while (!requests.isReady(owner)) delay(1) }
             val original = checkNotNull(TextPreparationCoordinator.tryConsumeRichText(key))
             TextPreparationCoordinator.invalidateRichTextKey(key, original)
-            session.retryBtmDemands(1_000_000)
-            withTimeout(5000) { while (!session.areBtmDemandsReady()) delay(1) }
+            requests.retry(owner, 1_000_000)
+            withTimeout(5000) { while (!requests.isReady(owner)) delay(1) }
             val replacement = checkNotNull(TextPreparationCoordinator.tryConsumeRichText(key))
             assertNotSame(original, replacement)
             TextPreparationCoordinator.invalidateRichTextKey(key, original)
@@ -119,7 +121,73 @@ class BtmTextPreparationTest {
             assertTrue(cache.layoutWithConstraints(Constraints(maxWidth = 200), direction))
             assertSame(replacement, cache.textLayoutResult.multiParagraph.intrinsics)
         } finally {
-            session.release()
+            requests.release(owner)
+        }
+    }
+
+    @Test
+    fun borrowedOwnerRestoresContextAcrossNestedAndFailedComposition() {
+        val parent = requests.open(7)
+        val sibling = requests.open(7)
+        val previous = currentBtmOwner
+        try {
+            withBtmOwner(parent) {
+                withBtmOwner(currentBtmOwner) { assertEquals(parent, currentBtmOwner) }
+                assertFailsWith<IllegalStateException> {
+                    withBtmOwner(sibling) {
+                        assertEquals(sibling, currentBtmOwner)
+                        error("composition failed")
+                    }
+                }
+                assertEquals(parent, currentBtmOwner)
+                withBtmOwner(null) { assertNull(currentBtmOwner) }
+                assertEquals(parent, currentBtmOwner)
+            }
+            assertEquals(previous, currentBtmOwner)
+        } finally {
+            requests.release(sibling)
+            requests.release(parent)
+        }
+    }
+
+    @Test
+    fun sameIndexOwnersKeepIndependentPendingWorkAndSharePreparedText() = runBlocking {
+        val parent = requests.open(7, TextPreparationSubmissionBudget { 0L })
+        val sibling = requests.open(7, TextPreparationSubmissionBudget { 0L })
+        val key = buildRichTextPreparationKey(
+            AnnotatedString("shared nested text"), TextStyle.Default, Density(2f),
+            LayoutDirection.Ltr, createFontFamilyResolver(), true,
+        )
+        try {
+            requests.beginPass(parent, 0)
+            withBtmOwner(parent) {
+                // A precompose-only child borrows the parent's token and its remaining budget.
+                withBtmOwner(currentBtmOwner) {
+                    assertFalse(requests.registerRich(checkNotNull(currentBtmOwner), key))
+                }
+            }
+            requests.endPass(parent)
+            assertFalse(requests.isReady(parent))
+            assertTrue(requests.isReady(sibling))
+
+            requests.beginPass(sibling, 1_000_000)
+            assertTrue(requests.registerRich(sibling, key))
+            requests.endPass(sibling)
+            withTimeout(5000) { while (!requests.isReady(sibling)) delay(1) }
+            val shared = checkNotNull(TextPreparationCoordinator.tryConsumeRichText(key))
+            assertFalse(requests.isReady(parent))
+            requests.retry(parent, 1_000_000)
+            assertTrue(requests.isReady(parent))
+
+            requests.release(sibling)
+            requests.release(sibling)
+            assertFalse(requests.isReady(sibling))
+            assertFalse(requests.registerRich(sibling, key))
+            assertTrue(requests.isReady(parent))
+            assertSame(shared, TextPreparationCoordinator.tryConsumeRichText(key))
+        } finally {
+            requests.release(sibling)
+            requests.release(parent)
         }
     }
 

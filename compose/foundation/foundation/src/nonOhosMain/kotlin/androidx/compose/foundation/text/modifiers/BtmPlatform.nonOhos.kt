@@ -19,7 +19,7 @@ package androidx.compose.foundation.text.modifiers
 internal actual val isOhosBtmPlatform: Boolean
     get() = false
 
-internal actual var currentRichTextPreparationSession: RichTextPreparationSession?
+internal actual var currentBtmOwner: OwnerToken?
     get() = null
     set(@Suppress("UNUSED_PARAMETER") value) {}
 

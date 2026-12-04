@@ -67,6 +67,7 @@ private val RichTextPrefetchKey.traceLabel: String
     get() = "btm_rich:textHash=$textHash"
 
 internal object TextPreparationCoordinator {
+    val requests = BtmRequestRegistry()
 
     private val lock = makeSynchronizedObject()
     private val scope = CoroutineScope(SupervisorJob() + textPrefetchWorkerCoroutineContext())

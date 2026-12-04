@@ -25,7 +25,7 @@ internal actual val isOhosBtmPlatform: Boolean
     get() = true
 
 @ThreadLocal
-internal actual var currentRichTextPreparationSession: RichTextPreparationSession? = null
+internal actual var currentBtmOwner: OwnerToken? = null
 
 
 // Each UI thread reuses only the native layout objects it created.

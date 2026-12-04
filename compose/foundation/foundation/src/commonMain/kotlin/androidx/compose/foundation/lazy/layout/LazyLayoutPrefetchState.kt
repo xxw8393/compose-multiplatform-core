@@ -29,9 +29,9 @@ import androidx.compose.foundation.internal.requirePreconditionNotNull
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState.PrefetchHandle
 import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState.PrefetchResultScope
 import androidx.compose.foundation.text.modifiers.OwnerToken
-import androidx.compose.foundation.text.modifiers.RichTextPreparationSession
+import androidx.compose.foundation.text.modifiers.TextPreparationCoordinator
 import androidx.compose.foundation.text.modifiers.btmEnabled
-import androidx.compose.foundation.text.modifiers.withRichTextPreparationSession
+import androidx.compose.foundation.text.modifiers.withBtmOwner
 import androidx.compose.foundation.text.modifiers.PrefetchTextNode
 import androidx.compose.foundation.text.modifiers.TextPrefetchKey
 import androidx.compose.foundation.text.modifiers.TextPrefetchSupport
@@ -473,7 +473,7 @@ internal interface PromotablePrefetchHandle : PrefetchHandle {
 }
 
 // The low-priority queue entry becomes a no-op after promotion. The high-priority entry
-// resumes the same request, including any paused composition and its BTM session.
+// resumes the same request, including any paused composition and its BTM owner.
 @Suppress("DEPRECATION")
 @OptIn(ExperimentalFoundationApi::class)
 internal class LookaheadPrefetchRequest(
@@ -533,8 +533,8 @@ internal class PrefetchHandleProvider(
         return lazyPrefetchTraceOwnerId
     }
 
-    // Prefetch and disposal run on the UI thread. Only sessions owned by this provider are released here.
-    private var activeBtmSessions: MutableSet<RichTextPreparationSession>? = null
+    // Prefetch and disposal run on the UI thread. Only tokens created by this provider are released here.
+    private var activeBtmOwners: MutableSet<OwnerToken>? = null
 
     // cleared during onDisposed.
     private var isStateActive: Boolean = true
@@ -567,8 +567,8 @@ internal class PrefetchHandleProvider(
 
     fun onDisposed() {
         isStateActive = false
-        activeBtmSessions?.forEach { it.release() }
-        activeBtmSessions = null
+        activeBtmOwners?.forEach(TextPreparationCoordinator.requests::release)
+        activeBtmOwners = null
     }
 
     fun schedulePremeasure(
@@ -793,37 +793,37 @@ internal class PrefetchHandleProvider(
         private inline fun <T> traceRequestEvent(event: String, block: () -> T): T =
             trace("compose:lazy:prefetch:$event:index=$index") { block() }
 
-        private var ownedBtmSession: RichTextPreparationSession? = null
+        private var ownedBtmOwner: OwnerToken? = null
         private var btmWaitCount = 0
 
-        private fun releaseBtmSession() {
-            val session = ownedBtmSession ?: return
-            ownedBtmSession = null
-            activeBtmSessions?.remove(session)
-            session.release()
+        private fun releaseBtmOwner() {
+            val owner = ownedBtmOwner ?: return
+            ownedBtmOwner = null
+            activeBtmOwners?.remove(owner)
+            TextPreparationCoordinator.requests.release(owner)
         }
 
-        private inline fun <T> composeWithSession(session: RichTextPreparationSession?, block: () -> T): T {
+        private inline fun <T> composeWithOwner(owner: OwnerToken?, block: () -> T): T {
             if (!btmEnabled) return block()
-            val ownsBudget = session != null && session === ownedBtmSession
-            if (ownsBudget) session?.beginCompositionPass(availableTimeNanos)
+            val budgetOwner = owner?.takeIf { it == ownedBtmOwner }
+            if (budgetOwner != null) TextPreparationCoordinator.requests.beginPass(budgetOwner, availableTimeNanos)
             return try {
-                withRichTextPreparationSession(session, block).also {
-                    if (session != null && !ownsBudget && isComposed) {
-                        trace("btm:nested_composition_end:item=$index:owner=${session.owner.id}") {}
+                withBtmOwner(owner, block).also {
+                    if (owner != null && budgetOwner == null && isComposed) {
+                        trace("btm:nested_composition_end:item=$index:owner=${owner.id}") {}
                     }
                 }
             } finally {
-                if (ownsBudget) session?.endCompositionPass()
+                if (budgetOwner != null) TextPreparationCoordinator.requests.endPass(budgetOwner)
             }
         }
 
-        override fun PrefetchRequestScope.execute(): Boolean = executeWithSession(null)
+        override fun PrefetchRequestScope.execute(): Boolean = executeWithOwner(null)
 
-        private fun PrefetchRequestScope.executeWithSession(inherited: RichTextPreparationSession?): Boolean {
+        private fun PrefetchRequestScope.executeWithOwner(inherited: OwnerToken?): Boolean {
             // check if the state that generated this request is still active.
             if (!isStateActive) {
-                releaseBtmSession()
+                releaseBtmOwner()
                 return false
             }
             try {
@@ -832,17 +832,17 @@ internal class PrefetchHandleProvider(
                 } else {
                     executeRequest(inherited)
                 }
-                if (!more) releaseBtmSession()
+                if (!more) releaseBtmOwner()
                 traceValue("compose:lazy:prefetch:execute:item", -1)
                 return more
             } catch (failure: Throwable) {
-                releaseBtmSession()
+                releaseBtmOwner()
                 throw failure
             }
         }
 
         private fun cleanUp() {
-            releaseBtmSession()
+            releaseBtmOwner()
             pausedPrecomposition?.cancel()
             pausedPrecomposition = null
             precomposeHandle?.dispose()
@@ -857,7 +857,7 @@ internal class PrefetchHandleProvider(
             shouldSkipItemPremeasureForTextPrefetch = false
         }
 
-        private fun PrefetchRequestScope.executeRequest(inherited: RichTextPreparationSession?): Boolean {
+        private fun PrefetchRequestScope.executeRequest(inherited: OwnerToken?): Boolean {
             traceValue("compose:lazy:prefetch:execute:item", index.toLong())
             val itemProvider = itemContentFactory.itemProvider()
             val isValid = !isCanceled && index in 0 until itemProvider.itemCount
@@ -887,14 +887,12 @@ internal class PrefetchHandleProvider(
 
             val contentType = itemProvider.getContentType(index)
             val average = prefetchMetrics.getAverage(contentType)
-            val session = when {
+            val owner = when {
                 !btmEnabled || isUrgent -> null
-                premeasureConstraints == null -> inherited?.takeIf { it.isActive }
-                else -> ownedBtmSession ?: RichTextPreparationSession(OwnerToken.next(), index).also {
-                    ownedBtmSession = it
-                    val owners = activeBtmSessions ?: mutableSetOf<RichTextPreparationSession>().also { sessions ->
-                        activeBtmSessions = sessions
-                    }
+                premeasureConstraints == null -> inherited?.takeIf(TextPreparationCoordinator.requests::isActive)
+                else -> ownedBtmOwner ?: TextPreparationCoordinator.requests.open(index).also {
+                    ownedBtmOwner = it
+                    val owners = activeBtmOwners ?: mutableSetOf<OwnerToken>().also { activeBtmOwners = it }
                     owners.add(it)
                 }
             }
@@ -913,7 +911,7 @@ internal class PrefetchHandleProvider(
                         )
                     ) {
                         trace("compose:lazy:prefetch:compose") {
-                            composeWithSession(session) { performPausableComposition(key, contentType, average) }
+                            composeWithOwner(owner) { performPausableComposition(key, contentType, average) }
                         }
                     }
                 } else {
@@ -927,7 +925,7 @@ internal class PrefetchHandleProvider(
                                     "r=$traceRequestId|a=$traceCurrentStageAttemptId|p=$tracePrecomposeId"
                                 },
                             ) {
-                                composeWithSession(session) { performFullComposition(key, contentType) }
+                                composeWithOwner(owner) { performFullComposition(key, contentType) }
                             }
                         }
                         updateElapsedAndAvailableTime()
@@ -995,12 +993,12 @@ internal class PrefetchHandleProvider(
             }
             val hasMoreWork =
                 nestedPrefetchController?.run {
-                    val ownsBudget = session != null && session === ownedBtmSession
-                    if (ownsBudget) session?.beginCompositionPass(availableTimeNanos())
+                    val budgetOwner = owner?.takeIf { it == ownedBtmOwner }
+                    if (budgetOwner != null) TextPreparationCoordinator.requests.beginPass(budgetOwner, availableTimeNanos())
                     try {
-                        executeNestedPrefetches(average.nestedPrefetchCount, isUrgent, session)
+                        executeNestedPrefetches(average.nestedPrefetchCount, isUrgent, owner)
                     } finally {
-                        if (ownsBudget) session?.endCompositionPass()
+                        if (budgetOwner != null) TextPreparationCoordinator.requests.endPass(budgetOwner)
                     }
                 } ?: false
             if (hasMoreWork) {
@@ -1022,8 +1020,8 @@ internal class PrefetchHandleProvider(
                 if (shouldPauseBetweenPrecompositionAndPremeasure && !wasComposedAtStart) {
                     traceRequestEvent("defer_pause_after_compose") { return true }
                 }
-                if (session != null && session === ownedBtmSession) {
-                    session.retryBtmDemands(availableTimeNanos)
+                if (owner != null && owner == ownedBtmOwner) {
+                    TextPreparationCoordinator.requests.retry(owner, availableTimeNanos)
                     updateElapsedAndAvailableTime()
                 }
                 if (shouldSkipItemPremeasureForTextPrefetch && !isUrgent) {
@@ -1033,8 +1031,8 @@ internal class PrefetchHandleProvider(
                     }
                 }
                 if (shouldExecute("measure", availableTimeNanos, average.measureTimeNanos)) {
-                    if (session != null && btmWaitCount < 4) {
-                        if (!trace("btm:check_ready:item=$index") { session.areBtmDemandsReady() }) {
+                    if (owner != null && btmWaitCount < 4) {
+                        if (!trace("btm:check_ready:item=$index") { TextPreparationCoordinator.requests.isReady(owner) }) {
                             btmWaitCount++
                             traceRequestEvent("defer_btm_ready") { return true }
                         }
@@ -1328,7 +1326,7 @@ internal class PrefetchHandleProvider(
             fun PrefetchRequestScope.executeNestedPrefetches(
                 nestedPrefetchCount: Int,
                 isUrgent: Boolean,
-                inherited: RichTextPreparationSession?,
+                inherited: OwnerToken?,
             ): Boolean {
                 if (stateIndex >= states.size) {
                     return false
@@ -1367,7 +1365,7 @@ internal class PrefetchHandleProvider(
                                     }
                                     executedNestedPrefetch = true
                                     if (inherited != null && this is HandleAndRequestImpl) {
-                                        executeWithSession(inherited)
+                                        executeWithOwner(inherited)
                                     } else {
                                         execute()
                                     }

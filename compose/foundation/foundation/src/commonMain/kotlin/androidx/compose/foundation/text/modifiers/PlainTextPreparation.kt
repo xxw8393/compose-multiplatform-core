@@ -46,8 +46,7 @@ internal fun PreparePlainTextDuringComposition(
     // Match rich BTM's font safety boundary; dynamic/custom fonts stay synchronous.
     val family = style.fontFamily
     if (family != null && family !is SystemFontFamily) return
-    val session = currentRichTextPreparationSession ?: return
-    if (!session.isActive) return
+    val owner = currentBtmOwner ?: return
     val density = LocalDensity.current
     val snapshotDensity = Density(density.density, density.fontScale)
     val direction = LocalLayoutDirection.current
@@ -67,8 +66,8 @@ internal fun PreparePlainTextDuringComposition(
             maxLines,
             minLines,
         )
-    remember(session, key) {
-        session.submitBtmPlain(key) {
+    remember(owner, key) {
+        TextPreparationCoordinator.requests.registerPlain(owner, key) {
             createPrefetchedParagraphLayout(
                 key.layout,
                 text,
@@ -143,8 +142,8 @@ internal fun PrepareBtmRichText(
     resolver: FontFamily.Resolver,
     softWrap: Boolean,
 ) {
-    val session = currentRichTextPreparationSession ?: return
-    if (!session.isActive || text.text.isEmpty()) return
+    val owner = currentBtmOwner ?: return
+    if (text.text.isEmpty()) return
     val key =
         buildRichTextPreparationKey(
             text,
@@ -154,5 +153,5 @@ internal fun PrepareBtmRichText(
             resolver,
             softWrap,
         )
-    remember(session, key) { session.submitBtmRich(key) }
+    remember(owner, key) { TextPreparationCoordinator.requests.registerRich(owner, key) }
 }
