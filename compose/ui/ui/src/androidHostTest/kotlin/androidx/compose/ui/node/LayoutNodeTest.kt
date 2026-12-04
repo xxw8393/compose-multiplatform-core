@@ -70,9 +70,11 @@ import androidx.compose.ui.platform.invertTo
 import androidx.compose.ui.semantics.EmptySemanticsModifier
 import androidx.compose.ui.semantics.SemanticsConfiguration
 import androidx.compose.ui.semantics.SemanticsModifier
+import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.semantics.SemanticsPropertyReceiver
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.spatial.RectManager
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
@@ -2372,19 +2374,30 @@ class LayoutNodeTest {
         val previousEnabled = purgeableVisibilityEnabled
         purgeableVisibilityEnabled = true
         val root = LayoutNode(0, 0, 100, 100, Modifier.graphicsLayer {})
-        val child = LayoutNode(0, 0, 20, 20, Modifier.graphicsLayer {})
+        val child =
+            LayoutNode(
+                0,
+                0,
+                20,
+                20,
+                Modifier.graphicsLayer {}.semantics { contentDescription = "purgeable child" },
+            )
         try {
             root.insertAt(0, child)
             root.attach(MockOwner())
             root.place(0, 0)
             child.place(0, 0)
             root.outerCoordinator.cascadeVisibilityReevalSubtree()
+            val semanticsNode = SemanticsNode(child, mergingEnabled = false)
             assertFalse(child.innerCoordinator.isTransparent())
+            assertFalse(semanticsNode.isTransparent)
 
             root.place(-200, 0)
             assertTrue(child.innerCoordinator.isTransparent())
+            assertTrue(semanticsNode.isTransparent)
             root.place(0, 0)
             assertFalse(child.innerCoordinator.isTransparent())
+            assertFalse(semanticsNode.isTransparent)
         } finally {
             if (root.isAttached) root.detach()
             purgeableVisibilityEnabled = previousEnabled
