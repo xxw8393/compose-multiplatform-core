@@ -556,10 +556,25 @@ object OhosAssetReader {
     }
 
 
+    /**
+     * Normalizes local `file:///` and `file://localhost/` URIs to POSIX absolute paths so native
+     * file-descriptor and `fopen` decoders can read them. Non-local URIs (e.g. `file://media/...`)
+     * and relative rawfile paths are returned unchanged.
+     */
+    internal fun normalizeLocalFilePath(filePath: String): String =
+        when {
+            filePath.startsWith("file:///", ignoreCase = true) ->
+                filePath.substring("file://".length)
+            filePath.startsWith("file://localhost/", ignoreCase = true) ->
+                filePath.substring("file://localhost".length)
+            else -> filePath
+        }
+
     /** Read full encoded bytes from an absolute sandbox/disk path (Skia fallback for [CreateFromFd] paths). */
     fun readSandboxFile(filePath: String): ByteArray {
-        if (filePath.isEmpty()) return ByteArray(0)
-        val file = fopen(filePath, "rb") ?: throw IllegalArgumentException("Failed to open sandbox file: $filePath")
+        val resolvedPath = normalizeLocalFilePath(filePath)
+        if (resolvedPath.isEmpty()) return ByteArray(0)
+        val file = fopen(resolvedPath, "rb") ?: throw IllegalArgumentException("Failed to open sandbox file: $resolvedPath")
         try {
             fseek(file, 0, SEEK_END)
             val size = ftell(file).toInt()
@@ -569,7 +584,7 @@ object OhosAssetReader {
             val readSize = buffer.usePinned { pinned ->
                 fread(pinned.addressOf(0), 1u, size.toULong(), file).toInt()
             }
-            if (readSize < 0) throw IllegalStateException("Failed to read sandbox file: $filePath")
+            if (readSize < 0) throw IllegalStateException("Failed to read sandbox file: $resolvedPath")
             return if (readSize == size) buffer else buffer.copyOf(readSize)
         } finally {
             fclose(file)

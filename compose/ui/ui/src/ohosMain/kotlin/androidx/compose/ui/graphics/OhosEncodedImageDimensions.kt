@@ -19,6 +19,7 @@ package androidx.compose.ui.graphics
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_peekImageSizeFromData
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_peekImageSizeFromFile
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_peekImageSizeFromRawFile
+import androidx.compose.ui.res.internal.OhosAssetReader
 import cnames.structs.NativeResourceManager
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -61,12 +62,13 @@ internal fun peekEncodedImageDimensionsFromData(encoded: ByteArray): Pair<Int, I
 
 @OptIn(ExperimentalForeignApi::class)
 internal fun peekEncodedImageDimensionsFromFile(filePath: String): Pair<Int, Int>? {
-    if (filePath.isEmpty()) return null
+    val resolvedPath = OhosAssetReader.normalizeLocalFilePath(filePath)
+    if (resolvedPath.isEmpty()) return null
     return memScoped {
         val width = alloc<UIntVar>()
         val height = alloc<UIntVar>()
         val ok = androidx_compose_ui_arkui_utils_peekImageSizeFromFile(
-            path = filePath,
+            path = resolvedPath,
             out_width = width.ptr,
             out_height = height.ptr,
         )
