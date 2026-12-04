@@ -214,8 +214,15 @@ export class WindowStageManager implements ComponentLifecycleObserver {
       return
     }
     if (!this.appeared) {
-      this.appeared = true
-      this.windowStage.on("windowStageEvent", this.windowStageEventCallback)
+      // The window stage may already be destroyed when the page is rebuilt right after
+      // returning to foreground; windowStage.on then throws 1300002 synchronously (jscrash
+      // 2026-12-03). Degrade like the other listener registrations instead of crashing.
+      try {
+        this.windowStage.on("windowStageEvent", this.windowStageEventCallback)
+        this.appeared = true
+      } catch (err) {
+        ComposeLogger.e(TAG, `WindowStageManager: Failed to register windowStageEvent listener - ${err}`)
+      }
     }
     this.ensureWindowReady()
   }
