@@ -168,15 +168,11 @@ private class LazyLayoutItemReusePolicy(private val factory: LazyLayoutItemConte
 
     // region Ohos(V1.8 lazy reuse pool far-end hiding)
     /**
-     * Distance-based far-end hiding for the reuse pool: within EACH contentType group (the pool
-     * retains up to [MaxItemsToRetainForReuse] = 7 deactivated slots per type), the
-     * [KeepVisibleSlotsPerType] slots stay visible and the remaining slots are forced invisible —
-     * the framework-visible memory-releasable signal reported down to OHRenderNode. The current
-     * value is zero, so every retained slot is hidden once an active window resolves.
-     *
-     * The distance of a slot is measured via its item key -> data index against the [min, max]
-     * index range of the active slots of this measure pass. A slot whose key no longer resolves
-     * (its item was removed from the data set) is treated as infinitely far.
+     * Selects retained reuse slots for forced invisibility, grouped by content type. With the
+     * current [KeepVisibleSlotsPerType] value of zero, every supplied non-null slot id is selected
+     * once an active index range resolves. Each type retains up to [MaxItemsToRetainForReuse]
+     * slots. Distances are computed against that active range; an unresolved reusable key is
+     * farthest.
      */
     override fun slotsToForceInvisible(
         reusableSlotIds: List<Any?>,
@@ -194,7 +190,7 @@ private class LazyLayoutItemReusePolicy(private val factory: LazyLayoutItemConte
                 if (index > maxActive) maxActive = index
             }
         }
-        // No resolvable active window (e.g. a full data-set change) — keep everything visible.
+        // No resolvable active window: request no forced-invisible slots.
         if (minActive == Int.MAX_VALUE) return emptySet()
         val byType = HashMap<Any?, MutableList<Pair<Any?, Int>>>()
         for (id in reusableSlotIds) {
@@ -228,9 +224,7 @@ private class LazyLayoutItemReusePolicy(private val factory: LazyLayoutItemConte
  */
 private const val MaxItemsToRetainForReuse = 7
 
-// Ohos(V1.8 lazy reuse pool far-end hiding): of the <= MaxItemsToRetainForReuse deactivated
-// slots retained per contentType, the KeepVisibleSlotsPerType nearest the viewport stay
-// visible ("hot" reuse candidates); the remaining farthest ones are forced invisible.
-// 0 = hide EVERY deactivated pool slot (pool members are off-screen by definition) — makes
-// the hiding observable during plain scrolling, when the pool is far from full.
+// Number of entries skipped in each sorted reuse group. Zero forces every policy candidate
+// invisible when an active range resolves. SubcomposeLayout excludes generic ReusedSlotId slots;
+// clearing a pool flag does not override the normal viewport, placement or alpha checks.
 private const val KeepVisibleSlotsPerType = 0

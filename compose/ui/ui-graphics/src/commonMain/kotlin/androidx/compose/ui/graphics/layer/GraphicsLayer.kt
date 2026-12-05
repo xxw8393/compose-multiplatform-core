@@ -132,9 +132,9 @@ expect class GraphicsLayer {
 
     // region Ohos
     /**
-     * Framework-internal auto-detected visibility of this layer (placed + alpha > 0 + inside the
-     * viewport + not deactivated). On the Ohos unified-rendering backend it is forwarded to the
-     * system side as per-node debug info. Not intended to be set by application code.
+     * Framework-internal visibility: attached, placed, intersecting the root viewport, with
+     * positive layer alpha and no forced-invisible flag or explicitly hidden ancestor. The Ohos
+     * unified-rendering backend forwards it to OHRender. Not intended for application code.
      */
     var visible: Boolean
 

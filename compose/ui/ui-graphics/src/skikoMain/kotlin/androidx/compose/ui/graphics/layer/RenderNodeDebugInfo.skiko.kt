@@ -19,7 +19,7 @@ package androidx.compose.ui.graphics.layer
 import androidx.compose.ui.InternalComposeUiApi
 import org.jetbrains.skiko.node.RenderNode
 
-/** Installed only after a purgeable-capable Fusion backend becomes active. */
+/** Installed when Fusion becomes active; native purgeable support is checked separately. */
 @InternalComposeUiApi
 object PurgeableRenderNodeHooks {
     var updateDebugInfo: ((RenderNode, Boolean, Int) -> Unit)? = null

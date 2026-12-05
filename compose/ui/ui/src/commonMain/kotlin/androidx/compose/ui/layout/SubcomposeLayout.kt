@@ -509,20 +509,14 @@ fun SubcomposeSlotReusePolicy(maxSlotsToRetainForReuse: Int): SubcomposeSlotReus
 
 // region Ohos(lazy reuse pool far-end hiding, V1.8)
 /**
- * Optional companion interface for [SubcomposeSlotReusePolicy] implementations that can judge the
- * DISTANCE of a deactivated reuse-pool slot from the current viewport (lazy layouts can, via their
- * item provider's key->index mapping). When a policy implements this interface, [SubcomposeLayout]
- * will, after each measure pass settles the reuse pool, ask it which retained slots should be
- * FORCED INVISIBLE (the framework-visible "memory-releasable" signal, see
- * NodeCoordinator.isEffectivelyVisible) and apply/clear that state on the slot content roots. Slots
- * taken out of the pool for reuse are always restored to visible.
- *
- * Not implementing this interface keeps the default behavior: reuse-pool slots never affect the
- * auto visibility (the V1.6 page-level policy).
+ * Optional [SubcomposeSlotReusePolicy] companion that selects retained slots to force invisible.
+ * After settling the pool, [SubcomposeLayout] applies the policy's flags to slot content roots.
+ * Reusing a slot clears its forced-invisible flag; viewport, placement and alpha checks still
+ * determine actual visibility. Without this interface, the pool adds no forced-invisible flags.
  */
 interface ReusePoolVisibilityPolicy {
     /**
-     * Given the slot ids currently retained in the reuse pool (in pool order, oldest first) and the
+     * Given the slot ids currently retained in the reuse pool (in their current pool order) and the
      * slot ids still ACTIVE in this measure pass (the viewport + prefetch window, in active order),
      * return the subset of reusable ids that must be forced invisible. Called after
      * [SubcomposeSlotReusePolicy.getSlotsToRetain] on the same pass.
@@ -878,18 +872,10 @@ internal class LayoutNodeSubcompositionsState(
 
     // region Ohos(V1.8 lazy reuse pool far-end hiding)
     /**
-     * Applies the reuse-pool visibility policy after the pool has been settled by
-     * [disposeOrReuseStartingFromIndex]: the policy (when it implements
-     * [ReusePoolVisibilityPolicy], e.g. LazyLayout's per-contentType distance policy) decides which
-     * deactivated slots are FAR from the viewport; those get their content roots marked with
-     * NodeCoordinator.reusePoolForcedInvisible so they report invisible to the system side (the
-     * framework-visible "memory-releasable" signal) while remaining composed for fast reuse. Slots
-     * left visible stay "hot" and are the first candidates for reuse.
-     *
-     * Slots whose id is [ReusedSlotId] (the whole SubcomposeLayout was deactivated and
-     * re-activated, e.g. a keep-alive page round trip) are always restored to visible: they carry
-     * no index information for a distance judgement and are the most generic reuse candidates, so
-     * flipping them invisible would churn.
+     * Applies [ReusePoolVisibilityPolicy] after [disposeOrReuseStartingFromIndex] settles the pool.
+     * Selected content roots are forced invisible while their compositions remain available for
+     * reuse. This flag does not change the slot lookup order. Generic [ReusedSlotId] slots are
+     * excluded from the policy and have the flag cleared; normal visibility checks still apply.
      */
     private fun applyReusePoolVisibility(startIndex: Int) {
         if (!androidx.compose.ui.node.purgeableVisibilityEnabled) return
@@ -1097,10 +1083,8 @@ internal class LayoutNodeSubcompositionsState(
             nodeState.forceReuse = true
             nodeState.forceRecompose = true
             // region Ohos(V1.8 lazy reuse pool far-end hiding)
-            // The slot leaves the pool for reuse — restore its visibility before it is
-            // measured/placed again, so a far-end hidden slot is never reused while still
-            // reporting invisible (the subsequent measure/place/draw re-evaluation would
-            // push visible anyway, but the explicit restore closes the gap immediately).
+            // Clear the pool's forced-invisible flag before reuse. Placement, viewport and
+            // ancestor checks can still keep the content invisible until it is actually shown.
             setSlotContentRootsForcedInvisible(node, false)
             // endregion
             node

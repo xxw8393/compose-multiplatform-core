@@ -16,5 +16,5 @@
 
 package androidx.compose.ui.platform
 
-/** Set only by an activated purgeable-capable Fusion backend. */
+/** Set by Fusion activation to forward app state; native purgeable support is optional. */
 internal var notifyPurgeableAppBackground: ((Boolean) -> Unit)? = null

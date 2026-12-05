@@ -60,9 +60,9 @@ interface GraphicsLayerScope : Density {
 
     /**
      * Framework-internal (Ohos) auto-detected visibility of the layer. The framework sets this in
-     * [androidx.compose.ui.node.NodeCoordinator.updateLayerParameters] based on placement / alpha /
-     * viewport bounds / deactivation state. It is not part of the public graphicsLayer{ } API
-     * contract and business code should not set it.
+     * [androidx.compose.ui.node.NodeCoordinator.updateLayerParameters] based on attachment,
+     * placement, viewport intersection, layer alpha and self/ancestor reuse-pool hiding flags. It
+     * is not part of the public graphicsLayer{ } API contract; business code should not set it.
      *
      * On the Ohos unified-rendering backend it is forwarded down to the system side as per-node
      * debug info (see NodeComponentType).
@@ -329,8 +329,10 @@ internal object Fields {
  * Component type of a node, used to pass per-node debug info (visibility + component type) to the
  * Ohos system side. Values must stay in sync with:
  * 1. NodeComponentType enum in OHRender (fusion-render OHRenderNode.h) — wire identifiers
- * 2. the future OH_ArkUI_RenderNodeUtils_SetDebugInfo system API enum Only Image is identified.
- *    Every other node stays [Unknown].
+ * 2. the component type identifiers passed to the optional OH_ArkUI_RenderNodeUtils_SetDebugInfo
+ *    API
+ *
+ * Only Image is identified. Every other node stays [Unknown].
  */
 internal object NodeComponentType {
     /** Not reported yet / could not be inferred. */

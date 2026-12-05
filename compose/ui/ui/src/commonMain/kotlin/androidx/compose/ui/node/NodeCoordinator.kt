@@ -163,19 +163,15 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
 
     // region Ohos
     // Framework auto-detected visibility / component type of the node backing this layer.
-    // Used to pass per-node debug info (visibility + Image type) down to the
-    // system side (OHRender -> NodeOp::DEBUG_INFO, currently logged there as a replacement for
-    // the not-yet-available OH_ArkUI_RenderNodeUtils_SetDebugInfo system API).
+    // Forwarded to OHRender for image pin/unpin decisions and NodeOp::DEBUG_INFO. The C backend
+    // uses the optional system debug-info API when available; otherwise the info is logged.
     private var lastLayerVisible: Boolean = true
     private var lastComponentType: Int = NodeComponentType.Unset
 
-    // Ohos(V1.8 lazy reuse pool far-end hiding): when true, this coordinator's LayoutNode is
-    // the content root of a lazy-list reuse-pool slot judged FAR from the viewport (see
-    // SubcomposeLayout's ReusePoolVisibilityPolicy + LazyLayout's per-contentType distance
-    // policy: of the <=7 retained deactivated slots per contentType, the farthest ones are
-    // hidden while the nearest KeepVisibleSlotsPerType stay "hot"). Set/cleared by
-    // LayoutNodeSubcompositionsState whenever the pool membership changes; checked (self +
-    // ancestor chain, so nested lazy layouts compose correctly) by isEffectivelyVisible().
+    // Set on reuse-slot content roots selected by SubcomposeLayout's visibility policy. The
+    // current LazyLayout policy hides all ordinary retained slots when an active window resolves.
+    // Checked on this coordinator and its ancestors, so a hidden outer slot also hides nested
+    // lazy content. Clearing the flag still leaves placement, viewport and alpha checks in effect.
     internal var reusePoolForcedInvisible = false
         set(value) {
             if (field != value) {
@@ -197,39 +193,18 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
 
     // region Ohos
     /**
-     * Framework-level (business-transparent) visibility judgment. VIEWPORT-LEVEL policy (V1.9,
-     * uniform for ALL component types — supersedes the V1.6 page-level policy):
-     * - visible: attached, placed, inside the root (window) bounds, own alpha > 0, and no ancestor
-     *   layer with alpha <= 0 or forced-invisible flag
-     * - invisible: off-screen (scrolled out of the viewport, lazy prefetch/beyond-bounds buffer, or
-     *   unplaced — e.g. a precomposed prefetch slot), in the lazy reuse pool (via
-     *   [reusePoolForcedInvisible], set with KeepVisibleSlotsPerType = 0), hidden with a keep-alive
-     *   page (ancestor alpha <= 0), or fully transparent itself Off-screen items of every component
-     *   type and every page report invisible — the framework-visible "memory-releasable" signal.
+     * Framework visibility for every component type: attached, placed, intersecting the root
+     * viewport, own layer alpha > 0, and no forced-invisible flag or explicitly hidden ancestor.
+     * Reuse-pool policy flags and fully transparent ancestor layers hide their whole subtrees.
+     * Viewport membership is approximate; see [isWithinRootViewport].
      */
     private fun isEffectivelyVisible(): Boolean {
-        // region Ohos(viewport-level visibility, V1.9: applies to ALL component types)
-        // VIEWPORT-LEVEL policy (V1.6 page-level + V1.8 reuse-pool + V1.9 geometry): a node
-        // reports invisible as soon as it is off-screen — unplaced (a precomposed prefetch
-        // slot waiting for the next measure pass, or a not-yet-placed fresh node; the first
-        // in-placement-pass evaluation happens before isPlaced is committed and is
-        // self-corrected on the first draw frame), outside the root bounds (scrolled out of
-        // the viewport / kept in the lazy prefetch or beyond-bounds buffer), in the lazy
-        // reuse pool (reusePoolForcedInvisible, see SubcomposeLayout's pool policy), hidden
-        // with a keep-alive page (an ancestor layer with alpha <= 0), fully transparent
-        // itself, or detached (the detach hook in onLayoutNodeDetach reports the final
-        // invisible state before destruction).
+        // region Ohos(viewport visibility)
         if (!isAttached) return false
-        // Ohos(V1.8 lazy reuse pool): deactivated slots of the lazy reuse pool that are far
-        // from the viewport are forced invisible (the same memory-releasable signal as a
-        // hidden page). Both the node's own flag and the ancestor chain are checked so that
-        // nested lazy layouts compose correctly — an outer pool's far-end slot dominates the
-        // state of every inner pool inside it (the inner pool may mark its own slots visible
-        // again while reusing, which must not resurrect the hidden outer subtree).
+        // An outer reuse pool's flag dominates any nested pool that clears its own flag.
         if (reusePoolForcedInvisible) return false
         if (lastLayerAlpha <= 0f) return false
-        // Ohos(V1.9 viewport geometry): unplaced nodes (prefetch / precomposed / not yet
-        // placed) and nodes outside the root (window) bounds report invisible.
+        // Placement may not be committed during the first evaluation; draw() rechecks it.
         if (!layoutNode.isPlaced) return false
         if (!isWithinRootViewport()) return false
         return !anyAncestorObscuring()
@@ -237,14 +212,9 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     }
 
     /**
-     * Ohos(V1.9): approximates the window-space bounds check for this coordinator. The wrappedBy
-     * chain spans LayoutNodes all the way up to the root's outer coordinator, so summing the
-     * placeable positions along it yields the offset of this coordinator within the root. Layer
-     * transforms applied inside graphicsLayer blocks are ignored — an acceptable approximation for
-     * viewport membership. The root coordinator's Placeable size approximates the window content
-     * bounds; before the first layout it is zero and the check is skipped (everything is treated as
-     * visible) to avoid a startup storm of invisible reports that the first draw frame would have
-     * to self-correct anyway.
+     * Approximates intersection with the root viewport by summing positions along [wrappedBy].
+     * Layer transforms and ancestor clipping are not included. The root coordinator's size is used
+     * as the window content bounds; a zero-sized root skips only this geometry check.
      */
     private fun isWithinRootViewport(): Boolean {
         var x = position.x
@@ -326,25 +296,11 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     }
 
     // region Ohos
-    // (V1.9: the former chain-only cascadeVisibilityReeval was folded into
-    // cascadeVisibilityReevalSubtree — scroll re-evaluation must reach descendant layers
-    // such as an Image's clipToBounds layer inside a scrolled item.)
-
-    // Ohos(Image page-level visibility): see isEffectivelyVisible.
-
     /**
-     * True when any ancestor layer is fully transparent (alpha <= 0) — i.e. the page hosting this
-     * node is hidden by a keep-alive container (e.g. a tab page kept composed but hidden with
-     * graphicsLayer { alpha = 0f }). Only whole-layer transparency counts as "page hidden";
-     * partially transparent layers (0 < alpha < 1) keep the content visible. This deliberately
-     * checks the ancestor's OWN alpha and not its auto-detected visibility: ancestors are usually
-     * picture carriers (UNKNOWN type) under the geometric policy, which flip to invisible when
-     * scrolled out of the viewport — honoring that would mark every buffered Image invisible, the
-     * opposite of the page-level goal.
-     *
-     * Ohos(V1.8): also returns true when any ancestor coordinator carries the lazy reuse pool's
-     * forced-invisible flag (a far-end reuse slot of an outer lazy layout). See
-     * [reusePoolForcedInvisible].
+     * Checks ancestor forced-invisible flags and fully transparent layers. Partial alpha keeps
+     * content visible. Ancestor auto visibility is deliberately not inherited: each descendant
+     * checks its own viewport intersection, which can differ from its parent's bounds and must
+     * recover when a moving ancestor brings the subtree back on screen.
      */
     private fun anyAncestorObscuring(): Boolean {
         // The wrappedBy chain spans LayoutNodes (a child's outer coordinator links to the
@@ -376,13 +332,10 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     }
 
     /**
-     * Re-evaluates the auto visibility of every layer-holding coordinator in the subtree rooted at
-     * this coordinator's LayoutNode. Triggered when a layer's alpha crosses the fully-transparent
-     * boundary (a keep-alive page hidden/shown) and, Ohos(V1.8), when the lazy reuse pool's
-     * forced-invisible flag flips on a slot's content root: descendant layers get no invalidation
-     * of their own in either case — their params are unchanged and a deactivated pool item is not
-     * drawn at all — so without this cascade they would keep a stale visibility (e.g. a pool Image
-     * would never report visible=0 through the ancestor-chain check in isEffectivelyVisible).
+     * Re-evaluates every layer in this LayoutNode's subtree after position changes, a layer alpha
+     * crossing zero, or a reuse-pool flag change. Descendant local positions and parameters may
+     * stay unchanged, and cached or deactivated content may not draw again, so those layers need
+     * this explicit cascade to update their viewport visibility.
      */
     internal fun cascadeVisibilityReevalSubtree() {
         if (!purgeableVisibilityEnabled) return
@@ -709,18 +662,9 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             layoutNode.requireOwner().voteFrameRate(FrameRateCategory.High.value)
             this.position = position
             // region Ohos
-            // Position changed (e.g. a scroll container re-placing its content root every
-            // scroll frame): inner children keep their own positions, so they get no
-            // re-evaluation trigger when they scroll in/out of the viewport. Cascade one
-            // visibility re-evaluation down the subtree right here (this coordinator may
-            // have no layer itself — e.g. verticalScroll's plain content root — so the
-            // cascade must not depend on updateAutoVisibility being called on THIS node).
-            // Ohos(V1.9): the cascade now covers the WHOLE subtree (not just this node's
-            // coordinator chain): descendant layers (e.g. an Image's clipToBounds layer
-            // inside a scrolled item) keep their own positions while the item root scrolls,
-            // so they rely on the viewport re-evaluation being pushed from the moving
-            // ancestor — without this they would keep a stale visibility when the item
-            // crosses the viewport boundary.
+            // A moving ancestor changes descendant window positions even when their local
+            // positions stay unchanged. Recheck the whole subtree, including when this
+            // coordinator has no layer of its own.
             cascadeVisibilityReevalSubtree()
             // endregion
             val layer = layer
@@ -770,17 +714,9 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
         val layer = layer
         // region Ohos
         val drawPhase = layoutNode.owner?.drawPhase
-        // Deactivated (e.g. LazyColumn items kept for reuse) or unplaced nodes keep being drawn
-        // each frame; re-evaluate their auto visibility here (cheap: only for such nodes) so
-        // that they eventually report invisible to the system side.
-        // Also self-correct placed nodes still marked invisible: the first evaluation ran
-        // inside the placement pass, before `isPlaced` was committed (see placeSelf ->
-        // onNodePlaced ordering), so freshly created on-screen nodes are initially reported
-        // invisible. Re-evaluating here flips them to visible on the first draw frame.
-        // Ohos(V1.6 page-level visibility, universal): every layer-holding node re-evaluates
-        // on each recorded draw, self-correcting any stale state whenever the layer re-records.
-        // (Page hide/show itself is covered by the alpha-crossing cascade in
-        // updateLayerParameters — recordings may be cached across frames.)
+        // Recheck every layer reached by a recorded draw, including a newly placed layer whose
+        // first evaluation ran before isPlaced was committed. Reuse-pool and ancestor changes
+        // also have explicit cascades because cached or deactivated content may not draw again.
         if (layer != null) {
             updateAutoVisibility()
         }
@@ -960,10 +896,8 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             if (purgeableVisibilityEnabled) {
                 val prevLayerAlpha = lastLayerAlpha
                 lastLayerAlpha = graphicsLayerScope.alpha
-                // Ohos(Image page-level visibility): the component type must be evaluated BEFORE
-                // the visibility — Image nodes follow the page-level policy (see
-                // isEffectivelyVisible) which dispatches on the type, so the type has to be known
-                // when the visibility is computed (avoids a first-frame geometric misjudgement).
+                // Report component metadata alongside visibility. All component types use the
+                // same viewport policy in isEffectivelyVisible().
                 val componentType = getLayerComponentType()
                 if (componentType != NodeComponentType.Unset) {
                     graphicsLayerScope.componentType = componentType
@@ -972,10 +906,9 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
                 val autoVisible = isEffectivelyVisible()
                 graphicsLayerScope.visible = autoVisible
                 lastLayerVisible = autoVisible
-                // Ohos(Image page-level visibility): when this layer's alpha crosses the fully
-                // transparent boundary (a keep-alive page hidden/shown via graphicsLayer alpha),
-                // descendant layers get no invalidation of their own — cascade one re-evaluation
-                // into the subtree so page-level Images flip promptly.
+                // A fully transparent ancestor hides every descendant layer. Its children may
+                // keep cached recordings, so cascade when the alpha crosses zero in either
+                // direction.
                 if ((prevLayerAlpha > 0f) != (lastLayerAlpha > 0f)) {
                     cascadeVisibilityReevalSubtree()
                 }
@@ -1686,7 +1619,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
      * from the [Owner].
      */
     fun onLayoutNodeDetach() {
-        // region Ohos(page-level visibility, V1.6: applies to ALL component types)
+        // region Ohos(detach visibility)
         // The node is being detached from the composition (e.g. its page was switched away
         // with if/AnimatedContent/route switching and is being destroyed). Report the final
         // invisible state BEFORE releaseLayer() tears down the carrier chain (layer ->
@@ -2187,12 +2120,10 @@ private class LayerPositionalProperties {
     }
 }
 
-/**
- * Fusion OHOS replaces this so one visibility cascade can time every image pin. Null elsewhere: the
- * cascade behaves as before.
- */
+/** Enabled when the Fusion backend installs its visibility hooks; false on other backends. */
 internal var purgeableVisibilityEnabled: Boolean = false
 
+/** Optional wrapper for aggregating successful native pins during a visibility cascade. */
 internal var tracePurgeableVisibilityPass: ((() -> Unit) -> Unit)? = null
 
 private var purgeableVisibilityPassActive = false

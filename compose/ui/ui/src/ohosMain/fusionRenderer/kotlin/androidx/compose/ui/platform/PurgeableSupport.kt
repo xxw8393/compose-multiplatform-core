@@ -17,9 +17,9 @@ import org.jetbrains.skiko.node.notifyAppBackground
 private var pinFlushObserver: ((Long) -> Unit)? = null
 
 /**
- * Installed with the fusion backend. One visibility cascade pins each image layer on its own; the
- * hook merges that cascade into a single `page_pin_done` log, flushed on the next vsync before
- * layout so a later cascade is not mixed in.
+ * Installed with the Fusion backend. Native pin calls run synchronously during the cascade; this
+ * hook aggregates successful calls into one page_pin_done log. A later vsync flushes the
+ * accumulated batch; additional cascades before that flush can contribute to the same batch.
  */
 @OptIn(InternalComposeUiApi::class)
 internal fun installPurgeableSupport() {
