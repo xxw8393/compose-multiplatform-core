@@ -16,10 +16,14 @@
 
 package androidx.compose.foundation.text.modifiers
 
+import androidx.compose.foundation.platform.makeSynchronizedObject
+import androidx.compose.foundation.platform.synchronized
 import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.ui.platform.LowMemoryMonitor
 import androidx.compose.ui.platform.OnLowMemoryCallback
+import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.concurrent.ThreadLocal
+import kotlin.native.ref.WeakReference
 
 internal actual val isOhosBtmPlatform: Boolean
     get() = true
@@ -27,13 +31,35 @@ internal actual val isOhosBtmPlatform: Boolean
 @ThreadLocal
 internal actual var currentBtmOwner: OwnerToken? = null
 
-
 // Each UI thread reuses only the native layout objects it created.
 @ThreadLocal private var layoutReuseCache: RichTextLayoutReuseCache? = null
 
-@OptIn(InternalComposeApi::class)
 internal actual fun richTextLayoutReuseCache(): RichTextLayoutReuseCache? =
     layoutReuseCache ?: RichTextLayoutReuseCache().also { cache ->
         layoutReuseCache = cache
-        LowMemoryMonitor.addCallback(OnLowMemoryCallback { _, _ -> cache.clear() })
+        RichTextLayoutCaches.register(cache)
     }
+
+// Register once per process without extending the lifetime of any thread's cache.
+@OptIn(ExperimentalNativeApi::class, InternalComposeApi::class)
+private object RichTextLayoutCaches {
+    private val lock = makeSynchronizedObject()
+    private val caches = mutableListOf<WeakReference<RichTextLayoutReuseCache>>()
+
+    init {
+        LowMemoryMonitor.addCallback(OnLowMemoryCallback { _, _ ->
+            val liveCaches = synchronized(lock) {
+                caches.removeAll { it.get() == null }
+                caches.mapNotNull { it.get() }
+            }
+            liveCaches.forEach { it.clear() }
+        })
+    }
+
+    fun register(cache: RichTextLayoutReuseCache) {
+        synchronized(lock) {
+            caches.removeAll { it.get() == null }
+            caches.add(WeakReference(cache))
+        }
+    }
+}

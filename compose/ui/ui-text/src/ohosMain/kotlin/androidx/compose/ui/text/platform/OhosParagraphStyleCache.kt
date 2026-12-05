@@ -18,6 +18,7 @@ package androidx.compose.ui.text.platform
 
 import androidx.compose.ui.text.WeakKeysCache
 import androidx.compose.ui.text.font.FontFamilyResolverImpl
+import kotlin.native.concurrent.ThreadLocal
 import org.jetbrains.skia.paragraph.TextStyle as SkTextStyle
 
 /** OHOS-only policy: font aliases in native styles belong to the resolver's collection. */
@@ -33,9 +34,13 @@ internal class OhosFontResolvedStyleCache<K : Any, V : Any> {
         cacheForResolver(resolver).getOrPut(style, create)
 }
 
+@ThreadLocal
 private val ohosParagraphStyleCaches = OhosFontResolvedStyleCache<Any, SkTextStyle>()
 
 internal fun installOhosParagraphStyleCacheIfNeeded() {
     if (PlatformFontLoadHook.paragraphStyleCacheForResolver != null) return
-    PlatformFontLoadHook.paragraphStyleCacheForResolver = ohosParagraphStyleCaches::cacheForResolver
+    // Look up the cache on the thread calling the hook, even when another thread installed it.
+    PlatformFontLoadHook.paragraphStyleCacheForResolver = { resolver ->
+        ohosParagraphStyleCaches.cacheForResolver(resolver)
+    }
 }

@@ -14,12 +14,15 @@
 
 package androidx.compose.ui.text.platform
 
+import androidx.compose.ui.text.font.FontFamilyResolverImpl
+import androidx.compose.ui.text.font.createFontFamilyResolver
 import kotlin.native.concurrent.ObsoleteWorkersApi
 import kotlin.native.concurrent.TransferMode
 import kotlin.native.concurrent.Worker
 import kotlin.test.Test
 import kotlin.test.assertNotSame
 import kotlin.test.assertSame
+import org.jetbrains.skia.paragraph.TextStyle as SkTextStyle
 
 @OptIn(ObsoleteWorkersApi::class)
 class OhosTextStyleCacheTest {
@@ -40,4 +43,30 @@ class OhosTextStyleCacheTest {
             worker.requestTermination().result
         }
     }
+
+    @Test
+    fun resolverCacheKeepsNativeStylesOnTheirCallingThreads() {
+        val resolver = createFontFamilyResolver() as FontFamilyResolverImpl
+        val otherResolver = createFontFamilyResolver() as FontFamilyResolverImpl
+        val key = Any()
+        val callerStyle = cachedStyle(resolver, key)
+        val worker = Worker.start()
+        try {
+            val workerStyles =
+                worker.execute(TransferMode.SAFE, { resolver to key }) { (resolver, key) ->
+                    cachedStyle(resolver, key) to cachedStyle(resolver, key)
+                }.result
+            assertNotSame(callerStyle, workerStyles.first)
+            assertSame(workerStyles.first, workerStyles.second)
+            assertSame(callerStyle, cachedStyle(resolver, key))
+            assertNotSame(callerStyle, cachedStyle(otherResolver, key))
+        } finally {
+            worker.requestTermination().result
+        }
+    }
+}
+
+private fun cachedStyle(resolver: FontFamilyResolverImpl, key: Any): SkTextStyle {
+    val cacheForResolver = checkNotNull(PlatformFontLoadHook.paragraphStyleCacheForResolver)
+    return cacheForResolver(resolver).getOrPut(key) { SkTextStyle() }
 }
