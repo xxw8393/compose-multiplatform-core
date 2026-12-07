@@ -194,6 +194,8 @@ class TextDensityRetentionTest {
             Int.MAX_VALUE, TextOverflow.Clip, LayoutDirection.Ltr, resolver,
         )
         assertSame(paragraph, GlobalMultiParagraphCache.get(key))
+        // Drop layout-side retain so GlobalMultiParagraphCache is the sole holder (mirrors onDetach).
+        cache.releaseHeldLayoutResult()
         return key to WeakReference(owner)
     }
 
@@ -269,6 +271,7 @@ class TextDensityRetentionTest {
         val paragraph = assertNotNull(cache.layoutOrNull).multiParagraph
         source.density = 2f
         source.fontScale = 3f
+        cache.releaseHeldLayoutResult()
         return paragraph to WeakReference(owner)
     }
 

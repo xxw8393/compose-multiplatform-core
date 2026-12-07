@@ -17,6 +17,7 @@
 package androidx.compose.ui.text
 
 import androidx.annotation.IntRange
+import androidx.annotation.RestrictTo
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
@@ -61,6 +62,55 @@ class MultiParagraph(
     val maxLines: Int = DefaultMaxLines,
     overflow: TextOverflow = TextOverflow.Clip,
 ) {
+    /**
+     * Logical holders (layout cache / process-wide paragraph cache) for native Skia resources.
+     * When the count reaches zero, [releaseNativeResources] closes SkParagraph on the caller thread.
+     */
+    private val nativeResourceRefCount = AtomicReference(0)
+
+    /**
+     * Retain native paragraph resources for one logical holder.
+     *
+     * Pair with [releaseRetainedNativeResources]. Used when a layout node or process-wide cache
+     * keeps this [MultiParagraph] alive.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    fun retainNativeResources() {
+        while (true) {
+            val current = nativeResourceRefCount.get()
+            if (nativeResourceRefCount.compareAndSet(current, current + 1)) return
+        }
+    }
+
+    /**
+     * Release one [retainNativeResources] hold. Closes native resources when the count reaches 0.
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    fun releaseRetainedNativeResources() {
+        while (true) {
+            val current = nativeResourceRefCount.get()
+            check(current > 0) {
+                "releaseRetainedNativeResources called without a matching retainNativeResources"
+            }
+            if (nativeResourceRefCount.compareAndSet(current, current - 1)) {
+                if (current == 1) {
+                    releaseNativeResources()
+                }
+                return
+            }
+        }
+    }
+
+    /**
+     * Close native resources when this instance was never retained (e.g. ephemeral intrinsic
+     * measure that was not stored in a layout or process-wide cache).
+     */
+    @RestrictTo(RestrictTo.Scope.LIBRARY_GROUP)
+    fun releaseEphemeralNativeResourcesIfUnretained() {
+        if (nativeResourceRefCount.get() == 0) {
+            releaseNativeResources()
+        }
+    }
 
     /**
      * Lays out and renders multiple paragraphs at once. Unlike [Paragraph], supports multiple

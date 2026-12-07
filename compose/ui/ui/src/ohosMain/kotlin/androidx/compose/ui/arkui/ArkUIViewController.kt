@@ -1666,7 +1666,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     }
 
     @OptIn(ExperimentalForeignApi::class)
-    protected fun disposeAnything() {
+    protected open fun disposeAnything() {
         if (anythingDisposed) return
         anythingDisposed = true
         kLog.i("CMP.ControllerRegistry.Dispose id=$id begin")

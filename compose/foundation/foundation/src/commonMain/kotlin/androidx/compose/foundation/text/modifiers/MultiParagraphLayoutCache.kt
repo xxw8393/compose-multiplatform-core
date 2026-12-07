@@ -17,16 +17,16 @@
 package androidx.compose.foundation.text.modifiers
 
 import androidx.annotation.VisibleForTesting
-import androidx.compose.runtime.CurrentPlatform
-import androidx.compose.runtime.PlatformType
 import androidx.compose.foundation.text.DefaultMinLines
 import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.foundation.text.ceilToIntPx
+import androidx.compose.runtime.CurrentPlatform
+import androidx.compose.runtime.PlatformType
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.TextLayoutCacheConfig
 import androidx.compose.ui.text.MultiParagraph
 import androidx.compose.ui.text.MultiParagraphIntrinsics
 import androidx.compose.ui.text.Placeholder
+import androidx.compose.ui.text.TextLayoutCacheConfig
 import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -111,8 +111,29 @@ internal class MultiParagraphLayoutCache(
     /** [LayoutDirection] used to compute [MultiParagraphIntrinsics] */
     private var intrinsicsLayoutDirection: LayoutDirection? = null
 
-    /** Cached value of final [TextLayoutResult] */
+    /**
+     * Cached value of final [TextLayoutResult].
+     *
+     * Setter retains/releases [MultiParagraph] native resources so SkParagraph is closed on the
+     * caller thread when the last logical holder drops the instance.
+     */
     private var layoutCache: TextLayoutResult? = null
+        set(value) {
+            val oldMp = field?.multiParagraph
+            val newMp = value?.multiParagraph
+            field = value
+            if (oldMp !== newMp) {
+                oldMp?.releaseRetainedNativeResources()
+                newMp?.retainNativeResources()
+            }
+        }
+
+    /**
+     * Constraints from the last successful [layoutWithConstraints]. Used by
+     * [ensureTextLayoutResult] to rebuild after a layout→draw race cleared [layoutCache] (mirror of
+     * [ParagraphLayoutCache.ensureParagraph] / prevConstraints).
+     */
+    private var prevConstraints: Constraints = Constraints.fixed(0, 0)
 
     /** Input width for the last call to [intrinsicHeight] */
     private var cachedIntrinsicHeightInputWidth: Int = -1
@@ -142,6 +163,26 @@ internal class MultiParagraphLayoutCache(
     /** The last computed TextLayoutResult, or null if not initialized. */
     val layoutOrNull: TextLayoutResult?
         get() = layoutCache
+
+    /**
+     * Returns a laid-out [TextLayoutResult], reconstructing from [constraints] if [layoutCache] was
+     * cleared between measure and draw (OHOS TextSkiaReload / density / font-resolver races).
+     *
+     * Prefer this from the draw phase instead of [textLayoutResult] so a single missed layout does
+     * not abort the process (Kotlin ISE → SIGABRT on native).
+     */
+    fun ensureTextLayoutResult(
+        constraints: Constraints = prevConstraints,
+        layoutDirection: LayoutDirection? = intrinsicsLayoutDirection,
+    ): TextLayoutResult? {
+        layoutCache?.let {
+            return it
+        }
+        val dir = layoutDirection ?: return null
+        if (density == null) return null
+        layoutWithConstraints(constraints, dir)
+        return layoutCache
+    }
 
     /**
      * A 64-bit flag that records the history of `markDirty`, `markStyleDirty`, and
@@ -191,7 +232,10 @@ internal class MultiParagraphLayoutCache(
             }
 
         if (!layoutCache.newLayoutWillBeDifferent(finalConstraints, layoutDirection)) {
-            if (finalConstraints == layoutCache!!.layoutInput.constraints) return false
+            if (finalConstraints == layoutCache!!.layoutInput.constraints) {
+                prevConstraints = finalConstraints
+                return false
+            }
             // we need to regen the input, constraints aren't the same
             layoutCache =
                 textLayoutResult(
@@ -199,6 +243,7 @@ internal class MultiParagraphLayoutCache(
                     finalConstraints = finalConstraints,
                     multiParagraph = layoutCache!!.multiParagraph,
                 )
+            prevConstraints = finalConstraints
             return true
         }
         if (autoSize != null) {
@@ -224,6 +269,7 @@ internal class MultiParagraphLayoutCache(
                     autoSizeLayoutCache.layoutInput.overflow == overflow
             ) {
                 layoutCache = autoSizeLayoutCache
+                prevConstraints = finalConstraints
                 return true
             }
             // If our cache doesn't match the layout input, we need to update the style to mark the
@@ -234,6 +280,7 @@ internal class MultiParagraphLayoutCache(
         val multiParagraph = layoutText(finalConstraints, layoutDirection)
 
         layoutCache = textLayoutResult(layoutDirection, finalConstraints, multiParagraph)
+        prevConstraints = finalConstraints
         return true
     }
 
@@ -291,11 +338,10 @@ internal class MultiParagraphLayoutCache(
             } else {
                 constraints
             }
-        val result =
-            layoutText(finalConstraints, layoutDirection)
-                .height
-                .ceilToIntPx()
-                .coerceAtLeast(finalConstraints.minHeight)
+        val multiParagraph = layoutText(finalConstraints, layoutDirection)
+        val result = multiParagraph.height.ceilToIntPx().coerceAtLeast(finalConstraints.minHeight)
+        // layoutText may have retained via GlobalMultiParagraphCache; only close if unretained.
+        multiParagraph.releaseEphemeralNativeResourcesIfUnretained()
 
         cachedIntrinsicHeightInputWidth = width
         cachedIntrinsicHeight = result
@@ -341,13 +387,15 @@ internal class MultiParagraphLayoutCache(
                     localIntrinsics.hasStaleResolvedFonts
             ) {
                 intrinsicsLayoutDirection = layoutDirection
-                // Cached intrinsics must not retain a measure scope, even before culling is enabled.
+                // Cached intrinsics must not retain a measure scope, even before culling is
+                // enabled.
                 val layoutDensity = density!!
-                val intrinsicsDensity = if (CurrentPlatform == PlatformType.HARMONY) {
-                    Density(layoutDensity.density, layoutDensity.fontScale)
-                } else {
-                    layoutDensity
-                }
+                val intrinsicsDensity =
+                    if (CurrentPlatform == PlatformType.HARMONY) {
+                        Density(layoutDensity.density, layoutDensity.fontScale)
+                    } else {
+                        layoutDensity
+                    }
                 MultiParagraphIntrinsics(
                     annotatedString = text,
                     style = resolveDefaults(style, layoutDirection),
@@ -375,34 +423,39 @@ internal class MultiParagraphLayoutCache(
         layoutDirection: LayoutDirection,
     ): MultiParagraph {
         val localParagraphIntrinsics = setLayoutDirection(layoutDirection)
-        val finalConstraints = finalConstraints(
-            constraints,
-            softWrap,
-            overflow,
-            localParagraphIntrinsics.maxIntrinsicWidth,
-        )
+        val finalConstraints =
+            finalConstraints(
+                constraints,
+                softWrap,
+                overflow,
+                localParagraphIntrinsics.maxIntrinsicWidth,
+            )
         val finalMaxLines = finalMaxLines(softWrap, overflow, maxLines)
 
         if (TextLayoutCacheConfig.useGlobalMultiParagraphCache) {
-            val key = MultiParagraphCacheKey(
-                text = text,
-                style = style,
-                placeholders = placeholders.orEmpty(),
-                densityDpi = density!!.density,
-                densityFontScale = density!!.fontScale,
-                constraints = finalConstraints,
-                maxLines = finalMaxLines,
-                overflow = overflow,
-                layoutDirection = layoutDirection,
-                fontFamilyResolver = fontFamilyResolver,
-            )
-            GlobalMultiParagraphCache.get(key)?.let { return it }
-            val newMultiParagraph = MultiParagraph(
-                intrinsics = localParagraphIntrinsics,
-                constraints = finalConstraints,
-                maxLines = finalMaxLines,
-                overflow = overflow,
-            )
+            val key =
+                MultiParagraphCacheKey(
+                    text = text,
+                    style = style,
+                    placeholders = placeholders.orEmpty(),
+                    densityDpi = density!!.density,
+                    densityFontScale = density!!.fontScale,
+                    constraints = finalConstraints,
+                    maxLines = finalMaxLines,
+                    overflow = overflow,
+                    layoutDirection = layoutDirection,
+                    fontFamilyResolver = fontFamilyResolver,
+                )
+            GlobalMultiParagraphCache.get(key)?.let {
+                return it
+            }
+            val newMultiParagraph =
+                MultiParagraph(
+                    intrinsics = localParagraphIntrinsics,
+                    constraints = finalConstraints,
+                    maxLines = finalMaxLines,
+                    overflow = overflow,
+                )
             GlobalMultiParagraphCache.put(key, newMultiParagraph)
             return newMultiParagraph
         }
@@ -453,7 +506,7 @@ internal class MultiParagraphLayoutCache(
         layoutCache = null
         cachedIntrinsicHeight = -1
         cachedIntrinsicHeightInputWidth = -1
-        _textAutoSizeLayoutScope = null
+        clearAutoSizeScope()
     }
 
     private fun markStyleAffectedDirty() {
@@ -462,6 +515,22 @@ internal class MultiParagraphLayoutCache(
         layoutCache = null
         cachedIntrinsicHeight = -1
         cachedIntrinsicHeightInputWidth = -1
+    }
+
+    private fun clearAutoSizeScope() {
+        val previousMp = _textAutoSizeLayoutScope?.lastLayoutResult?.multiParagraph
+        _textAutoSizeLayoutScope = null
+        previousMp?.releaseEphemeralNativeResourcesIfUnretained()
+    }
+
+    /**
+     * Drop the cached [TextLayoutResult] and release its layout-side native retain. Call from
+     * modifier [androidx.compose.ui.Modifier.Node.onDetach] so abandoned nodes do not leak a retain
+     * count after the Kotlin object is collected.
+     */
+    fun releaseHeldLayoutResult() {
+        layoutCache = null
+        clearAutoSizeScope()
     }
 
     /** The width at which increasing the width of the text no longer decreases the height. */
@@ -511,7 +580,11 @@ internal class MultiParagraphLayoutCache(
             val multiParagraph = layoutText(layoutConstraints, intrinsicsLayoutDirection!!)
             val layoutResult =
                 textLayoutResult(intrinsicsLayoutDirection!!, layoutConstraints, multiParagraph)
+            val previousMp = lastLayoutResult?.multiParagraph
             lastLayoutResult = layoutResult
+            if (previousMp != null && previousMp !== multiParagraph) {
+                previousMp.releaseEphemeralNativeResourcesIfUnretained()
+            }
             style = styleBeforeLayout
             return layoutResult
         }
@@ -603,6 +676,8 @@ internal object GlobalMultiParagraphCache {
             if (value != null) {
                 if (value.intrinsics.hasStaleResolvedFonts) {
                     cache.remove(key)
+                    // Drop cache-side retain; layout holders (if any) keep the native resources.
+                    value.releaseRetainedNativeResources()
                     return@synchronized null
                 }
                 cache.remove(key)
@@ -615,18 +690,28 @@ internal object GlobalMultiParagraphCache {
         if (TextLayoutCacheConfig.multiParagraphMaxEntries <= 0) return
         if (!shouldCacheKey(key)) return
         androidx.compose.foundation.platform.synchronized(lock) {
-            cache.remove(key)
+            val previous = cache.remove(key)
             cache[key] = value
-            if (cache.size > TextLayoutCacheConfig.multiParagraphMaxEntries) {
-                val oldestKey = cache.keys.firstOrNull()
-                if (oldestKey != null) {
-                    cache.remove(oldestKey)
-                }
+            if (previous !== value) {
+                value.retainNativeResources()
+                previous?.releaseRetainedNativeResources()
+            }
+            while (cache.size > TextLayoutCacheConfig.multiParagraphMaxEntries) {
+                val oldestKey = cache.keys.firstOrNull() ?: break
+                val evicted = cache.remove(oldestKey) ?: break
+                evicted.releaseRetainedNativeResources()
             }
         }
     }
 
-    fun clear() = androidx.compose.foundation.platform.synchronized(lock) {
-        cache.clear()
-    }
+    fun clear() =
+        androidx.compose.foundation.platform.synchronized(lock) {
+            for (value in cache.values) {
+                value.releaseRetainedNativeResources()
+            }
+            cache.clear()
+        }
+
+    /** Entry count for OHOS MEM_OWNED `txt.paragraph_cache` (via ui-text probe hook). */
+    fun size(): Int = androidx.compose.foundation.platform.synchronized(lock) { cache.size }
 }

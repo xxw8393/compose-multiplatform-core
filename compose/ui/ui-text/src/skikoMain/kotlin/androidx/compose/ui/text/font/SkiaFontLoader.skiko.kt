@@ -22,15 +22,39 @@ import androidx.compose.ui.text.font.FontLoadingStrategy.Companion.OptionalLocal
 import androidx.compose.ui.text.platform.FontCache
 import androidx.compose.ui.text.platform.FontLoadResult
 import androidx.compose.ui.text.platform.PlatformFont
+import androidx.compose.ui.text.platform.fontCacheForNewResolver
+import androidx.compose.ui.text.platform.makeSynchronizedObject
+import androidx.compose.ui.text.platform.synchronized
 import org.jetbrains.skia.paragraph.FontCollection
 
-internal class SkiaFontLoader(
-    fontCacheProvider: () -> FontCache
-) : PlatformFontLoader {
+internal class SkiaFontLoader(fontCacheProvider: () -> FontCache) : PlatformFontLoader {
 
-    constructor(fontCache: FontCache = FontCache()) : this (fontCacheProvider = { fontCache })
+    /**
+     * Eager [FontCache] constructor (tests / Shared A/B / bridging). Production
+     * [createFontFamilyResolver] prefers the provider-lambda primary constructor so text-free
+     * controllers can skip [FontCollection] allocation.
+     */
+    constructor(
+        fontCache: FontCache = fontCacheForNewResolver()
+    ) : this(fontCacheProvider = { fontCache }) {
+        // Secondary body runs after primary init — mark as already materialized so dispose close
+        // does not skip an eagerly created cache.
+        fontCacheOrNull = fontCache
+    }
 
-    private val fontCache: FontCache by lazy(fontCacheProvider)
+    private val provider = fontCacheProvider
+    private val initLock = makeSynchronizedObject()
+    private var fontCacheOrNull: FontCache? = null
+
+    private val fontCache: FontCache
+        get() {
+            fontCacheOrNull?.let {
+                return it
+            }
+            return synchronized(initLock) {
+                fontCacheOrNull ?: provider().also { fontCacheOrNull = it }
+            }
+        }
 
     val fontCollection: FontCollection
         get() = fontCache.fonts
@@ -47,16 +71,14 @@ internal class SkiaFontLoader(
             Blocking -> fontCache.load(font)
             OptionalLocal -> kotlin.runCatching { fontCache.load(font) }.getOrNull()
             Async -> throw UnsupportedOperationException("Unsupported Async font load path")
-            else -> throw IllegalArgumentException(
-                "Unknown loading type ${font.loadingStrategy}"
-            )
+            else -> throw IllegalArgumentException("Unknown loading type ${font.loadingStrategy}")
         }
     }
 
     internal fun loadPlatformTypes(
         fontFamily: FontFamily,
         fontWeight: FontWeight = FontWeight.Normal,
-        fontStyle: FontStyle = FontStyle.Normal
+        fontStyle: FontStyle = FontStyle.Normal,
     ): FontLoadResult = fontCache.loadPlatformTypes(fontFamily, fontWeight, fontStyle)
 
     override suspend fun awaitLoad(font: Font): FontLoadResult? {
@@ -68,5 +90,21 @@ internal class SkiaFontLoader(
     }
 
     override val cacheKey: Any
-        get() = fontCache // results are valid for all shared caches
+        get() = fontCache
+
+    /** True when a [FontCache] has already been created for this loader (not merely armed). */
+    internal val isFontCacheMaterialized: Boolean
+        get() = synchronized(initLock) { fontCacheOrNull != null }
+
+    /**
+     * Unpin [GlobalTypefaceRequestCache] entries for this loader, trim paragraph/load nets, close
+     * the private [FontCollection]. Call after composition is disposed.
+     *
+     * No-op when [FontCache] was never materialized (deferred provider / unused loader).
+     */
+    internal fun hardTrimAndCloseFontCache() {
+        val cache = synchronized(initLock) { fontCacheOrNull } ?: return
+        GlobalTypefaceRequestCache.removeByResourceLoaderCacheKey(cache)
+        cache.hardTrimAndCloseForDispose()
+    }
 }

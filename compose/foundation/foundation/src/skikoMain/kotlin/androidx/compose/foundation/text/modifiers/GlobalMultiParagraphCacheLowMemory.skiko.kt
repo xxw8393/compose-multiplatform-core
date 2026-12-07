@@ -21,5 +21,9 @@ import androidx.compose.ui.text.platform.TextPlatformLayoutCache
 internal actual fun registerGlobalMultiParagraphCacheLowMemoryHook() {
     TextPlatformLayoutCache.onHarmonyLowMemoryTrimExtra = {
         GlobalMultiParagraphCache.clear()
+        // Prefetch Ready entries hold SkParagraph; must drop with the same trim as MultiParagraph
+        // or tryApplyPrefetchedParagraph can nGetHeight a closed ptr (monkey SIGSEGV@0x240).
+        TextPrefetchSupport.clear()
     }
+    TextPlatformLayoutCache.onHarmonyMultiParagraphCacheCount = { GlobalMultiParagraphCache.size() }
 }

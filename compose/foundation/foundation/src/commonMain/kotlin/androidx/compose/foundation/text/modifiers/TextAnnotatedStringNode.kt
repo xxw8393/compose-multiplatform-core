@@ -88,6 +88,19 @@ internal class TextAnnotatedStringNode(
     override val shouldAutoInvalidate: Boolean
         get() = false
 
+    override fun onDetach() {
+        releaseLayoutNativeRetains()
+    }
+
+    override fun onReset() {
+        releaseLayoutNativeRetains()
+    }
+
+    private fun releaseLayoutNativeRetains() {
+        _layoutCache?.releaseHeldLayoutResult()
+        textSubstitution?.layoutCache?.releaseHeldLayoutResult()
+    }
+
     @Suppress("PrimitiveInCollection")
     private var baselineCache: MutableMap<AlignmentLine, Int>? = null
 
@@ -531,7 +544,20 @@ internal class TextAnnotatedStringNode(
 
         drawIntoCanvas { canvas ->
             val layoutCache = getLayoutCache(this)
-            val textLayoutResult = layoutCache.textLayoutResult
+            // Measure normally fills layoutCache; OHOS has seen layout→draw races where it is
+            // null (history=LayoutWithConstraints only) and textLayoutResult throws → process abort.
+            // Rebuild like ParagraphLayoutCache.ensureParagraph; skip this frame if still empty.
+            val textLayoutResult =
+                layoutCache.layoutOrNull
+                    ?: layoutCache.ensureTextLayoutResult(
+                        constraints =
+                            Constraints.fixed(
+                                size.width.fastRoundToInt(),
+                                size.height.fastRoundToInt(),
+                            ),
+                        layoutDirection = layoutDirection,
+                    )
+                    ?: return@drawIntoCanvas
             val localParagraph = textLayoutResult.multiParagraph
 
             val willClip = textLayoutResult.hasVisualOverflow && overflow != TextOverflow.Visible
