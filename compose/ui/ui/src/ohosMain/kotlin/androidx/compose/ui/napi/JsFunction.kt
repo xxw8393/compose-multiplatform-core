@@ -17,9 +17,12 @@
 
 package androidx.compose.ui.napi
 
+import androidx.compose.runtime.platformLockObject
+import androidx.compose.runtime.synchronized
 import kotlinx.atomicfu.atomic
+import kotlinx.cinterop.COpaquePointer
+import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.StableRef
-import kotlinx.cinterop.asStableRef
 import kotlinx.cinterop.staticCFunction
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_callback_info
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
@@ -42,45 +45,102 @@ private class JsFunctionCall<Receiver : Any, R>(
         val current = target.value
         if (current == null) {
             if (lateCallLogged.compareAndSet(expect = false, update = true)) {
-                println("ComposeOHOS JsFunction ignored callback after dispose name=${name ?: "<anonymous>"}")
+                println(
+                    "ComposeOHOS JsFunction ignored callback after dispose name=${name ?: "<anonymous>"}"
+                )
             }
             return JsEnv.getUndefined()
         }
         return current.block.invoke(current.receiver, context).nApiValue()
     }
 
-    fun dispose() {
+    fun clearTarget() {
         target.value = null
     }
 }
 
+/**
+ * Owns the [StableRef] root for a [JsFunctionCall]. Kotlin [JsFunction.dispose] and the JS napi
+ * finalizer both go through [releaseJsFunctionCallHandle] so the root is dropped **idempotently**
+ * without UAF. Previously dispose() only deleted the napi reference and left StableRef to the JS
+ * finalizer — delayed/missed JS GC left kn_root_s climbing.
+ */
+@OptIn(ExperimentalForeignApi::class)
+private class JsFunctionCallHandle<Receiver : Any, R>(val call: JsFunctionCall<Receiver, R>) {
+    fun invoke(context: JsCallContext): napi_value? = call(context)
+
+    fun clearCall() {
+        call.clearTarget()
+    }
+}
+
+@OptIn(ExperimentalForeignApi::class)
+private object JsFunctionCallHandleRegistry {
+    private val lock = platformLockObject()
+    private val live = HashMap<COpaquePointer, StableRef<JsFunctionCallHandle<*, *>>>()
+
+    fun register(handle: JsFunctionCallHandle<*, *>): COpaquePointer {
+        val stableRef = StableRef.create(handle)
+        val ptr = stableRef.asCPointer()
+        synchronized(lock) { live[ptr] = stableRef }
+        return ptr
+    }
+
+    fun get(ptr: COpaquePointer?): JsFunctionCallHandle<*, *>? {
+        ptr ?: return null
+        return synchronized(lock) { live[ptr]?.get() }
+    }
+
+    fun release(ptr: COpaquePointer?) {
+        ptr ?: return
+        val stableRef = synchronized(lock) { live.remove(ptr) } ?: return
+        stableRef.get().clearCall()
+        stableRef.dispose()
+    }
+}
+
+/** Idempotent StableRef drop for [JsEnv.addCallHandleFinalizer] and [JsFunction.dispose]. */
+@OptIn(ExperimentalForeignApi::class)
+internal fun releaseJsFunctionCallHandle(ptr: COpaquePointer?) {
+    JsFunctionCallHandleRegistry.release(ptr)
+}
+
+@OptIn(ExperimentalForeignApi::class)
 class JsFunction<Receiver : Any, R>(
     receiver: Receiver? = null,
     name: String? = null,
-    block: Receiver?.(JsCallContext) -> R
+    block: Receiver?.(JsCallContext) -> R,
 ) {
     private val disposed = atomic(false)
     private val call = JsFunctionCall(receiver, block, name)
-    private val callRef = StableRef.create(call)
+    private val handlePtr = JsFunctionCallHandleRegistry.register(JsFunctionCallHandle(call))
 
-    private val jsValueRef = JsEnv.createFunction(
-        name, staticCFunction { _: napi_env?, callbackInfo: napi_callback_info? ->
-            val context = JsCallContext(callbackInfo)
-            val call = context.data?.asStableRef<JsFunctionCall<*, *>>()
-                ?.get() as JsFunctionCall<Receiver, R>
-            call(context)
-        }, callRef.asCPointer()
-    ).also {
-        if (!JsEnv.addStableRefFinalizer(it, callRef)) {
-            println("ComposeOHOS JsFunction failed to attach finalizer name=${name ?: "<anonymous>"}")
-        }
-    }.let(JsEnv::createReference)
+    private val jsValueRef =
+        JsEnv.createFunction(
+                name,
+                staticCFunction { _: napi_env?, callbackInfo: napi_callback_info? ->
+                    val context = JsCallContext(callbackInfo)
+                    JsFunctionCallHandleRegistry.get(context.data)?.invoke(context)
+                        ?: JsEnv.getUndefined()
+                },
+                handlePtr,
+            )
+            .also { fn ->
+                if (!JsEnv.addCallHandleFinalizer(fn, handlePtr)) {
+                    println(
+                        "ComposeOHOS JsFunction failed to attach finalizer name=${name ?: "<anonymous>"}"
+                    )
+                }
+            }
+            .let(JsEnv::createReference)
 
-    val jsValue get() = if (disposed.value) null else JsEnv.getReferenceValue(jsValueRef)
+    val jsValue
+        get() = if (disposed.value) null else JsEnv.getReferenceValue(jsValueRef)
 
     fun dispose() {
         if (!disposed.compareAndSet(expect = false, update = true)) return
-        call.dispose()
+        // Drop StableRef now (kn_root_s); JS finalizer is idempotent if it runs later.
+        releaseJsFunctionCallHandle(handlePtr)
         JsEnv.deleteReference(jsValueRef)
     }
 }
@@ -88,46 +148,39 @@ class JsFunction<Receiver : Any, R>(
 inline fun <Receiver : Any, R> jsFunction(
     receiver: Receiver? = null,
     name: String? = null,
-    crossinline block: Receiver?.() -> R
+    crossinline block: Receiver?.() -> R,
 ): JsFunction<Receiver, R> {
-    return JsFunction(receiver, name) {
-        block()
-    }
+    return JsFunction(receiver, name) { block() }
 }
 
 inline fun <Receiver : Any, reified P, R> jsFunction(
     receiver: Receiver? = null,
     name: String? = null,
-    crossinline block: Receiver?.(P?) -> R
+    crossinline block: Receiver?.(P?) -> R,
 ): JsFunction<Receiver, R> {
-    return JsFunction(receiver, name) {
-        block(it.arguments[0].asTypeOf<P>())
-    }
+    return JsFunction(receiver, name) { block(it.arguments[0].asTypeOf<P>()) }
 }
 
 inline fun <Receiver : Any, reified P0, reified P1, R> jsFunction(
     receiver: Receiver? = null,
     name: String? = null,
-    crossinline block: Receiver?.(P0?, P1?) -> R
+    crossinline block: Receiver?.(P0?, P1?) -> R,
 ): JsFunction<Receiver, R> {
     return JsFunction(receiver, name) {
-        block(
-            it.arguments[0].asTypeOf<P0>(),
-            it.arguments[1].asTypeOf<P1>()
-        )
+        block(it.arguments[0].asTypeOf<P0>(), it.arguments[1].asTypeOf<P1>())
     }
 }
 
 inline fun <Receiver : Any, reified P0, reified P1, reified P2, R> jsFunction(
     receiver: Receiver? = null,
     name: String? = null,
-    crossinline block: Receiver?.(P0?, P1?, P2?) -> R
+    crossinline block: Receiver?.(P0?, P1?, P2?) -> R,
 ): JsFunction<Receiver, R> {
     return JsFunction(receiver, name) {
         block(
             it.arguments[0].asTypeOf<P0>(),
             it.arguments[1].asTypeOf<P1>(),
-            it.arguments[2].asTypeOf<P2>()
+            it.arguments[2].asTypeOf<P2>(),
         )
     }
 }
@@ -135,14 +188,14 @@ inline fun <Receiver : Any, reified P0, reified P1, reified P2, R> jsFunction(
 inline fun <Receiver : Any, reified P0, reified P1, reified P2, reified P3, R> jsFunction(
     receiver: Receiver? = null,
     name: String? = null,
-    crossinline block: Receiver?.(P0?, P1?, P2?, P3?) -> R
+    crossinline block: Receiver?.(P0?, P1?, P2?, P3?) -> R,
 ): JsFunction<Receiver, R> {
     return JsFunction(receiver, name) {
         block(
             it.arguments[0].asTypeOf<P0>(),
             it.arguments[1].asTypeOf<P1>(),
             it.arguments[2].asTypeOf<P2>(),
-            it.arguments[3].asTypeOf<P3>()
+            it.arguments[3].asTypeOf<P3>(),
         )
     }
 }
