@@ -122,7 +122,6 @@ class ComposeDispatcher {
         item->jsEnv = _jsEnv;
 
         napi_async_work work = nullptr;
-        item->asyncWork = work;
 
         napi_value work_name = nullptr;
         napi_create_string_utf8(_jsEnv, "Work", NAPI_AUTO_LENGTH, &work_name);
@@ -133,6 +132,10 @@ class ComposeDispatcher {
             napi_delete_async_work(innerItem->jsEnv, innerItem->asyncWork);
             delete innerItem;
         }, item, &work);
+        // Publish the real handle to the item so the completion callback can delete it; the
+        // previous `item->asyncWork = work` ran while `work` was still nullptr, leaving every
+        // async work handle in the process leaked (napi_delete_async_work got null).
+        item->asyncWork = work;
         napi_queue_async_work(_jsEnv, work);
     }
 
@@ -495,10 +498,15 @@ struct VsyncCallBack {
 
 static void skikobridge_compose_request_vsync_js_call_back(void *data) {
     VsyncCallBack *vsyncData = (VsyncCallBack *)data;
-    if (vsyncData && vsyncData->_callBack) {
-        vsyncData->_callBack(vsyncData->_timestamp, vsyncData->_dataContext);
-        delete vsyncData;
+    if (vsyncData == nullptr) {
+        return;
     }
+    if (vsyncData->_callBack) {
+        vsyncData->_callBack(vsyncData->_timestamp, vsyncData->_dataContext);
+    }
+    // Deleting is unconditional: the dtor owns _nativeVSync, so skipping it when the caller
+    // passed a null callback leaked one OH_NativeVSync per frame request.
+    delete vsyncData;
 }
 
 static void skikobridge_compose_request_vsync_frame_call_back(long long timestamp, void *data) {
@@ -508,25 +516,6 @@ static void skikobridge_compose_request_vsync_frame_call_back(long long timestam
         auto &instance = skikobridge::ComposeDispatcher::sharedInstance();
         instance.dispatchAsyncTask(0, data, skikobridge_compose_request_vsync_js_call_back);
     }
-}
-
-static void skikobridge_compose_request_vsync_frame_call_back_2(void *data) {
-    if (data != nullptr) {
-        VsyncCallBack *callback = (VsyncCallBack *)data;
-        callback->_timestamp = 0;
-        if (callback->_callBack) {
-            callback->_callBack(0, callback->_dataContext);
-        }
-    }
-}
-
-static napi_value native_js_request_vsync_callback(napi_env env, napi_callback_info info) {
-    VsyncCallBack *dispatchItem = nullptr;
-    napi_get_cb_info(env, info, nullptr, nullptr, nullptr, (void **)&dispatchItem);
-    if (dispatchItem && dispatchItem->_callBack) {
-        dispatchItem->_callBack(0, dispatchItem->_dataContext);
-    }
-    return nullptr;
 }
 
 COMPOSE_EXPORT void skikobridge_compose_request_vsync_frame(void *dataContext,
