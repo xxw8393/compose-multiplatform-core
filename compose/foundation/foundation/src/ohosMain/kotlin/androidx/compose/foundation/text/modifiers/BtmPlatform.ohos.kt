@@ -24,6 +24,10 @@ import androidx.compose.ui.platform.OnLowMemoryCallback
 import kotlin.experimental.ExperimentalNativeApi
 import kotlin.native.concurrent.ThreadLocal
 import kotlin.native.ref.WeakReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal actual val isOhosBtmPlatform: Boolean
     get() = true
@@ -35,7 +39,7 @@ internal actual var currentBtmOwner: OwnerToken? = null
 @ThreadLocal private var layoutReuseCache: RichTextLayoutReuseCache? = null
 
 internal actual fun richTextLayoutReuseCache(): RichTextLayoutReuseCache? =
-    layoutReuseCache ?: RichTextLayoutReuseCache().also { cache ->
+    layoutReuseCache ?: RichTextLayoutReuseCache(onStore = RichTextLayoutCaches::scheduleSweep).also { cache ->
         layoutReuseCache = cache
         RichTextLayoutCaches.register(cache)
     }
@@ -45,6 +49,8 @@ internal actual fun richTextLayoutReuseCache(): RichTextLayoutReuseCache? =
 private object RichTextLayoutCaches {
     private val lock = makeSynchronizedObject()
     private val caches = mutableListOf<WeakReference<RichTextLayoutReuseCache>>()
+    private val scope = CoroutineScope(SupervisorJob() + textPrefetchWorkerCoroutineContext())
+    private var sweepScheduled = false
 
     init {
         LowMemoryMonitor.addCallback(OnLowMemoryCallback { _, _ ->
@@ -54,6 +60,32 @@ private object RichTextLayoutCaches {
             }
             liveCaches.forEach { it.clear() }
         })
+    }
+
+    fun scheduleSweep() {
+        synchronized(lock) {
+            if (sweepScheduled) return
+            sweepScheduled = true
+        }
+        scope.launch {
+            do {
+                delay(RichTextLayoutIdleTimeout)
+                val hasActiveCaches = synchronized(lock) {
+                    var hasEntries = false
+                    val iter = caches.iterator()
+                    while (iter.hasNext()) {
+                        val cache = iter.next().get()
+                        if (cache == null) {
+                            iter.remove()
+                        } else if (cache.retainWhileActive()) {
+                            hasEntries = true
+                        }
+                    }
+                    sweepScheduled = hasEntries
+                    hasEntries
+                }
+            } while (hasActiveCaches)
+        }
     }
 
     fun register(cache: RichTextLayoutReuseCache) {

@@ -25,6 +25,8 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.LayoutDirection
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 
 internal data class RichTextLayoutKey(
     val text: AnnotatedString,
@@ -41,24 +43,40 @@ internal data class RichTextLayoutKey(
 
 internal expect fun richTextLayoutReuseCache(): RichTextLayoutReuseCache?
 
-internal class RichTextLayoutReuseCache(private val maxEntries: Int = 256) {
+internal val RichTextLayoutIdleTimeout = 30.seconds
+
+internal class RichTextLayoutReuseCache(
+    private val maxEntries: Int = 256,
+    private val onStore: () -> Unit,
+) {
     // Lookup and layout happen on the owning UI thread. The memory callback can clear from another.
     private val lock = makeSynchronizedObject()
     private val layouts = LinkedHashMap<RichTextLayoutKey, MultiParagraph>()
+    private var lastUse = TimeSource.Monotonic.markNow()
 
     fun get(key: RichTextLayoutKey): MultiParagraph? = synchronized(lock) {
         val layout = layouts.remove(key)
         if (layout == null || layout.intrinsics.hasStaleResolvedFonts) return@synchronized null
         layouts[key] = layout
+        lastUse = TimeSource.Monotonic.markNow()
         layout
     }
 
-    fun put(key: RichTextLayoutKey, layout: MultiParagraph) = synchronized(lock) {
-        if (!layout.intrinsics.hasStaleResolvedFonts) {
+    fun put(key: RichTextLayoutKey, layout: MultiParagraph) {
+        synchronized(lock) {
+            if (layout.intrinsics.hasStaleResolvedFonts) return
             layouts.remove(key)
             layouts[key] = layout
+            lastUse = TimeSource.Monotonic.markNow()
             if (layouts.size > maxEntries) layouts.remove(layouts.keys.first())
         }
+        onStore()
+    }
+
+    /** Returns whether this cache still has reusable entries after the sweep. */
+    fun retainWhileActive(): Boolean = synchronized(lock) {
+        if (lastUse.elapsedNow() >= RichTextLayoutIdleTimeout) layouts.clear()
+        layouts.isNotEmpty()
     }
 
     fun clear() = synchronized(lock) { layouts.clear() }

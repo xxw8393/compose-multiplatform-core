@@ -21,14 +21,19 @@ import androidx.compose.foundation.platform.synchronized
 import androidx.compose.ui.text.MultiParagraphIntrinsics
 import androidx.compose.ui.util.trace
 import kotlin.concurrent.Volatile
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val MAX_RUNNING_TASKS = 4
 private const val MAX_QUEUED_TASKS = 32
 private const val CACHE_LIMIT = 128
+private val PreparedTextIdleTimeout = 60.seconds
 
 internal data class OwnerToken(val id: Long) {
     companion object {
@@ -89,6 +94,8 @@ internal object TextPreparationCoordinator {
     fun currentAdmissionEpoch(): Long = synchronized(lock) { admissionEpoch }
 
     private val pendingQueue = ArrayDeque<PendingEntry>()
+    private var lastOwnerRelease = TimeSource.Monotonic.markNow()
+    private var idleTrimScheduled = false
 
     private val cache = LinkedHashMap<BtmPlainKey, TaskRecord>()
     private var nextGeneration = 0L
@@ -200,7 +207,7 @@ internal object TextPreparationCoordinator {
                 when (record.state) {
                     TaskState.Queued -> iterator.remove()
                     TaskState.Running -> record.discardOnComplete = true
-                    else -> Unit
+                    TaskState.Ready, TaskState.Failed -> scheduleIdleTrimLocked()
                 }
             }
             pruneStaleEntriesLocked()
@@ -388,6 +395,44 @@ internal object TextPreparationCoordinator {
         }
     }
 
+    // Keep recently finished results available between items during a scroll, and remove them
+    // after the owner stream goes idle. Pending work and results held by live owners stay pinned.
+    private fun scheduleIdleTrimLocked() {
+        if (!isOhosBtmPlatform) return
+        lastOwnerRelease = TimeSource.Monotonic.markNow()
+        if (idleTrimScheduled) return
+        idleTrimScheduled = true
+        scope.launch {
+            var wait = PreparedTextIdleTimeout
+            do {
+                delay(wait)
+                wait = synchronized(lock) {
+                    val remaining = PreparedTextIdleTimeout - lastOwnerRelease.elapsedNow()
+                    if (remaining.isPositive()) {
+                        remaining
+                    } else {
+                        val plainBefore = cache.size
+                        val richBefore = richTextCache.size
+                        cache.entries.removeAll {
+                            it.value.owners.isNullOrEmpty() &&
+                                (it.value.state == TaskState.Ready || it.value.state == TaskState.Failed)
+                        }
+                        richTextCache.entries.removeAll {
+                            richTextOwners[it.key].isNullOrEmpty() &&
+                                (it.value.state == TaskState.Ready || it.value.state == TaskState.Failed)
+                        }
+                        if (plainBefore != cache.size || richBefore != richTextCache.size) {
+                            admissionEpoch++
+                            trace("btm:idle_trim:plain=${plainBefore - cache.size}:rich=${richBefore - richTextCache.size}") {}
+                        }
+                        idleTrimScheduled = false
+                        Duration.ZERO
+                    }
+                }
+            } while (wait.isPositive())
+        }
+    }
+
     private fun releaseRichTextKeyLocked(key: RichTextPrefetchKey) {
         val record = richTextCache[key] ?: return
         when (record.state) {
@@ -403,6 +448,7 @@ internal object TextPreparationCoordinator {
             }
             TaskState.Ready,
             TaskState.Failed -> {
+                scheduleIdleTrimLocked()
                 trace("btm_rich:owner_release:textHash=${key.textHash}:state=${record.state}") {}
             }
         }
