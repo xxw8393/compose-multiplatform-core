@@ -156,7 +156,12 @@ fun rememberVectorPainter(
                     next
                 }
             this.composition = composition
-            DisposableEffect(this) { onDispose { composition.dispose() } }
+            DisposableEffect(this) {
+                onDispose {
+                    composition.dispose()
+                    releaseDrawCache()
+                }
+            }
         }
 }
 
@@ -170,13 +175,16 @@ fun rememberVectorPainter(
 fun rememberVectorPainter(image: ImageVector): VectorPainter {
     val density = LocalDensity.current
     val key = packFloats(image.genId.toFloat(), density.density)
-    return remember(key) {
-        createVectorPainterFromImageVector(
-            density,
-            image,
-            GroupComponent().apply { createGroupComponent(image.root) },
-        )
-    }
+    val painter =
+        remember(key) {
+            createVectorPainterFromImageVector(
+                density,
+                image,
+                GroupComponent().apply { createGroupComponent(image.root) },
+            )
+        }
+    DisposableEffect(painter) { onDispose { painter.releaseDrawCache() } }
+    return painter
 }
 
 /**
@@ -250,6 +258,14 @@ class VectorPainter internal constructor(root: GroupComponent = GroupComponent()
     override fun applyColorFilter(colorFilter: ColorFilter?): Boolean {
         currentColorFilter = colorFilter
         return true
+    }
+
+    /**
+     * Drop vector [DrawCache] pixels. Call from [DisposableEffect] when the painter leaves
+     * composition so Skia [ImageBitmap] backings do not stick in jemalloc across page dispose.
+     */
+    internal fun releaseDrawCache() {
+        vector.clearDrawCache()
     }
 }
 
