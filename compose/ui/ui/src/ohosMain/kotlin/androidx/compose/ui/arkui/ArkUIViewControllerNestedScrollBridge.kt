@@ -34,6 +34,7 @@ package androidx.compose.ui.arkui
 import androidx.compose.ui.annotation.InternalComposeApi
 import androidx.compose.ui.arkui.extra.Key
 import androidx.compose.ui.arkui.extra.key
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.platform.nestedScrollSupport
 import kotlinx.cinterop.COpaquePointer
@@ -99,7 +100,7 @@ fun _ArkUIViewController_setNestedScrollInterop(controllerRef: COpaquePointer, i
     } else {
         androidx.compose.ui.napi.JsEnv.createReference(interop)
     }
-    println("NestedScrollInterop: updated enabled=${controller.nestedScrollInteropRef != null}")
+    kLog.d("NestedScrollInterop: updated enabled=${controller.nestedScrollInteropRef != null}")
 }
 
 /**

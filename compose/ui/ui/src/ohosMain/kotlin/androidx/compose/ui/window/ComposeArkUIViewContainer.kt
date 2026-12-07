@@ -25,6 +25,8 @@
 
 package androidx.compose.ui.window
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.CompositionLocalContext
@@ -1134,9 +1136,27 @@ internal class ComposeArkUIViewContainer(
         unregisterController()
         // GC only after composition is unreachable — see OhosImageMemoryPolicy KDoc.
         OhosImageMemoryPolicy.requestGcAfterMediatorDisposed(id)
+        // Fallback: if ArkUI skips OnSurfaceDestroyedCB / disposeOnDetach after full teardown,
+        // sweep disposeAnything() after a short grace window so XComponent/EGL never leaks.
+        if (surfaceCallbacksClosed && !anythingDisposed) {
+            disappearFallbackJob?.cancel()
+            disappearFallbackJob = kotlinx.coroutines.CoroutineScope(
+                androidx.compose.ui.platform.MainDispatcherFactory.getDispatcher()
+            ).launch {
+                kotlinx.coroutines.delay(500L)
+                disappearFallbackJob = null
+                if (!anythingDisposed && surfaceCallbacksClosed) {
+                    disposeAnything()
+                }
+            }
+        }
     }
 
+    private var disappearFallbackJob: kotlinx.coroutines.Job? = null
+
     override fun disposeAnything() {
+        disappearFallbackJob?.cancel()
+        disappearFallbackJob = null
         // Finalizer path without aboutToDisappear: still close private FontCache (idempotent
         // close).
         runCatching {
