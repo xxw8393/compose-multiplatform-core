@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.modifiers.OwnerToken
 import androidx.compose.foundation.text.modifiers.TextPreparationCoordinator
 import androidx.compose.foundation.text.modifiers.btmEnabled
 import androidx.compose.foundation.text.modifiers.withBtmOwner
+import androidx.compose.foundation.text.modifiers.withRetainedPlainText
 import androidx.compose.foundation.text.modifiers.PrefetchTextNode
 import androidx.compose.foundation.text.modifiers.TextPrefetchKey
 import androidx.compose.foundation.text.modifiers.TextPrefetchSupport
@@ -105,6 +106,7 @@ class LazyLayoutPrefetchState() {
 
     private val prefetchMetrics: PrefetchMetrics = PrefetchMetrics()
     internal var onPrefetchProviderDisposed: (() -> Unit)? = null
+    internal var shouldRetainPlainText: ((Int) -> Boolean)? = null
 
     @OptIn(ExperimentalFoundationApi::class)
     internal var prefetchHandleProvider: PrefetchHandleProvider? = null
@@ -523,6 +525,7 @@ internal class PrefetchHandleProvider(
     private val itemContentFactory: LazyLayoutItemContentFactory,
     private val subcomposeLayoutState: SubcomposeLayoutState,
     private val executor: PrefetchScheduler,
+    private val shouldRetainPlainText: ((Int) -> Boolean)? = null,
 ) {
     private var lazyPrefetchTraceOwnerId = 0L
 
@@ -1041,7 +1044,14 @@ internal class PrefetchHandleProvider(
                             traceRequestEvent("defer_measure") { return true }
                         }
                     }
-                    trace("compose:lazy:prefetch:measure") { performMeasure(constraints) }
+                    trace("compose:lazy:prefetch:measure") {
+                        if (btmEnabled && shouldRetainPlainText?.invoke(index) == true) {
+                            trace("btm:warm_plain:eligible:item=$index") {}
+                            withRetainedPlainText { performMeasure(constraints) }
+                        } else {
+                            performMeasure(constraints)
+                        }
+                    }
                     updateElapsedAndAvailableTime()
                     average.saveMeasureTimeNanos(elapsedTimeNanos)
                     onItemPremeasured?.invoke(this@HandleAndRequestImpl)

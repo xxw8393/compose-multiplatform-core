@@ -22,7 +22,9 @@ import androidx.compose.ui.text.MultiParagraphIntrinsics
 import androidx.compose.ui.util.trace
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
@@ -34,6 +36,22 @@ private const val MAX_RUNNING_TASKS = 4
 private const val MAX_QUEUED_TASKS = 32
 private const val CACHE_LIMIT = 128
 private val PreparedTextIdleTimeout = 60.seconds
+private val RetainedPlainTextTimeout = 120.seconds
+private const val RETAINED_PLAIN_TEXT_LIMIT = 48
+
+internal expect var retainPlainTextForReentry: Boolean
+internal expect fun ensurePlainTextRetentionMemoryCallback()
+
+internal inline fun <T> withRetainedPlainText(block: () -> T): T {
+    ensurePlainTextRetentionMemoryCallback()
+    val previous = retainPlainTextForReentry
+    retainPlainTextForReentry = true
+    return try {
+        block()
+    } finally {
+        retainPlainTextForReentry = previous
+    }
+}
 
 internal data class OwnerToken(val id: Long) {
     companion object {
@@ -98,6 +116,7 @@ internal object TextPreparationCoordinator {
     private var idleTrimScheduled = false
 
     private val cache = LinkedHashMap<BtmPlainKey, TaskRecord>()
+    private val retainedPlainLayouts = LinkedHashMap<BtmPlainKey, TimeMark>()
     private var nextGeneration = 0L
 
     private val richTextCache = LinkedHashMap<RichTextPrefetchKey, RichTextRecord>()
@@ -230,11 +249,36 @@ internal object TextPreparationCoordinator {
             record.layout
         }
 
+    fun retainConsumedPlainLayout(key: BtmPlainKey, observed: PrefetchedParagraphLayout) {
+        synchronized(lock) {
+            val record = cache[key] ?: return
+            if (record.state != TaskState.Ready || record.layout !== observed) return
+            retainedPlainLayouts.remove(key)
+            retainedPlainLayouts[key] = TimeSource.Monotonic.markNow() + RetainedPlainTextTimeout
+            if (retainedPlainLayouts.size > RETAINED_PLAIN_TEXT_LIMIT) {
+                retainedPlainLayouts.remove(retainedPlainLayouts.keys.first())
+            }
+        }
+    }
+
+    fun clearRetainedPlainLayouts() {
+        synchronized(lock) {
+            val before = cache.size
+            for (key in retainedPlainLayouts.keys) {
+                val record = cache[key] ?: continue
+                if (record.state == TaskState.Ready && record.owners.isNullOrEmpty()) cache.remove(key)
+            }
+            retainedPlainLayouts.clear()
+            if (before != cache.size) admissionEpoch++
+        }
+    }
+
     fun invalidateKey(key: BtmPlainKey, observed: PrefetchedParagraphLayout) {
         synchronized(lock) {
             val record = cache[key] ?: return
             if (record.layout !== observed) return
             // Preserve other live owners when one consumer observes a font change.
+            retainedPlainLayouts.remove(key)
             record.layout = null
             record.state = TaskState.Failed
             admissionEpoch++
@@ -413,8 +457,11 @@ internal object TextPreparationCoordinator {
                     } else {
                         val plainBefore = cache.size
                         val richBefore = richTextCache.size
+                        retainedPlainLayouts.entries.removeAll { (key, deadline) ->
+                            deadline.hasPassedNow() || cache[key]?.state != TaskState.Ready
+                        }
                         cache.entries.removeAll {
-                            it.value.owners.isNullOrEmpty() &&
+                            it.key !in retainedPlainLayouts && it.value.owners.isNullOrEmpty() &&
                                 (it.value.state == TaskState.Ready || it.value.state == TaskState.Failed)
                         }
                         richTextCache.entries.removeAll {
@@ -425,8 +472,15 @@ internal object TextPreparationCoordinator {
                             admissionEpoch++
                             trace("btm:idle_trim:plain=${plainBefore - cache.size}:rich=${richBefore - richTextCache.size}") {}
                         }
-                        idleTrimScheduled = false
-                        Duration.ZERO
+                        val retainedCount = retainedPlainLayouts.size
+                        if (retainedCount > 0) {
+                            trace("btm:warm_plain:retained=$retainedCount") {}
+                        }
+                        val next =
+                            retainedPlainLayouts.values.minOfOrNull { -it.elapsedNow() }
+                                ?.coerceAtLeast(1.milliseconds) ?: Duration.ZERO
+                        idleTrimScheduled = next.isPositive()
+                        next
                     }
                 }
             } while (wait.isPositive())
@@ -698,6 +752,7 @@ internal object TextPreparationCoordinator {
                     it.value.owners.isNullOrEmpty()
             } ?: return false
         cache.remove(entry.key)
+        retainedPlainLayouts.remove(entry.key)
         return true
     }
 
@@ -725,6 +780,7 @@ internal object TextPreparationCoordinator {
                     entry.value.state != TaskState.Queued &&
                     entry.value.owners.isNullOrEmpty()
             ) {
+                retainedPlainLayouts.remove(entry.key)
                 iter.remove()
             }
         }

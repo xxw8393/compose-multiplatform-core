@@ -23,4 +23,10 @@ internal actual var currentBtmOwner: OwnerToken?
     get() = null
     set(@Suppress("UNUSED_PARAMETER") value) {}
 
+internal actual var retainPlainTextForReentry: Boolean
+    get() = false
+    set(@Suppress("UNUSED_PARAMETER") value) {}
+
+internal actual fun ensurePlainTextRetentionMemoryCallback() = Unit
+
 internal actual fun richTextLayoutReuseCache(): RichTextLayoutReuseCache? = null

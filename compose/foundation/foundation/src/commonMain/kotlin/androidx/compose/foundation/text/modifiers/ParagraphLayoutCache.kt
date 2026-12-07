@@ -381,6 +381,9 @@ internal class ParagraphLayoutCache(
         layoutSize = constraints.constrain(IntSize(result.width.ceilToIntPx(), result.height.ceilToIntPx()))
         didOverflow = overflow != TextOverflow.Visible &&
             (layoutSize.width < result.width || layoutSize.height < result.height)
+        if (retainPlainTextForReentry) {
+            TextPreparationCoordinator.retainConsumedPlainLayout(key, prepared)
+        }
         return true
     }
 

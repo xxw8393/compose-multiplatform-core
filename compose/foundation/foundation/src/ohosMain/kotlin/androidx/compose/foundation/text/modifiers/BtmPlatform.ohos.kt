@@ -35,6 +35,23 @@ internal actual val isOhosBtmPlatform: Boolean
 @ThreadLocal
 internal actual var currentBtmOwner: OwnerToken? = null
 
+@ThreadLocal
+internal actual var retainPlainTextForReentry: Boolean = false
+
+@OptIn(InternalComposeApi::class)
+private object PlainTextRetentionMemoryCallback {
+    init {
+        LowMemoryMonitor.addCallback(OnLowMemoryCallback { _, _ ->
+            TextPreparationCoordinator.clearRetainedPlainLayouts()
+        })
+    }
+
+    fun ensureRegistered() = Unit
+}
+
+internal actual fun ensurePlainTextRetentionMemoryCallback() =
+    PlainTextRetentionMemoryCallback.ensureRegistered()
+
 // Each UI thread reuses only the native layout objects it created.
 @ThreadLocal private var layoutReuseCache: RichTextLayoutReuseCache? = null
 
