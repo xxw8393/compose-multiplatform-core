@@ -751,8 +751,8 @@ internal object TextPreparationCoordinator {
                     it.value.state != TaskState.Queued &&
                     it.value.owners.isNullOrEmpty()
             } ?: return false
-        cache.remove(entry.key)
         retainedPlainLayouts.remove(entry.key)
+        cache.remove(entry.key)
         return true
     }
 
