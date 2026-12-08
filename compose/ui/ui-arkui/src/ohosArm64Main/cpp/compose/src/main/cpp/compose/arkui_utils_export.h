@@ -38,6 +38,10 @@ void *ARKUI_UTILS_EXPORT(decodeToSurfaceBuffer)(
 
 void androidx_compose_ui_arkui_utils_releaseSurfaceBuffer(void *surfaceBuffer);
 void androidx_compose_ui_arkui_utils_init(napi_env env, napi_value exports);
+
+// Call on the main thread if a separate host loads the Kotlin application library.
+// Pass its dlopen handle and keep the library loaded while the Compose module is used.
+bool androidx_compose_ui_arkui_utils_bindProcessStateRuntime(napi_env env, void* runtimeHandle);
 napi_value androidx_compose_ui_arkui_utils_wrapped(napi_env env, void *nativeController);
 int androidx_compose_ui_arkui_utils_unwrapController(
     napi_env env,

@@ -144,3 +144,12 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
 
   initLtpoFrameRateController(frameMgr: any): void
 }
+
+/** Returns true if the shared observer is registered or registration is pending. */
+export const ensureProcessStateObserver: () => boolean
+
+/** Reports foreground entry. Returns false when the Runtime does not support GC diagnostics. */
+export const notifyApplicationForeground: () => boolean
+
+/** Reports background entry. Returns false when the Runtime does not support GC diagnostics. */
+export const notifyApplicationBackground: () => boolean

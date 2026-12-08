@@ -3,6 +3,9 @@
  * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
  */
 
+#include <dlfcn.h>
+#include <hilog/log.h>
+
 #include "libkn_api.h"
 #include "napi/native_api.h"
 
@@ -340,8 +343,29 @@ static napi_value SetRenderingVisualTestMediaResourceId(napi_env env, napi_callb
     return undefined;
 }
 
+static void BindComposeProcessState(napi_env env) {
+    Dl_info runtimeInfo{};
+    if (dladdr(reinterpret_cast<void*>(InAppTestArkUIViewController), &runtimeInfo) == 0) {
+        return;
+    }
+    // The linked Kotlin library stays loaded for the lifetime of this host.
+    auto* runtime = dlopen(runtimeInfo.dli_fname, RTLD_NOW | RTLD_NOLOAD);
+    if (runtime == nullptr) {
+        return;
+    }
+    using Bind = bool (*)(napi_env, void*);
+    auto bind = reinterpret_cast<Bind>(dlsym(runtime, "androidx_compose_ui_arkui_utils_bindProcessStateRuntime"));
+    if (bind != nullptr) {
+        const bool bound = bind(env, runtime);
+        OH_LOG_Print(LOG_APP, bound ? LOG_INFO : LOG_WARN, 0x1001, "ComposeTest",
+                     "Process-state observer binding accepted: %{public}d", static_cast<int>(bound));
+    }
+    dlclose(runtime);
+}
+
 EXTERN_C_START
 static napi_value Init(napi_env env, napi_value exports) {
+    BindComposeProcessState(env);
     androidx_compose_ui_arkui_utils_init(env, exports);
 
     // Initialize test registry (registers all test cases)

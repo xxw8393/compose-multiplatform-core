@@ -5,6 +5,7 @@
 
 import { Configuration } from '@ohos.app.ability.Configuration';
 import { InternalArkUIViewController } from 'libcompose_arkui_utils.so';
+import * as arkuiUtils from 'libcompose_arkui_utils.so';
 import { ArkUIRootView } from './ArkUIRootView';
 import { RotateScreenManager } from './RotateScreenManager';
 import { TextToolbarParams } from './texttoolbar/TextToolbar';
@@ -246,6 +247,12 @@ export class ComposeComponentHost {
       }
     } else {
       ComposeLogger.i('ComposeComponentHost', 'Lifecycle routing mode=HostManaged');
+    }
+
+    try {
+      arkuiUtils.ensureProcessStateObserver?.();
+    } catch (e) {
+      ComposeLogger.w('ComposeComponentHost', `Process state observer registration failed: ${e}`);
     }
   }
 

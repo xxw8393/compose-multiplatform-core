@@ -15,6 +15,8 @@
  * limitations under the License.
  */
 
+import * as arkuiUtils from 'libcompose_arkui_utils.so'
+
 // ─── Backend-neutral exports ──────────────────────────────────────────────────
 export { Compose } from './src/main/ets/compose/Compose'
 export { ComposeLifecycleMode } from './src/main/ets/compose/ComposeComponentHost'
@@ -30,6 +32,13 @@ export { ComposeNodeController, RenderFrameManager, ComposeChildRenderNode, Node
 export { PreCompose, DisposePreCompose, getPreComposedEntry } from './src/main/ets/compose/PreCompose'
 
 export { ArkUIViewController } from 'libcompose_arkui_utils.so'
+export function notifyApplicationForeground(): boolean {
+  return arkuiUtils.notifyApplicationForeground?.() ?? false
+}
+
+export function notifyApplicationBackground(): boolean {
+  return arkuiUtils.notifyApplicationBackground?.() ?? false
+}
 // export { LifecycleLimitHandle } from 'libcompose_arkui_utils.so'
 
 export { forwardHostKeyEvent } from './src/main/ets/compose/input/InputFallbackDispatcher'
