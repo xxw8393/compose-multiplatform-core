@@ -24,6 +24,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.DrawStyle
@@ -215,7 +216,7 @@ private sealed interface ComputedStyle {
             return res
         }
 
-        fun toMutable() = Mutable(
+        fun toMutable(brushSize: Size) = Mutable(
             textForegroundStyle = textForegroundStyle,
             brushSize = brushSize,
             fontSize = fontSize,
@@ -294,7 +295,7 @@ private sealed interface ComputedStyle {
 
         fun toImmutable() = Immutable(
             textForegroundStyle = textForegroundStyle,
-            brushSize = brushSize,
+            brushSize = if (textForegroundStyle.brush is ShaderBrush) brushSize else Size.Unspecified,
             fontSize = fontSize,
             fontWeight = fontWeight,
             fontStyle = fontStyle,
@@ -551,7 +552,7 @@ internal class ParagraphBuilder(
             cuts.add(Cut.EndPlaceholder(placeholder.end))
         }
 
-        val ops = mutableListOf<Op>(Op.StyleAdd(0, defaultStyle.toMutable()))
+        val ops = mutableListOf<Op>(Op.StyleAdd(0, defaultStyle.toMutable(brushSize)))
         cuts.sortBy { it.position }
         val activeStyles = mutableListOf(initialStyle)
         cuts.fastForEach { cut ->
