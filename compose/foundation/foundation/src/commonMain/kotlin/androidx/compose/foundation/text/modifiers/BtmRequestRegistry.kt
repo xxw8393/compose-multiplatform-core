@@ -142,7 +142,7 @@ internal class BtmRequestRegistry {
         key: TextStringSimplePrefetchKey,
         producer: () -> PrefetchedParagraphLayout?,
     ): Boolean =
-        register(owner, key, "plain") {
+        register(owner, key, "text_string_simple") {
             Demand(
                 submit = {
                     TextPreparationCoordinator.scheduleTextStringSimpleIfAbsent(
@@ -161,11 +161,11 @@ internal class BtmRequestRegistry {
         key: TextAnnotatedStringPrefetchKey,
     ): Boolean {
         if (!isTextAnnotatedStringPreparationSupported(key)) return false
-        return register(owner, key, "rich") { itemIndex ->
+        return register(owner, key, "text_annotated_string") { itemIndex ->
             Demand(
                 submit = {
                     val accepted = scheduleTextAnnotatedStringPreparation(owner, key, "BTM")
-                    trace("btm_rich:request:item=$itemIndex:owner=${owner.id}:textHash=${key.textHash}:src=BTM:accepted=$accepted") {}
+                    trace("btm_text_annotated_string:request:item=$itemIndex:owner=${owner.id}:textHash=${key.textHash}:src=BTM:accepted=$accepted") {}
                     accepted
                 },
                 ready = { TextPreparationCoordinator.isTextAnnotatedStringReady(key) },

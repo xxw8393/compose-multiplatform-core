@@ -42,7 +42,7 @@ internal fun PrepareTextStringSimpleDuringComposition(
     minLines: Int,
 ) {
     if (!btmEnabled || text.isEmpty()) return
-    // Match rich BTM's font safety boundary; dynamic/custom fonts stay synchronous.
+    // Match the AnnotatedString font checks. Dynamic and custom fonts stay synchronous.
     val family = style.fontFamily
     if (family != null && family !is SystemFontFamily) return
     val owner = currentBtmOwner ?: return

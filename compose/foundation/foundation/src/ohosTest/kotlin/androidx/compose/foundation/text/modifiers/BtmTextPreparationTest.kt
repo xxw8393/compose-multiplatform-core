@@ -217,9 +217,9 @@ class BtmTextPreparationTest {
         val coordinator = TextPreparationCoordinator
         val retired = requests.open(0)
         val live = requests.open(0)
-        val releasedKey = retainedTextStringSimpleKey("retained ownerless plain")
-        val liveKey = retainedTextStringSimpleKey("retained live plain")
-        val ordinaryKey = retainedTextStringSimpleKey("ordinary ownerless plain")
+        val releasedKey = retainedTextStringSimpleKey("retained ownerless")
+        val liveKey = retainedTextStringSimpleKey("retained live")
+        val ordinaryKey = retainedTextStringSimpleKey("ordinary ownerless")
         try {
             val releasedResult = prepareRetainedTextStringSimpleTestResult(retired, releasedKey)
             val liveResult = prepareRetainedTextStringSimpleTestResult(live, liveKey)
@@ -244,7 +244,7 @@ class BtmTextPreparationTest {
     fun mismatchedTextStringSimpleResultDoesNotBecomeRetained() = runBlocking {
         val coordinator = TextPreparationCoordinator
         val owner = requests.open(0)
-        val key = retainedTextStringSimpleKey("mismatched observed plain")
+        val key = retainedTextStringSimpleKey("mismatched observed")
         try {
             val actual = prepareRetainedTextStringSimpleTestResult(owner, key)
             coordinator.retainConsumedTextStringSimpleLayout(key, actual.copy())
@@ -262,7 +262,7 @@ class BtmTextPreparationTest {
     fun invalidatedTextStringSimpleResultDoesNotTransferRetentionToSameKeyReplacement() = runBlocking {
         val coordinator = TextPreparationCoordinator
         val owner = requests.open(0)
-        val key = retainedTextStringSimpleKey("invalidated replacement plain")
+        val key = retainedTextStringSimpleKey("invalidated replacement")
         try {
             val original = prepareRetainedTextStringSimpleTestResult(owner, key)
             coordinator.retainConsumedTextStringSimpleLayout(key, original)

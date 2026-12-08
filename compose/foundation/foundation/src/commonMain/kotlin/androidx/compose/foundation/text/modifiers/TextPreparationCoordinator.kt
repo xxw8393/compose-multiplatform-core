@@ -87,7 +87,7 @@ private val TextStringSimplePrefetchKey.traceLabel: String
     get() = "btm:textHash=${text.hashCode()}"
 
 private val TextAnnotatedStringPrefetchKey.traceLabel: String
-    get() = "btm_rich:textHash=$textHash"
+    get() = "btm_text_annotated_string:textHash=$textHash"
 
 internal object TextPreparationCoordinator {
     val requests = BtmRequestRegistry()
@@ -186,19 +186,19 @@ internal object TextPreparationCoordinator {
                     existing.discardOnComplete = false
                     accepted = true
                     trace(
-                        "btm_plain:reuse:textHash=${key.text.hashCode()}:gen=${existing.generation}:owner=${owner.id}:src=BTM"
+                        "btm_text_string_simple:reuse:textHash=${key.text.hashCode()}:gen=${existing.generation}:owner=${owner.id}:src=BTM"
                     ) {}
                     return@synchronized null
                 }
                 pruneStaleEntriesLocked()
                 if (!hasQueueSlotLocked()) {
-                    trace("btm_plain:queue_full:textHash=${key.text.hashCode()}") {}
+                    trace("btm_text_string_simple:queue_full:textHash=${key.text.hashCode()}") {}
                     return@synchronized null
                 }
                 if (
                     existing == null && cache.size >= CACHE_LIMIT && !evictEldestNonActiveLocked()
                 ) {
-                    trace("btm_plain:cache_full:textHash=${key.text.hashCode()}") {}
+                    trace("btm_text_string_simple:cache_full:textHash=${key.text.hashCode()}") {}
                     return@synchronized null
                 }
                 val generation = nextGeneration++
@@ -208,7 +208,7 @@ internal object TextPreparationCoordinator {
                 cache[key] = record
                 accepted = true
                 trace(
-                    "btm_plain:submit:textHash=${key.text.hashCode()}:gen=$generation:owner=${owner.id}:src=BTM"
+                    "btm_text_string_simple:submit:textHash=${key.text.hashCode()}:gen=$generation:owner=${owner.id}:src=BTM"
                 ) {}
                 if (totalRunning < MAX_RUNNING_TASKS) {
                     record.state = TaskState.Running
@@ -256,7 +256,7 @@ internal object TextPreparationCoordinator {
         synchronized(lock) {
             val record = cache[key] ?: return@synchronized null
             if (record.state != TaskState.Ready || record.layout == null) return@synchronized null
-            trace("prep:plain:candidate:gen=${record.generation}") {}
+            trace("prep:text_string_simple:candidate:gen=${record.generation}") {}
             record.layout
         }
 
@@ -301,10 +301,10 @@ internal object TextPreparationCoordinator {
         }
     }
 
-    // ── Rich text: atomic schedule + owner registration ─────────────────────
+    // ── AnnotatedString: atomic schedule + owner registration ─────────────────────
 
     /**
-     * Atomically schedule a rich text task AND register [owner]'s demand for [key]. Returns true if
+     * Atomically schedule an AnnotatedString preparation task AND register [owner]'s demand for [key]. Returns true if
      * the task was accepted (new, queued, or reused existing active), false if rejected (queue full
      * or cache full).
      *
@@ -343,11 +343,11 @@ internal object TextPreparationCoordinator {
                             if (existing.state == TaskState.Running && existing.discardOnComplete) {
                                 existing.discardOnComplete = false
                                 trace(
-                                    "btm_rich:reaccept:textHash=${key.textHash}:gen=${existing.generation}"
+                                    "btm_text_annotated_string:reaccept:textHash=${key.textHash}:gen=${existing.generation}"
                                 ) {}
                             }
                             trace(
-                                "btm_rich:reuse:textHash=${key.textHash}:gen=${existing.generation}:owner=${owner.id}:src=$source"
+                                "btm_text_annotated_string:reuse:textHash=${key.textHash}:gen=${existing.generation}:owner=${owner.id}:src=$source"
                             ) {}
                             return@synchronized ScheduleResult(true, null)
                         }
@@ -361,14 +361,14 @@ internal object TextPreparationCoordinator {
                 if (!hasQueueSlotLocked()) {
                     pruneStaleEntriesLocked()
                     if (!hasQueueSlotLocked()) {
-                        trace("btm_rich:queue_full:textHash=${key.textHash}") {}
+                        trace("btm_text_annotated_string:queue_full:textHash=${key.textHash}") {}
                         return@synchronized ScheduleResult(false, null)
                     }
                 }
                 if (existing == null && textAnnotatedStringCache.size >= CACHE_LIMIT) {
                     if (!evictEldestNonActiveTextAnnotatedStringLocked()) {
                         trace(
-                            "btm_rich:cache_full:textHash=${key.textHash}:size=${textAnnotatedStringCache.size}"
+                            "btm_text_annotated_string:cache_full:textHash=${key.textHash}:size=${textAnnotatedStringCache.size}"
                         ) {}
                         return@synchronized ScheduleResult(false, null)
                     }
@@ -380,7 +380,7 @@ internal object TextPreparationCoordinator {
                 // Preserve existing owners when replacing a failed record.
                 textAnnotatedStringOwners.getOrPut(key) { mutableSetOf() }.add(owner)
                 trace(
-                    "btm_rich:submit:textHash=${key.textHash}:gen=$gen:owner=${owner.id}:src=$source"
+                    "btm_text_annotated_string:submit:textHash=${key.textHash}:gen=$gen:owner=${owner.id}:src=$source"
                 ) {}
 
                 if (totalRunning < MAX_RUNNING_TASKS) {
@@ -391,7 +391,7 @@ internal object TextPreparationCoordinator {
                 } else {
                     pendingQueue.addLast(PendingEntry.TextAnnotatedString(key, gen))
                     trace(
-                        "btm_rich:queued:textHash=${key.textHash}:pending=${pendingQueue.size}"
+                        "btm_text_annotated_string:queued:textHash=${key.textHash}:pending=${pendingQueue.size}"
                     ) {}
                     ScheduleResult(true, null)
                 }
@@ -406,7 +406,7 @@ internal object TextPreparationCoordinator {
         return synchronized(lock) {
             val record = textAnnotatedStringCache[key] ?: return null
             if (record.state == TaskState.Ready && record.intrinsics != null) {
-                trace("prep:rich:candidate:gen=${record.generation}") {}
+                trace("prep:text_annotated_string:candidate:gen=${record.generation}") {}
                 record.intrinsics
             } else {
                 null
@@ -428,7 +428,7 @@ internal object TextPreparationCoordinator {
         }
     }
 
-    // ── Rich text: owner-based demand release ───────────────────────────────
+    // ── AnnotatedString: owner-based demand release ───────────────────────────────
 
     /**
      * Release ALL keys held by [owner]. For each key whose last owner is leaving:
@@ -490,11 +490,11 @@ internal object TextPreparationCoordinator {
                         }
                         if (textStringSimpleCountBeforeTrim != cache.size || textAnnotatedStringCountBeforeTrim != textAnnotatedStringCache.size) {
                             admissionEpoch++
-                            trace("btm:idle_trim:plain=${textStringSimpleCountBeforeTrim - cache.size}:rich=${textAnnotatedStringCountBeforeTrim - textAnnotatedStringCache.size}") {}
+                            trace("btm:idle_trim:text_string_simple=${textStringSimpleCountBeforeTrim - cache.size}:text_annotated_string=${textAnnotatedStringCountBeforeTrim - textAnnotatedStringCache.size}") {}
                         }
                         val retainedCount = retainedTextStringSimpleLayouts.size
                         if (retainedCount > 0) {
-                            trace("btm:warm_plain:retained=$retainedCount") {}
+                            trace("btm:warm_text_string_simple:retained=$retainedCount") {}
                         }
                         val next =
                             retainedTextStringSimpleLayouts.values.minOfOrNull { -it.elapsedNow() }
@@ -512,18 +512,18 @@ internal object TextPreparationCoordinator {
         when (record.state) {
             TaskState.Queued -> {
                 textAnnotatedStringCache.remove(key)
-                trace("btm_rich:owner_release:textHash=${key.textHash}:state=queued") {}
+                trace("btm_text_annotated_string:owner_release:textHash=${key.textHash}:state=queued") {}
             }
             TaskState.Running -> {
                 record.discardOnComplete = true
                 trace(
-                    "btm_rich:owner_release:textHash=${key.textHash}:state=running:discard=true"
+                    "btm_text_annotated_string:owner_release:textHash=${key.textHash}:state=running:discard=true"
                 ) {}
             }
             TaskState.Ready,
             TaskState.Failed -> {
                 scheduleIdleTrimLocked()
-                trace("btm_rich:owner_release:textHash=${key.textHash}:state=${record.state}") {}
+                trace("btm_text_annotated_string:owner_release:textHash=${key.textHash}:state=${record.state}") {}
             }
         }
     }
@@ -540,7 +540,7 @@ internal object TextPreparationCoordinator {
                 val layout =
                     runCatching {
                             trace(
-                                "btm_plain:worker_execute:textHash=${key.text.hashCode()}:gen=$generation"
+                                "btm_text_string_simple:worker_execute:textHash=${key.text.hashCode()}:gen=$generation"
                             ) {
                                 producer()
                             }
@@ -556,11 +556,11 @@ internal object TextPreparationCoordinator {
         generation: Long,
         producer: () -> MultiParagraphIntrinsics?,
     ) {
-        scope.launch(CoroutineName("btm-richtext-intrinsics")) {
+        scope.launch(CoroutineName("btm-text-annotated-string-intrinsics")) {
             val intrinsics =
                 runCatching {
-                        trace("btm_rich:worker_start:textHash=${key.textHash}:gen=$generation") {}
-                        trace("btm_rich:worker_execute:textHash=${key.textHash}:gen=$generation") {
+                        trace("btm_text_annotated_string:worker_start:textHash=${key.textHash}:gen=$generation") {}
+                        trace("btm_text_annotated_string:worker_execute:textHash=${key.textHash}:gen=$generation") {
                             producer()
                         }
                     }
@@ -603,7 +603,7 @@ internal object TextPreparationCoordinator {
                 } else if (record.discardOnComplete) {
                     cache.remove(key)
                     trace(
-                        "btm_plain:discarded:textHash=${key.text.hashCode()}:gen=$expectedGeneration"
+                        "btm_text_string_simple:discarded:textHash=${key.text.hashCode()}:gen=$expectedGeneration"
                     ) {}
                 } else {
                     if (layout != null) {
@@ -643,32 +643,32 @@ internal object TextPreparationCoordinator {
                 val record = textAnnotatedStringCache[key]
                 if (record == null) {
                     trace(
-                        "btm_rich:late_drop:textHash=${key.textHash}:gen=$expectedGeneration:reason=evicted"
+                        "btm_text_annotated_string:late_drop:textHash=${key.textHash}:gen=$expectedGeneration:reason=evicted"
                     ) {}
                 } else if (record.generation != expectedGeneration) {
                     // Content was explicitly invalidated (invalidateTextAnnotatedStringKey bumped
                     // generation).
                     trace(
-                        "btm_rich:late_drop:textHash=${key.textHash}:gen=$expectedGeneration:cur=${record.generation}"
+                        "btm_text_annotated_string:late_drop:textHash=${key.textHash}:gen=$expectedGeneration:cur=${record.generation}"
                     ) {}
                 } else if (record.discardOnComplete) {
                     // Last owner left while running, nobody re-claimed before completion.
                     textAnnotatedStringCache.remove(key)
                     textAnnotatedStringOwners.remove(key)
-                    trace("btm_rich:discarded:textHash=${key.textHash}:gen=$expectedGeneration") {}
+                    trace("btm_text_annotated_string:discarded:textHash=${key.textHash}:gen=$expectedGeneration") {}
                 } else {
                     if (intrinsics != null) {
                         record.intrinsics = intrinsics
                         record.state = TaskState.Ready
                         record.producer = null
                         trace(
-                            "btm_rich:worker_ready:textHash=${key.textHash}:gen=$expectedGeneration"
+                            "btm_text_annotated_string:worker_ready:textHash=${key.textHash}:gen=$expectedGeneration"
                         ) {}
                     } else {
                         record.state = TaskState.Failed
                         recoveryEpoch++
                         record.producer = null
-                        trace("btm_rich:failed:textHash=${key.textHash}:gen=$expectedGeneration") {}
+                        trace("btm_text_annotated_string:failed:textHash=${key.textHash}:gen=$expectedGeneration") {}
                     }
                 }
                 admissionEpoch++
@@ -716,7 +716,7 @@ internal object TextPreparationCoordinator {
                     record.producer = null
                     val gen = record.generation
                     totalRunning++
-                    trace("btm_rich:promoted:textHash=${entry.key.textHash}:gen=$gen") {}
+                    trace("btm_text_annotated_string:promoted:textHash=${entry.key.textHash}:gen=$gen") {}
                     return LaunchAction.TextAnnotatedString(entry.key, gen, producer)
                 }
             }
@@ -790,7 +790,7 @@ internal object TextPreparationCoordinator {
         val key = entry.key
         textAnnotatedStringCache.remove(key)
         textAnnotatedStringOwners.remove(key)
-        trace("btm_rich:cache_evict:textHash=${key.textHash}") {}
+        trace("btm_text_annotated_string:cache_evict:textHash=${key.textHash}") {}
         return true
     }
 
@@ -820,12 +820,12 @@ internal object TextPreparationCoordinator {
                 if (owners.isNullOrEmpty()) {
                     iter.remove()
                     textAnnotatedStringOwners.remove(key)
-                    trace("btm_rich:cache_evict:textHash=${key.textHash}") {}
+                    trace("btm_text_annotated_string:cache_evict:textHash=${key.textHash}") {}
                 }
             }
         }
         if (textAnnotatedStringCache.size > CACHE_LIMIT) {
-            trace("btm_rich:cache_over_limit:size=${textAnnotatedStringCache.size}") {}
+            trace("btm_text_annotated_string:cache_over_limit:size=${textAnnotatedStringCache.size}") {}
         }
     }
 

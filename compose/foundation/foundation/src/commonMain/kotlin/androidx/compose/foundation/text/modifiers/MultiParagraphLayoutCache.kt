@@ -337,7 +337,7 @@ internal class MultiParagraphLayoutCache(
             TextPreparationCoordinator.invalidateTextAnnotatedStringKey(key, prepared)
             return null
         }
-        androidx.compose.ui.util.trace("btm_rich:consume_hit:textHash=${key.textHash}") {}
+        trace("btm_text_annotated_string:consume_hit:textHash=${key.textHash}") {}
         return prepared
     }
 

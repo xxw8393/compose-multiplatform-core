@@ -1046,7 +1046,7 @@ internal class PrefetchHandleProvider(
                     }
                     trace("compose:lazy:prefetch:measure") {
                         if (btmEnabled && shouldRetainTextStringSimple?.invoke(index) == true) {
-                            trace("btm:warm_plain:eligible:item=$index") {}
+                            trace("btm:warm_text_string_simple:eligible:item=$index") {}
                             withRetainedTextStringSimple { performMeasure(constraints) }
                         } else {
                             performMeasure(constraints)

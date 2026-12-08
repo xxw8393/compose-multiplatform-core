@@ -383,7 +383,7 @@ internal class ParagraphLayoutCache(
         val result = prepared.paragraph
         val target = finalConstraints(constraints, softWrap, overflow, intrinsics.maxIntrinsicWidth)
         if (!canReuseBtmParagraph(result.width.ceilToIntPx(), result.height.ceilToIntPx(), target)) {
-            trace("btm_plain:intrinsics_only:textHash=${text.hashCode()}") {}
+            trace("btm_text_string_simple:intrinsics_only:textHash=${text.hashCode()}") {}
             return false
         }
         paragraph = result
