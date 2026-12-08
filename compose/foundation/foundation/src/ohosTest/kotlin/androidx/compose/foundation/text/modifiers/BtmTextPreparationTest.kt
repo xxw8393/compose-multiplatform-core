@@ -198,4 +198,136 @@ class BtmTextPreparationTest {
         assertFalse(canReuseBtmParagraph(319, 40, target))
         assertFalse(canReuseBtmParagraph(320, 49, target))
     }
+
+    @Test
+    fun retainedPlainClearRemovesOwnerlessReadyButPreservesLiveAndOrdinaryResults() = runBlocking {
+        val coordinator = TextPreparationCoordinator
+        val retired = requests.open(0)
+        val live = requests.open(0)
+        val releasedKey = retainedPlainKey("retained ownerless plain")
+        val liveKey = retainedPlainKey("retained live plain")
+        val ordinaryKey = retainedPlainKey("ordinary ownerless plain")
+        try {
+            val releasedResult = prepareRetainedPlainTestResult(retired, releasedKey)
+            val liveResult = prepareRetainedPlainTestResult(live, liveKey)
+            val ordinaryResult = prepareRetainedPlainTestResult(retired, ordinaryKey)
+            coordinator.retainConsumedPlainLayout(releasedKey, releasedResult)
+            coordinator.retainConsumedPlainLayout(liveKey, liveResult)
+
+            requests.release(retired)
+            coordinator.clearRetainedPlainLayouts()
+
+            assertNull(coordinator.tryConsume(releasedKey))
+            assertSame(liveResult, coordinator.tryConsume(liveKey))
+            assertSame(ordinaryResult, coordinator.tryConsume(ordinaryKey))
+        } finally {
+            requests.release(retired)
+            requests.release(live)
+            coordinator.clearRetainedPlainLayouts()
+        }
+    }
+
+    @Test
+    fun mismatchedObservedPlainResultDoesNotBecomeRetained() = runBlocking {
+        val coordinator = TextPreparationCoordinator
+        val owner = requests.open(0)
+        val key = retainedPlainKey("mismatched observed plain")
+        try {
+            val actual = prepareRetainedPlainTestResult(owner, key)
+            coordinator.retainConsumedPlainLayout(key, actual.copy())
+            requests.release(owner)
+            coordinator.clearRetainedPlainLayouts()
+
+            assertSame(actual, coordinator.tryConsume(key))
+        } finally {
+            requests.release(owner)
+            coordinator.clearRetainedPlainLayouts()
+        }
+    }
+
+    @Test
+    fun invalidatedPlainResultDoesNotTransferRetentionToSameKeyReplacement() = runBlocking {
+        val coordinator = TextPreparationCoordinator
+        val owner = requests.open(0)
+        val key = retainedPlainKey("invalidated replacement plain")
+        try {
+            val original = prepareRetainedPlainTestResult(owner, key)
+            coordinator.retainConsumedPlainLayout(key, original)
+            coordinator.invalidateKey(key, original)
+            assertNull(coordinator.tryConsume(key))
+
+            val replacement = prepareRetainedPlainTestResult(owner, key)
+            assertNotSame(original, replacement)
+            coordinator.invalidateKey(key, original)
+            requests.release(owner)
+            coordinator.clearRetainedPlainLayouts()
+
+            assertSame(replacement, coordinator.tryConsume(key))
+        } finally {
+            requests.release(owner)
+            coordinator.clearRetainedPlainLayouts()
+        }
+    }
+
+    @Test
+    fun retainedPlainScopeRestoresThreadLocalAfterNestedFailure() {
+        val previous = retainPlainTextForReentry
+        withRetainedPlainText {
+            assertTrue(retainPlainTextForReentry)
+            assertFailsWith<IllegalStateException> {
+                withRetainedPlainText {
+                    assertTrue(retainPlainTextForReentry)
+                    error("Nested retention failure")
+                }
+            }
+            assertTrue(retainPlainTextForReentry)
+        }
+        assertEquals(previous, retainPlainTextForReentry)
+    }
+
+    private fun retainedPlainKey(text: String): BtmPlainKey =
+        btmPlainKey(
+            text,
+            TextStyle.Default,
+            Density(2f, 1f),
+            LayoutDirection.Ltr,
+            createFontFamilyResolver(),
+            TextOverflow.Clip,
+            true,
+            8,
+            1,
+        )
+
+    private suspend fun prepareRetainedPlainTestResult(
+        owner: OwnerToken,
+        key: BtmPlainKey,
+    ): PrefetchedParagraphLayout {
+        val coordinator = TextPreparationCoordinator
+        assertTrue(
+            coordinator.scheduleBtmPlainIfAbsent(owner, key) {
+                createPrefetchedParagraphLayout(
+                    key.layout,
+                    key.text,
+                    key.resolvedStyle,
+                    Density(2f, 1f),
+                    LayoutDirection.Ltr,
+                    key.resolver,
+                    TextOverflow.Clip,
+                    true,
+                    8,
+                    1,
+                    Constraints(),
+                    btmPreparation = true,
+                )
+            }
+        )
+        return withTimeout(5000) {
+            var result = coordinator.consumePlainForLayout(key)
+            while (result == null) {
+                delay(1)
+                result = coordinator.consumePlainForLayout(key)
+            }
+            result
+        }
+    }
 }
