@@ -8,6 +8,7 @@ package androidx.compose.ui.window
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class WindowDecorProbeTest {
@@ -38,5 +39,50 @@ class WindowDecorProbeTest {
         }
         WindowChromeChangeNotifier.notifyChanged()
         assertEquals(1, refreshes)
+    }
+
+    @Test
+    fun immersiveLayoutMergeTogglesWhenLayoutFullScreenFlipsAtRuntime() {
+        // setWindowLayoutFullScreen(true) flips isLayoutFullScreen immediately while
+        // getImmersiveModeEnabledState (API 18 immersive mode) may still report false.
+        assertEquals(
+            true,
+            mergeImmersiveLayoutSignals(layoutFullScreen = true, immersiveModeEnabled = false)
+        )
+        assertEquals(
+            true,
+            mergeImmersiveLayoutSignals(layoutFullScreen = true, immersiveModeEnabled = null)
+        )
+    }
+
+    @Test
+    fun immersiveLayoutMergeKeepsImmersiveModeSignalWhenLayoutQueryFails() {
+        assertEquals(
+            true,
+            mergeImmersiveLayoutSignals(layoutFullScreen = null, immersiveModeEnabled = true)
+        )
+    }
+
+    @Test
+    fun immersiveLayoutMergeIsFalseOnlyWhenBothSignalsAreFalse() {
+        assertEquals(
+            false,
+            mergeImmersiveLayoutSignals(layoutFullScreen = false, immersiveModeEnabled = false)
+        )
+        assertEquals(
+            false,
+            mergeImmersiveLayoutSignals(layoutFullScreen = false, immersiveModeEnabled = null)
+        )
+        assertEquals(
+            false,
+            mergeImmersiveLayoutSignals(layoutFullScreen = null, immersiveModeEnabled = false)
+        )
+    }
+
+    @Test
+    fun immersiveLayoutMergeIsNullOnlyWhenBothQueriesFail() {
+        assertNull(
+            mergeImmersiveLayoutSignals(layoutFullScreen = null, immersiveModeEnabled = null)
+        )
     }
 }
