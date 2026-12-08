@@ -28,7 +28,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeSource
 
-internal data class RichTextLayoutKey(
+internal data class TextAnnotatedStringLayoutKey(
     val text: AnnotatedString,
     val style: TextStyle,
     val density: Float,
@@ -41,20 +41,20 @@ internal data class RichTextLayoutKey(
     val resolver: FontFamily.Resolver,
 )
 
-internal expect fun richTextLayoutReuseCache(): RichTextLayoutReuseCache?
+internal expect fun textAnnotatedStringLayoutReuseCache(): TextAnnotatedStringLayoutReuseCache?
 
-internal val RichTextLayoutIdleTimeout = 30.seconds
+internal val TextAnnotatedStringLayoutIdleTimeout = 30.seconds
 
-internal class RichTextLayoutReuseCache(
+internal class TextAnnotatedStringLayoutReuseCache(
     private val maxEntries: Int = 256,
     private val onStore: () -> Unit,
 ) {
     // Lookup and layout happen on the owning UI thread. The memory callback can clear from another.
     private val lock = makeSynchronizedObject()
-    private val layouts = LinkedHashMap<RichTextLayoutKey, MultiParagraph>()
+    private val layouts = LinkedHashMap<TextAnnotatedStringLayoutKey, MultiParagraph>()
     private var lastUse = TimeSource.Monotonic.markNow()
 
-    fun get(key: RichTextLayoutKey): MultiParagraph? = synchronized(lock) {
+    fun get(key: TextAnnotatedStringLayoutKey): MultiParagraph? = synchronized(lock) {
         val layout = layouts.remove(key)
         if (layout == null || layout.intrinsics.hasStaleResolvedFonts) return@synchronized null
         layouts[key] = layout
@@ -62,7 +62,7 @@ internal class RichTextLayoutReuseCache(
         layout
     }
 
-    fun put(key: RichTextLayoutKey, layout: MultiParagraph) {
+    fun put(key: TextAnnotatedStringLayoutKey, layout: MultiParagraph) {
         synchronized(lock) {
             if (layout.intrinsics.hasStaleResolvedFonts) return
             layouts.remove(key)
@@ -75,7 +75,7 @@ internal class RichTextLayoutReuseCache(
 
     /** Returns whether this cache still has reusable entries after the sweep. */
     fun retainWhileActive(): Boolean = synchronized(lock) {
-        if (lastUse.elapsedNow() >= RichTextLayoutIdleTimeout) layouts.clear()
+        if (lastUse.elapsedNow() >= TextAnnotatedStringLayoutIdleTimeout) layouts.clear()
         layouts.isNotEmpty()
     }
 

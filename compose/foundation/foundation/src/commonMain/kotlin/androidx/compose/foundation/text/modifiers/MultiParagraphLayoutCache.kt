@@ -330,11 +330,11 @@ internal class MultiParagraphLayoutCache(
 
     private fun consumeBtmIntrinsics(direction: LayoutDirection): MultiParagraphIntrinsics? {
         if (!btmEnabled || autoSize != null || !placeholders.isNullOrEmpty()) return null
-        val key = buildRichTextPreparationKey(text, style, density ?: return null,
+        val key = buildTextAnnotatedStringPreparationKey(text, style, density ?: return null,
             direction, fontFamilyResolver, softWrap)
-        val prepared = TextPreparationCoordinator.tryConsumeRichText(key) ?: return null
+        val prepared = TextPreparationCoordinator.tryConsumeTextAnnotatedString(key) ?: return null
         if (prepared.hasStaleResolvedFonts) {
-            TextPreparationCoordinator.invalidateRichTextKey(key, prepared)
+            TextPreparationCoordinator.invalidateTextAnnotatedStringKey(key, prepared)
             return null
         }
         androidx.compose.ui.util.trace("btm_rich:consume_hit:textHash=${key.textHash}") {}
@@ -410,9 +410,9 @@ internal class MultiParagraphLayoutCache(
                 text.length in 1..768 &&
                 !localParagraphIntrinsics.hasStaleResolvedFonts
         ) {
-            val reuseCache = richTextLayoutReuseCache()
+            val reuseCache = textAnnotatedStringLayoutReuseCache()
             if (reuseCache != null) {
-                val key = RichTextLayoutKey(
+                val key = TextAnnotatedStringLayoutKey(
                     text = text,
                     style = style,
                     density = density!!.density,

@@ -16,8 +16,8 @@
 
 package androidx.compose.foundation.text
 
-import androidx.compose.foundation.text.modifiers.PrepareBtmRichText
-import androidx.compose.foundation.text.modifiers.PreparePlainTextDuringComposition
+import androidx.compose.foundation.text.modifiers.PrepareTextAnnotatedStringDuringComposition
+import androidx.compose.foundation.text.modifiers.PrepareTextStringSimpleDuringComposition
 import androidx.compose.foundation.text.modifiers.btmEnabled
 import androidx.compose.foundation.text.modifiers.SelectableTextAnnotatedStringElement
 import androidx.compose.foundation.text.modifiers.SelectionController
@@ -129,9 +129,22 @@ fun BasicText(
 
     if (btmEnabled) {
         if (selectionController == null && onTextLayout == null && autoSize == null) {
-            PreparePlainTextDuringComposition(text, style, fontFamilyResolver, overflow, softWrap, maxLines, minLines)
+            PrepareTextStringSimpleDuringComposition(
+                text,
+                style,
+                fontFamilyResolver,
+                overflow,
+                softWrap,
+                maxLines,
+                minLines,
+            )
         } else if (autoSize == null) {
-            PrepareBtmRichText(AnnotatedString(text), style, fontFamilyResolver, softWrap)
+            PrepareTextAnnotatedStringDuringComposition(
+                AnnotatedString(text),
+                style,
+                fontFamilyResolver,
+                softWrap,
+            )
         }
     } else {
         BackgroundTextMeasurement(
@@ -258,7 +271,7 @@ fun BasicText(
 
     if (!hasInlineContent && !hasLinks) {
         if (btmEnabled && autoSize == null) {
-            PrepareBtmRichText(text, style, fontFamilyResolver, softWrap)
+            PrepareTextAnnotatedStringDuringComposition(text, style, fontFamilyResolver, softWrap)
         } else {
             BackgroundTextMeasurement(
                 text = text,

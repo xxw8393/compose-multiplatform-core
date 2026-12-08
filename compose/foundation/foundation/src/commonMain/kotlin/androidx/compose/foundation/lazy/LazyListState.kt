@@ -337,7 +337,7 @@ constructor(
                     initialPrefetchViewport = null
                     prefetchStrategy.resetOnLayoutDisposal()
                 }
-                it.shouldRetainPlainText = { index ->
+                it.shouldRetainTextStringSimple = { index ->
                     initialPrefetchViewport?.let { viewport ->
                         viewport.first - index in 1..2 || index - viewport.last in 1..2
                     } == true
@@ -643,8 +643,10 @@ constructor(
         // should use.
         prefetchState.idealNestedPrefetchCount = result.visibleItemsInfo.size
         if (
-            !isLookingAhead && initialPrefetchViewport == null &&
-                prefetchState.shouldRetainPlainText != null && result.visibleItemsInfo.isNotEmpty()
+            !isLookingAhead &&
+                initialPrefetchViewport == null &&
+                prefetchState.shouldRetainTextStringSimple != null &&
+                result.visibleItemsInfo.isNotEmpty()
         ) {
             initialPrefetchViewport =
                 result.visibleItemsInfo.first().index..result.visibleItemsInfo.last().index

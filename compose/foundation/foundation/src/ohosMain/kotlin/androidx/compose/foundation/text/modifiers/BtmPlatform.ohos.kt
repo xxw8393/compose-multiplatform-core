@@ -36,36 +36,40 @@ internal actual val isOhosBtmPlatform: Boolean
 internal actual var currentBtmOwner: OwnerToken? = null
 
 @ThreadLocal
-internal actual var retainPlainTextForReentry: Boolean = false
+internal actual var retainTextStringSimpleForReentry: Boolean = false
 
 @OptIn(InternalComposeApi::class)
-private object PlainTextRetentionMemoryCallback {
+private object TextStringSimpleRetentionMemoryCallback {
     init {
         LowMemoryMonitor.addCallback(OnLowMemoryCallback { _, _ ->
-            TextPreparationCoordinator.clearRetainedPlainLayouts()
+            TextPreparationCoordinator.clearRetainedTextStringSimpleLayouts()
         })
     }
 
     fun ensureRegistered() = Unit
 }
 
-internal actual fun ensurePlainTextRetentionMemoryCallback() =
-    PlainTextRetentionMemoryCallback.ensureRegistered()
+internal actual fun ensureTextStringSimpleRetentionMemoryCallback() =
+    TextStringSimpleRetentionMemoryCallback.ensureRegistered()
 
 // Each UI thread reuses only the native layout objects it created.
-@ThreadLocal private var layoutReuseCache: RichTextLayoutReuseCache? = null
+@ThreadLocal private var layoutReuseCache: TextAnnotatedStringLayoutReuseCache? = null
 
-internal actual fun richTextLayoutReuseCache(): RichTextLayoutReuseCache? =
-    layoutReuseCache ?: RichTextLayoutReuseCache(onStore = RichTextLayoutCaches::scheduleSweep).also { cache ->
-        layoutReuseCache = cache
-        RichTextLayoutCaches.register(cache)
-    }
+internal actual fun textAnnotatedStringLayoutReuseCache(): TextAnnotatedStringLayoutReuseCache? =
+    layoutReuseCache
+        ?: TextAnnotatedStringLayoutReuseCache(
+                onStore = TextAnnotatedStringLayoutCaches::scheduleSweep
+            )
+            .also { cache ->
+                layoutReuseCache = cache
+                TextAnnotatedStringLayoutCaches.register(cache)
+            }
 
 // Register once per process without extending the lifetime of any thread's cache.
 @OptIn(ExperimentalNativeApi::class, InternalComposeApi::class)
-private object RichTextLayoutCaches {
+private object TextAnnotatedStringLayoutCaches {
     private val lock = makeSynchronizedObject()
-    private val caches = mutableListOf<WeakReference<RichTextLayoutReuseCache>>()
+    private val caches = mutableListOf<WeakReference<TextAnnotatedStringLayoutReuseCache>>()
     private val scope = CoroutineScope(SupervisorJob() + textPrefetchWorkerCoroutineContext())
     private var sweepScheduled = false
 
@@ -86,7 +90,7 @@ private object RichTextLayoutCaches {
         }
         scope.launch {
             do {
-                delay(RichTextLayoutIdleTimeout)
+                delay(TextAnnotatedStringLayoutIdleTimeout)
                 val hasActiveCaches = synchronized(lock) {
                     var hasEntries = false
                     val iter = caches.iterator()
@@ -105,7 +109,7 @@ private object RichTextLayoutCaches {
         }
     }
 
-    fun register(cache: RichTextLayoutReuseCache) {
+    fun register(cache: TextAnnotatedStringLayoutReuseCache) {
         synchronized(lock) {
             caches.removeAll { it.get() == null }
             caches.add(WeakReference(cache))

@@ -32,7 +32,7 @@ import androidx.compose.foundation.text.modifiers.OwnerToken
 import androidx.compose.foundation.text.modifiers.TextPreparationCoordinator
 import androidx.compose.foundation.text.modifiers.btmEnabled
 import androidx.compose.foundation.text.modifiers.withBtmOwner
-import androidx.compose.foundation.text.modifiers.withRetainedPlainText
+import androidx.compose.foundation.text.modifiers.withRetainedTextStringSimple
 import androidx.compose.foundation.text.modifiers.PrefetchTextNode
 import androidx.compose.foundation.text.modifiers.TextPrefetchKey
 import androidx.compose.foundation.text.modifiers.TextPrefetchSupport
@@ -106,7 +106,7 @@ class LazyLayoutPrefetchState() {
 
     private val prefetchMetrics: PrefetchMetrics = PrefetchMetrics()
     internal var onPrefetchProviderDisposed: (() -> Unit)? = null
-    internal var shouldRetainPlainText: ((Int) -> Boolean)? = null
+    internal var shouldRetainTextStringSimple: ((Int) -> Boolean)? = null
 
     @OptIn(ExperimentalFoundationApi::class)
     internal var prefetchHandleProvider: PrefetchHandleProvider? = null
@@ -525,7 +525,7 @@ internal class PrefetchHandleProvider(
     private val itemContentFactory: LazyLayoutItemContentFactory,
     private val subcomposeLayoutState: SubcomposeLayoutState,
     private val executor: PrefetchScheduler,
-    private val shouldRetainPlainText: ((Int) -> Boolean)? = null,
+    private val shouldRetainTextStringSimple: ((Int) -> Boolean)? = null,
 ) {
     private var lazyPrefetchTraceOwnerId = 0L
 
@@ -1045,9 +1045,9 @@ internal class PrefetchHandleProvider(
                         }
                     }
                     trace("compose:lazy:prefetch:measure") {
-                        if (btmEnabled && shouldRetainPlainText?.invoke(index) == true) {
+                        if (btmEnabled && shouldRetainTextStringSimple?.invoke(index) == true) {
                             trace("btm:warm_plain:eligible:item=$index") {}
-                            withRetainedPlainText { performMeasure(constraints) }
+                            withRetainedTextStringSimple { performMeasure(constraints) }
                         } else {
                             performMeasure(constraints)
                         }

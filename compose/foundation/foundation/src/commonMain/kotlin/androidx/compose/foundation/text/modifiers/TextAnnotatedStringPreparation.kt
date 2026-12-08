@@ -17,6 +17,10 @@
 package androidx.compose.foundation.text.modifiers
 
 import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.MultiParagraphIntrinsics
 import androidx.compose.ui.text.TextStyle
@@ -33,16 +37,39 @@ internal val btmEnabled: Boolean
             ComposeFoundationFlags.isBtmTextPreparationEnabled &&
             ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled
 
+@Composable
+internal fun PrepareTextAnnotatedStringDuringComposition(
+    text: AnnotatedString,
+    style: TextStyle,
+    resolver: FontFamily.Resolver,
+    softWrap: Boolean,
+) {
+    val owner = currentBtmOwner ?: return
+    if (text.text.isEmpty()) return
+    val key =
+        buildTextAnnotatedStringPreparationKey(
+            text,
+            style,
+            LocalDensity.current,
+            LocalLayoutDirection.current,
+            resolver,
+            softWrap,
+        )
+    remember(owner, key) {
+        TextPreparationCoordinator.requests.registerTextAnnotatedString(owner, key)
+    }
+}
+
 /** Canonical input shared by composition-time registration and foreground lookup. */
-internal fun buildRichTextPreparationKey(
+internal fun buildTextAnnotatedStringPreparationKey(
     text: AnnotatedString,
     style: TextStyle,
     density: Density,
     layoutDirection: LayoutDirection,
     fontFamilyResolver: FontFamily.Resolver,
     softWrap: Boolean,
-): RichTextPrefetchKey =
-    RichTextPrefetchKey(
+): TextAnnotatedStringPrefetchKey =
+    TextAnnotatedStringPrefetchKey(
         annotatedString = text,
         resolvedStyle = resolveDefaults(style, layoutDirection),
         densityValue = density.density,
@@ -52,13 +79,13 @@ internal fun buildRichTextPreparationKey(
         softWrap = softWrap,
     )
 
-internal fun scheduleRichTextPreparation(
+internal fun scheduleTextAnnotatedStringPreparation(
     owner: OwnerToken,
-    key: RichTextPrefetchKey,
+    key: TextAnnotatedStringPrefetchKey,
     source: String,
 ): Boolean {
-    if (!isRichTextPreparationSupported(key)) return false
-    return TextPreparationCoordinator.scheduleRichTextIfAbsent(owner, key, source) {
+    if (!isTextAnnotatedStringPreparationSupported(key)) return false
+    return TextPreparationCoordinator.scheduleTextAnnotatedStringIfAbsent(owner, key, source) {
         MultiParagraphIntrinsics(
                 annotatedString = key.annotatedString,
                 style = key.resolvedStyle,
@@ -71,14 +98,16 @@ internal fun scheduleRichTextPreparation(
     }
 }
 
-internal fun isRichTextPreparationSupported(key: RichTextPrefetchKey): Boolean {
+internal fun isTextAnnotatedStringPreparationSupported(
+    key: TextAnnotatedStringPrefetchKey
+): Boolean {
     // Filter unsupported input before entering the admission retry registry.
     fun isSystemFont(family: FontFamily?) = family == null || family is SystemFontFamily
     return isSystemFont(key.resolvedStyle.fontFamily) &&
         key.annotatedString.spanStyles.all { isSystemFont(it.item.fontFamily) }
 }
 
-internal data class RichTextPrefetchKey(
+internal data class TextAnnotatedStringPrefetchKey(
     val softWrap: Boolean,
     val annotatedString: AnnotatedString,
     val resolvedStyle: TextStyle,
@@ -93,7 +122,7 @@ internal data class RichTextPrefetchKey(
 
     override fun equals(other: Any?): Boolean {
         if (this === other) return true
-        if (other !is RichTextPrefetchKey) return false
+        if (other !is TextAnnotatedStringPrefetchKey) return false
         // Full AnnotatedString comparison (text + all annotations + paragraph styles)
         if (softWrap != other.softWrap) return false
         if (annotatedString != other.annotatedString) return false

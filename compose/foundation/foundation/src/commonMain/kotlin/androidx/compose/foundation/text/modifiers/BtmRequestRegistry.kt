@@ -137,26 +137,39 @@ internal class BtmRequestRegistry {
         }
     }
 
-    fun registerPlain(owner: OwnerToken, key: BtmPlainKey, producer: () -> PrefetchedParagraphLayout?): Boolean =
+    fun registerTextStringSimple(
+        owner: OwnerToken,
+        key: TextStringSimplePrefetchKey,
+        producer: () -> PrefetchedParagraphLayout?,
+    ): Boolean =
         register(owner, key, "plain") {
             Demand(
-                submit = { TextPreparationCoordinator.scheduleBtmPlainIfAbsent(owner, key, producer) },
+                submit = {
+                    TextPreparationCoordinator.scheduleTextStringSimpleIfAbsent(
+                        owner,
+                        key,
+                        producer,
+                    )
+                },
                 ready = { TextPreparationCoordinator.tryConsume(key) != null },
-                needsRecovery = { TextPreparationCoordinator.needsPlainTextRecovery(key) },
+                needsRecovery = { TextPreparationCoordinator.needsTextStringSimpleRecovery(key) },
             )
         }
 
-    fun registerRich(owner: OwnerToken, key: RichTextPrefetchKey): Boolean {
-        if (!isRichTextPreparationSupported(key)) return false
+    fun registerTextAnnotatedString(
+        owner: OwnerToken,
+        key: TextAnnotatedStringPrefetchKey,
+    ): Boolean {
+        if (!isTextAnnotatedStringPreparationSupported(key)) return false
         return register(owner, key, "rich") { itemIndex ->
             Demand(
                 submit = {
-                    val accepted = scheduleRichTextPreparation(owner, key, "BTM")
+                    val accepted = scheduleTextAnnotatedStringPreparation(owner, key, "BTM")
                     trace("btm_rich:request:item=$itemIndex:owner=${owner.id}:textHash=${key.textHash}:src=BTM:accepted=$accepted") {}
                     accepted
                 },
-                ready = { TextPreparationCoordinator.isRichTextReady(key) },
-                needsRecovery = { TextPreparationCoordinator.needsRichTextRecovery(key) },
+                ready = { TextPreparationCoordinator.isTextAnnotatedStringReady(key) },
+                needsRecovery = { TextPreparationCoordinator.needsTextAnnotatedStringRecovery(key) },
             )
         }
     }
@@ -260,7 +273,7 @@ internal class BtmRequestRegistry {
 
     fun release(owner: OwnerToken) {
         synchronized(lock) { requests.remove(owner) } ?: return
-        TextPreparationCoordinator.releasePlainTextOwner(owner)
-        TextPreparationCoordinator.releaseRichTextOwner(owner)
+        TextPreparationCoordinator.releaseTextStringSimpleOwner(owner)
+        TextPreparationCoordinator.releaseTextAnnotatedStringOwner(owner)
     }
 }

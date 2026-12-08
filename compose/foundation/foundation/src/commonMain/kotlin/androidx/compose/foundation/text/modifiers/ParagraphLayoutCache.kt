@@ -356,9 +356,20 @@ internal class ParagraphLayoutCache(
     private fun applyBtmLayout(
         constraints: Constraints, direction: LayoutDirection, density: Density,
     ): Boolean {
-        val key = btmPlainKey(text, style, density, direction, fontFamilyResolver,
-            overflow, softWrap, maxLines, minLines)
-        val prepared = TextPreparationCoordinator.consumePlainForLayout(key) ?: return false
+        val key =
+            buildTextStringSimplePreparationKey(
+                text,
+                style,
+                density,
+                direction,
+                fontFamilyResolver,
+                overflow,
+                softWrap,
+                maxLines,
+                minLines,
+            )
+        val prepared =
+            TextPreparationCoordinator.consumeTextStringSimpleForLayout(key) ?: return false
         val intrinsics = prepared.paragraphIntrinsics
         if (intrinsics.hasStaleResolvedFonts) {
             TextPreparationCoordinator.invalidateKey(key, prepared)
@@ -381,8 +392,8 @@ internal class ParagraphLayoutCache(
         layoutSize = constraints.constrain(IntSize(result.width.ceilToIntPx(), result.height.ceilToIntPx()))
         didOverflow = overflow != TextOverflow.Visible &&
             (layoutSize.width < result.width || layoutSize.height < result.height)
-        if (retainPlainTextForReentry) {
-            TextPreparationCoordinator.retainConsumedPlainLayout(key, prepared)
+        if (retainTextStringSimpleForReentry) {
+            TextPreparationCoordinator.retainConsumedTextStringSimpleLayout(key, prepared)
         }
         return true
     }

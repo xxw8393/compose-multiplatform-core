@@ -127,7 +127,7 @@ fun LazyLayout(
                         itemContentFactory,
                         subcomposeLayoutState,
                         executor,
-                        prefetchState.shouldRetainPlainText,
+                        prefetchState.shouldRetainTextStringSimple,
                     )
                 onDispose {
                     // clean up prefetch handle provider

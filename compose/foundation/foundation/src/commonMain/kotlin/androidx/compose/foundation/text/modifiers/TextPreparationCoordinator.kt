@@ -36,20 +36,20 @@ private const val MAX_RUNNING_TASKS = 4
 private const val MAX_QUEUED_TASKS = 32
 private const val CACHE_LIMIT = 128
 private val PreparedTextIdleTimeout = 60.seconds
-private val RetainedPlainTextTimeout = 120.seconds
-private const val RETAINED_PLAIN_TEXT_LIMIT = 48
+private val RetainedTextStringSimpleTimeout = 120.seconds
+private const val RETAINED_TEXT_STRING_SIMPLE_LIMIT = 48
 
-internal expect var retainPlainTextForReentry: Boolean
-internal expect fun ensurePlainTextRetentionMemoryCallback()
+internal expect var retainTextStringSimpleForReentry: Boolean
+internal expect fun ensureTextStringSimpleRetentionMemoryCallback()
 
-internal inline fun <T> withRetainedPlainText(block: () -> T): T {
-    ensurePlainTextRetentionMemoryCallback()
-    val previous = retainPlainTextForReentry
-    retainPlainTextForReentry = true
+internal inline fun <T> withRetainedTextStringSimple(block: () -> T): T {
+    ensureTextStringSimpleRetentionMemoryCallback()
+    val previous = retainTextStringSimpleForReentry
+    retainTextStringSimpleForReentry = true
     return try {
         block()
     } finally {
-        retainPlainTextForReentry = previous
+        retainTextStringSimpleForReentry = previous
     }
 }
 
@@ -74,7 +74,7 @@ private enum class TaskState {
 }
 
 private class TaskRecord(
-    val key: BtmPlainKey,
+    val key: TextStringSimplePrefetchKey,
     var state: TaskState,
     var generation: Long,
     var layout: PrefetchedParagraphLayout?,
@@ -83,10 +83,10 @@ private class TaskRecord(
     var discardOnComplete: Boolean = false,
 )
 
-private val BtmPlainKey.traceLabel: String
+private val TextStringSimplePrefetchKey.traceLabel: String
     get() = "btm:textHash=${text.hashCode()}"
 
-private val RichTextPrefetchKey.traceLabel: String
+private val TextAnnotatedStringPrefetchKey.traceLabel: String
     get() = "btm_rich:textHash=$textHash"
 
 internal object TextPreparationCoordinator {
@@ -103,11 +103,13 @@ internal object TextPreparationCoordinator {
     // readiness memo.
     fun currentRecoveryEpoch(): Long = recoveryEpoch
 
-    fun needsPlainTextRecovery(key: BtmPlainKey): Boolean =
+    fun needsTextStringSimpleRecovery(key: TextStringSimplePrefetchKey): Boolean =
         synchronized(lock) { cache[key].let { it == null || it.state == TaskState.Failed } }
 
-    fun needsRichTextRecovery(key: RichTextPrefetchKey): Boolean =
-        synchronized(lock) { richTextCache[key].let { it == null || it.state == TaskState.Failed } }
+    fun needsTextAnnotatedStringRecovery(key: TextAnnotatedStringPrefetchKey): Boolean =
+        synchronized(lock) {
+            textAnnotatedStringCache[key].let { it == null || it.state == TaskState.Failed }
+        }
 
     fun currentAdmissionEpoch(): Long = synchronized(lock) { admissionEpoch }
 
@@ -115,15 +117,18 @@ internal object TextPreparationCoordinator {
     private var lastOwnerRelease = TimeSource.Monotonic.markNow()
     private var idleTrimScheduled = false
 
-    private val cache = LinkedHashMap<BtmPlainKey, TaskRecord>()
-    private val retainedPlainLayouts = LinkedHashMap<BtmPlainKey, TimeMark>()
+    private val cache = LinkedHashMap<TextStringSimplePrefetchKey, TaskRecord>()
+    private val retainedTextStringSimpleLayouts =
+        LinkedHashMap<TextStringSimplePrefetchKey, TimeMark>()
     private var nextGeneration = 0L
 
-    private val richTextCache = LinkedHashMap<RichTextPrefetchKey, RichTextRecord>()
-    private var richTextNextGeneration = 0L
-    private val richTextOwners = HashMap<RichTextPrefetchKey, MutableSet<OwnerToken>>()
+    private val textAnnotatedStringCache =
+        LinkedHashMap<TextAnnotatedStringPrefetchKey, TextAnnotatedStringRecord>()
+    private var textAnnotatedStringNextGeneration = 0L
+    private val textAnnotatedStringOwners =
+        HashMap<TextAnnotatedStringPrefetchKey, MutableSet<OwnerToken>>()
 
-    private class RichTextRecord(
+    private class TextAnnotatedStringRecord(
         var state: TaskState,
         var generation: Long,
         var producer: (() -> MultiParagraphIntrinsics?)?,
@@ -135,29 +140,33 @@ internal object TextPreparationCoordinator {
     )
 
     private sealed class PendingEntry {
-        data class Plain(val key: BtmPlainKey, val generation: Long) : PendingEntry()
+        data class TextStringSimple(val key: TextStringSimplePrefetchKey, val generation: Long) :
+            PendingEntry()
 
-        data class Rich(val key: RichTextPrefetchKey, val generation: Long) : PendingEntry()
+        data class TextAnnotatedString(
+            val key: TextAnnotatedStringPrefetchKey,
+            val generation: Long,
+        ) : PendingEntry()
     }
 
     private sealed class LaunchAction {
-        data class Plain(
-            val key: BtmPlainKey,
+        data class TextStringSimple(
+            val key: TextStringSimplePrefetchKey,
             val generation: Long,
             val producer: () -> PrefetchedParagraphLayout?,
         ) : LaunchAction()
 
-        data class Rich(
-            val key: RichTextPrefetchKey,
+        data class TextAnnotatedString(
+            val key: TextAnnotatedStringPrefetchKey,
             val generation: Long,
             val producer: () -> MultiParagraphIntrinsics?,
         ) : LaunchAction()
     }
 
     /** Register ownership and admit (or reuse) a task atomically. */
-    fun scheduleBtmPlainIfAbsent(
+    fun scheduleTextStringSimpleIfAbsent(
         owner: OwnerToken,
-        key: BtmPlainKey,
+        key: TextStringSimplePrefetchKey,
         producer: () -> PrefetchedParagraphLayout?,
     ): Boolean {
         if (!btmEnabled) return false
@@ -205,9 +214,9 @@ internal object TextPreparationCoordinator {
                     record.state = TaskState.Running
                     record.producer = null
                     totalRunning++
-                    LaunchAction.Plain(key, generation, producer)
+                    LaunchAction.TextStringSimple(key, generation, producer)
                 } else {
-                    pendingQueue.addLast(PendingEntry.Plain(key, generation))
+                    pendingQueue.addLast(PendingEntry.TextStringSimple(key, generation))
                     null
                 }
             }
@@ -215,7 +224,7 @@ internal object TextPreparationCoordinator {
         return accepted
     }
 
-    fun releasePlainTextOwner(owner: OwnerToken) {
+    fun releaseTextStringSimpleOwner(owner: OwnerToken) {
         synchronized(lock) {
             admissionEpoch++
             val iterator = cache.entries.iterator()
@@ -234,14 +243,16 @@ internal object TextPreparationCoordinator {
         }
     }
 
-    fun tryConsume(key: BtmPlainKey): PrefetchedParagraphLayout? {
+    fun tryConsume(key: TextStringSimplePrefetchKey): PrefetchedParagraphLayout? {
         return synchronized(lock) {
             val record = cache[key] ?: return null
             if (record.state == TaskState.Ready) record.layout else null
         }
     }
 
-    fun consumePlainForLayout(key: BtmPlainKey): PrefetchedParagraphLayout? =
+    fun consumeTextStringSimpleForLayout(
+        key: TextStringSimplePrefetchKey
+    ): PrefetchedParagraphLayout? =
         synchronized(lock) {
             val record = cache[key] ?: return@synchronized null
             if (record.state != TaskState.Ready || record.layout == null) return@synchronized null
@@ -249,36 +260,40 @@ internal object TextPreparationCoordinator {
             record.layout
         }
 
-    fun retainConsumedPlainLayout(key: BtmPlainKey, observed: PrefetchedParagraphLayout) {
+    fun retainConsumedTextStringSimpleLayout(
+        key: TextStringSimplePrefetchKey,
+        observed: PrefetchedParagraphLayout,
+    ) {
         synchronized(lock) {
             val record = cache[key] ?: return
             if (record.state != TaskState.Ready || record.layout !== observed) return
-            retainedPlainLayouts.remove(key)
-            retainedPlainLayouts[key] = TimeSource.Monotonic.markNow() + RetainedPlainTextTimeout
-            if (retainedPlainLayouts.size > RETAINED_PLAIN_TEXT_LIMIT) {
-                retainedPlainLayouts.remove(retainedPlainLayouts.keys.first())
+            retainedTextStringSimpleLayouts.remove(key)
+            retainedTextStringSimpleLayouts[key] =
+                TimeSource.Monotonic.markNow() + RetainedTextStringSimpleTimeout
+            if (retainedTextStringSimpleLayouts.size > RETAINED_TEXT_STRING_SIMPLE_LIMIT) {
+                retainedTextStringSimpleLayouts.remove(retainedTextStringSimpleLayouts.keys.first())
             }
         }
     }
 
-    fun clearRetainedPlainLayouts() {
+    fun clearRetainedTextStringSimpleLayouts() {
         synchronized(lock) {
             val before = cache.size
-            for (key in retainedPlainLayouts.keys) {
+            for (key in retainedTextStringSimpleLayouts.keys) {
                 val record = cache[key] ?: continue
                 if (record.state == TaskState.Ready && record.owners.isNullOrEmpty()) cache.remove(key)
             }
-            retainedPlainLayouts.clear()
+            retainedTextStringSimpleLayouts.clear()
             if (before != cache.size) admissionEpoch++
         }
     }
 
-    fun invalidateKey(key: BtmPlainKey, observed: PrefetchedParagraphLayout) {
+    fun invalidateKey(key: TextStringSimplePrefetchKey, observed: PrefetchedParagraphLayout) {
         synchronized(lock) {
             val record = cache[key] ?: return
             if (record.layout !== observed) return
             // Preserve other live owners when one consumer observes a font change.
-            retainedPlainLayouts.remove(key)
+            retainedTextStringSimpleLayouts.remove(key)
             record.layout = null
             record.state = TaskState.Failed
             admissionEpoch++
@@ -306,9 +321,9 @@ internal object TextPreparationCoordinator {
      *
      * Same (owner, key) pair is idempotent for active records.
      */
-    fun scheduleRichTextIfAbsent(
+    fun scheduleTextAnnotatedStringIfAbsent(
         owner: OwnerToken,
-        key: RichTextPrefetchKey,
+        key: TextAnnotatedStringPrefetchKey,
         source: String,
         producer: () -> MultiParagraphIntrinsics?,
     ): Boolean {
@@ -316,14 +331,14 @@ internal object TextPreparationCoordinator {
         class ScheduleResult(val accepted: Boolean, val action: LaunchAction?)
         val result =
             synchronized(lock) {
-                val existing = richTextCache[key]
+                val existing = textAnnotatedStringCache[key]
                 if (existing != null) {
                     when (existing.state) {
                         TaskState.Running,
                         TaskState.Queued,
                         TaskState.Ready -> {
                             // Reuse existing active/ready record.
-                            val owners = richTextOwners.getOrPut(key) { mutableSetOf() }
+                            val owners = textAnnotatedStringOwners.getOrPut(key) { mutableSetOf() }
                             owners.add(owner)
                             if (existing.state == TaskState.Running && existing.discardOnComplete) {
                                 existing.discardOnComplete = false
@@ -350,20 +365,20 @@ internal object TextPreparationCoordinator {
                         return@synchronized ScheduleResult(false, null)
                     }
                 }
-                if (existing == null && richTextCache.size >= CACHE_LIMIT) {
-                    if (!evictEldestNonActiveRichLocked()) {
+                if (existing == null && textAnnotatedStringCache.size >= CACHE_LIMIT) {
+                    if (!evictEldestNonActiveTextAnnotatedStringLocked()) {
                         trace(
-                            "btm_rich:cache_full:textHash=${key.textHash}:size=${richTextCache.size}"
+                            "btm_rich:cache_full:textHash=${key.textHash}:size=${textAnnotatedStringCache.size}"
                         ) {}
                         return@synchronized ScheduleResult(false, null)
                     }
                 }
 
-                val gen = richTextNextGeneration++
-                val record = RichTextRecord(TaskState.Queued, gen, producer, null)
-                richTextCache[key] = record
+                val gen = textAnnotatedStringNextGeneration++
+                val record = TextAnnotatedStringRecord(TaskState.Queued, gen, producer, null)
+                textAnnotatedStringCache[key] = record
                 // Preserve existing owners when replacing a failed record.
-                richTextOwners.getOrPut(key) { mutableSetOf() }.add(owner)
+                textAnnotatedStringOwners.getOrPut(key) { mutableSetOf() }.add(owner)
                 trace(
                     "btm_rich:submit:textHash=${key.textHash}:gen=$gen:owner=${owner.id}:src=$source"
                 ) {}
@@ -372,9 +387,9 @@ internal object TextPreparationCoordinator {
                     record.state = TaskState.Running
                     record.producer = null
                     totalRunning++
-                    ScheduleResult(true, LaunchAction.Rich(key, gen, producer))
+                    ScheduleResult(true, LaunchAction.TextAnnotatedString(key, gen, producer))
                 } else {
-                    pendingQueue.addLast(PendingEntry.Rich(key, gen))
+                    pendingQueue.addLast(PendingEntry.TextAnnotatedString(key, gen))
                     trace(
                         "btm_rich:queued:textHash=${key.textHash}:pending=${pendingQueue.size}"
                     ) {}
@@ -385,9 +400,11 @@ internal object TextPreparationCoordinator {
         return result.accepted
     }
 
-    fun tryConsumeRichText(key: RichTextPrefetchKey): MultiParagraphIntrinsics? {
+    fun tryConsumeTextAnnotatedString(
+        key: TextAnnotatedStringPrefetchKey
+    ): MultiParagraphIntrinsics? {
         return synchronized(lock) {
-            val record = richTextCache[key] ?: return null
+            val record = textAnnotatedStringCache[key] ?: return null
             if (record.state == TaskState.Ready && record.intrinsics != null) {
                 trace("prep:rich:candidate:gen=${record.generation}") {}
                 record.intrinsics
@@ -397,9 +414,12 @@ internal object TextPreparationCoordinator {
         }
     }
 
-    fun invalidateRichTextKey(key: RichTextPrefetchKey, observed: MultiParagraphIntrinsics) {
+    fun invalidateTextAnnotatedStringKey(
+        key: TextAnnotatedStringPrefetchKey,
+        observed: MultiParagraphIntrinsics,
+    ) {
         synchronized(lock) {
-            val record = richTextCache[key] ?: return
+            val record = textAnnotatedStringCache[key] ?: return
             if (record.intrinsics !== observed) return
             record.intrinsics = null
             record.state = TaskState.Failed
@@ -418,11 +438,11 @@ internal object TextPreparationCoordinator {
      * - Ready/Failed: left in cache for trim eviction. Idempotent: calling twice for the same owner
      *   is a no-op.
      */
-    fun releaseRichTextOwner(owner: OwnerToken) {
+    fun releaseTextAnnotatedStringOwner(owner: OwnerToken) {
         synchronized(lock) {
             admissionEpoch++
-            val keysToRelease = mutableListOf<RichTextPrefetchKey>()
-            val iter = richTextOwners.entries.iterator()
+            val keysToRelease = mutableListOf<TextAnnotatedStringPrefetchKey>()
+            val iter = textAnnotatedStringOwners.entries.iterator()
             while (iter.hasNext()) {
                 val entry = iter.next()
                 if (entry.value.remove(owner)) {
@@ -433,9 +453,9 @@ internal object TextPreparationCoordinator {
                 }
             }
             for (key in keysToRelease) {
-                releaseRichTextKeyLocked(key)
+                releaseTextAnnotatedStringKeyLocked(key)
             }
-            trimRichTextLocked()
+            trimTextAnnotatedStringLocked()
         }
     }
 
@@ -455,29 +475,29 @@ internal object TextPreparationCoordinator {
                     if (remaining.isPositive()) {
                         remaining
                     } else {
-                        val plainBefore = cache.size
-                        val richBefore = richTextCache.size
-                        retainedPlainLayouts.entries.removeAll { (key, deadline) ->
+                        val textStringSimpleCountBeforeTrim = cache.size
+                        val textAnnotatedStringCountBeforeTrim = textAnnotatedStringCache.size
+                        retainedTextStringSimpleLayouts.entries.removeAll { (key, deadline) ->
                             deadline.hasPassedNow() || cache[key]?.state != TaskState.Ready
                         }
                         cache.entries.removeAll {
-                            it.key !in retainedPlainLayouts && it.value.owners.isNullOrEmpty() &&
+                            it.key !in retainedTextStringSimpleLayouts && it.value.owners.isNullOrEmpty() &&
                                 (it.value.state == TaskState.Ready || it.value.state == TaskState.Failed)
                         }
-                        richTextCache.entries.removeAll {
-                            richTextOwners[it.key].isNullOrEmpty() &&
+                        textAnnotatedStringCache.entries.removeAll {
+                            textAnnotatedStringOwners[it.key].isNullOrEmpty() &&
                                 (it.value.state == TaskState.Ready || it.value.state == TaskState.Failed)
                         }
-                        if (plainBefore != cache.size || richBefore != richTextCache.size) {
+                        if (textStringSimpleCountBeforeTrim != cache.size || textAnnotatedStringCountBeforeTrim != textAnnotatedStringCache.size) {
                             admissionEpoch++
-                            trace("btm:idle_trim:plain=${plainBefore - cache.size}:rich=${richBefore - richTextCache.size}") {}
+                            trace("btm:idle_trim:plain=${textStringSimpleCountBeforeTrim - cache.size}:rich=${textAnnotatedStringCountBeforeTrim - textAnnotatedStringCache.size}") {}
                         }
-                        val retainedCount = retainedPlainLayouts.size
+                        val retainedCount = retainedTextStringSimpleLayouts.size
                         if (retainedCount > 0) {
                             trace("btm:warm_plain:retained=$retainedCount") {}
                         }
                         val next =
-                            retainedPlainLayouts.values.minOfOrNull { -it.elapsedNow() }
+                            retainedTextStringSimpleLayouts.values.minOfOrNull { -it.elapsedNow() }
                                 ?.coerceAtLeast(1.milliseconds) ?: Duration.ZERO
                         idleTrimScheduled = next.isPositive()
                         next
@@ -487,11 +507,11 @@ internal object TextPreparationCoordinator {
         }
     }
 
-    private fun releaseRichTextKeyLocked(key: RichTextPrefetchKey) {
-        val record = richTextCache[key] ?: return
+    private fun releaseTextAnnotatedStringKeyLocked(key: TextAnnotatedStringPrefetchKey) {
+        val record = textAnnotatedStringCache[key] ?: return
         when (record.state) {
             TaskState.Queued -> {
-                richTextCache.remove(key)
+                textAnnotatedStringCache.remove(key)
                 trace("btm_rich:owner_release:textHash=${key.textHash}:state=queued") {}
             }
             TaskState.Running -> {
@@ -511,7 +531,7 @@ internal object TextPreparationCoordinator {
     // ── Internal: worker launch ──────────────────────────────────────────────
 
     private fun launchWorker(
-        key: BtmPlainKey,
+        key: TextStringSimplePrefetchKey,
         generation: Long,
         producer: () -> PrefetchedParagraphLayout?,
     ) {
@@ -531,8 +551,8 @@ internal object TextPreparationCoordinator {
         }
     }
 
-    private fun launchRichWorker(
-        key: RichTextPrefetchKey,
+    private fun launchTextAnnotatedStringWorker(
+        key: TextAnnotatedStringPrefetchKey,
         generation: Long,
         producer: () -> MultiParagraphIntrinsics?,
     ) {
@@ -545,21 +565,23 @@ internal object TextPreparationCoordinator {
                         }
                     }
                     .getOrNull()
-            handleRichTextCompletion(key, intrinsics, generation)
+            handleTextAnnotatedStringCompletion(key, intrinsics, generation)
         }
     }
 
     private fun executeLaunchAction(action: LaunchAction) {
         when (action) {
-            is LaunchAction.Plain -> launchWorker(action.key, action.generation, action.producer)
-            is LaunchAction.Rich -> launchRichWorker(action.key, action.generation, action.producer)
+            is LaunchAction.TextStringSimple ->
+                launchWorker(action.key, action.generation, action.producer)
+            is LaunchAction.TextAnnotatedString ->
+                launchTextAnnotatedStringWorker(action.key, action.generation, action.producer)
         }
     }
 
     // ── Internal: completion handlers ────────────────────────────────────────
 
     private fun handleCompletion(
-        key: BtmPlainKey,
+        key: TextStringSimplePrefetchKey,
         layout: PrefetchedParagraphLayout?,
         expectedGeneration: Long,
     ) {
@@ -607,31 +629,32 @@ internal object TextPreparationCoordinator {
         action?.let { executeLaunchAction(it) }
     }
 
-    private fun handleRichTextCompletion(
-        key: RichTextPrefetchKey,
+    private fun handleTextAnnotatedStringCompletion(
+        key: TextAnnotatedStringPrefetchKey,
         intrinsics: MultiParagraphIntrinsics?,
         expectedGeneration: Long,
     ) {
         val action: LaunchAction? =
             synchronized(lock) {
                 check(totalRunning > 0) {
-                    "Invariant: totalRunning underflow at handleRichTextCompletion (key=${key.traceLabel}, gen=$expectedGeneration, totalRunning=$totalRunning)"
+                    "Invariant: totalRunning underflow at handleTextAnnotatedStringCompletion (key=${key.traceLabel}, gen=$expectedGeneration, totalRunning=$totalRunning)"
                 }
                 totalRunning--
-                val record = richTextCache[key]
+                val record = textAnnotatedStringCache[key]
                 if (record == null) {
                     trace(
                         "btm_rich:late_drop:textHash=${key.textHash}:gen=$expectedGeneration:reason=evicted"
                     ) {}
                 } else if (record.generation != expectedGeneration) {
-                    // Content was explicitly invalidated (invalidateRichTextKey bumped generation).
+                    // Content was explicitly invalidated (invalidateTextAnnotatedStringKey bumped
+                    // generation).
                     trace(
                         "btm_rich:late_drop:textHash=${key.textHash}:gen=$expectedGeneration:cur=${record.generation}"
                     ) {}
                 } else if (record.discardOnComplete) {
                     // Last owner left while running, nobody re-claimed before completion.
-                    richTextCache.remove(key)
-                    richTextOwners.remove(key)
+                    textAnnotatedStringCache.remove(key)
+                    textAnnotatedStringOwners.remove(key)
                     trace("btm_rich:discarded:textHash=${key.textHash}:gen=$expectedGeneration") {}
                 } else {
                     if (intrinsics != null) {
@@ -649,7 +672,7 @@ internal object TextPreparationCoordinator {
                     }
                 }
                 admissionEpoch++
-                trimRichTextLocked()
+                trimTextAnnotatedStringLocked()
                 promoteNextLocked()
             }
         action?.let { executeLaunchAction(it) }
@@ -662,7 +685,7 @@ internal object TextPreparationCoordinator {
         while (pendingQueue.isNotEmpty()) {
             val entry = pendingQueue.removeFirst()
             when (entry) {
-                is PendingEntry.Plain -> {
+                is PendingEntry.TextStringSimple -> {
                     val record = cache[entry.key]
                     if (
                         record == null ||
@@ -677,10 +700,10 @@ internal object TextPreparationCoordinator {
                     val gen = record.generation
                     totalRunning++
                     trace("compose:text:prep:promoted:key=${entry.key.traceLabel}:gen=$gen") {}
-                    return LaunchAction.Plain(entry.key, gen, producer)
+                    return LaunchAction.TextStringSimple(entry.key, gen, producer)
                 }
-                is PendingEntry.Rich -> {
-                    val record = richTextCache[entry.key]
+                is PendingEntry.TextAnnotatedString -> {
+                    val record = textAnnotatedStringCache[entry.key]
                     if (
                         record == null ||
                             record.state != TaskState.Queued ||
@@ -694,7 +717,7 @@ internal object TextPreparationCoordinator {
                     val gen = record.generation
                     totalRunning++
                     trace("btm_rich:promoted:textHash=${entry.key.textHash}:gen=$gen") {}
-                    return LaunchAction.Rich(entry.key, gen, producer)
+                    return LaunchAction.TextAnnotatedString(entry.key, gen, producer)
                 }
             }
         }
@@ -714,7 +737,7 @@ internal object TextPreparationCoordinator {
         val toRemove = mutableListOf<PendingEntry>()
         for (entry in pendingQueue) {
             when (entry) {
-                is PendingEntry.Plain -> {
+                is PendingEntry.TextStringSimple -> {
                     val record = cache[entry.key]
                     if (
                         record == null ||
@@ -724,8 +747,8 @@ internal object TextPreparationCoordinator {
                         toRemove.add(entry)
                     }
                 }
-                is PendingEntry.Rich -> {
-                    val record = richTextCache[entry.key]
+                is PendingEntry.TextAnnotatedString -> {
+                    val record = textAnnotatedStringCache[entry.key]
                     if (
                         record == null ||
                             record.state != TaskState.Queued ||
@@ -751,22 +774,22 @@ internal object TextPreparationCoordinator {
                     it.value.state != TaskState.Queued &&
                     it.value.owners.isNullOrEmpty()
             } ?: return false
-        retainedPlainLayouts.remove(entry.key)
+        retainedTextStringSimpleLayouts.remove(entry.key)
         cache.remove(entry.key)
         return true
     }
 
-    private fun evictEldestNonActiveRichLocked(): Boolean {
+    private fun evictEldestNonActiveTextAnnotatedStringLocked(): Boolean {
         val entry =
-            richTextCache.entries.firstOrNull {
+            textAnnotatedStringCache.entries.firstOrNull {
                 val state = it.value.state
                 state != TaskState.Running &&
                     state != TaskState.Queued &&
-                    richTextOwners[it.key].isNullOrEmpty()
+                    textAnnotatedStringOwners[it.key].isNullOrEmpty()
             } ?: return false
         val key = entry.key
-        richTextCache.remove(key)
-        richTextOwners.remove(key)
+        textAnnotatedStringCache.remove(key)
+        textAnnotatedStringOwners.remove(key)
         trace("btm_rich:cache_evict:textHash=${key.textHash}") {}
         return true
     }
@@ -780,37 +803,37 @@ internal object TextPreparationCoordinator {
                     entry.value.state != TaskState.Queued &&
                     entry.value.owners.isNullOrEmpty()
             ) {
-                retainedPlainLayouts.remove(entry.key)
+                retainedTextStringSimpleLayouts.remove(entry.key)
                 iter.remove()
             }
         }
     }
 
-    private fun trimRichTextLocked() {
-        val iter = richTextCache.entries.iterator()
-        while (iter.hasNext() && richTextCache.size > CACHE_LIMIT) {
+    private fun trimTextAnnotatedStringLocked() {
+        val iter = textAnnotatedStringCache.entries.iterator()
+        while (iter.hasNext() && textAnnotatedStringCache.size > CACHE_LIMIT) {
             val entry = iter.next()
             val state = entry.value.state
             if (state != TaskState.Running && state != TaskState.Queued) {
                 val key = entry.key
-                val owners = richTextOwners[key]
+                val owners = textAnnotatedStringOwners[key]
                 if (owners.isNullOrEmpty()) {
                     iter.remove()
-                    richTextOwners.remove(key)
+                    textAnnotatedStringOwners.remove(key)
                     trace("btm_rich:cache_evict:textHash=${key.textHash}") {}
                 }
             }
         }
-        if (richTextCache.size > CACHE_LIMIT) {
-            trace("btm_rich:cache_over_limit:size=${richTextCache.size}") {}
+        if (textAnnotatedStringCache.size > CACHE_LIMIT) {
+            trace("btm_rich:cache_over_limit:size=${textAnnotatedStringCache.size}") {}
         }
     }
 
     // ── Diagnostics ──────────────────────────────────────────────────────────
 
-    fun isRichTextReady(key: RichTextPrefetchKey): Boolean {
+    fun isTextAnnotatedStringReady(key: TextAnnotatedStringPrefetchKey): Boolean {
         return synchronized(lock) {
-            val record = richTextCache[key] ?: return false
+            val record = textAnnotatedStringCache[key] ?: return false
             record.state == TaskState.Ready && record.intrinsics != null
         }
     }

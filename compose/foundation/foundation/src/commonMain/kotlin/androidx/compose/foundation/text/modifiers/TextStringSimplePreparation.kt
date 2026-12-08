@@ -21,7 +21,6 @@ import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.SystemFontFamily
@@ -33,7 +32,7 @@ import androidx.compose.ui.unit.LayoutDirection
 
 @Composable
 @NonRestartableComposable
-internal fun PreparePlainTextDuringComposition(
+internal fun PrepareTextStringSimpleDuringComposition(
     text: String,
     style: TextStyle,
     resolver: FontFamily.Resolver,
@@ -55,7 +54,7 @@ internal fun PreparePlainTextDuringComposition(
     // validates real width/height; a mismatch still reuses the prepared intrinsics.
     val constraints = Constraints()
     val key =
-        btmPlainKey(
+        buildTextStringSimplePreparationKey(
             text,
             style,
             snapshotDensity,
@@ -67,7 +66,7 @@ internal fun PreparePlainTextDuringComposition(
             minLines,
         )
     remember(owner, key) {
-        TextPreparationCoordinator.requests.registerPlain(owner, key) {
+        TextPreparationCoordinator.requests.registerTextStringSimple(owner, key) {
             createPrefetchedParagraphLayout(
                 key.layout,
                 text,
@@ -90,7 +89,7 @@ internal fun PreparePlainTextDuringComposition(
 internal fun canReuseBtmParagraph(width: Int, height: Int, target: Constraints): Boolean =
     width == target.maxWidth && height <= target.maxHeight
 
-internal class BtmPlainKey(
+internal class TextStringSimplePrefetchKey(
     val layout: TextPrefetchKey,
     val resolvedStyle: TextStyle,
     val resolver: FontFamily.Resolver,
@@ -101,13 +100,13 @@ internal class BtmPlainKey(
     override fun hashCode(): Int = layout.hashCode()
 
     override fun equals(other: Any?): Boolean =
-        other is BtmPlainKey &&
+        other is TextStringSimplePrefetchKey &&
             layout == other.layout &&
             resolver === other.resolver &&
             resolvedStyle == other.resolvedStyle
 }
 
-internal fun btmPlainKey(
+internal fun buildTextStringSimplePreparationKey(
     text: String,
     style: TextStyle,
     density: Density,
@@ -117,8 +116,8 @@ internal fun btmPlainKey(
     softWrap: Boolean,
     maxLines: Int,
     minLines: Int,
-): BtmPlainKey =
-    BtmPlainKey(
+): TextStringSimplePrefetchKey =
+    TextStringSimplePrefetchKey(
         TextPrefetchSupport.buildTextPrefetchKey(
             text,
             style,
@@ -134,24 +133,3 @@ internal fun btmPlainKey(
         resolveDefaults(style, direction),
         resolver,
     )
-
-@Composable
-internal fun PrepareBtmRichText(
-    text: AnnotatedString,
-    style: TextStyle,
-    resolver: FontFamily.Resolver,
-    softWrap: Boolean,
-) {
-    val owner = currentBtmOwner ?: return
-    if (text.text.isEmpty()) return
-    val key =
-        buildRichTextPreparationKey(
-            text,
-            style,
-            LocalDensity.current,
-            LocalLayoutDirection.current,
-            resolver,
-            softWrap,
-        )
-    remember(owner, key) { TextPreparationCoordinator.requests.registerRich(owner, key) }
-}
