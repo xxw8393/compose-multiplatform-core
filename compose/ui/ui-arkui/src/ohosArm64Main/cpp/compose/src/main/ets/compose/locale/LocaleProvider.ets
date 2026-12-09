@@ -271,7 +271,7 @@ function dateForSkeleton(utcMillis: number, skeleton: string): Date {
  * dateStyle 'short' is M/d/yy for en-US (3/15/24). yMd must keep a 4-digit year, matching
  * the API 26 skeleton result 3/15/2024.
  */
-function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOptions {
+export function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOptions {
   const hasTime = skeletonHasTime(skeleton);
   const hasDate = /[yYuUMdD]/.test(skeleton);
   const opts: Intl.DateTimeFormatOptions = {};

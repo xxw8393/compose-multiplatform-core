@@ -7,6 +7,7 @@ import {
   initLocaleAndStringProviders,
   LocaleAndStringProvider,
   LocaleSystemReads,
+  skeletonToIntlOptions,
 } from '../main/ets/compose/locale/LocaleProvider';
 
 export default function localeProviderSystemReadsTest() {
@@ -91,6 +92,26 @@ export default function localeProviderSystemReadsTest() {
       });
       expect(provider.__locale_getLanguageTag()).assertEqual('zh-Hans-GB');
       expect(provider.__locale_getScript()).assertEqual('Hans');
+    });
+
+    it('yMd keeps a numeric 4-digit year when the skeleton API is unavailable', 0, () => {
+      // API 17 falls back to Intl. dateStyle 'short' is M/d/yy (3/15/24).
+      expect(skeletonToIntlOptions('yMd')).assertDeepEquals({
+        year: 'numeric',
+        month: 'numeric',
+        day: 'numeric',
+      });
+      const formatted = new Intl.DateTimeFormat('en-US', skeletonToIntlOptions('yMd'))
+        .format(new Date(2024, 2, 15));
+      expect(formatted).assertContain('2024');
+    });
+
+    it('other date skeletons still use the short date style', 0, () => {
+      expect(skeletonToIntlOptions('yMMMd')).assertDeepEquals({ dateStyle: 'short' });
+    });
+
+    it('time-only skeletons still use the short time style', 0, () => {
+      expect(skeletonToIntlOptions('jm')).assertDeepEquals({ timeStyle: 'short' });
     });
   });
 }
