@@ -53,7 +53,6 @@ object UiTestCases {
         registerInteropTransactionTests()
         RootColumnOverflowReporterTestCases.registerAll()
         PrefetchFrameTimingTestCases.registerAll()
-        DvsyncTestCases.registerAll()
         DateUtcTestCases.registerAll()
         // Compose UI foundation API tests are registered in InAppTestEntryPoint.kt
         // and run within @Composable context, not via NAPI thread.

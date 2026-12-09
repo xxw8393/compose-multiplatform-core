@@ -56,6 +56,12 @@ fun InAppTestArkUIViewController(env: napi_env): napi_value? {
     return null
 }
 
+@CName("LtpoDemoArkUIViewController")
+fun LtpoDemoArkUIViewController(env: napi_env): napi_value {
+    initMainHandler(env)
+    return ComposeArkUIViewController(env) { LtpoVotingTestContent() }
+}
+
 @CName("androidx_compose_ui_arkui_ArkUIViewController_getRendererTypeId")
 fun getRendererTypeIdForArkUIViewController(): Int = expectedRendererBackendId()
 

@@ -8,10 +8,17 @@
 
 package androidx.compose.ui.test.launcher
 
+import androidx.compose.ui.arkui._ArkUIViewController_acquireLifecycleLimit
+import androidx.compose.ui.arkui._ArkUIViewController_releaseLifecycleLimit
+import androidx.compose.ui.arkui._ArkUIViewController_disposeOnDetach
+import androidx.compose.ui.arkui._ArkUIViewController_setNestedScrollInterop
 import androidx.compose.ui.arkui._ArkUIViewController_aboutToAppear
 import androidx.compose.ui.arkui._ArkUIViewController_aboutToDisappear
 import androidx.compose.ui.arkui._ArkUIViewController_cancelSyncRefresh
 import androidx.compose.ui.arkui._ArkUIViewController_consumeOuterScroll
+import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposeKeyEvent
+import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposeMouseEvent
+import androidx.compose.ui.arkui._ArkUIViewController_dispatchComposePinchEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchHoverEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchMouseEvent
 import androidx.compose.ui.arkui._ArkUIViewController_dispatchTouchEvent
@@ -146,6 +153,26 @@ fun exportArkUIViewControllerOnFocusEvent(controllerRef: COpaquePointer) = _ArkU
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onKeyEvent")
 fun exportArkUIViewControllerOnKeyEvent(controllerRef: COpaquePointer) = _ArkUIViewController_onKeyEvent(controllerRef)
 
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeKeyEvent")
+fun exportArkUIViewControllerDispatchComposeKeyEvent(
+    controllerRef: COpaquePointer,
+    keyCode: Long,
+    nativeAction: Int,
+    modifierKeyStates: Long,
+): Boolean = _ArkUIViewController_dispatchComposeKeyEvent(controllerRef, keyCode, nativeAction, modifierKeyStates)
+
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposeMouseEvent")
+fun exportArkUIViewControllerDispatchComposeMouseEvent(
+    controllerRef: COpaquePointer,
+    nativeMouseEvent: napi_value,
+): Boolean = _ArkUIViewController_dispatchComposeMouseEvent(controllerRef, nativeMouseEvent)
+
+@CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchComposePinchEvent")
+fun exportArkUIViewControllerDispatchComposePinchEvent(
+    controllerRef: COpaquePointer,
+    nativePinchEvent: napi_value,
+): Boolean = _ArkUIViewController_dispatchComposePinchEvent(controllerRef, nativePinchEvent)
+
 @CName("androidx_compose_ui_arkui_ArkUIViewController_dispatchTouchEvent")
 fun exportArkUIViewControllerDispatchTouchEvent(controllerRef: COpaquePointer, nativeTouchEvent: napi_value, ignoreInteropView: Boolean): Boolean =
     _ArkUIViewController_dispatchTouchEvent(controllerRef, nativeTouchEvent, ignoreInteropView)
@@ -201,3 +228,22 @@ fun exportArkUIViewControllerSetFusionRendererRootNode(
 @CName("InitJsRenderNodeContext")
 fun exportInitJsRenderNodeContext(env: napi_env, nodeConstructor: napi_value, statusModifyConstructor: napi_value, ratio: Double, fixed: Boolean) =
     _InitJsRenderNodeContext(env, nodeConstructor, statusModifyConstructor, ratio, fixed)
+
+
+@CName("androidx_compose_ui_arkui_ArkUIViewController_acquireLifecycleLimit")
+fun exportArkUIViewControllerAcquireLifecycleLimit(
+    controllerRef: COpaquePointer,
+    maxStateOrdinal: Int,
+): Long = _ArkUIViewController_acquireLifecycleLimit(controllerRef, maxStateOrdinal)
+
+@CName("androidx_compose_ui_arkui_ArkUIViewController_releaseLifecycleLimit")
+fun exportArkUIViewControllerReleaseLifecycleLimit(controllerRef: COpaquePointer, token: Long) =
+    _ArkUIViewController_releaseLifecycleLimit(controllerRef, token)
+
+@CName("androidx_compose_ui_arkui_ArkUIViewController_disposeOnDetach")
+fun exportArkUIViewControllerDisposeOnDetach(controllerRef: COpaquePointer) =
+    _ArkUIViewController_disposeOnDetach(controllerRef)
+
+@CName("androidx_compose_ui_arkui_ArkUIViewController_setNestedScrollInterop2")
+fun exportArkUIViewControllerSetNestedScrollInterop(controllerRef: COpaquePointer, interop: napi_value) =
+    _ArkUIViewController_setNestedScrollInterop(controllerRef, interop)

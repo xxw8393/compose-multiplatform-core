@@ -19,11 +19,15 @@ package androidx.compose.material3
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.LocalSplitPaneContainerOffset
+import androidx.compose.ui.LocalSplitPaneContainerSize
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.LocalPopupHostBounds
 
 @Immutable
 @ExperimentalMaterial3Api
@@ -61,6 +65,28 @@ internal actual fun ModalBottomSheetDialog(
     contentColor: Color, // TODO: https://youtrack.jetbrains.com/issue/CMP-7147
     properties: ModalBottomSheetProperties,
     content: @Composable () -> Unit
+) {
+    val paneSize = LocalSplitPaneContainerSize.current
+    val hostBounds = LocalPopupHostBounds.current
+    val hostSize = hostBounds?.size?.takeIf { it.width > 0 && it.height > 0 }
+    if ((paneSize.width <= 0 || paneSize.height <= 0) && hostBounds != null && hostSize != null) {
+        CompositionLocalProvider(
+            LocalSplitPaneContainerSize provides hostSize,
+            LocalSplitPaneContainerOffset provides hostBounds.topLeft,
+        ) {
+            BottomSheetDialog(onDismissRequest, properties, content)
+        }
+    } else {
+        BottomSheetDialog(onDismissRequest, properties, content)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalComposeUiApi::class)
+@Composable
+private fun BottomSheetDialog(
+    onDismissRequest: () -> Unit,
+    properties: ModalBottomSheetProperties,
+    content: @Composable () -> Unit,
 ) {
     Dialog(
         onDismissRequest = onDismissRequest,

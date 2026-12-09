@@ -934,12 +934,18 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         }
     }
 
+    internal open fun onRenderRequest() = Unit
+
+    internal fun hasPendingRenderRequest(): Boolean = invalid
+
     override fun invalidate() {
+        onRenderRequest()
         invalid = true
         frameController?.requireFrameCallback("invalidate")
     }
 
     override fun requestSyncRefresh(): Int {
+        onRenderRequest()
         val id = ++syncRefreshId
         invalid = true
         syncInvalid = true

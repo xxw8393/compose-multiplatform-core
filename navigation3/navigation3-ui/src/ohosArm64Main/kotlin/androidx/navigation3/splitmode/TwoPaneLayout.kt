@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.compose.ui.window.LocalPopupHostBounds
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.WindowInfo
 import androidx.compose.ui.unit.Dp
@@ -92,6 +93,10 @@ internal fun <T : Any> TwoPaneLayout(
     } ?: if (isDarkTheme) SplitDividerColorDark else SplitDividerColorLight
     val dividerWidth = with(density) { 1.toDp() }
     val windowSize = LocalWindowInfo.current.containerSize
+    // Surface bounds are the dialog frame. Its top is below the window top.
+    val hostBounds = LocalPopupHostBounds.current
+    val surfaceHeight = hostBounds?.height?.takeIf { it > 0 } ?: windowSize.height
+    val surfaceTop = hostBounds?.top ?: 0
     val dividerWidthPx =
         if (config.disableDivider) 0 else with(density) { dividerWidth.toPx().toInt() }
     val isTwoPane = layoutMode == SplitModeLayoutMode.TwoPane
@@ -383,12 +388,14 @@ internal fun <T : Any> TwoPaneLayout(
         val precomputedRightPaneOffset: IntOffset
         when {
             layoutMode == SplitModeLayoutMode.TwoPane -> {
-                precomputedRightPaneSize = IntSize(splitDetailWidthPx, paneHeightPx)
-                precomputedRightPaneOffset = IntOffset(splitHomeWidthPx + dividerWidthPx, 0)
+                // The sheet is centered in this height, then shifted by the surface top.
+                // Height must be the surface, and Y the surface origin, or the sheet sits high.
+                precomputedRightPaneSize = IntSize(splitDetailWidthPx, surfaceHeight)
+                precomputedRightPaneOffset = IntOffset(splitHomeWidthPx + dividerWidthPx, surfaceTop)
             }
             isDetailFullScreen || showDetailInSinglePane -> {
-                precomputedRightPaneSize = IntSize(containerWidthPx, paneHeightPx)
-                precomputedRightPaneOffset = IntOffset.Zero
+                precomputedRightPaneSize = IntSize(containerWidthPx, surfaceHeight)
+                precomputedRightPaneOffset = IntOffset(0, surfaceTop)
             }
             else -> {
                 precomputedRightPaneSize = IntSize.Zero

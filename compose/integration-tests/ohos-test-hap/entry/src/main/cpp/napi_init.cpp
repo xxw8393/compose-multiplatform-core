@@ -23,6 +23,10 @@ static napi_value InAppTestWrapper(napi_env env, napi_callback_info info) {
     return reinterpret_cast<napi_value>(result);
 }
 
+static napi_value LtpoDemoWrapper(napi_env env, napi_callback_info info) {
+    return reinterpret_cast<napi_value>(LtpoDemoArkUIViewController(reinterpret_cast<void*>(env)));
+}
+
 static napi_value GetComputationTestCount(napi_env env, napi_callback_info info) {
     napi_value result;
     napi_create_int32(env, static_cast<int32_t>(OHOS_ComputationTest_getCount()), &result);
@@ -346,6 +350,7 @@ static napi_value Init(napi_env env, napi_value exports) {
     napi_property_descriptor desc[] = {
         // In-app Compose controller entry point
         {"InAppTestArkUIViewController", nullptr, InAppTestWrapper, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"LtpoDemoArkUIViewController", nullptr, LtpoDemoWrapper, nullptr, nullptr, nullptr, napi_default, nullptr},
         // Hypium test registry bridge
         {"getComputationTestCount", nullptr, GetComputationTestCount, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"getComputationTestName", nullptr, GetComputationTestName, nullptr, nullptr, nullptr, napi_default, nullptr},

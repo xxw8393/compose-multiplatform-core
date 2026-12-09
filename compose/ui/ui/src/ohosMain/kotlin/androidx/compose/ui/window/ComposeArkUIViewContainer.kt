@@ -18,6 +18,7 @@
 @file:OptIn(
     androidx.compose.runtime.ExperimentalComposeApi::class,
     androidx.compose.runtime.InternalComposeApi::class,
+    androidx.compose.ui.ExperimentalTencentComposeUiApi::class,
     androidx.compose.ui.ExperimentalComposeUiApi::class,
     androidx.compose.ui.InternalComposeUiApi::class,
 )
@@ -38,6 +39,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.LocalBusinessFrameRateVoteController
 import androidx.compose.ui.LocalSystemTheme
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.COMPOSE_UI_IME_PROACTIVE_CLEAR_FOCUS_BEFORE_PASTEBOARD_PERMISSION
@@ -104,9 +106,9 @@ import androidx.compose.ui.platform.LocalUIContext
 import androidx.compose.ui.platform.LocalViewModelStoreOwner
 import androidx.compose.ui.platform.LtpoControllerRegistry
 import androidx.compose.ui.platform.MainDispatcherFactory
+import androidx.compose.ui.platform.OhosBusinessFrameRateVoteController
 import androidx.compose.ui.platform.OhosFrameRateSink
 import androidx.compose.ui.platform.OhosImageMemoryPolicy
-import androidx.compose.ui.platform.shouldScheduleTextSkiaReloadAfterConfigurationSoftClear
 import androidx.compose.ui.platform.OhosLtpoAnimationAggregator
 import androidx.compose.ui.platform.OhosLtpoDiagnostics
 import androidx.compose.ui.platform.OhosLtpoFrameRateController
@@ -116,6 +118,7 @@ import androidx.compose.ui.platform.OhosRouteMemoryObserver
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.OhosSkiaMemoryTrim
 import androidx.compose.ui.platform.OhosTextSkiaReloadScheduler
+import androidx.compose.ui.platform.OhosTouchFrameRateVoteController
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.platform.PlatformInsets
 import androidx.compose.ui.platform.PlatformInsetsHolder
@@ -137,6 +140,7 @@ import androidx.compose.ui.platform.createMediatorRenderDelegateFactory
 import androidx.compose.ui.platform.createSurfaceLifecycleHandler
 import androidx.compose.ui.platform.ensureStrategiesInitialized
 import androidx.compose.ui.platform.installOhosLtpoHybridRouting
+import androidx.compose.ui.platform.shouldScheduleTextSkiaReloadAfterConfigurationSoftClear
 import androidx.compose.ui.platform.textinput.InputMethodManager
 import androidx.compose.ui.platform.textinput.SystemBackImeInterceptor
 import androidx.compose.ui.res.OhosDeferredNoCopySkiaImageRelease
@@ -147,6 +151,7 @@ import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.ComposeSceneContext
 import androidx.compose.ui.scene.ComposeSceneLayer
 import androidx.compose.ui.scene.ComposeSceneMediator
+import androidx.compose.ui.scene.hasInvalidations
 import androidx.compose.ui.scene.PlatformLayersComposeScene
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -162,7 +167,12 @@ import androidx.compose.ui.unit.round
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlin.coroutines.CoroutineContext
 import kotlinx.cinterop.*
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.jetbrains.skia.Canvas
 import org.jetbrains.skiko.SystemTheme as SkikoSystemTheme
 import org.jetbrains.skiko.currentNanoTime
@@ -241,27 +251,54 @@ internal class ComposeArkUIViewContainer(
     }
 
     private var ltpoFrameRateController: OhosLtpoFrameRateController? = null
+    private var ltpoPageVisible = true
+    private var ltpoSurfaceVisible = true
+    private var ltpoDisposed = false
+    private val ltpoScope = CoroutineScope(SupervisorJob() + MainDispatcherFactory.getDispatcher())
+    private val touchFrameRateVoteController = OhosTouchFrameRateVoteController(
+        nowMillis = { currentNanoTime() / 1_000_000L },
+        schedule = { delayMillis, callback ->
+            val job = ltpoScope.launch { delay(delayMillis); callback() }
+            val cancel: () -> Unit = { job.cancel() }
+            cancel
+        },
+        onVoteChanged = { ltpoFrameRateController?.voteTouchFrameRate(it) },
+    )
+
+    internal override fun onRenderRequest() {
+        touchFrameRateVoteController.onRenderRequest()
+    }
+
+    private fun hasPendingLtpoRenderRequest(): Boolean {
+        val pendingFrame =
+            if (rendererBackendIdExplicitlySet) {
+                frameDispatcher.hasPendingRenderRequest()
+            } else {
+                hasPendingRenderRequest()
+            }
+        // Pending backend requests include invalidations from animations awaiting the next frame.
+        if (OhosLtpoDiagnostics.TRACE_ENABLED) {
+            OhosTrace.traceValue("compose:ltpo:pending_frame", if (pendingFrame) 1L else 0L)
+            OhosTrace.traceValue(
+                "compose:ltpo:pending_scene_work",
+                if (mediator?.scene?.hasInvalidations() == true) 1L else 0L,
+            )
+        }
+        return pendingFrame
+    }
+
+    private fun updateLtpoHostActive() {
+        val active = ltpoPageVisible && ltpoSurfaceVisible && !ltpoDisposed
+        // Close the submission gate before clearing individual votes.
+        if (!active) ltpoFrameRateController?.setHostActive(false)
+        touchFrameRateVoteController.setHostActive(active)
+        businessFrameRateVoteController.setActive(active)
+        if (active) ltpoFrameRateController?.setHostActive(true)
+    }
     private val frameRateSink =
         object : OhosFrameRateSink {
             override fun onTouchActive(active: Boolean) {
-                val frameRateController = ltpoFrameRateController
-                if (!rendererBackendIdExplicitlySet || frameRateController == null) {
-                    return
-                }
-                if (OhosLtpoDiagnostics.LOG_ENABLED) {
-                    androidx.compose.ui.graphics.kLog.i(
-                        "CMP_LTPO frameRateSink.onTouchActive active=$active",
-                        "id=$id rendererBackendIdExplicitlySet=$rendererBackendIdExplicitlySet",
-                    )
-                }
-                if (OhosLtpoDiagnostics.TRACE_ENABLED) {
-                    OhosTrace.traceSync("compose:ltpo:touch_vote") {
-                        OhosTrace.traceValue("compose:ltpo:active", if (active) 1L else 0L)
-                        frameRateController.voteTouchActive(active)
-                    }
-                } else {
-                    frameRateController.voteTouchActive(active)
-                }
+                touchFrameRateVoteController.onTouchActive(active, hasPendingLtpoRenderRequest())
             }
 
             override fun onTranslateVelocity(pxPerSecond: Float, densityScale: Float) {
@@ -309,7 +346,17 @@ internal class ComposeArkUIViewContainer(
                     frameRateController.voteAnimateFrameRate(frameRate)
                 }
             }
+
+            override fun onBusinessFrameRate(frameRate: Int) {
+                val frameRateController = ltpoFrameRateController
+                if (!rendererBackendIdExplicitlySet || frameRateController == null) return
+                frameRateController.voteBusinessFrameRate(frameRate)
+            }
         }
+
+    internal val businessFrameRateVoteController = OhosBusinessFrameRateVoteController(
+        onFrameRateChanged = frameRateSink::onBusinessFrameRate,
+    )
 
     private var onRotationChangedDisposable: (() -> Unit)? = null
     private var onFoldDisplayModeChangedDisposable: (() -> Unit)? = null
@@ -867,6 +914,8 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onSurfaceHide() {
+        ltpoSurfaceVisible = false
+        updateLtpoHostActive()
         androidx.compose.ui.graphics.kLog.d("VsyncOnDemand[id=$id] reason=surface_hide")
         androidx.compose.ui.graphics.kLog.d("ArkUIViewController onSurfaceHide id=$id")
         // Native calls Kotlin before InvalidateEglSurface: unbind the GL owner first so this
@@ -885,6 +934,8 @@ internal class ComposeArkUIViewContainer(
 
     override fun onSurfaceShow() {
         if (surfaceCallbacksClosed) return
+        ltpoSurfaceVisible = true
+        updateLtpoHostActive()
         // Reset stale fusion-renderer flags so that invalidate() below can
         // successfully post a new frame callback (same rationale as onPageShow).
         fusionRendererInvalid = false
@@ -929,6 +980,8 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onSurfaceDestroyed() {
+        ltpoSurfaceVisible = false
+        updateLtpoHostActive()
         surfaceHandler.onSurfaceDestroyed()
         // Page-hide unmount keeps the Skia scene. onPageShow puts the asset context back.
         OhosAssetReader.removeContext(id)
@@ -1006,6 +1059,10 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun aboutToDisappear() {
+        ltpoDisposed = true
+        updateLtpoHostActive()
+        touchFrameRateVoteController.dispose()
+        ltpoScope.cancel()
         // Idempotent fallback: preferred unbind is onPageHide (before DetachFromMainTree).
         // While the provider holds the XComponent FrameNode, ArkUI may only DetachFromMainTree
         // and keep the BufferQueue's last frame.
@@ -1023,6 +1080,7 @@ internal class ComposeArkUIViewContainer(
         OhosAssetReader.removeContext(id)
         LtpoControllerRegistry.unregister(id)
         ltpoReportingContext.animationAggregator.clearAllFrameRates()
+        businessFrameRateVoteController.dispose()
         disposeLtpoFrameRateController()
         onRotationChangedDisposable?.invoke()
         onRotationChangedDisposable = null
@@ -1056,15 +1114,25 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
-        if (frameDispatcher.requiresPostDrawFlush()) {
-            drawPipeline.onDraw(canvas, id, timestamp, targetTimestamp)
-        } else {
-            val t0 = currentNanoTime()
-            drawPipeline.onDraw(canvas, id, timestamp, targetTimestamp)
-            FramePipelineMetrics.recordFusionRecordOnly(
-                controllerId = id,
-                composeRecordNs = currentNanoTime() - t0,
-            )
+        try {
+            if (frameDispatcher.requiresPostDrawFlush()) {
+                drawPipeline.onDraw(canvas, id, timestamp, targetTimestamp)
+            } else {
+                val t0 = currentNanoTime()
+                drawPipeline.onDraw(canvas, id, timestamp, targetTimestamp)
+                FramePipelineMetrics.recordFusionRecordOnly(
+                    controllerId = id,
+                    composeRecordNs = currentNanoTime() - t0,
+                )
+            }
+        } finally {
+            if (OhosLtpoDiagnostics.TRACE_ENABLED) {
+                OhosTrace.traceSync("compose:ltpo:render_completed") {
+                    touchFrameRateVoteController.onRenderCompleted(hasPendingLtpoRenderRequest())
+                }
+            } else {
+                touchFrameRateVoteController.onRenderCompleted(hasPendingLtpoRenderRequest())
+            }
         }
     }
 
@@ -1169,6 +1237,9 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onPageShow() {
+        ltpoPageVisible = true
+        ltpoSurfaceVisible = true
+        updateLtpoHostActive()
         ensureOffscreenLayerCacheInstalled()
         // Clears sticky low-memory pressure so this page can retry offscreen warmup and lazy
         // prefetch. Pressure is set by OhosMemoryBudget's LowMemoryMonitor callback and stays set
@@ -1215,6 +1286,9 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onPageHide() {
+        ltpoPageVisible = false
+        ltpoSurfaceVisible = false
+        updateLtpoHostActive()
         androidx.compose.ui.graphics.kLog.d("ComposeA11y ComposeArkUIViewContainer onPageHide")
         // Unbind ExportTree / owner FrameNode BEFORE ArkUI DetachFromMainTree.
         // Observed Ability terminate order: onPageHide → DetachFromMainTree → aboutToDisappear
@@ -1245,12 +1319,19 @@ internal class ComposeArkUIViewContainer(
     }
 
     internal fun initLtpoFrameRateController(frameMgr: napi_value?) {
+        ltpoFrameRateController?.setHostActive(false)
         ltpoFrameRateController?.disposeReference()
         ltpoFrameRateController = frameMgr?.asOhosLtpoFrameRateController()
+        ltpoFrameRateController?.setHostActive(false)
+        businessFrameRateVoteController.reapply()
+        touchFrameRateVoteController.reapply()
+        ltpoFrameRateController?.setHostActive(
+            ltpoPageVisible && ltpoSurfaceVisible && !ltpoDisposed
+        )
         if (OhosLtpoDiagnostics.LOG_ENABLED) {
             androidx.compose.ui.graphics.kLog.i(
                 "CMP_LTPO initLtpoFrameRateController id=$id",
-                "available=${ltpoFrameRateController != null}",
+                "available=${ltpoFrameRateController != null}"
             )
         }
     }
@@ -1475,6 +1556,7 @@ internal fun ProvideContainerCompositionLocals(
             LocalOhosSkiaDirectContext provides ohosSkiaDirectContext,
             LocalOhosSkiaDirectContextGeneration provides ohosSkiaDirectContextGeneration,
             LocalOhosComposeControllerId provides composeContainer.id,
+            LocalBusinessFrameRateVoteController provides businessFrameRateVoteController,
             LocalUIContext provides uiContext,
             LocalInterfaceOrientation provides interfaceOrientationState.value,
             LocalApiVersion provides this.harmonyApiVersion,

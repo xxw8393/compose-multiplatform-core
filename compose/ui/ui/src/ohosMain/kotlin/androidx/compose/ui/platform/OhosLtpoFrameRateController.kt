@@ -21,11 +21,12 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
  */
 @OptIn(ExperimentalForeignApi::class)
 internal class OhosLtpoFrameRateController(private var instance: napi_ref?) {
-    fun voteTouchActive(active: Boolean) {
-        if (OhosLtpoDiagnostics.LOG_ENABLED) {
-            kLog.i("CMP_LTPO OhosLtpoFrameRateController.voteTouchActive active=$active")
-        }
-        instance?.call("voteTouchActive", active.nApiValue())
+    fun setHostActive(active: Boolean) {
+        instance?.call("setHostActive", active.nApiValue())
+    }
+
+    fun voteTouchFrameRate(active: Boolean) {
+        instance?.call("voteTouchFrameRate", active.nApiValue())
     }
 
     fun voteTranslateVelocity(pxPerSecond: Float, densityScale: Float) {
@@ -43,6 +44,10 @@ internal class OhosLtpoFrameRateController(private var instance: napi_ref?) {
             kLog.i("CMP_LTPO_ANIM OhosLtpoFrameRateController.voteAnimateFrameRate fps=$frameRate")
         }
         instance?.call("voteAnimateFrameRate", frameRate.nApiValue())
+    }
+
+    fun voteBusinessFrameRate(frameRate: Int) {
+        instance?.call("voteBusinessFrameRate", frameRate.nApiValue())
     }
 
     fun disposeReference() {

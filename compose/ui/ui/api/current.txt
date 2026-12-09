@@ -141,6 +141,20 @@ package androidx.compose.ui {
     property public float bias;
   }
 
+  @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public interface BusinessFrameRateVote {
+    method public void release();
+    method public void updateFrameRate(int expectedFramesPerSecond);
+  }
+
+  @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public interface BusinessFrameRateVoteController {
+    method public androidx.compose.ui.BusinessFrameRateVote requestFrameRate(int expectedFramesPerSecond);
+  }
+
+  @SuppressCompatibility public final class BusinessFrameRateVoteKt {
+    method @InaccessibleFromKotlin @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.BusinessFrameRateVoteController> getLocalBusinessFrameRateVoteController();
+    property @SuppressCompatibility @androidx.compose.ui.ExperimentalTencentComposeUiApi public static androidx.compose.runtime.ProvidableCompositionLocal<androidx.compose.ui.BusinessFrameRateVoteController> LocalBusinessFrameRateVoteController;
+  }
+
   public final class CombinedModifier implements androidx.compose.ui.Modifier {
     ctor public CombinedModifier(androidx.compose.ui.Modifier outer, androidx.compose.ui.Modifier inner);
     method public boolean all(kotlin.jvm.functions.Function1<? super androidx.compose.ui.Modifier.Element,java.lang.Boolean> predicate);

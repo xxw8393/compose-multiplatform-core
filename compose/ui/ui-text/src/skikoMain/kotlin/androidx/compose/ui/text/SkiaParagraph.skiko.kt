@@ -180,7 +180,9 @@ internal class SkiaParagraph(
 
     override fun getCursorRect(offset: Int): Rect {
         checkOffsetIsValid(offset)
-        val horizontal = getHorizontalPosition(offset, true)
+        val horizontal = startCaretForLtrRunInRtlParagraph(offset)
+            ?: endCaretForLtrRunInRtlParagraph(offset)
+            ?: getHorizontalPosition(offset, true)
         val line = lineMetricsForOffset(offset) ?: return Rect.Zero
 
         // workaround for https://bugs.chromium.org/p/skia/issues/detail?id=11321 :(
@@ -289,6 +291,54 @@ internal class SkiaParagraph(
 
     private fun getLineMetricsForVerticalPosition(vertical: Float): LineMetrics? {
         return lineMetrics.binarySearchFirstMatchingOrLast { vertical < it.baseline + it.descent }
+    }
+
+    /**
+     * Strong LTR text on an RTL page (simplified Chinese while the app language is Uyghur)
+     * is painted left to right. Fusion's boxes are LTR, so the blank outside the run is the
+     * line start or the line end, and the caret sits on that outer edge. Self-render tags the
+     * same boxes RTL, so those blanks land on the inner edges. Only those two blanks follow
+     * the fusion edge. In-glyph taps and strong RTL text keep the stock path.
+     */
+    private fun ltrRunLaidOutLeftToRight(line: LineMetrics): Pair<TextBox, TextBox>? {
+        if (paragraphIntrinsics.textDirection != ResolvedTextDirection.Rtl) return null
+        if (text.firstStrongDirectionType() != StrongDirectionType.Ltr) return null
+        val first = tightGlyph(line.startIndex) ?: return null
+        val last = tightGlyph((line.endIndex - 1).coerceAtLeast(line.startIndex)) ?: return null
+        if (first.rect.left > last.rect.left) return null
+        return first to last
+    }
+
+    private fun tightGlyph(offset: Int): TextBox? {
+        val box = getBoxForwardByOffset(offset) ?: return null
+        val glyphWidth = box.rect.right - box.rect.left
+        if (glyphWidth <= 0.5f || glyphWidth >= width * 0.95f) return null
+        return box
+    }
+
+    private fun blankLeftOfLtrRun(positionX: Float, line: LineMetrics): Int? {
+        val (first, _) = ltrRunLaidOutLeftToRight(line) ?: return null
+        if (positionX > first.rect.left) return null
+        return line.startIndex
+    }
+
+    private fun blankRightOfLtrRun(positionX: Float, line: LineMetrics): Int? {
+        if (line.endIndex < text.length) return null
+        val (_, last) = ltrRunLaidOutLeftToRight(line) ?: return null
+        if (positionX < last.rect.right) return null
+        return text.length
+    }
+
+    private fun startCaretForLtrRunInRtlParagraph(offset: Int): Float? {
+        val line = lineMetricsForOffset(offset) ?: return null
+        if (offset != line.startIndex) return null
+        return ltrRunLaidOutLeftToRight(line)?.first?.rect?.left
+    }
+
+    private fun endCaretForLtrRunInRtlParagraph(offset: Int): Float? {
+        if (offset != text.length) return null
+        val line = lineMetricsForOffset(offset) ?: return null
+        return ltrRunLaidOutLeftToRight(line)?.second?.rect?.right
     }
 
     override fun getHorizontalPosition(offset: Int, usePrimaryDirection: Boolean): Float {
@@ -454,6 +504,10 @@ internal class SkiaParagraph(
 
         // No need to apply the workaround if the clicked position is within the line bounds (but doesn't include whitespaces)
         if (position.x > expectedLine.left && position.x < expectedLine.right) {
+            // Self-render tags a strong-LTR run on an RTL page as RTL, so a tap in the blank
+            // left of the run is not the line start. Fusion tags that run LTR and already is.
+            blankLeftOfLtrRun(position.x, expectedLine)?.let { return it }
+            blankRightOfLtrRun(position.x, expectedLine)?.let { return it }
             return glyphPosition
         }
 
@@ -492,6 +546,7 @@ internal class SkiaParagraph(
         var correctedGlyphPosition = glyphPosition
 
         if (position.x <= leftX) { // when clicked to the left of a text line
+            blankLeftOfLtrRun(position.x, expectedLine)?.let { return it }
             outsideLineRtlLeftCaretOverride(
                 positionX = position.x,
                 glyphPosition = glyphPosition,
@@ -503,6 +558,7 @@ internal class SkiaParagraph(
             )?.let { return it }
             correctedGlyphPosition = paragraph.getGlyphPositionAtCoordinate(leftX + 1f, position.y).position
         } else if (position.x >= rightX) { // when clicked to the right of a text line
+            blankRightOfLtrRun(position.x, expectedLine)?.let { return it }
             correctedGlyphPosition = paragraph.getGlyphPositionAtCoordinate(rightX - 1f, position.y).position
         }
 
