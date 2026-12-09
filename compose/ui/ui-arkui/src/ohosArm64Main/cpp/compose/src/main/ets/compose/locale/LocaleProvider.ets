@@ -279,9 +279,7 @@ export function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOpti
   if (hasTime && !hasDate) {
     opts.timeStyle = 'short';
   } else if (skeleton === 'yMd') {
-    opts.year = 'numeric';
-    opts.month = 'numeric';
-    opts.day = 'numeric';
+    return { year: 'numeric', month: 'numeric', day: 'numeric' };
   } else {
     opts.dateStyle = 'short';
   }
