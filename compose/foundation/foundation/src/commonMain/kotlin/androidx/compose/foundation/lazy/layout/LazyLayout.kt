@@ -24,7 +24,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.MeasureResult
-import androidx.compose.ui.layout.ReusePoolVisibilityPolicy
 import androidx.compose.ui.layout.SubcomposeLayout
 import androidx.compose.ui.layout.SubcomposeLayoutState
 import androidx.compose.ui.layout.SubcomposeSlotReusePolicy
@@ -147,7 +146,7 @@ fun LazyLayout(
 }
 
 private class LazyLayoutItemReusePolicy(private val factory: LazyLayoutItemContentFactory) :
-    SubcomposeSlotReusePolicy, ReusePoolVisibilityPolicy {
+    SubcomposeSlotReusePolicy {
     private val countPerType = mutableObjectIntMapOf<Any?>()
 
     override fun getSlotsToRetain(slotIds: SubcomposeSlotReusePolicy.SlotIdsSet) {
@@ -165,57 +164,6 @@ private class LazyLayoutItemReusePolicy(private val factory: LazyLayoutItemConte
 
     override fun areCompatible(slotId: Any?, reusableSlotId: Any?): Boolean =
         factory.getContentType(slotId) == factory.getContentType(reusableSlotId)
-
-    // region Ohos(V1.8 lazy reuse pool far-end hiding)
-    /**
-     * Selects retained reuse slots for forced invisibility, grouped by content type. With the
-     * current [KeepVisibleSlotsPerType] value of zero, every supplied non-null slot id is selected
-     * once an active index range resolves. Each type retains up to [MaxItemsToRetainForReuse]
-     * slots. Distances are computed against that active range; an unresolved reusable key is
-     * farthest.
-     */
-    override fun slotsToForceInvisible(
-        reusableSlotIds: List<Any?>,
-        activeSlotIds: List<Any?>,
-    ): Set<Any?> {
-        if (reusableSlotIds.isEmpty()) return emptySet()
-        val itemProvider = factory.itemProvider()
-        var minActive = Int.MAX_VALUE
-        var maxActive = Int.MIN_VALUE
-        for (id in activeSlotIds) {
-            if (id == null) continue
-            val index = itemProvider.getIndex(id)
-            if (index != -1) {
-                if (index < minActive) minActive = index
-                if (index > maxActive) maxActive = index
-            }
-        }
-        // No resolvable active window: request no forced-invisible slots.
-        if (minActive == Int.MAX_VALUE) return emptySet()
-        val byType = HashMap<Any?, MutableList<Pair<Any?, Int>>>()
-        for (id in reusableSlotIds) {
-            if (id == null) continue
-            val index = itemProvider.getIndex(id)
-            val distance =
-                when {
-                    index == -1 -> Int.MAX_VALUE // item removed from the data set — farthest
-                    index < minActive -> minActive - index
-                    index > maxActive -> index - maxActive
-                    else -> 0
-                }
-            byType.getOrPut(factory.getContentType(id)) { mutableListOf() }.add(id to distance)
-        }
-        val hidden = HashSet<Any?>()
-        for (group in byType.values) {
-            if (group.size <= KeepVisibleSlotsPerType) continue
-            group.sortByDescending { it.second }
-            for (i in KeepVisibleSlotsPerType until group.size) {
-                hidden.add(group[i].first)
-            }
-        }
-        return hidden
-    }
-    // endregion
 }
 
 /**
@@ -223,8 +171,3 @@ private class LazyLayoutItemReusePolicy(private val factory: LazyLayoutItemConte
  * (RecycledViewPool.DEFAULT_MAX_SCRAP) + 2 (Recycler.DEFAULT_CACHE_SIZE)
  */
 private const val MaxItemsToRetainForReuse = 7
-
-// Number of entries skipped in each sorted reuse group. Zero forces every policy candidate
-// invisible when an active range resolves. SubcomposeLayout excludes generic ReusedSlotId slots;
-// clearing a pool flag does not override the normal viewport, placement or alpha checks.
-private const val KeepVisibleSlotsPerType = 0

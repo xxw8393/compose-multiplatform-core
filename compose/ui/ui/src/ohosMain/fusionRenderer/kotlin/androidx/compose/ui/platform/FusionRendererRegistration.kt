@@ -18,9 +18,9 @@ import org.jetbrains.skia.Typeface as SkTypeface
 import org.jetbrains.skia.makeFromData
 
 /**
- * Fusion-renderer impl of [LoadedFontTypefaceLoader]. Routes [LoadedFont] typeface creation through
- * the fusion-only `Typeface.makeFromData` — a data-only `SkTypeface` (the OHRender fork's
- * `SkTypeface::MakeFromData`).
+ * Fusion-renderer impl of [LoadedFontTypefaceLoader]. Routes [LoadedFont]
+ * typeface creation through the fusion-only `Typeface.makeFromData` — a
+ * data-only `SkTypeface` (the OHRender fork's `SkTypeface::MakeFromData`).
  */
 @OptIn(InternalTextApi::class)
 private object FusionLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
@@ -36,25 +36,21 @@ internal fun registerFusionRendererStrategies() {
             surfaceHandler = { container ->
                 FusionRendererSurfaceLifecycleHandler(
                     container,
-                    getOrCreateFusionRendererContext(container)!!,
+                    getOrCreateFusionRendererContext(container)!!
                 )
             },
             frameDispatcher = { container ->
                 FusionRendererFrameDispatcher(
                     container,
-                    getOrCreateFusionRendererContext(container)!!,
+                    getOrCreateFusionRendererContext(container)!!
                 )
             },
             drawPipeline = { container -> FusionRendererDrawPipeline(container) },
             inputStrategy = { container -> FusionRendererInputStrategy(container) },
             contentBinding = { FusionRendererContentBindingStrategy() },
             mediatorDelegate = { container -> { _ -> FusionRendererMediatorDelegate(container) } },
-            provideRendererLocals = { container, content ->
-                ProvideFusionRendererLocals(container, content)
-            },
-            interopWrapping = { container ->
-                FusionRendererInteropContentWrappingDelegate(container)
-            },
+            provideRendererLocals = { container, content -> ProvideFusionRendererLocals(container, content) },
+            interopWrapping = { container -> FusionRendererInteropContentWrappingDelegate(container) },
             interopViewStrategy = { FusionInteropViewStrategy() },
             uiDvsyncStrategy = FusionRendererUiDvsyncStrategy,
             nestedScrollSupport = { FusionNestedScrollSupport() },
@@ -75,7 +71,7 @@ internal fun registerFusionRendererStrategies() {
 
     JsRenderNodeBridge.registerFusionRenderer(
         initBlock = ::initFusionRendererContext,
-        drawBlock = ::fusionRendererNodeDrawCallback,
+        drawBlock = ::fusionRendererNodeDrawCallback
     )
 
     FusionRendererNapiBridge.register(

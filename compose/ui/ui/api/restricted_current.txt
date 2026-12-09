@@ -1126,7 +1126,6 @@ package androidx.compose.ui.graphics {
     method @InaccessibleFromKotlin public float getCameraDistance();
     method @InaccessibleFromKotlin public boolean getClip();
     method @InaccessibleFromKotlin public default androidx.compose.ui.graphics.ColorFilter? getColorFilter();
-    method @InaccessibleFromKotlin public default int getComponentType();
     method @BytecodeOnly public default int getCompositingStrategy--NrFUSI();
     method @InaccessibleFromKotlin public default androidx.compose.ui.graphics.LayerOutsets getOutsets();
     method @InaccessibleFromKotlin public default androidx.compose.ui.graphics.RenderEffect? getRenderEffect();
@@ -1142,14 +1141,12 @@ package androidx.compose.ui.graphics {
     method @BytecodeOnly public long getTransformOrigin-SzJe1aQ();
     method @InaccessibleFromKotlin public float getTranslationX();
     method @InaccessibleFromKotlin public float getTranslationY();
-    method @InaccessibleFromKotlin public default boolean getVisible();
     method @InaccessibleFromKotlin public void setAlpha(float);
     method @BytecodeOnly public default void setAmbientShadowColor-8_81llA(long);
     method @BytecodeOnly public default void setBlendMode-s9anfk8(int);
     method @InaccessibleFromKotlin public void setCameraDistance(float);
     method @InaccessibleFromKotlin public void setClip(boolean);
     method @InaccessibleFromKotlin public default void setColorFilter(androidx.compose.ui.graphics.ColorFilter?);
-    method @InaccessibleFromKotlin public default void setComponentType(int);
     method @BytecodeOnly public default void setCompositingStrategy-aDBOjCE(int);
     method @InaccessibleFromKotlin public default void setOutsets(androidx.compose.ui.graphics.LayerOutsets);
     method @InaccessibleFromKotlin public default void setRenderEffect(androidx.compose.ui.graphics.RenderEffect?);
@@ -1164,14 +1161,12 @@ package androidx.compose.ui.graphics {
     method @BytecodeOnly public void setTransformOrigin-__ExYCQ(long);
     method @InaccessibleFromKotlin public void setTranslationX(float);
     method @InaccessibleFromKotlin public void setTranslationY(float);
-    method @InaccessibleFromKotlin public default void setVisible(boolean);
     property public abstract float alpha;
     property public default androidx.compose.ui.graphics.Color ambientShadowColor;
     property public default androidx.compose.ui.graphics.BlendMode blendMode;
     property public abstract float cameraDistance;
     property public abstract boolean clip;
     property public default androidx.compose.ui.graphics.ColorFilter? colorFilter;
-    property public default int componentType;
     property public default androidx.compose.ui.graphics.CompositingStrategy compositingStrategy;
     property public default androidx.compose.ui.graphics.LayerOutsets outsets;
     property public default androidx.compose.ui.graphics.RenderEffect? renderEffect;
@@ -1187,7 +1182,6 @@ package androidx.compose.ui.graphics {
     property public abstract androidx.compose.ui.graphics.TransformOrigin transformOrigin;
     property public abstract float translationX;
     property public abstract float translationY;
-    property public default boolean visible;
   }
 
   public final class GraphicsLayerScopeKt {
@@ -3408,10 +3402,6 @@ package androidx.compose.ui.layout {
     method public void onRemeasurementAvailable(androidx.compose.ui.layout.Remeasurement remeasurement);
   }
 
-  public interface ReusePoolVisibilityPolicy {
-    method public java.util.Set<java.lang.Object?> slotsToForceInvisible(java.util.List<? extends java.lang.Object?> reusableSlotIds, java.util.List<? extends java.lang.Object?> activeSlotIds);
-  }
-
   public abstract sealed exhaustive class Ruler {
   }
 
@@ -3809,10 +3799,8 @@ package androidx.compose.ui.node {
   }
 
   public interface DrawModifierNode extends androidx.compose.ui.node.DelegatableNode {
-    method @InaccessibleFromKotlin public default int getComponentTypeHint();
     method public void draw(androidx.compose.ui.graphics.drawscope.ContentDrawScope);
     method public default void onMeasureResultChanged();
-    property public default int componentTypeHint;
   }
 
   public final class DrawModifierNodeKt {

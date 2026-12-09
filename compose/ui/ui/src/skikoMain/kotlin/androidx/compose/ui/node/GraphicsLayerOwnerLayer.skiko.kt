@@ -25,7 +25,6 @@ import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Fields
 import androidx.compose.ui.graphics.GraphicsContext
 import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.graphics.NodeComponentType
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.ReusableGraphicsLayerScope
 import androidx.compose.ui.graphics.SkiaGraphicsContext
@@ -51,19 +50,18 @@ import androidx.compose.ui.unit.dp
 /**
  * A class representing a layer that owns and manages a `GraphicsLayer` for composable rendering.
  *
- * This layer is responsible for managing graphical properties, transformations, and rendering tasks
- * associated with a `GraphicsLayer`. It provides mechanisms for updating layer properties,
+ * This layer is responsible for managing graphical properties, transformations, and rendering
+ * tasks associated with a `GraphicsLayer`. It provides mechanisms for updating layer properties,
  * triggering invalidations, resizing, and mapping offsets or bounds using transformation matrices.
  *
+ * @constructor
  * @param graphicsLayer The initial `GraphicsLayer` for this layer.
  * @param context The graphics context responsible for managing this layer, or `null` if externally
  *   managed. When context is not null, it means the object is created internally, and we need to
  *   release it during disposal.
- * @param layerManager The manager responsible for handling the ownership and lifecycle of this
- *   layer.
+ * @param layerManager The manager responsible for handling the ownership and lifecycle of this layer.
  * @param drawBlock The lambda function invoked to perform custom drawing on the canvas.
  * @param invalidateParentLayer Callback to invalidate the parent layer when necessary.
- * @constructor
  */
 internal class GraphicsLayerOwnerLayer(
     graphicsLayer: GraphicsLayer,
@@ -74,7 +72,6 @@ internal class GraphicsLayerOwnerLayer(
 ) : OwnedLayer {
     internal var graphicsLayer: GraphicsLayer = graphicsLayer
         private set
-
     private var drawBlock: ((canvas: Canvas, parentLayer: GraphicsLayer?) -> Unit)? = drawBlock
     private var invalidateParentLayer: (() -> Unit)? = invalidateParentLayer
 
@@ -97,7 +94,6 @@ internal class GraphicsLayerOwnerLayer(
                 layerManager.notifyLayerIsDirty(this, value)
             }
         }
-
     private var isMatrixDirty = false
     private var isInverseMatrixDirty = false
     private var isIdentity = true
@@ -105,30 +101,13 @@ internal class GraphicsLayerOwnerLayer(
     override var isFrameRateFromParent = false
 
     // Two-pass parallel signals driven by NodeCoordinator.
-    // region Ohos
+    //region Ohos
     private var isTopLayer: Boolean = false
     private var isDrawn: Boolean = false
 
-    override fun setTopLayer(isTop: Boolean) {
-        isTopLayer = isTop
-    }
-
-    override fun setDrawn(drawn: Boolean) {
-        isDrawn = drawn
-    }
-
-    override fun updateAutoVisibility(visible: Boolean, componentType: Int) {
-        if (graphicsLayer.visible != visible) {
-            graphicsLayer.visible = visible
-        }
-        if (
-            componentType != NodeComponentType.Unset && graphicsLayer.componentType != componentType
-        ) {
-            graphicsLayer.componentType = componentType
-        }
-    }
-
-    // endregion
+    override fun setTopLayer(isTop: Boolean) { isTopLayer = isTop }
+    override fun setDrawn(drawn: Boolean) { isDrawn = drawn }
+    //endregion
 
     override fun updateLayerProperties(scope: ReusableGraphicsLayerScope) {
         val maybeChangedFields = scope.mutatedFields or mutatedFields
@@ -157,17 +136,6 @@ internal class GraphicsLayerOwnerLayer(
         if (maybeChangedFields and Fields.Alpha != 0) {
             graphicsLayer.alpha = scope.alpha
         }
-        // region Ohos
-        if (maybeChangedFields and Fields.Visible != 0) {
-            graphicsLayer.visible = scope.visible
-        }
-        if (maybeChangedFields and Fields.ComponentType != 0) {
-            val componentType = scope.componentType
-            if (componentType != NodeComponentType.Unset) {
-                graphicsLayer.componentType = componentType
-            }
-        }
-        // endregion
         if (maybeChangedFields and Fields.TranslationX != 0) {
             graphicsLayer.translationX = scope.translationX
         }
@@ -202,7 +170,7 @@ internal class GraphicsLayerOwnerLayer(
                 graphicsLayer.pivotOffset =
                     Offset(
                         transformOrigin.pivotFractionX * size.width,
-                        transformOrigin.pivotFractionY * size.height,
+                        transformOrigin.pivotFractionY * size.height
                     )
             }
         }
@@ -221,12 +189,9 @@ internal class GraphicsLayerOwnerLayer(
         if (maybeChangedFields and Fields.CompositingStrategy != 0) {
             graphicsLayer.compositingStrategy =
                 when (scope.compositingStrategy) {
-                    CompositingStrategy.Auto ->
-                        androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
-                    CompositingStrategy.Offscreen ->
-                        androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
-                    CompositingStrategy.ModulateAlpha ->
-                        androidx.compose.ui.graphics.layer.CompositingStrategy.ModulateAlpha
+                    CompositingStrategy.Auto -> androidx.compose.ui.graphics.layer.CompositingStrategy.Auto
+                    CompositingStrategy.Offscreen -> androidx.compose.ui.graphics.layer.CompositingStrategy.Offscreen
+                    CompositingStrategy.ModulateAlpha -> androidx.compose.ui.graphics.layer.CompositingStrategy.ModulateAlpha
                     else -> throw IllegalStateException("Not supported composition strategy")
                 }
         }
@@ -250,7 +215,9 @@ internal class GraphicsLayerOwnerLayer(
         }
     }
 
-    /** Triggers redrawing of Compose content during the next frame. */
+    /**
+     * Triggers redrawing of Compose content during the next frame.
+     */
     private fun triggerRepaint() {
         layerManager.invalidate()
     }
@@ -284,10 +251,10 @@ internal class GraphicsLayerOwnerLayer(
             // Matrix uses layer size for pivot when pivotOffset is unspecified.
             // Also pivotOffset can be recomputed from size for non-center TransformOrigin.
             // Ensure mapping/hit-testing stays consistent after resize.
-            // region ohos
+            //region ohos
             isMatrixDirty = true
             isInverseMatrixDirty = true
-            // endregion
+            //endregion
             invalidate()
         }
     }
@@ -295,11 +262,11 @@ internal class GraphicsLayerOwnerLayer(
     override fun drawLayer(canvas: Canvas, parentLayer: GraphicsLayer?) {
         updateDisplayList()
         // Recording pass: skip blitting the top layer; subthread + main both target this canvas.
-        // region Ohos
+        //region Ohos
         if (isTopLayer && !isDrawn) {
             return
         }
-        // endregion
+        //endregion
         scope.drawContext.also {
             it.canvas = canvas
             it.graphicsLayer = parentLayer
@@ -314,13 +281,13 @@ internal class GraphicsLayerOwnerLayer(
                 graphicsLayer.pivotOffset =
                     Offset(
                         transformOrigin.pivotFractionX * size.width,
-                        transformOrigin.pivotFractionY * size.height,
+                        transformOrigin.pivotFractionY * size.height
                     )
                 // pivotOffset participates in transformation matrix calculation.
-                // region ohos
+                //region ohos
                 isMatrixDirty = true
                 isInverseMatrixDirty = true
-                // endregion
+                //endregion
             }
             graphicsLayer.record(density, layoutDirection, size, recordLambda)
             isDirty = false
@@ -333,7 +300,9 @@ internal class GraphicsLayerOwnerLayer(
         }
     }
 
-    /** Marks content as dirty and triggers redrawing. */
+    /**
+     * Marks content as dirty and triggers redrawing.
+     */
     override fun invalidate() {
         if (isDestroyed) return
         isDirty = true
@@ -382,7 +351,7 @@ internal class GraphicsLayerOwnerLayer(
 
     override fun reuseLayer(
         drawBlock: (canvas: Canvas, parentLayer: GraphicsLayer?) -> Unit,
-        invalidateParentLayer: () -> Unit,
+        invalidateParentLayer: () -> Unit
     ) {
         val context =
             checkPreconditionNotNull(context) {
@@ -478,7 +447,7 @@ internal class GraphicsLayerOwnerLayer(
                 rotationZ = rotationZ,
                 scaleX = scaleX,
                 scaleY = scaleY,
-                cameraDistance = cameraDistance,
+                cameraDistance = cameraDistance
             )
         }
         isMatrixDirty = false
@@ -489,28 +458,26 @@ internal class GraphicsLayerOwnerLayer(
 internal fun SkiaGraphicsContext.setLightingInfo(
     canvasOffset: Offset,
     density: Density,
-    containerSize: IntSize,
-) =
-    with(density) {
-        // Adoption of android.view.ThreadedRenderer.setLightCenter
-        val lightX = containerSize.width / 2f - canvasOffset.x
-        val lightY = LIGHT_Y.toPx() - canvasOffset.y
-        // To prevent shadow distortion on larger screens, scale the z position of the light source
-        // relative to the smallest screen dimension.
-        val zRatio =
-            kotlin.math.min(containerSize.width, containerSize.height).toFloat() / 450.dp.toPx()
-        val zWeightedAdjustment = (zRatio + 2) / 3f
-        val lightZ = LIGHT_Z.toPx() * zWeightedAdjustment
+    containerSize: IntSize
+) = with(density) {
+    // Adoption of android.view.ThreadedRenderer.setLightCenter
+    val lightX = containerSize.width / 2f - canvasOffset.x
+    val lightY = LIGHT_Y.toPx() - canvasOffset.y
+    // To prevent shadow distortion on larger screens, scale the z position of the light source
+    // relative to the smallest screen dimension.
+    val zRatio = kotlin.math.min(containerSize.width, containerSize.height).toFloat() / 450.dp.toPx()
+    val zWeightedAdjustment = (zRatio + 2) / 3f
+    val lightZ = LIGHT_Z.toPx() * zWeightedAdjustment
 
-        setLightingInfo(
-            centerX = lightX,
-            centerY = lightY,
-            centerZ = lightZ,
-            radius = LIGHT_RADIUS.toPx(),
-            ambientShadowAlpha = AMBIENT_SHADOW_ALPHA,
-            spotShadowAlpha = SPOT_SHADOW_ALPHA,
-        )
-    }
+    setLightingInfo(
+        centerX = lightX,
+        centerY = lightY,
+        centerZ = lightZ,
+        radius = LIGHT_RADIUS.toPx(),
+        ambientShadowAlpha = AMBIENT_SHADOW_ALPHA,
+        spotShadowAlpha = SPOT_SHADOW_ALPHA
+    )
+}
 
 // Values from core/res/res/values/dimens.xml
 private val LIGHT_Y = 0.dp

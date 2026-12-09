@@ -106,6 +106,7 @@ import androidx.compose.ui.platform.LtpoControllerRegistry
 import androidx.compose.ui.platform.MainDispatcherFactory
 import androidx.compose.ui.platform.OhosFrameRateSink
 import androidx.compose.ui.platform.OhosImageMemoryPolicy
+import androidx.compose.ui.platform.shouldScheduleTextSkiaReloadAfterConfigurationSoftClear
 import androidx.compose.ui.platform.OhosLtpoAnimationAggregator
 import androidx.compose.ui.platform.OhosLtpoDiagnostics
 import androidx.compose.ui.platform.OhosLtpoFrameRateController
@@ -136,7 +137,6 @@ import androidx.compose.ui.platform.createMediatorRenderDelegateFactory
 import androidx.compose.ui.platform.createSurfaceLifecycleHandler
 import androidx.compose.ui.platform.ensureStrategiesInitialized
 import androidx.compose.ui.platform.installOhosLtpoHybridRouting
-import androidx.compose.ui.platform.shouldScheduleTextSkiaReloadAfterConfigurationSoftClear
 import androidx.compose.ui.platform.textinput.InputMethodManager
 import androidx.compose.ui.platform.textinput.SystemBackImeInterceptor
 import androidx.compose.ui.res.OhosDeferredNoCopySkiaImageRelease
@@ -363,14 +363,6 @@ internal class ComposeArkUIViewContainer(
         // 12800003).
         onWindowStageEventDisposable =
             windowStageManager.onWindowStageEvent { event ->
-                when (event) {
-                    androidx.compose.ui.arkui.window.WindowStageEvent.HIDDEN ->
-                        androidx.compose.ui.platform.notifyPurgeableAppBackground?.invoke(true)
-                    androidx.compose.ui.arkui.window.WindowStageEvent.SHOWN,
-                    androidx.compose.ui.arkui.window.WindowStageEvent.ACTIVE ->
-                        androidx.compose.ui.platform.notifyPurgeableAppBackground?.invoke(false)
-                    else -> {}
-                }
                 if (event == androidx.compose.ui.arkui.window.WindowStageEvent.ACTIVE) {
                     androidx.compose.ui.platform.textinput.OhosImeGeometryReconciler
                         .onDisplayGeometryChanged("windowStage:ACTIVE")
@@ -623,8 +615,7 @@ internal class ComposeArkUIViewContainer(
         if (densityChanged || fontWeightScaleChanged || localeChanged) {
             val skiaOwnsResolver = skiaOwnsFontFamilyResolver()
             if (skiaOwnsResolver) {
-                // Weight already bumped epoch via OhosFontWeightScaleBridge; density/locale need
-                // one.
+                // Weight already bumped epoch via OhosFontWeightScaleBridge; density/locale need one.
                 // ProvideSkiaCompositionLocals recreates the shared resolver (coalesced).
                 if (densityChanged || localeChanged) {
                     OhosSkiaDirectContextRegistry.sessionFor(id).bumpTextLayoutRefreshEpoch()
@@ -683,8 +674,8 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is
-     * inactive. chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
+     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is inactive.
+     * chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
      * [onConfigurationUpdate] so [DensityManager]'s cache and [fontWeightScaleState] stay stale.
      */
     private fun resyncFontWeightScaleAfterForegroundIfStale() {

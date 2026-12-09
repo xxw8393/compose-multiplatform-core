@@ -1,62 +1,41 @@
 /*
- * Copyright 2026 Huawei Device Co., Ltd.
- * Use of this source code is governed by the Apache 2.0 license that can be found in the license/LICENSE.txt file.
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
  */
-
 package androidx.compose.ui.platform
 
-import androidx.compose.ui.InternalComposeUiApi
-import androidx.compose.ui.graphics.layer.PurgeableRenderNodeHooks
-import androidx.compose.ui.node.purgeableVisibilityEnabled
-import androidx.compose.ui.node.tracePurgeableVisibilityPass
-import org.jetbrains.skiko.beginPurgeablePagePinPass
-import org.jetbrains.skiko.endPurgeablePagePinPass
-import org.jetbrains.skiko.flushPurgeablePagePinPass
-import org.jetbrains.skiko.node.notifyAppBackground
+import androidx.compose.ui.graphics.asSkiaImageOrNull
+import androidx.compose.ui.res.OhosPurgeableImageBackend
+import androidx.compose.ui.res.OhosPurgeableImageMemory
+import org.jetbrains.skia.impl.SkikoOverlayExports
+import org.jetbrains.skia.pinPurgeableMemory
+import org.jetbrains.skia.unpinPurgeableMemory
 
-private var pinFlushObserver: ((Long) -> Unit)? = null
-
-/**
- * Installed with the Fusion backend. Native pin calls run synchronously during the cascade; this
- * hook aggregates successful calls into one page_pin_done log. A later vsync flushes the
- * accumulated batch; additional cascades before that flush can contribute to the same batch.
- */
-@OptIn(InternalComposeUiApi::class)
 internal fun installPurgeableSupport() {
-    PurgeableRenderNodeHooks.updateDebugInfo = { node, visible, componentType ->
-        node.visible = visible
-        if (componentType >= 0) {
-            node.componentType = componentType
-        }
-    }
-    notifyPurgeableAppBackground = ::notifyAppBackground
-    purgeableVisibilityEnabled = true
-    tracePurgeableVisibilityPass = { block ->
-        beginPurgeablePagePinPass()
-        try {
-            block()
-        } finally {
-            if (endPurgeablePagePinPass()) {
-                schedulePurgeablePagePinFlush()
-            }
-        }
-    }
-}
-
-private fun schedulePurgeablePagePinFlush() {
-    if (pinFlushObserver != null) {
-        return
-    }
-    val observer: (Long) -> Unit = { _ ->
-        val current = pinFlushObserver
-        if (current != null) {
-            ChoreographerManager.removeVsyncObserver(current)
-        }
-        pinFlushObserver = null
-        if (!flushPurgeablePagePinPass()) {
-            schedulePurgeablePagePinFlush()
-        }
-    }
-    pinFlushObserver = observer
-    ChoreographerManager.addVsyncObserver(observer)
+    OhosPurgeableImageMemory.backend =
+        OhosPurgeableImageBackend(
+            identity = {
+                val image = it.asSkiaImageOrNull()
+                if (isFusionRenderer() && image != null && !image.isClosed) {
+                    SkikoOverlayExports.ptrOf(image)
+                } else {
+                    null
+                }
+            },
+            pin = { it.asSkiaImageOrNull()?.pinPurgeableMemory() ?: true },
+            unpin = { it.asSkiaImageOrNull()?.unpinPurgeableMemory() ?: true },
+            hasExclusiveNativeReference = {
+                it.asSkiaImageOrNull()?.let { image -> !image.isClosed && image.refCount == 1 } ?: false
+            },
+        )
 }

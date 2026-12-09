@@ -58,8 +58,7 @@ import org.jetbrains.skia.Rect as SkRect
 import org.jetbrains.skia.Surface
 import org.jetbrains.skiko.node.RenderNode
 
-actual class GraphicsLayer
-internal constructor(
+actual class GraphicsLayer internal constructor(
     renderNode: RenderNode,
     private val layerSnapshotCache: LayerSnapshotCache? = null,
 ) {
@@ -70,10 +69,7 @@ internal constructor(
     private val effectiveLayerSnapshotCache: LayerSnapshotCache?
         get() = layerSnapshotCache ?: LayerSnapshotCacheHolder.cache
 
-    /**
-     * Cached snapshot entry when [compositingStrategy] is Offscreen and cache is used; cleared on
-     * [record].
-     */
+    /** Cached snapshot entry when [compositingStrategy] is Offscreen and cache is used; cleared on [record]. */
     private var cachedEntry: LayerSnapshotCacheEntry? = null
 
     private var cachedEntryCache: LayerSnapshotCache? = null
@@ -110,13 +106,12 @@ internal constructor(
             if (field != value) {
                 invalidateCachedSnapshot()
                 field = value
-                renderNode?.bounds =
-                    SkRect.makeXYWH(
-                        value.x.toFloat(),
-                        value.y.toFloat(),
-                        size.width.toFloat(),
-                        size.height.toFloat(),
-                    )
+                renderNode?.bounds = SkRect.makeXYWH(
+                    value.x.toFloat(),
+                    value.y.toFloat(),
+                    size.width.toFloat(),
+                    size.height.toFloat()
+                )
             }
         }
 
@@ -125,13 +120,12 @@ internal constructor(
             if (field != value) {
                 invalidateCachedSnapshot()
                 field = value
-                renderNode?.bounds =
-                    SkRect.makeXYWH(
-                        topLeft.x.toFloat(),
-                        topLeft.y.toFloat(),
-                        value.width.toFloat(),
-                        value.height.toFloat(),
-                    )
+                renderNode?.bounds = SkRect.makeXYWH(
+                    topLeft.x.toFloat(),
+                    topLeft.y.toFloat(),
+                    value.width.toFloat(),
+                    value.height.toFloat()
+                )
                 if (roundRectOutlineSize.isUnspecified) {
                     outlineDirty = true
                     configureOutlineAndClip()
@@ -157,29 +151,6 @@ internal constructor(
                 updateLayerProperties()
             }
         }
-
-    // region Ohos
-    actual var visible: Boolean = true
-        set(value) {
-            if (field != value) {
-                field = value
-                renderNode?.applyDebugInfo(value, componentType)
-            }
-        }
-
-    // -1 is the "not yet reported" sentinel shared with the upper framework
-    // (see NodeComponentType in androidx.compose.ui.graphics of :compose:ui:ui).
-    actual var componentType: Int = -1
-        set(value) {
-            if (field != value) {
-                field = value
-                if (value >= 0) {
-                    renderNode?.applyDebugInfo(visible, value)
-                }
-            }
-        }
-
-    // endregion
 
     actual var scaleX: Float = 1f
         set(value) {
@@ -207,7 +178,6 @@ internal constructor(
                 renderNode?.translationX = value
             }
         }
-
     actual var translationY: Float = 0f
         set(value) {
             if (field != value) {
@@ -274,20 +244,19 @@ internal constructor(
                 Outline.Generic(tmpPath).also { internalOutline = it }
             } else {
                 resolveOutlinePosition { outlineTopLeft, outlineSize ->
-                        val left = outlineTopLeft.x
-                        val top = outlineTopLeft.y
-                        val right = left + outlineSize.width
-                        val bottom = top + outlineSize.height
-                        val cornerRadius = this.roundRectCornerRadius
-                        if (cornerRadius > 0f) {
-                            Outline.Rounded(
-                                RoundRect(left, top, right, bottom, CornerRadius(cornerRadius))
-                            )
-                        } else {
-                            Outline.Rectangle(Rect(left, top, right, bottom))
-                        }
+                    val left = outlineTopLeft.x
+                    val top = outlineTopLeft.y
+                    val right = left + outlineSize.width
+                    val bottom = top + outlineSize.height
+                    val cornerRadius = this.roundRectCornerRadius
+                    if (cornerRadius > 0f) {
+                        Outline.Rounded(
+                            RoundRect(left, top, right, bottom, CornerRadius(cornerRadius))
+                        )
+                    } else {
+                        Outline.Rectangle(Rect(left, top, right, bottom))
                     }
-                    .also { internalOutline = it }
+                }.also { internalOutline = it }
             }
         }
 
@@ -308,11 +277,10 @@ internal constructor(
     }
 
     actual fun setRoundRectOutline(topLeft: Offset, size: Size, cornerRadius: Float) {
-        if (
-            this.roundRectOutlineTopLeft != topLeft ||
-                this.roundRectOutlineSize != size ||
-                this.roundRectCornerRadius != cornerRadius ||
-                this.outlinePath != null
+        if (this.roundRectOutlineTopLeft != topLeft ||
+            this.roundRectOutlineSize != size ||
+            this.roundRectCornerRadius != cornerRadius ||
+            this.outlinePath != null
         ) {
             resetOutlineParams()
             this.roundRectOutlineTopLeft = topLeft
@@ -388,24 +356,23 @@ internal constructor(
         density: Density,
         layoutDirection: LayoutDirection,
         size: IntSize,
-        block: DrawScope.() -> Unit,
+        block: DrawScope.() -> Unit
     ) {
         invalidateCachedSnapshot()
         this.size = size
         recordWithTracking { canvas ->
-            canvas.alphaMultiplier =
-                if (compositingStrategy == CompositingStrategy.ModulateAlpha) {
-                    this@GraphicsLayer.alpha
-                } else {
-                    1.0f
-                }
+            canvas.alphaMultiplier = if (compositingStrategy == CompositingStrategy.ModulateAlpha) {
+                this@GraphicsLayer.alpha
+            } else {
+                1.0f
+            }
             pictureDrawScope.draw(
                 density = density,
                 layoutDirection = layoutDirection,
                 canvas = canvas,
                 size = size.toSize(),
                 graphicsLayer = this,
-                block = block,
+                block = block
             )
         }
     }
@@ -417,10 +384,8 @@ internal constructor(
             val composeCanvas = recordingCanvas.asComposeCanvas() as SkiaBackedCanvas
             hasChildLayers = false
             childDependenciesTracker.withTracking(
-                onDependencyRemoved = { it.onRemovedFromParentLayer() }
-            ) {
-                block(composeCanvas)
-            }
+                onDependencyRemoved = { it.onRemovedFromParentLayer() },
+            ) { block(composeCanvas) }
         } finally {
             renderNode.endRecording()
         }
@@ -586,34 +551,31 @@ internal constructor(
         } else {
             renderNode.clip = clip
             when (val tmpOutline = outline) {
-                is Outline.Rectangle ->
-                    renderNode.setClipRect(
-                        tmpOutline.rect.left,
-                        tmpOutline.rect.top,
-                        tmpOutline.rect.right,
-                        tmpOutline.rect.bottom,
-                        antiAlias = true,
-                    )
-                is Outline.Rounded ->
-                    renderNode.setClipRRect(
-                        tmpOutline.roundRect.left,
-                        tmpOutline.roundRect.top,
-                        tmpOutline.roundRect.right,
-                        tmpOutline.roundRect.bottom,
-                        floatArrayOf(
-                            tmpOutline.roundRect.topLeftCornerRadius.x,
-                            tmpOutline.roundRect.topLeftCornerRadius.y,
-                            tmpOutline.roundRect.topRightCornerRadius.x,
-                            tmpOutline.roundRect.topRightCornerRadius.y,
-                            tmpOutline.roundRect.bottomRightCornerRadius.x,
-                            tmpOutline.roundRect.bottomRightCornerRadius.y,
-                            tmpOutline.roundRect.bottomLeftCornerRadius.x,
-                            tmpOutline.roundRect.bottomLeftCornerRadius.y,
-                        ),
-                        antiAlias = true,
-                    )
-                is Outline.Generic ->
-                    renderNode.setClipPath(tmpOutline.path.materializeSkiaPath(), antiAlias = true)
+                is Outline.Rectangle -> renderNode.setClipRect(
+                    tmpOutline.rect.left,
+                    tmpOutline.rect.top,
+                    tmpOutline.rect.right,
+                    tmpOutline.rect.bottom,
+                    antiAlias = true
+                )
+                is Outline.Rounded -> renderNode.setClipRRect(
+                    tmpOutline.roundRect.left,
+                    tmpOutline.roundRect.top,
+                    tmpOutline.roundRect.right,
+                    tmpOutline.roundRect.bottom,
+                    floatArrayOf(
+                        tmpOutline.roundRect.topLeftCornerRadius.x,
+                        tmpOutline.roundRect.topLeftCornerRadius.y,
+                        tmpOutline.roundRect.topRightCornerRadius.x,
+                        tmpOutline.roundRect.topRightCornerRadius.y,
+                        tmpOutline.roundRect.bottomRightCornerRadius.x,
+                        tmpOutline.roundRect.bottomRightCornerRadius.y,
+                        tmpOutline.roundRect.bottomLeftCornerRadius.x,
+                        tmpOutline.roundRect.bottomLeftCornerRadius.y
+                    ),
+                    antiAlias = true
+                )
+                is Outline.Generic -> renderNode.setClipPath(tmpOutline.path.materializeSkiaPath(), antiAlias = true)
             }
         }
         outlineDirty = false
@@ -647,10 +609,6 @@ internal constructor(
         topLeft = IntOffset.Zero
         pivotOffset = Offset.Unspecified
         alpha = 1f
-        // region Ohos
-        visible = true
-        componentType = -1
-        // endregion
         scaleX = 1f
         scaleY = 1f
         translationX = 0f
@@ -684,8 +642,7 @@ internal constructor(
 
     private fun discardContentIfReleasedAndHaveNoParentLayerUsages() {
         if (isReleased && parentLayerUsages == 0) {
-            // discarding means we don't draw children layer anymore and need to remove
-            // dependencies:
+            // discarding means we don't draw children layer anymore and need to remove dependencies:
             childDependenciesTracker.removeDependencies { it.onRemovedFromParentLayer() }
 
             renderNode?.close()
@@ -697,25 +654,23 @@ internal constructor(
         ImageBitmap(size.width, size.height).apply { draw(Canvas(this), null) }
 
     private fun updateLayerProperties() {
-        val paint =
-            if (requiresLayer()) {
-                SkPaint().also {
-                    it.setAlphaf(alpha)
-                    it.imageFilter = renderEffect?.skiaImageFilter
-                    it.colorFilter = colorFilter?.asSkiaColorFilter()
-                    it.blendMode = blendMode.toSkia()
-                }
-            } else {
-                null
+        val paint = if (requiresLayer()) {
+            SkPaint().also {
+                it.setAlphaf(alpha)
+                it.imageFilter = renderEffect?.skiaImageFilter
+                it.colorFilter = colorFilter?.asSkiaColorFilter()
+                it.blendMode = blendMode.toSkia()
             }
+        } else {
+            null
+        }
         cachedLayerPaint = paint
         // When outsets are present, we manage the offscreen layer manually in draw() using an
         // expanded saveLayer bounds, so the renderNode must not create its own inner layer.
         renderNode?.layerPaint = if (hasOutsets()) null else paint
     }
 
-    private fun hasOutsets() =
-        outsetLeft > 0 || outsetTop > 0 || outsetRight > 0 || outsetBottom > 0
+    private fun hasOutsets() = outsetLeft > 0 || outsetTop > 0 || outsetRight > 0 || outsetBottom > 0
 
     private fun requiresLayer(): Boolean {
         val alphaNeedsLayer = alpha < 1f && compositingStrategy != CompositingStrategy.ModulateAlpha
@@ -723,10 +678,7 @@ internal constructor(
         val hasBlendMode = blendMode != BlendMode.SrcOver
         val hasRenderEffect = renderEffect != null
         val offscreenBufferRequested = compositingStrategy == CompositingStrategy.Offscreen
-        return alphaNeedsLayer ||
-            hasColorFilter ||
-            hasBlendMode ||
-            hasRenderEffect ||
+        return alphaNeedsLayer || hasColorFilter || hasBlendMode || hasRenderEffect ||
             offscreenBufferRequested
     }
 
@@ -734,14 +686,12 @@ internal constructor(
         @IntRange(from = 0) left: Int,
         @IntRange(from = 0) top: Int,
         @IntRange(from = 0) right: Int,
-        @IntRange(from = 0) bottom: Int,
+        @IntRange(from = 0) bottom: Int
     ) {
         requirePrecondition(left >= 0 && top >= 0 && right >= 0 && bottom >= 0) {
             "Outsets cannot be negative! Left: $left, Top: $top, Right: $right, Bottom: $bottom"
         }
-        if (
-            left != outsetLeft || top != outsetTop || right != outsetRight || bottom != outsetBottom
-        ) {
+        if (left != outsetLeft || top != outsetTop || right != outsetRight || bottom != outsetBottom) {
             invalidateCachedSnapshot()
             outsetLeft = left
             outsetTop = top

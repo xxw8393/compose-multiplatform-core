@@ -481,9 +481,6 @@ abstract interface androidx.compose.ui.graphics/GraphicsLayerScope : androidx.co
     open var colorFilter // androidx.compose.ui.graphics/GraphicsLayerScope.colorFilter|{}colorFilter[0]
         open fun <get-colorFilter>(): androidx.compose.ui.graphics/ColorFilter? // androidx.compose.ui.graphics/GraphicsLayerScope.colorFilter.<get-colorFilter>|<get-colorFilter>(){}[0]
         open fun <set-colorFilter>(androidx.compose.ui.graphics/ColorFilter?) // androidx.compose.ui.graphics/GraphicsLayerScope.colorFilter.<set-colorFilter>|<set-colorFilter>(androidx.compose.ui.graphics.ColorFilter?){}[0]
-    open var componentType // androidx.compose.ui.graphics/GraphicsLayerScope.componentType|{}componentType[0]
-        open fun <get-componentType>(): kotlin/Int // androidx.compose.ui.graphics/GraphicsLayerScope.componentType.<get-componentType>|<get-componentType>(){}[0]
-        open fun <set-componentType>(kotlin/Int) // androidx.compose.ui.graphics/GraphicsLayerScope.componentType.<set-componentType>|<set-componentType>(kotlin.Int){}[0]
     open var compositingStrategy // androidx.compose.ui.graphics/GraphicsLayerScope.compositingStrategy|{}compositingStrategy[0]
         open fun <get-compositingStrategy>(): androidx.compose.ui.graphics/CompositingStrategy // androidx.compose.ui.graphics/GraphicsLayerScope.compositingStrategy.<get-compositingStrategy>|<get-compositingStrategy>(){}[0]
         open fun <set-compositingStrategy>(androidx.compose.ui.graphics/CompositingStrategy) // androidx.compose.ui.graphics/GraphicsLayerScope.compositingStrategy.<set-compositingStrategy>|<set-compositingStrategy>(androidx.compose.ui.graphics.CompositingStrategy){}[0]
@@ -496,9 +493,6 @@ abstract interface androidx.compose.ui.graphics/GraphicsLayerScope : androidx.co
     open var spotShadowColor // androidx.compose.ui.graphics/GraphicsLayerScope.spotShadowColor|{}spotShadowColor[0]
         open fun <get-spotShadowColor>(): androidx.compose.ui.graphics/Color // androidx.compose.ui.graphics/GraphicsLayerScope.spotShadowColor.<get-spotShadowColor>|<get-spotShadowColor>(){}[0]
         open fun <set-spotShadowColor>(androidx.compose.ui.graphics/Color) // androidx.compose.ui.graphics/GraphicsLayerScope.spotShadowColor.<set-spotShadowColor>|<set-spotShadowColor>(androidx.compose.ui.graphics.Color){}[0]
-    open var visible // androidx.compose.ui.graphics/GraphicsLayerScope.visible|{}visible[0]
-        open fun <get-visible>(): kotlin/Boolean // androidx.compose.ui.graphics/GraphicsLayerScope.visible.<get-visible>|<get-visible>(){}[0]
-        open fun <set-visible>(kotlin/Boolean) // androidx.compose.ui.graphics/GraphicsLayerScope.visible.<set-visible>|<set-visible>(kotlin.Boolean){}[0]
 }
 
 abstract interface androidx.compose.ui.hapticfeedback/HapticFeedback { // androidx.compose.ui.hapticfeedback/HapticFeedback|null[0]
@@ -831,10 +825,6 @@ abstract interface androidx.compose.ui.layout/RemeasurementModifier : androidx.c
     abstract fun onRemeasurementAvailable(androidx.compose.ui.layout/Remeasurement) // androidx.compose.ui.layout/RemeasurementModifier.onRemeasurementAvailable|onRemeasurementAvailable(androidx.compose.ui.layout.Remeasurement){}[0]
 }
 
-abstract interface androidx.compose.ui.layout/ReusePoolVisibilityPolicy { // androidx.compose.ui.layout/ReusePoolVisibilityPolicy|null[0]
-    abstract fun slotsToForceInvisible(kotlin.collections/List<kotlin/Any?>, kotlin.collections/List<kotlin/Any?>): kotlin.collections/Set<kotlin/Any?> // androidx.compose.ui.layout/ReusePoolVisibilityPolicy.slotsToForceInvisible|slotsToForceInvisible(kotlin.collections.List<kotlin.Any?>;kotlin.collections.List<kotlin.Any?>){}[0]
-}
-
 abstract interface androidx.compose.ui.layout/RulerScope : androidx.compose.ui.unit/Density { // androidx.compose.ui.layout/RulerScope|null[0]
     abstract val coordinates // androidx.compose.ui.layout/RulerScope.coordinates|{}coordinates[0]
         abstract fun <get-coordinates>(): androidx.compose.ui.layout/LayoutCoordinates // androidx.compose.ui.layout/RulerScope.coordinates.<get-coordinates>|<get-coordinates>(){}[0]
@@ -957,9 +947,6 @@ abstract interface androidx.compose.ui.node/DelegatableNode { // androidx.compos
 }
 
 abstract interface androidx.compose.ui.node/DrawModifierNode : androidx.compose.ui.node/DelegatableNode { // androidx.compose.ui.node/DrawModifierNode|null[0]
-    open val componentTypeHint // androidx.compose.ui.node/DrawModifierNode.componentTypeHint|{}componentTypeHint[0]
-        open fun <get-componentTypeHint>(): kotlin/Int // androidx.compose.ui.node/DrawModifierNode.componentTypeHint.<get-componentTypeHint>|<get-componentTypeHint>(){}[0]
-
     abstract fun (androidx.compose.ui.graphics.drawscope/ContentDrawScope).draw() // androidx.compose.ui.node/DrawModifierNode.draw|draw@androidx.compose.ui.graphics.drawscope.ContentDrawScope(){}[0]
     open fun onMeasureResultChanged() // androidx.compose.ui.node/DrawModifierNode.onMeasureResultChanged|onMeasureResultChanged(){}[0]
 }

@@ -209,20 +209,6 @@ actual class GraphicsLayer internal constructor(internal val impl: GraphicsLayer
             }
         }
 
-    // region Ohos
-    /**
-     * Framework-internal auto-detected visibility of this layer. Only consumed by the Ohos
-     * unified-rendering backend; on Android it is a plain field.
-     */
-    actual var visible: Boolean = true
-
-    /**
-     * Framework-internal component type of the node backing this layer (-1 = not yet reported).
-     * Only consumed by the Ohos unified-rendering backend; on Android it is a plain field.
-     */
-    actual var componentType: Int = -1
-    // endregion
-
     /**
      * BlendMode to use when drawing this layer to the destination in [drawLayer]. The default is
      * [BlendMode.SrcOver]. Any value other than [BlendMode.SrcOver] will force this [GraphicsLayer]

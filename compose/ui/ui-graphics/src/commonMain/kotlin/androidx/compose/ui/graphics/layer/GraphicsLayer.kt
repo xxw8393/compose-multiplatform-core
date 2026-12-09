@@ -130,21 +130,6 @@ expect class GraphicsLayer {
      */
     var alpha: Float
 
-    // region Ohos
-    /**
-     * Framework-internal visibility: attached, placed, intersecting the root viewport, with
-     * positive layer alpha and no forced-invisible flag or explicitly hidden ancestor. The Ohos
-     * unified-rendering backend forwards it to OHRender. Not intended for application code.
-     */
-    var visible: Boolean
-
-    /**
-     * Framework-internal component type of the node backing this layer (see NodeComponentType),
-     * forwarded to the system side together with [visible]. -1 means "not yet reported".
-     */
-    var componentType: Int
-    // endregion
-
     /**
      * The horizontal scale of the drawn area. Default value is `1`.
      *

@@ -36,7 +36,6 @@ import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.DefaultCameraDistance
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.Matrix
-import androidx.compose.ui.graphics.NodeComponentType
 import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.ReusableGraphicsLayerScope
@@ -58,10 +57,7 @@ import androidx.compose.ui.layout.Placeable
 import androidx.compose.ui.layout.findRootCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.positionOnScreen
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.SemanticsNode
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.semantics.isImportantForAccessibility
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
@@ -161,212 +157,10 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
 
     private var lastLayerAlpha: Float = 0.8f
 
-    // region Ohos
-    // Framework auto-detected visibility / component type of the node backing this layer.
-    // Forwarded to OHRender for image pin/unpin decisions and NodeOp::DEBUG_INFO. The C backend
-    // uses the optional system debug-info API when available; otherwise the info is logged.
-    private var lastLayerVisible: Boolean = true
-    private var lastComponentType: Int = NodeComponentType.Unset
-
-    // Set on reuse-slot content roots selected by SubcomposeLayout's visibility policy. The
-    // current LazyLayout policy hides all ordinary retained slots when an active window resolves.
-    // Checked on this coordinator and its ancestors, so a hidden outer slot also hides nested
-    // lazy content. Clearing the flag still leaves placement, viewport and alpha checks in effect.
-    internal var reusePoolForcedInvisible = false
-        set(value) {
-            if (field != value) {
-                field = value
-                updateAutoVisibility()
-            }
-        }
-
-    // endregion
-
     fun isTransparent(): Boolean {
-        if (
-            layer != null &&
-                (lastLayerAlpha <= 0f || (purgeableVisibilityEnabled && !lastLayerVisible))
-        )
-            return true
+        if (layer != null && lastLayerAlpha <= 0f) return true
         return this.wrappedBy?.isTransparent() ?: return false
     }
-
-    // region Ohos
-    /**
-     * Framework visibility for every component type: attached, placed, intersecting the root
-     * viewport, own layer alpha > 0, and no forced-invisible flag or explicitly hidden ancestor.
-     * Reuse-pool policy flags and fully transparent ancestor layers hide their whole subtrees.
-     * Viewport membership is approximate; see [isWithinRootViewport].
-     */
-    private fun isEffectivelyVisible(): Boolean {
-        // region Ohos(viewport visibility)
-        if (!isAttached) return false
-        // An outer reuse pool's flag dominates any nested pool that clears its own flag.
-        if (reusePoolForcedInvisible) return false
-        if (lastLayerAlpha <= 0f) return false
-        // Placement may not be committed during the first evaluation; draw() rechecks it.
-        if (!layoutNode.isPlaced) return false
-        if (!isWithinRootViewport()) return false
-        return !anyAncestorObscuring()
-        // endregion
-    }
-
-    /**
-     * Approximates intersection with the root viewport by summing positions along [wrappedBy].
-     * Layer transforms and ancestor clipping are not included. The root coordinator's size is used
-     * as the window content bounds; a zero-sized root skips only this geometry check.
-     */
-    private fun isWithinRootViewport(): Boolean {
-        var x = position.x
-        var y = position.y
-        var c = wrappedBy
-        while (c != null) {
-            x += c.position.x
-            y += c.position.y
-            c = c.wrappedBy
-        }
-        var rootNode = layoutNode
-        while (rootNode.parent != null) {
-            rootNode = rootNode.parent!!
-        }
-        val rootCoordinator = rootNode.outerCoordinator
-        val rootWidth = rootCoordinator.width
-        val rootHeight = rootCoordinator.height
-        if (rootWidth <= 0 || rootHeight <= 0) return true
-        return !(x + width <= 0f ||
-            x >= rootWidth.toFloat() ||
-            y + height <= 0f ||
-            y >= rootHeight.toFloat())
-    }
-
-    // endregion
-
-    /**
-     * Image-only component type inference. An [androidx.compose.foundation.Image] is identified by
-     * [Role.Image], or by [androidx.compose.ui.draw.PainterNode]'s draw hint when the image is
-     * decorative and carries no semantics. Every other component stays [NodeComponentType.Unknown].
-     */
-    private fun getLayerComponentType(): Int {
-        if (!purgeableVisibilityEnabled) return NodeComponentType.Unset
-        if (!isAttached || layoutNode.isDeactivated) return lastComponentType
-        if (hasImageDrawHint()) return NodeComponentType.Image
-        val ownRole =
-            Snapshot.withoutReadObservation {
-                layoutNode.semanticsConfiguration?.getOrNull(SemanticsProperties.Role)
-            }
-        if (ownRole == Role.Image) return NodeComponentType.Image
-        val childRole =
-            Snapshot.withoutReadObservation {
-                layoutNode.children
-                    .firstOrNull()
-                    ?.semanticsConfiguration
-                    ?.getOrNull(SemanticsProperties.Role)
-            }
-        if (childRole == Role.Image) return NodeComponentType.Image
-        return NodeComponentType.Unknown
-    }
-
-    // PainterNode overrides componentTypeHint to Image. Manual full-chain walk instead of
-    // visitNodes(Nodes.Draw): the kindSet aggregate short-circuit in visitNodes can skip this
-    // coordinator's chain segment depending on which coordinator the caller is (e.g. the outer
-    // coordinator of an Image whose paint node sits late in the chain).
-    private fun hasImageDrawHint(): Boolean {
-        var node = headNode(true)
-        while (node != null) {
-            if (node is DrawModifierNode && node.componentTypeHint == NodeComponentType.Image) {
-                return true
-            }
-            node = node.child
-        }
-        return false
-    }
-
-    /**
-     * Re-evaluates the framework auto visibility (and reports it to the layer) outside of
-     * [updateLayerParameters], e.g. when the node's position changed (scroll) or while it is
-     * deactivated/not placed and still being drawn.
-     */
-    private fun updateAutoVisibility() {
-        if (!purgeableVisibilityEnabled) return
-        val visible = isEffectivelyVisible()
-        if (visible != lastLayerVisible) {
-            lastLayerVisible = visible
-            layer?.updateAutoVisibility(visible, lastComponentType)
-        }
-    }
-
-    // region Ohos
-    /**
-     * Checks ancestor forced-invisible flags and fully transparent layers. Partial alpha keeps
-     * content visible. Ancestor auto visibility is deliberately not inherited: each descendant
-     * checks its own viewport intersection, which can differ from its parent's bounds and must
-     * recover when a moving ancestor brings the subtree back on screen.
-     */
-    private fun anyAncestorObscuring(): Boolean {
-        // The wrappedBy chain spans LayoutNodes (a child's outer coordinator links to the
-        // parent's inner coordinator), so this single walk reaches every ancestor coordinator.
-        var c = wrappedBy
-        while (c != null) {
-            if (c.reusePoolForcedInvisible) return true
-            if (c.layer != null && c.lastLayerAlpha <= 0f) return true
-            c = c.wrappedBy
-        }
-        // Redundant safety net via the LayoutNode parent chain: guards against any code path
-        // where the wrappedBy cross links are inconsistent.
-        var ancestor = layoutNode.parent
-        while (ancestor != null) {
-            var found = false
-            ancestor.forEachCoordinatorIncludingInner {
-                if (
-                    !found &&
-                        (it.reusePoolForcedInvisible ||
-                            (it.layer != null && it.lastLayerAlpha <= 0f))
-                ) {
-                    found = true
-                }
-            }
-            if (found) return true
-            ancestor = ancestor.parent
-        }
-        return false
-    }
-
-    /**
-     * Re-evaluates every layer in this LayoutNode's subtree after position changes, a layer alpha
-     * crossing zero, or a reuse-pool flag change. Descendant local positions and parameters may
-     * stay unchanged, and cached or deactivated content may not draw again, so those layers need
-     * this explicit cascade to update their viewport visibility.
-     */
-    internal fun cascadeVisibilityReevalSubtree() {
-        if (!purgeableVisibilityEnabled) return
-        // File-level, not per coordinator: the walk recurses through child instances.
-        // Only the outermost call brackets the native pin batch.
-        val trace = tracePurgeableVisibilityPass
-        if (trace == null || purgeableVisibilityPassActive) {
-            reevalVisibilitySubtree()
-            return
-        }
-        purgeableVisibilityPassActive = true
-        try {
-            trace { reevalVisibilitySubtree() }
-        } finally {
-            purgeableVisibilityPassActive = false
-        }
-    }
-
-    private fun reevalVisibilitySubtree() {
-        var c: NodeCoordinator? = layoutNode.outerCoordinator
-        while (c != null) {
-            if (c.layer != null) {
-                c.updateAutoVisibility()
-            }
-            c = c.wrapped
-        }
-        layoutNode.forEachChild { child -> child.outerCoordinator.cascadeVisibilityReevalSubtree() }
-    }
-
-    // endregion
-    // endregion
 
     override val alignmentLinesOwner: AlignmentLinesOwner
         get() = layoutNode.layoutDelegate.alignmentLinesOwner
@@ -661,12 +455,6 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
         if (this.position != position) {
             layoutNode.requireOwner().voteFrameRate(FrameRateCategory.High.value)
             this.position = position
-            // region Ohos
-            // A moving ancestor changes descendant window positions even when their local
-            // positions stay unchanged. Recheck the whole subtree, including when this
-            // coordinator has no layer of its own.
-            cascadeVisibilityReevalSubtree()
-            // endregion
             val layer = layer
             if (layer != null) {
                 updateLayerPosition(layer)
@@ -712,32 +500,26 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     /** Draws the content of the LayoutNode */
     fun draw(canvas: Canvas, graphicsLayer: GraphicsLayer?) {
         val layer = layer
-        // region Ohos
+        //region Ohos
         val drawPhase = layoutNode.owner?.drawPhase
-        // Recheck every layer reached by a recorded draw, including a newly placed layer whose
-        // first evaluation ran before isPlaced was committed. Reuse-pool and ancestor changes
-        // also have explicit cascades because cached or deactivated content may not draw again.
+        //endregion
         if (layer != null) {
-            updateAutoVisibility()
-        }
-        // endregion
-        if (layer != null) {
-            // region Ohos
+            //region Ohos
             val claimedTopLayer = drawPhase?.beginLayerDraw(layer) ?: false
-            // endregion
+            //endregion
             layer.drawLayer(canvas, graphicsLayer)
-            // region Ohos
+            //region Ohos
             drawPhase?.endLayerDraw(layer, claimedTopLayer)
-            // endregion
+            //endregion
         } else {
-            // region Ohos
+            //region Ohos
             // Recording pass: before the top layer is found, recurse into draw modifiers without
             // writing the outer canvas.
             if (drawPhase?.shouldRecurseWithoutTranslate() == true) {
                 drawContainedDrawModifiers(canvas, graphicsLayer)
                 return
             }
-            // endregion
+            //endregion
             val x = position.x.toFloat()
             val y = position.y.toFloat()
             canvas.translate(x, y)
@@ -745,7 +527,6 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             canvas.translate(-x, -y)
         }
     }
-
     // endregion
 
     private fun drawContainedDrawModifiers(canvas: Canvas, graphicsLayer: GraphicsLayer?) {
@@ -889,31 +670,6 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
                 }
                 wasLayerBlockInvoked = true
             }
-            // region Ohos
-            // Framework auto-detected visibility + component type (debug info for the system
-            // side). Must be set after the layerBlock so it is not overwritten by user code.
-            // Update lastLayerAlpha first so the alpha=0 check uses this frame's value.
-            if (purgeableVisibilityEnabled) {
-                val prevLayerAlpha = lastLayerAlpha
-                lastLayerAlpha = graphicsLayerScope.alpha
-                // Report component metadata alongside visibility. All component types use the
-                // same viewport policy in isEffectivelyVisible().
-                val componentType = getLayerComponentType()
-                if (componentType != NodeComponentType.Unset) {
-                    graphicsLayerScope.componentType = componentType
-                    lastComponentType = componentType
-                }
-                val autoVisible = isEffectivelyVisible()
-                graphicsLayerScope.visible = autoVisible
-                lastLayerVisible = autoVisible
-                // A fully transparent ancestor hides every descendant layer. Its children may
-                // keep cached recordings, so cascade when the alpha crosses zero in either
-                // direction.
-                if ((prevLayerAlpha > 0f) != (lastLayerAlpha > 0f)) {
-                    cascadeVisibilityReevalSubtree()
-                }
-            }
-            // endregion
             val layerPositionalProperties =
                 layerPositionalProperties
                     ?: LayerPositionalProperties().also { layerPositionalProperties = it }
@@ -947,7 +703,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
 
     private val invalidateParentLayer: () -> Unit = {
         wrappedBy?.invalidateLayer()
-        // region Ohos
+        //region Ohos
         if (OhosParallelRenderConfiguration.isEnabled()) {
             val layer = layer
             if (!released && isAttached && layer != null) {
@@ -956,7 +712,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
                 }
             }
         }
-        // endregion
+        //endregion
     }
 
     /**
@@ -975,7 +731,6 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
                 wrappedBy
             }
         }
-
     // endregion
 
     var layer: OwnedLayer? = null
@@ -1577,13 +1332,7 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
     private fun updateLayerPosition(layer: OwnedLayer) {
         val parentLayerNode = this.parentLayerNode
         layer.move(position)
-        // region Ohos
-        // Position changed (e.g. scroll): re-evaluate the framework auto visibility so nodes
-        // scrolled out of the viewport report invisible to the system side.
-        updateAutoVisibility()
-        // endregion
     }
-
     // endregion
 
     /**
@@ -1619,19 +1368,6 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
      * from the [Owner].
      */
     fun onLayoutNodeDetach() {
-        // region Ohos(detach visibility)
-        // The node is being detached from the composition (e.g. its page was switched away
-        // with if/AnimatedContent/route switching and is being destroyed). Report the final
-        // invisible state BEFORE releaseLayer() tears down the carrier chain (layer ->
-        // skiko RenderNode -> picture) — after release there is nowhere to forward the debug
-        // info to. This is the audit trail for destructive page switches: the hilog
-        // "RenderNodeDebug" sequence shows the visible=0 pushes right before destruction.
-        val layer = this.layer
-        if (purgeableVisibilityEnabled && layer != null && lastLayerVisible) {
-            lastLayerVisible = false
-            layer.updateAutoVisibility(false, lastComponentType)
-        }
-        // endregion
         // we release the layer as the node might be moved to another owner
         releaseLayer()
         if (layoutNode.isPlaced) {
@@ -1959,7 +1695,6 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
         const val ExpectAttachedLayoutCoordinates =
             "LayoutCoordinate operations are only valid " + "when isAttached is true"
         const val UnmeasuredError = "Asking for measurement result of unmeasured layout modifier"
-
         private val onCommitAffectingLayerParams: (NodeCoordinator) -> Unit = { coordinator ->
             withComposeStackTrace(coordinator.layoutNode) {
                 if (coordinator.isValidOwnerScope) {
@@ -2119,14 +1854,6 @@ private class LayerPositionalProperties {
             transformOrigin == other.transformOrigin
     }
 }
-
-/** Enabled when the Fusion backend installs its visibility hooks; false on other backends. */
-internal var purgeableVisibilityEnabled: Boolean = false
-
-/** Optional wrapper for aggregating successful native pins during a visibility cascade. */
-internal var tracePurgeableVisibilityPass: ((() -> Unit) -> Unit)? = null
-
-private var purgeableVisibilityPassActive = false
 
 private fun DelegatableNode.nextUntil(type: NodeKind<*>, stopType: NodeKind<*>): Modifier.Node? {
     val child = node.child ?: return null

@@ -58,27 +58,6 @@ interface GraphicsLayerScope : Density {
     /*@setparam:FloatRange(from = 0.0, to = 1.0)*/
     var alpha: Float
 
-    /**
-     * Framework-internal (Ohos) auto-detected visibility of the layer. The framework sets this in
-     * [androidx.compose.ui.node.NodeCoordinator.updateLayerParameters] based on attachment,
-     * placement, viewport intersection, layer alpha and self/ancestor reuse-pool hiding flags. It
-     * is not part of the public graphicsLayer{ } API contract; business code should not set it.
-     *
-     * On the Ohos unified-rendering backend it is forwarded down to the system side as per-node
-     * debug info (see NodeComponentType).
-     */
-    var visible: Boolean
-        get() = true
-        @Suppress("UNUSED_PARAMETER") set(visible) {}
-
-    /**
-     * Framework-internal (Ohos) component type of the node backing this layer. Only
-     * [NodeComponentType.Image] is reported; other nodes stay unknown. -1 means "not yet reported".
-     */
-    var componentType: Int
-        get() = -1
-        @Suppress("UNUSED_PARAMETER") set(componentType) {}
-
     /** Horizontal pixel offset of the layer relative to its left bound. Default value is `0`. */
     var translationX: Float
 
@@ -308,10 +287,6 @@ internal object Fields {
     const val ColorFilter: Int = 0b1 shl 18
     const val BlendMode: Int = 0b1 shl 19
     const val Outsets: Int = 0b1 shl 20
-    // region Ohos
-    const val Visible: Int = 0b1 shl 21
-    const val ComponentType: Int = 0b1 shl 22
-    // endregion
 
     const val MatrixAffectingFields =
         ScaleX or
@@ -323,22 +298,6 @@ internal object Fields {
             RotationY or
             RotationZ or
             CameraDistance
-}
-
-/**
- * Component type of a node, used to pass per-node debug info (visibility + component type) to the
- * Ohos system side. Values must stay in sync with:
- * 1. NodeComponentType enum in OHRender (fusion-render OHRenderNode.h) — wire identifiers
- * 2. the component type identifiers passed to the optional OH_ArkUI_RenderNodeUtils_SetDebugInfo
- *    API
- *
- * Only Image is identified. Every other node stays [Unknown].
- */
-internal object NodeComponentType {
-    /** Not reported yet / could not be inferred. */
-    const val Unset = -1
-    const val Unknown = 0
-    const val Image = 1
 }
 
 internal class ReusableGraphicsLayerScope : GraphicsLayerScope {
@@ -367,25 +326,6 @@ internal class ReusableGraphicsLayerScope : GraphicsLayerScope {
                 field = value
             }
         }
-
-    // region Ohos
-    override var visible: Boolean = true
-        set(value) {
-            if (field != value) {
-                mutatedFields = mutatedFields or Fields.Visible
-                field = value
-            }
-        }
-
-    override var componentType: Int = NodeComponentType.Unset
-        set(value) {
-            if (field != value) {
-                mutatedFields = mutatedFields or Fields.ComponentType
-                field = value
-            }
-        }
-
-    // endregion
 
     override var translationX: Float = 0f
         set(value) {
@@ -542,10 +482,6 @@ internal class ReusableGraphicsLayerScope : GraphicsLayerScope {
         scaleX = 1f
         scaleY = 1f
         alpha = 1f
-        // region Ohos
-        visible = true
-        componentType = NodeComponentType.Unset
-        // endregion
         translationX = 0f
         translationY = 0f
         shadowElevation = 0f
