@@ -86,8 +86,10 @@ import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.spatial.RectManager
 import androidx.compose.ui.text.InternalTextApi
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.createFontFamilyResolver
 import androidx.compose.ui.text.input.TextInputService
+import androidx.compose.ui.text.platform.TextPlatformFontCache
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -255,6 +257,9 @@ internal class RootNodeOwner(
         platformContext.rootForTestListener?.onRootForTestDisposed(rootForTest)
         snapshotObserver.stopObserving()
         graphicsContext.dispose()
+        // ProvideCommonCompositionLocals evaluates owner.fontFamilyResolver eagerly even when an
+        // outer LocalFontFamilyResolver wins; close that Owner-scoped private FontCache here.
+        _owner.closeFontFamilyResolverIfInitialized()
         _owner.dispose()
         // we don't need to call root.detach() because root will be garbage collected
         isDisposed = true
@@ -644,8 +649,17 @@ internal class RootNodeOwner(
         override val rectManager = RectManager(layoutNodes)
 
         @Suppress("OVERRIDE_DEPRECATION", "DEPRECATION")
-        override val fontLoader = androidx.compose.ui.text.platform.FontLoader()
-        override val fontFamilyResolver = createFontFamilyResolver()
+        override val fontLoader by lazy { androidx.compose.ui.text.platform.FontLoader() }
+        private val fontFamilyResolverLazy = lazy { createFontFamilyResolver() }
+        override val fontFamilyResolver: FontFamily.Resolver
+            get() = fontFamilyResolverLazy.value
+
+        fun closeFontFamilyResolverIfInitialized() {
+            if (fontFamilyResolverLazy.isInitialized()) {
+                TextPlatformFontCache.hardTrimAndCloseFontCacheOf(fontFamilyResolverLazy.value)
+            }
+        }
+
         override val layoutDirection get() = _layoutDirection
         override val localeList get() = platformContext.localeList
         override var showLayoutBounds by mutableStateOf(false)

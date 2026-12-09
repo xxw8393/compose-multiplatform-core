@@ -34,8 +34,9 @@ class OhosGcThrottleAndDebounceTest {
     private val gcThrottleWindowMs = OhosGcCoordinator.MIN_GC_INTERVAL_MS + 50L
 
     /**
-     * Trailing dispose-GC debounce uses 150ms (no peers) or 600ms (peers present); wait the
-     * longer path so a prior case's job cannot race the next case.
+     * Trailing dispose-GC debounce uses 150ms (no peers) or 600ms (peers present); route-settled
+     * GC uses [OhosImageMemoryPolicy.ROUTE_SETTLED_GC_DELAY_MS] (500ms). Wait the longer path so
+     * a prior case's job cannot race the next case.
      */
     private val disposeGcDebounceSettleMs = 700L
 
@@ -139,5 +140,13 @@ class OhosGcThrottleAndDebounceTest {
 
         // Wait for the longest trailing debounce (600ms with peers) to settle before tearDown.
         delay(disposeGcDebounceSettleMs)
+    }
+
+    @Test
+    fun testTrimOnRouteDisposedTrailingGcDebounce() = runBlocking {
+        // onDispose + bridge fire ~400ms apart; both must coalesce into one trailing route_settled GC.
+        OhosImageMemoryPolicy.trimOnRouteDisposed("test_route_ctrl", routeKey = "demo/dma")
+        OhosImageMemoryPolicy.trimOnRouteDisposed("test_route_ctrl", routeKey = "nav:dma->main")
+        delay(OhosImageMemoryPolicy.ROUTE_SETTLED_GC_DELAY_MS + 100L)
     }
 }

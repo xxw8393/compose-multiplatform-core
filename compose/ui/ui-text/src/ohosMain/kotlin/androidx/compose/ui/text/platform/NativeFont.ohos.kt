@@ -15,6 +15,7 @@
  */
 package androidx.compose.ui.text.platform
 
+import androidx.collection.LruCache
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.InternalTextApi
 import androidx.compose.ui.text.font.Font
@@ -65,8 +66,8 @@ object DefaultLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
 }
 
 /**
- * Identity of a cached [SkTypeface]. Every input that can change the resolved typeface is part of the
- * key, so a stale entry can never be served for a different request.
+ * Identity of a cached [SkTypeface]. Every input that can change the resolved typeface is part of
+ * the key, so a stale entry can never be served for a different request.
  */
 internal data class TypefaceCacheKey(
     val identity: String,
@@ -79,57 +80,73 @@ internal data class TypefaceCacheKey(
 /**
  * L3 typeface cache for [SystemFont] lookups.
  *
- * `FontMgr.legacyMakeTypeface` walks the platform font manager on every call and is the dominant cost
- * of [loadTypeface] for system fonts under heavy text layout. The resolved [SkTypeface] is kept per
- * [TypefaceCacheKey]; the map is bounded ([MAX_CACHE_ENTRIES]) so a font-heavy screen cannot grow it
- * without limit.
+ * `FontMgr.legacyMakeTypeface` walks the platform font manager on every call and is the dominant
+ * cost of [loadTypeface] for system fonts under heavy text layout. The resolved [SkTypeface] is
+ * kept per [TypefaceCacheKey]; capacity is capped at [MAX_CACHE_ENTRIES] via LRU so a font-heavy
+ * screen cannot grow it without limit. Overflow evicts the least-recently-used entry only — not a
+ * whole-table clear — so hot body fonts stay warm when an extreme page briefly exceeds the budget.
  *
- * **Thread safety:** text layout / measurement can reach [loadTypeface] from more than one thread, so
- * every access is guarded by [lock] — the same `makeSynchronizedObject()` + `synchronized()` pair used
- * by `FontCache` / `GlobalTypefaceCache` in this module.
+ * **Thread safety:** text layout / measurement can reach [loadTypeface] from more than one thread,
+ * so every access is guarded by [lock] — the same `makeSynchronizedObject()` + `synchronized()`
+ * pair used by `FontCache` / `GlobalTypefaceCache` in this module.
  *
- * **Invalidation:** [clear] is driven by the OHOS platform clear paths (LowMemory Low/Critical, and the
- * hide / route full composition refresh) through [clearOhosSkiaTypefaceCache], so entries never
- * outlive a font-configuration / memory-pressure reclaim.
+ * **Invalidation:** [clear] is driven by the OHOS platform clear paths (LowMemory Low/Critical,
+ * hide / route full composition refresh, and last-controller dispose `clearTextFull`) through
+ * [clearOhosSkiaTypefaceCache], so entries never outlive a font-configuration / memory-pressure
+ * reclaim. Peers≥1 dispose must not clear — home still needs warm system typefaces.
+ *
+ * Evicting a Kotlin reference does not call `releaseFaceRec`; SharedSystemFontMgr / FontConfig may
+ * still pin the same [SkTypeface]. Process-wide FaceRec reclaim stays on last-controller /
+ * Critical.
  */
 @InternalTextApi
 internal object SkiaTypefaceCache {
     private const val MAX_CACHE_ENTRIES = 256
 
     private val lock = makeSynchronizedObject()
-    private val cache = HashMap<TypefaceCacheKey, SkTypeface>()
+    private val cache = LruCache<TypefaceCacheKey, SkTypeface>(MAX_CACHE_ENTRIES)
 
     fun getOrCreate(key: TypefaceCacheKey, create: () -> SkTypeface): SkTypeface =
         synchronized(lock) {
-            val cached = cache[key]
+            val cached = cache.get(key)
             if (cached != null) {
                 return@synchronized cached
             }
             val created = create()
-            if (cache.size > MAX_CACHE_ENTRIES) {
-                cache.clear()
-            }
-            cache[key] = created
+            cache.put(key, created)
             created
         }
 
-    fun clear() = synchronized(lock) { cache.clear() }
+    fun clear() = synchronized(lock) { cache.evictAll() }
+
+    /** Current entry count (≤ [MAX_CACHE_ENTRIES]). For MEM_OWNED plateau proofs. */
+    fun size(): Int = synchronized(lock) { cache.size() }
+
+    fun maxSize(): Int = MAX_CACHE_ENTRIES
 }
 
 /**
  * Cross-module clear entry for [SkiaTypefaceCache].
  *
- * The reference 1.12 implementation wires the cache into `TextPlatformFontCache.clearFontLoadCaches()`
- * via `TextPlatformFontCache.onClearPlatformTypefaceCacheExtra`. That hook field does not exist in this
- * repository's `skikoMain` `TextPlatformFontCache` (`PlatformFont.skiko.kt`), and `skikoMain` is out of
- * scope here, so the clear is driven from the OHOS platform hooks in the `ui` module
- * (`SkiaRendererBackendHooksRegistration`): LowMemory Low/Critical, and the hide / route full
- * composition refresh.
+ * The reference 1.12 implementation wires the cache into
+ * `TextPlatformFontCache.clearFontLoadCaches()` via
+ * `TextPlatformFontCache.onClearPlatformTypefaceCacheExtra`. That hook field does not exist in this
+ * repository's `skikoMain` `TextPlatformFontCache` (`PlatformFont.skiko.kt`), and `skikoMain` is
+ * out of scope here, so the clear is driven from the OHOS platform hooks in the `ui` module
+ * (`SkiaRendererBackendHooksRegistration` + `OhosImageMemoryPolicy.trimOnControllerDisposed` when
+ * last-controller `clearTextFull`): LowMemory Low/Critical, hide / route full composition refresh,
+ * and peers==0 dispose.
  */
 @InternalTextApi
 public fun clearOhosSkiaTypefaceCache() {
     SkiaTypefaceCache.clear()
 }
+
+/** Process-wide L3 [SkiaTypefaceCache] entry count (cap 256). DIAG / MEM_OWNED only. */
+@InternalTextApi public fun ohosSkiaTypefaceCacheSize(): Int = SkiaTypefaceCache.size()
+
+/** L3 capacity (256). */
+@InternalTextApi public fun ohosSkiaTypefaceCacheMaxSize(): Int = SkiaTypefaceCache.maxSize()
 
 @OptIn(ExperimentalTextApi::class, InternalTextApi::class)
 internal actual fun loadTypeface(font: Font): SkTypeface {
@@ -249,8 +266,8 @@ public object OhosFontCacheConfig {
     public const val DEFAULT_MAX_FONT_GLOBAL_CACHE_BUDGET_BYTES: Long = 1L * 1024L * 1024L
 
     /**
-     * Whether the font strike cache budget limit is enabled.
-     * Default **false** (opt-in for applications / benchmarks).
+     * Whether the font strike cache budget limit is enabled. Default **false** (opt-in for
+     * applications / benchmarks).
      */
     public var enableFontGlobalCacheLimit: Boolean = false
         set(value) {
@@ -259,8 +276,8 @@ public object OhosFontCacheConfig {
         }
 
     /**
-     * Maximum byte budget allocated for the Skia font global strike cache.
-     * Default [DEFAULT_MAX_FONT_GLOBAL_CACHE_BUDGET_BYTES] (1MiB). Only pushed to native when
+     * Maximum byte budget allocated for the Skia font global strike cache. Default
+     * [DEFAULT_MAX_FONT_GLOBAL_CACHE_BUDGET_BYTES] (1MiB). Only pushed to native when
      * [enableFontGlobalCacheLimit] is true.
      */
     public var maxFontGlobalCacheBudgetBytes: Long = DEFAULT_MAX_FONT_GLOBAL_CACHE_BUDGET_BYTES
@@ -272,8 +289,8 @@ public object OhosFontCacheConfig {
         }
 
     /**
-     * Notified with the budget to apply, or `-1` to restore the captured pre-policy limit.
-     * Set by platform hooks; applications normally only toggle [enableFontGlobalCacheLimit].
+     * Notified with the budget to apply, or `-1` to restore the captured pre-policy limit. Set by
+     * platform hooks; applications normally only toggle [enableFontGlobalCacheLimit].
      */
     public var onBudgetChanged: ((Long) -> Unit)? = null
 }

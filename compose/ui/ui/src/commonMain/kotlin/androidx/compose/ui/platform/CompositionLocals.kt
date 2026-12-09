@@ -263,6 +263,9 @@ internal fun ProvideCommonCompositionLocals(
         LocalFocusManager provides owner.focusOwner,
         @Suppress("DEPRECATION") LocalFontLoader providesDefault
             @Suppress("DEPRECATION") owner.fontLoader,
+        // providesDefault (not providesComputed): must not override an outer controller resolver
+        // (OHOS). Note: the value expression is still evaluated eagerly by Kotlin — RootNodeOwner
+        // closes this Owner-scoped FontCache on dispose when it was materialized.
         LocalFontFamilyResolver providesDefault owner.fontFamilyResolver,
         LocalHapticFeedback provides owner.hapticFeedBack,
         LocalInputModeManager providesComputed { owner.inputModeManager },

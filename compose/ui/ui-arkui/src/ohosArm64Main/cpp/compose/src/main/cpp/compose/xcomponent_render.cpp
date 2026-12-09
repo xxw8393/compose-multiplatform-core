@@ -388,7 +388,7 @@ XComponentRender::~XComponentRender() {
         // Reset controller render to nullptr
         ArkUIViewController_setXComponentRender(controller_, nullptr);
     }
-    XComponentHolder::GetInstance()->RemoveXComponentRender(this->id);
+    XComponentHolder::GetInstance()->RemoveXComponentRender(this->id, this);
     terminateEGL();
     // EGLSurface is already unbound. Drain the queued buffer before dropping the window handle,
     // otherwise that buffer stays in the kernel with no consumer left.

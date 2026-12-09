@@ -36,6 +36,7 @@ import androidx.compose.ui.text.TextLayoutInput
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.releaseNativeResources
 import androidx.compose.ui.text.resolveDefaults
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -118,6 +119,10 @@ internal class ParagraphLayoutCache(
             return current
         }
         set(value) {
+            val old = _paragraph
+            if (old !== value) {
+                old?.releaseNativeResources()
+            }
             _paragraph = value
             if (value != null) {
                 ParagraphLayoutCacheRegistry.markUsed(this)
@@ -375,11 +380,15 @@ internal class ParagraphLayoutCache(
             } else {
                 constraints
             }
+        val laidOut = layoutText(finalConstraints, layoutDirection)
         val result =
-            layoutText(finalConstraints, layoutDirection)
-                .height
+            laidOut.height
                 .ceilToIntPx()
                 .coerceAtLeast(finalConstraints.minHeight)
+        // Ephemeral intrinsic measure — not stored in [paragraph]; close on caller thread.
+        if (laidOut !== _paragraph) {
+            laidOut.releaseNativeResources()
+        }
 
         cachedIntrinsicHeightInputWidth = width
         cachedIntrinsicHeight = result
@@ -546,6 +555,8 @@ internal class ParagraphLayoutCache(
                 "k=$textKeyId|q=$queryId|n=$resolvedNodeId|ctx=$consumptionContext|" +
                 "m=${premeasureContext?.premeasureAttemptId ?: 0}|tm=$textMeasureAttemptId"
         }
+        // Ownership transfer: tryConsume removes Ready. Full-trace query is classification-only;
+        // never install a layout that remains shared with TextPrefetchSupport (UAF after releaseNative).
         val prefetchedLayout: PrefetchedParagraphLayout
         val prefetchedResultId: Long
         if (isFullTrace) {
@@ -567,7 +578,7 @@ internal class ParagraphLayoutCache(
                 }
                 return false
             }
-            prefetchedLayout = ready.layout
+            prefetchedLayout = TextPrefetchSupport.tryConsume(key) ?: return false
             prefetchedResultId = ready.resultId
         } else {
             prefetchedLayout = TextPrefetchSupport.tryConsume(key) ?: return false
@@ -575,6 +586,8 @@ internal class ParagraphLayoutCache(
         }
         if (prefetchedLayout.layoutDirection != layoutDirection) {
             trace("compose:text:prefetch:fast_path_miss:layout_direction") {}
+            // Consumed but not installed — close native on this thread.
+            prefetchedLayout.paragraph.releaseNativeResources()
             return false
         }
         val effectiveMaxWidth = constraints.maxWidth
@@ -588,6 +601,8 @@ internal class ParagraphLayoutCache(
             intrinsicsLayoutDirection = layoutDirection
             intrinsicsPrefetchResultId = prefetchedResultId
             paragraphPrefetchResultId = null
+            // Intrinsics-only install: paragraph was consumed, release unused native.
+            prefetchedLayout.paragraph.releaseNativeResources()
             LazyPrefetchTrace.textPoint("text_global_install_intrinsics_only_width") {
                 "o=$ownerId|p=$precomposeId|" +
                     "result=$prefetchedResultId|q=$queryId|n=$resolvedNodeId|ctx=$consumptionContext"
@@ -600,6 +615,7 @@ internal class ParagraphLayoutCache(
             intrinsicsLayoutDirection = layoutDirection
             intrinsicsPrefetchResultId = prefetchedResultId
             paragraphPrefetchResultId = null
+            prefetchedLayout.paragraph.releaseNativeResources()
             LazyPrefetchTrace.textPoint("text_global_install_intrinsics_only_min_width") {
                 "o=$ownerId|p=$precomposeId|" +
                     "result=$prefetchedResultId|q=$queryId|n=$resolvedNodeId|ctx=$consumptionContext"
@@ -707,7 +723,8 @@ internal class ParagraphLayoutCache(
             "lastDensity=$lastDensity, history=$historyFlag, constraints=$)"
 
     internal fun clearParagraph() {
-        _paragraph = null
+        // Go through the setter so the previous SkParagraph is closed on this thread.
+        paragraph = null
         paragraphIntrinsics = null
     }
 }

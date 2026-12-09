@@ -25,6 +25,8 @@
 
 package androidx.compose.ui.window
 
+import kotlinx.coroutines.launch
+
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionContext
 import androidx.compose.runtime.CompositionLocalContext
@@ -107,6 +109,7 @@ import androidx.compose.ui.platform.LocalViewModelStoreOwner
 import androidx.compose.ui.platform.LtpoControllerRegistry
 import androidx.compose.ui.platform.MainDispatcherFactory
 import androidx.compose.ui.platform.OhosBusinessFrameRateVoteController
+import androidx.compose.ui.platform.OhosFontGlyphPrewarm
 import androidx.compose.ui.platform.OhosFrameRateSink
 import androidx.compose.ui.platform.OhosImageMemoryPolicy
 import androidx.compose.ui.platform.OhosLtpoAnimationAggregator
@@ -531,14 +534,16 @@ internal class ComposeArkUIViewContainer(
 
     internal fun currentSemanticsOwner() = mediator?.currentSemanticsOwner()
 
-    // Instance-based resolver wrapped in mutableStateOf to trigger recomposition when replaced upon
-    // configuration changes. Skia backend: [ProvideSkiaCompositionLocals] owns construction and
-    // syncs here via [adoptSkiaFontFamilyResolver] so we never allocate a second FontMgr.
+    // One private FontCache/Resolver per controller. Config / TextSkiaReload / epoch clear layout
+    // only — never createFontFamilyResolver again (M×C). Dispose closes FontCollection.
     internal var fontFamilyResolver: FontFamily.Resolver by
         mutableStateOf(createFontFamilyResolver())
         private set
 
-    /** Skia locals path: single resolver instance shared with [LocalFontFamilyResolver]. */
+    /**
+     * Rare replace (tests / non-Skia). Skia [ProvideSkiaCompositionLocals] only **reads** this
+     * field and must not allocate a second FontCache on epoch/locale/weight.
+     */
     internal fun adoptSkiaFontFamilyResolver(resolver: FontFamily.Resolver) {
         fontFamilyResolver = resolver
     }
@@ -657,24 +662,19 @@ internal class ComposeArkUIViewContainer(
         val localeChanged = syncLocaleState()
         val directionChanged = layoutDirection != prevLayoutDirection
         val themeChanged = syncSystemThemeState()
-        // Resolver rebuild picks up density / font-weight / locale (font family resolution depends
-        // on all three). Theme does not affect the resolver.
+        // Density / font-weight / locale: invalidate layout caches only — keep the private
+        // FontCache/Resolver for this controller (do not createFontFamilyResolver).
         if (densityChanged || fontWeightScaleChanged || localeChanged) {
             val skiaOwnsResolver = skiaOwnsFontFamilyResolver()
             if (skiaOwnsResolver) {
-                // Weight already bumped epoch via OhosFontWeightScaleBridge; density/locale need one.
-                // ProvideSkiaCompositionLocals recreates the shared resolver (coalesced).
+                // Weight already bumps epoch via OhosFontWeightScaleBridge; density/locale need
+                // one.
                 if (densityChanged || localeChanged) {
                     OhosSkiaDirectContextRegistry.sessionFor(id).bumpTextLayoutRefreshEpoch()
                 }
-            } else {
-                fontFamilyResolver = createFontFamilyResolver()
             }
-            // Stale paragraph metrics after a density/font/locale change — soft clear only (no @gen
-            // bump, no Critical reshape). Correctness-first: this is NOT gated on
-            // proactiveReclaimActive, because stale metrics would be wrong, not merely cached.
-            // Skia: locals/epoch already rebuild the resolver on this config change — do not also
-            // schedule Normal TextSkiaReload (~300ms) or epoch bumps again past the 100ms coalesce.
+            // Soft clear only (no @gen bump). Skia: epoch clears layout — do not also schedule
+            // Normal TextSkiaReload (~300ms) that would bump epoch again.
             OhosImageMemoryPolicy.softClearOnConfigurationChanged(
                 controllerId = id,
                 densityOrFontChanged = densityChanged || fontWeightScaleChanged,
@@ -705,12 +705,18 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun refreshTextLayoutAfterSkiaSessionChange() {
-        if (skiaOwnsFontFamilyResolver()) {
-            // ProvideSkiaCompositionLocals rebuilds on epoch; avoid a second FontMgr here.
-            OhosSkiaDirectContextRegistry.sessionFor(id).bumpTextLayoutRefreshEpoch()
-            return
-        }
-        fontFamilyResolver = createFontFamilyResolver()
+        // Keep private FontCache shell; clear layout nets + invalidate (no
+        // createFontFamilyResolver).
+        OhosSkiaDirectContextRegistry.sessionFor(id).bumpTextLayoutRefreshEpoch()
+        OhosImageMemoryPolicy.softClearOnConfigurationChanged(
+            controllerId = id,
+            densityOrFontChanged = true,
+            localeChanged = false,
+            scheduleTextSkiaReload = false,
+        )
+        (mediator?.scene as? BaseComposeScene)?.invalidateLayoutAfterDensityChange()
+        requestSyncRefresh()
+        if (isActive()) invalidate()
     }
 
     private fun applyDeferredConfigurationUpdateIfNeeded() {
@@ -721,8 +727,8 @@ internal class ComposeArkUIViewContainer(
     }
 
     /**
-     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is inactive.
-     * chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
+     * Task switcher path: user changes Accessibility → font thickness in Settings while our page is
+     * inactive. chrome (Index bottom [Button]s) picks up [Configuration] on show; Compose may miss
      * [onConfigurationUpdate] so [DensityManager]'s cache and [fontWeightScaleState] stay stale.
      */
     private fun resyncFontWeightScaleAfterForegroundIfStale() {
@@ -736,9 +742,12 @@ internal class ComposeArkUIViewContainer(
         )
         fontWeightScaleState.value = newScale
         OhosFontWeightScaleBridge.update(id, newScale, refreshTextLayout = true)
-        if (!skiaOwnsFontFamilyResolver()) {
-            fontFamilyResolver = createFontFamilyResolver()
-        }
+        OhosImageMemoryPolicy.softClearOnConfigurationChanged(
+            controllerId = id,
+            densityOrFontChanged = true,
+            localeChanged = false,
+            scheduleTextSkiaReload = false,
+        )
         (mediator?.scene as? BaseComposeScene)?.invalidateLayoutAfterDensityChange()
         requestSyncRefresh()
         if (isActive()) invalidate()
@@ -757,7 +766,12 @@ internal class ComposeArkUIViewContainer(
         if (frameDispatcher.requiresPostDrawFlush()) return
         OhosTextPlatformProviderRegistry.getTextPlatformProvider()?.invalidatePlatformCaches()
         if (!syncLocaleState()) return
-        fontFamilyResolver = createFontFamilyResolver()
+        OhosImageMemoryPolicy.softClearOnConfigurationChanged(
+            controllerId = id,
+            densityOrFontChanged = false,
+            localeChanged = true,
+            scheduleTextSkiaReload = false,
+        )
         requestSyncRefresh()
         invalidate()
     }
@@ -1107,10 +1121,54 @@ internal class ComposeArkUIViewContainer(
         // ArkUI skip OnSurfaceDestroyedCB and leak a surface set per round. Native render
         // teardown is owned by disposeOnDetach (ETS) / OnSurfaceDestroyedCB.
         disposeMediator()
+        // Stop glyph prewarm from re-scheduling this resolver after FontCache close.
+        OhosFontGlyphPrewarm.disarm(fontFamilyResolver)
+        // Private FontCache: unpin GlobalTypefaceRequestCache + close FontCollection after
+        // composition is gone (fixed C OK; must not leave a sticky ladder).
+        androidx.compose.ui.text.platform.TextPlatformFontCache.hardTrimAndCloseFontCacheOf(
+            fontFamilyResolver
+        )
+        // Strike-only: private close forces next-enter reshape; without purge, SkStrike sticks
+        // ~MB/round (nativehook mi_private_skiko99_hook). Do not purge FaceRec — shared system
+        // FontMgr must keep FT faces warm for home peers.
+        OhosSkiaMemoryTrim.purgeStrikeCacheAfterPrivateFontDispose(reason = "aboutToDisappear:$id")
         SelfRenderBackendHooks.disposeControllerSession?.invoke(id)
         unregisterController()
         // GC only after composition is unreachable — see OhosImageMemoryPolicy KDoc.
         OhosImageMemoryPolicy.requestGcAfterMediatorDisposed(id)
+        // Fallback: if ArkUI skips OnSurfaceDestroyedCB / disposeOnDetach after full teardown,
+        // sweep disposeAnything() after a short grace window so XComponent/EGL never leaks.
+        if (surfaceCallbacksClosed && !anythingDisposed) {
+            disappearFallbackJob?.cancel()
+            disappearFallbackJob = kotlinx.coroutines.CoroutineScope(
+                androidx.compose.ui.platform.MainDispatcherFactory.getDispatcher()
+            ).launch {
+                kotlinx.coroutines.delay(500L)
+                disappearFallbackJob = null
+                if (!anythingDisposed && surfaceCallbacksClosed) {
+                    disposeAnything()
+                }
+            }
+        }
+    }
+
+    private var disappearFallbackJob: kotlinx.coroutines.Job? = null
+
+    override fun disposeAnything() {
+        disappearFallbackJob?.cancel()
+        disappearFallbackJob = null
+        // Finalizer path without aboutToDisappear: still close private FontCache (idempotent
+        // close).
+        runCatching {
+            OhosFontGlyphPrewarm.disarm(fontFamilyResolver)
+            androidx.compose.ui.text.platform.TextPlatformFontCache.hardTrimAndCloseFontCacheOf(
+                fontFamilyResolver
+            )
+            OhosSkiaMemoryTrim.purgeStrikeCacheAfterPrivateFontDispose(
+                reason = "disposeAnything:$id"
+            )
+        }
+        super.disposeAnything()
     }
 
     override fun onDraw(canvas: Canvas?, timestamp: Long, targetTimestamp: Long) {
@@ -1169,10 +1227,11 @@ internal class ComposeArkUIViewContainer(
             }
         }
         OhosDeferredNoCopySkiaImageRelease.onFramePresentCompleted(id)
-        // Present completed (not the draw hot path): probe this session's GPU budget and, when over
-        // the soft threshold, schedule an in-pipeline unlocked purge. Inert unless the host opts in
-        // (see OhosSkiaMemoryTrim.proactiveGpuBudgetProbeEnabled).
+        // Present completed (not the draw hot path):
+        // 1) Opt-in byte soft-threshold purge (needs getResourceBytes).
+        // 2) Always-on foreground maintenance soft reclaim (time/pin; works when bytes probe is blind).
         OhosSkiaMemoryTrim.maybeScheduleGpuPurgeIfOverBudget(id)
+        OhosSkiaMemoryTrim.maybeForegroundMaintenanceGpuReclaim(id)
         return true
     }
 
