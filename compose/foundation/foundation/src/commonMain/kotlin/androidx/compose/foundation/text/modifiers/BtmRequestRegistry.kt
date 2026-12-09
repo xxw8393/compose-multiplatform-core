@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 The Android Open Source Project
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -161,13 +161,9 @@ internal class BtmRequestRegistry {
         key: TextAnnotatedStringPrefetchKey,
     ): Boolean {
         if (!isTextAnnotatedStringPreparationSupported(key)) return false
-        return register(owner, key, "text_annotated_string") { itemIndex ->
+        return register(owner, key, "text_annotated_string") {
             Demand(
-                submit = {
-                    val accepted = scheduleTextAnnotatedStringPreparation(owner, key, "BTM")
-                    trace("btm_text_annotated_string:request:item=$itemIndex:owner=${owner.id}:textHash=${key.textHash}:src=BTM:accepted=$accepted") {}
-                    accepted
-                },
+                submit = { scheduleTextAnnotatedStringPreparation(owner, key) },
                 ready = { TextPreparationCoordinator.isTextAnnotatedStringReady(key) },
                 needsRecovery = { TextPreparationCoordinator.needsTextAnnotatedStringRecovery(key) },
             )
@@ -178,7 +174,7 @@ internal class BtmRequestRegistry {
         owner: OwnerToken,
         key: Any,
         kind: String,
-        createDemand: (Int) -> Demand,
+        createDemand: () -> Demand,
     ): Boolean {
         if (!btmEnabled) return false
         val request = requestFor(owner) ?: return false
@@ -187,7 +183,7 @@ internal class BtmRequestRegistry {
             trace("btm:registration_limit:item=${request.itemIndex}:kind=$kind") {}
             return false
         }
-        val demand = createDemand(request.itemIndex)
+        val demand = createDemand()
         request.readyAtEpoch = null
         request.demands[key] = demand
         request.pending.add(key)
@@ -229,7 +225,6 @@ internal class BtmRequestRegistry {
         }
         if (requeued != 0) {
             request.blockedRetryEpoch = null
-            trace("btm:requeue_terminal:item=${request.itemIndex}:count=$requeued") {}
         }
     }
 
@@ -256,7 +251,6 @@ internal class BtmRequestRegistry {
         }
         // A capacity rejection waits for a coordinator change. A budget deferral can retry next pass.
         request.blockedRetryEpoch = if (exhaustedBudget) null else epoch
-        trace("btm:retry:item=${request.itemIndex}:pending=${request.pending.size}:epoch=$epoch") {}
     }
 
     fun isReady(owner: OwnerToken): Boolean {

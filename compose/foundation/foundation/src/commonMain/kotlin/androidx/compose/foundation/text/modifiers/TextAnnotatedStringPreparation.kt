@@ -1,5 +1,5 @@
 /*
- * Copyright 2026 The Android Open Source Project
+ * Copyright (c) 2026 Huawei Device Co., Ltd.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -82,10 +82,9 @@ internal fun buildTextAnnotatedStringPreparationKey(
 internal fun scheduleTextAnnotatedStringPreparation(
     owner: OwnerToken,
     key: TextAnnotatedStringPrefetchKey,
-    source: String,
 ): Boolean {
     if (!isTextAnnotatedStringPreparationSupported(key)) return false
-    return TextPreparationCoordinator.scheduleTextAnnotatedStringIfAbsent(owner, key, source) {
+    return TextPreparationCoordinator.scheduleTextAnnotatedStringIfAbsent(owner, key) {
         MultiParagraphIntrinsics(
                 annotatedString = key.annotatedString,
                 style = key.resolvedStyle,

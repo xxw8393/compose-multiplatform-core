@@ -811,11 +811,7 @@ internal class PrefetchHandleProvider(
             val budgetOwner = owner?.takeIf { it == ownedBtmOwner }
             if (budgetOwner != null) TextPreparationCoordinator.requests.beginPass(budgetOwner, availableTimeNanos)
             return try {
-                withBtmOwner(owner, block).also {
-                    if (owner != null && budgetOwner == null && isComposed) {
-                        trace("btm:nested_composition_end:item=$index:owner=${owner.id}") {}
-                    }
-                }
+                withBtmOwner(owner, block)
             } finally {
                 if (budgetOwner != null) TextPreparationCoordinator.requests.endPass(budgetOwner)
             }
@@ -1035,7 +1031,7 @@ internal class PrefetchHandleProvider(
                 }
                 if (shouldExecute("measure", availableTimeNanos, average.measureTimeNanos)) {
                     if (owner != null && btmWaitCount < 4) {
-                        if (!trace("btm:check_ready:item=$index") { TextPreparationCoordinator.requests.isReady(owner) }) {
+                        if (!TextPreparationCoordinator.requests.isReady(owner)) {
                             btmWaitCount++
                             traceRequestEvent("defer_btm_ready") { return true }
                         }
@@ -1046,7 +1042,6 @@ internal class PrefetchHandleProvider(
                     }
                     trace("compose:lazy:prefetch:measure") {
                         if (btmEnabled && shouldRetainTextStringSimple?.invoke(index) == true) {
-                            trace("btm:warm_text_string_simple:eligible:item=$index") {}
                             withRetainedTextStringSimple { performMeasure(constraints) }
                         } else {
                             performMeasure(constraints)
