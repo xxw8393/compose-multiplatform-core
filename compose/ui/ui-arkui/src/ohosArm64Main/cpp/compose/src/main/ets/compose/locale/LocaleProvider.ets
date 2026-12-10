@@ -267,13 +267,19 @@ function dateForSkeleton(utcMillis: number, skeleton: string): Date {
   return new Date(instant.getUTCFullYear(), instant.getUTCMonth(), instant.getUTCDate(), 12, 0, 0);
 }
 
-/** Intl fallback when getSimpleDateTimeFormatBySkeleton is unavailable (e.g. API 17). */
-function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOptions {
+/**
+ * Intl fallback when getSimpleDateTimeFormatBySkeleton is unavailable (e.g. API 17).
+ * dateStyle 'short' is M/d/yy for en-US (3/15/24). yMd must keep a 4-digit year, matching
+ * the API 26 skeleton result 3/15/2024.
+ */
+export function skeletonToIntlOptions(skeleton: string): Intl.DateTimeFormatOptions {
   const hasTime = skeletonHasTime(skeleton);
   const hasDate = /[yYuUMdD]/.test(skeleton);
   const opts: Intl.DateTimeFormatOptions = {};
   if (hasTime && !hasDate) {
     opts.timeStyle = 'short';
+  } else if (skeleton === 'yMd') {
+    return { year: 'numeric', month: 'numeric', day: 'numeric' };
   } else {
     opts.dateStyle = 'short';
   }
