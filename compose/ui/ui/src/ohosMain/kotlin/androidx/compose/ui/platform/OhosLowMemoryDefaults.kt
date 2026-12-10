@@ -26,9 +26,9 @@ import androidx.compose.ui.graphics.layer.OhosOffscreenSnapshotBudget
  * etc.; no special built-in logic.
  *
  * Every callback honours [OhosImageMemoryPolicy.shouldHonorCurrentReclaimDispatch], so a
- * `System`-source dispatch stays gated by
- * [OhosImageMemoryPolicy.systemLowMemoryReclaimEnabled] while `Manual` / `Framework` / `Lifecycle`
- * dispatches only need the master [OhosImageMemoryPolicy.autoMemoryReclaimEnabled] gate.
+ * `System`-source dispatch stays gated by [OhosImageMemoryPolicy.systemLowMemoryReclaimEnabled]
+ * while `Manual` / `Framework` / `Lifecycle` dispatches only need the master
+ * [OhosImageMemoryPolicy.autoMemoryReclaimEnabled] gate.
  */
 @OptIn(InternalComposeApi::class)
 internal object OhosLowMemoryDefaults {
@@ -47,18 +47,21 @@ internal object OhosLowMemoryDefaults {
         }
         val baseline = baselineOffscreenBudgetBytes
         if (baseline <= 0L) {
-            kLog.d("LowMemory: OhosOffscreenSnapshotBudget skip baseline=$baseline level=${level.name}")
+            kLog.d(
+                "LowMemory: OhosOffscreenSnapshotBudget skip baseline=$baseline level=${level.name}"
+            )
             return@OnLowMemoryCallback
         }
         val current = budget.maxSizeBytes
         val beforeBytes = budget.currentSizeBytes
         val beforeEntries = budget.entryCount
         val beforeCacheEntries = cache?.entryCount ?: 0
-        val newBudget = when (level) {
-            LowMemoryLevel.Moderate -> (baseline / 2).coerceAtLeast(0)
-            LowMemoryLevel.Low -> (baseline / 4).coerceAtLeast(0)
-            LowMemoryLevel.Critical -> 0L
-        }
+        val newBudget =
+            when (level) {
+                LowMemoryLevel.Moderate -> (baseline / 2).coerceAtLeast(0)
+                LowMemoryLevel.Low -> (baseline / 4).coerceAtLeast(0)
+                LowMemoryLevel.Critical -> 0L
+            }
         if (level == LowMemoryLevel.Critical) {
             cache?.clearAll()
         }
@@ -76,7 +79,10 @@ internal object OhosLowMemoryDefaults {
         )
     }
 
-    /** Restores the snapshot budget captured by [offscreenBudgetCallback] (page show / pressure off). */
+    /**
+     * Restores the snapshot budget captured by [offscreenBudgetCallback] (page show / pressure
+     * off).
+     */
     fun restoreOffscreenBudget() {
         val baseline = baselineOffscreenBudgetBytes
         if (baseline > 0L) {
@@ -87,7 +93,8 @@ internal object OhosLowMemoryDefaults {
 
     private val paragraphIntrinsicsCallback = OnLowMemoryCallback { level, _ ->
         if (!OhosImageMemoryPolicy.shouldHonorCurrentReclaimDispatch()) return@OnLowMemoryCallback
-        // When memory is Low / Critical, clear the underlying ui-text and foundation paragraph measurement cache.
+        // When memory is Low / Critical, clear the underlying ui-text and foundation paragraph
+        // measurement cache.
         if (level == LowMemoryLevel.Low || level == LowMemoryLevel.Critical) {
             androidx.compose.ui.text.platform.TextPlatformLayoutCache.clear()
         }
@@ -104,15 +111,18 @@ internal object OhosLowMemoryDefaults {
 
     private val fontCacheCallback = OnLowMemoryCallback { level, _ ->
         if (!OhosImageMemoryPolicy.shouldHonorCurrentReclaimDispatch()) return@OnLowMemoryCallback
-        androidx.compose.ui.text.platform.TextPlatformFontCache.clearGlobalTypefaceCache()
         when (level) {
             LowMemoryLevel.Low -> {
-                androidx.compose.ui.text.platform.TextPlatformFontCache.clearFontLoadCaches()
-                kLog.i("LowMemory: TextPlatformFontCache trim level=${level.name}")
+                // Live FontCaches (private or Shared A/B): hardTrim clears load + ParagraphCache
+                // (clearFontLoad alone leaves FontCollection.paragraphCache sticky in jemalloc).
+                androidx.compose.ui.text.platform.TextPlatformFontCache
+                    .hardTrimAllForIdleOrPressure()
+                kLog.i("LowMemory: TextPlatformFontCache hardTrim level=${level.name}")
             }
             LowMemoryLevel.Critical -> {
-                androidx.compose.ui.text.platform.TextPlatformFontCache.clearFontLoadCaches()
-                kLog.i("LowMemory: TextPlatformFontCache trim level=${level.name}")
+                androidx.compose.ui.text.platform.TextPlatformFontCache
+                    .hardTrimAllForIdleOrPressure()
+                kLog.i("LowMemory: TextPlatformFontCache hardTrim level=${level.name}")
                 // Scheme C: cooldown-gated hard font reclaim, then a deferred Critical reshape so
                 // the refill does not block the LowMemory callback stack / Ability foreground.
                 if (OhosSkiaMemoryTrim.tryHardFontReclaim(reason = "lowmem_critical")) {
@@ -125,18 +135,24 @@ internal object OhosLowMemoryDefaults {
                 }
             }
             LowMemoryLevel.Moderate -> {
-                kLog.i("LowMemory: TextPlatformFontCache trim level=${level.name}")
+                // Keep resolved typefaces on live FontCaches; still drop Skia paragraph nets.
+                androidx.compose.ui.text.platform.TextPlatformFontCache.clearGlobalTypefaceCache()
+                androidx.compose.ui.text.platform.TextPlatformFontCache.resetParagraphCaches()
+                kLog.i(
+                    "LowMemory: TextPlatformFontCache paragraph+globalTypeface level=${level.name}"
+                )
             }
         }
     }
 
     private val surfacePoolCallback = OnLowMemoryCallback { level, _ ->
         if (!OhosImageMemoryPolicy.shouldHonorCurrentReclaimDispatch()) return@OnLowMemoryCallback
-        val retainRatio = when (level) {
-            LowMemoryLevel.Moderate -> 0.5f
-            LowMemoryLevel.Low -> 0.25f
-            LowMemoryLevel.Critical -> 0f
-        }
+        val retainRatio =
+            when (level) {
+                LowMemoryLevel.Moderate -> 0.5f
+                LowMemoryLevel.Low -> 0.25f
+                LowMemoryLevel.Critical -> 0f
+            }
         LayerSnapshotCacheHolder.surfacePool?.drainPool(retainRatio)
         LayerSnapshotCacheHolder.drainGraphicsLayerPools?.invoke(retainRatio)
     }

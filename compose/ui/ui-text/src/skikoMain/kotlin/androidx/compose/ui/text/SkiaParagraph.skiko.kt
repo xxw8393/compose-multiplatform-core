@@ -61,6 +61,20 @@ internal class SkiaParagraph(
         setParagraphStyle(maxLines, ellipsis)
     }
 
+    /**
+     * Eagerly dispose the underlying Skia [SkParagraph] on the caller thread.
+     * Prefer this over relying on K/N finalizers when dropping cached text layouts.
+     *
+     * Called from [MultiParagraph.releaseNativeResources] / [Paragraph.releaseNativeResources]
+     * when the last logical holder releases this paragraph.
+     *
+     * After this returns, [paragraph] may still reference a closed [SkParagraph]; metrics getters
+     * must treat [org.jetbrains.skia.impl.Managed.isClosed] as empty (do not call nGetHeight).
+     */
+    internal fun releaseNativeResources() {
+        layouter.releaseCachedParagraph()
+    }
+
     internal val defaultFont
         get() = layouter.defaultFont
 
@@ -127,7 +141,7 @@ internal class SkiaParagraph(
         get() = constraints.maxWidth.toFloat()
 
     override val height: Float
-        get() = paragraph.height
+        get() = if (paragraph.isClosed) 0f else paragraph.height
 
     override val minIntrinsicWidth: Float
         get() = paragraphIntrinsics.minIntrinsicWidth
@@ -142,12 +156,12 @@ internal class SkiaParagraph(
         get() = lineMetrics.lastOrNull()?.run { baseline.toFloat() } ?: 0f
 
     override val didExceedMaxLines: Boolean
-        get() = paragraph.didExceedMaxLines()
+        get() = if (paragraph.isClosed) false else paragraph.didExceedMaxLines()
 
     override val lineCount: Int
         // workaround for https://bugs.chromium.org/p/skia/issues/detail?id=11321
         // workaround for invalid paragraph layout result
-        get() = if (text == "" || paragraph.lineNumber < 1) {
+        get() = if (paragraph.isClosed || text == "" || paragraph.lineNumber < 1) {
             1
         } else {
             paragraph.lineNumber
@@ -155,8 +169,12 @@ internal class SkiaParagraph(
 
     override val placeholderRects: List<Rect?>
         get() =
-            paragraph.rectsForPlaceholders.map {
-                it.rect.toComposeRect()
+            if (paragraph.isClosed) {
+                emptyList()
+            } else {
+                paragraph.rectsForPlaceholders.map {
+                    it.rect.toComposeRect()
+                }
             }
 
     override fun getPathForRange(start: Int, end: Int): Path {
@@ -164,6 +182,7 @@ internal class SkiaParagraph(
             "start($start) or end($end) is out of range [0..${text.length}]," +
                 " or start > end!"
         }
+        if (paragraph.isClosed) return Path()
 
         val boxes = paragraph.getRectsForRange(
             start,
@@ -373,13 +392,39 @@ internal class SkiaParagraph(
     private var _lineMetrics: Array<LineMetrics>? = null
     private val lineMetrics: Array<LineMetrics>
         get() {
+            if (paragraph.isClosed) return closedSafeLineMetrics()
             val lineMetrics = _lineMetrics ?: receiveLineMetrics().also {
                 _lineMetrics = it
             }
             return lineMetrics
         }
 
+    /** Metrics that never touch a closed [SkParagraph] (alphabeticBaseline / lineMetrics UAF). */
+    private fun closedSafeLineMetrics(): Array<LineMetrics> {
+        val metrics = defaultFont.metrics
+        val ascent = metrics.ascent.toDouble()
+        val descent = metrics.descent.toDouble()
+        return arrayOf(
+            LineMetrics(
+                startIndex = 0,
+                endIndex = 0,
+                endExcludingWhitespaces = 0,
+                endIncludingNewline = 0,
+                isHardBreak = true,
+                ascent = -ascent,
+                descent = descent,
+                unscaledAscent = ascent,
+                height = descent - ascent,
+                width = 0.0,
+                left = 0.0,
+                baseline = 0.0,
+                lineNumber = 0,
+            )
+        )
+    }
+
     private fun receiveLineMetrics(): Array<LineMetrics> {
+        if (paragraph.isClosed) return closedSafeLineMetrics()
         val lineMetrics = if (text.isEmpty()) {
             layouter.emptyLineMetrics(paragraph)
         } else {
@@ -400,6 +445,7 @@ internal class SkiaParagraph(
     }
 
     private fun getBoxForwardByOffset(offset: Int): TextBox? {
+        if (paragraph.isClosed) return null
         if (offset !in 0..text.length) return null
         var to = offset + 1 // TODO: Use unicode code points (CodePoint.charCount() instead of +1)
         while (to <= text.length) {
@@ -416,6 +462,7 @@ internal class SkiaParagraph(
     }
 
     private fun getBoxBackwardByOffset(offset: Int, end: Int = offset): TextBox? {
+        if (paragraph.isClosed) return null
         if (offset !in 0..text.length) return null
         var from = offset - 1
         val isRtl = paragraphIntrinsics.textDirection == ResolvedTextDirection.Rtl
@@ -479,6 +526,7 @@ internal class SkiaParagraph(
         }
 
     override fun getOffsetForPosition(position: Offset): Int {
+        if (paragraph.isClosed) return 0
         val glyphPosition = paragraph.getGlyphPositionAtCoordinate(position.x, position.y).position
 
         // Below we apply a workaround for skiko/skia issue:
@@ -578,7 +626,9 @@ internal class SkiaParagraph(
         requirePrecondition(offset in text.indices) {
             "offset($offset) is out of bounds [0,${text.length})"
         }
-        val box = getBoxForwardByOffset(offset) ?: getBoxBackwardByOffset(offset, text.length)!!
+        if (paragraph.isClosed) return Rect.Zero
+        val box = getBoxForwardByOffset(offset) ?: getBoxBackwardByOffset(offset, text.length)
+            ?: return Rect.Zero
         return box.rect.toComposeRect()
     }
 
@@ -594,6 +644,7 @@ internal class SkiaParagraph(
 
     override fun getWordBoundary(offset: Int): TextRange {
         checkOffsetIsValid(offset)
+        if (paragraph.isClosed) return TextRange(offset, offset)
 
         // To match with Android implementation it should return:
         // - empty range if offset is between spaces
@@ -624,6 +675,7 @@ internal class SkiaParagraph(
         shadow: Shadow?,
         textDecoration: TextDecoration?
     ) {
+        // Layouter rebuilds when cache was closed; never paint a still-closed Managed.
         paragraph = with(layouter) {
             setColor(color)
             setTextStyle(
@@ -634,6 +686,7 @@ internal class SkiaParagraph(
                 width = width
             )
         }
+        if (paragraph.isClosed) return
         paragraph.paint(canvas.skiaCanvas, 0.0f, 0.0f)
     }
 
@@ -658,6 +711,7 @@ internal class SkiaParagraph(
                 width = width
             )
         }
+        if (paragraph.isClosed) return
         paragraph.paint(canvas.skiaCanvas, 0.0f, 0.0f)
     }
 
@@ -687,6 +741,7 @@ internal class SkiaParagraph(
                 width = width
             )
         }
+        if (paragraph.isClosed) return
         paragraph.paint(canvas.skiaCanvas, 0.0f, 0.0f)
     }
 

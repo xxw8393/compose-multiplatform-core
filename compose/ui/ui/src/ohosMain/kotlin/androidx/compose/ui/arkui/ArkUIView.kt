@@ -106,6 +106,17 @@ class ArkUIView internal constructor(
     fun bindJs(jsArkUIView: napi_value?) {
         jsArkUIView ?: return
 
+        // Re-bind (parent remount keeps the same ArkUIView) must not orphan the previous
+        // napi_ref + its three JsFunction callbacks; dispose() would only see the newest ones.
+        jsArkUIViewRef?.let { JsEnv.deleteReference(it) }
+        jsArkUIViewRef = null
+        jsOnMeasured?.dispose()
+        jsComposeParameterUpdater?.dispose()
+        jsOnRequestDisallowInterceptTouchEvent?.dispose()
+        jsOnMeasured = null
+        jsComposeParameterUpdater = null
+        jsOnRequestDisallowInterceptTouchEvent = null
+
         this.jsArkUIViewRef = JsEnv.createReference(jsArkUIView)
 
         val jsOnMeasured = jsFunction(this) { width: Int?, height: Int? ->

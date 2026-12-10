@@ -598,12 +598,21 @@ actual class GraphicsLayer internal constructor(
     /**
      * Reset layer state and retain [RenderNode] for pool reuse. Returns false when the layer still
      * has parent usages or is already released.
+     *
+     * Also replaces the recorded display list with an empty recording so pooled idle layers do not
+     * keep SkPicture nets (nativehook SkPicture/createGraphicsLayer) until the next [record].
      */
     internal fun recycleForPool(): Boolean {
         if (isReleased || parentLayerUsages != 0 || renderNode == null) return false
         invalidateCachedSnapshot()
         childDependenciesTracker.removeDependencies { it.onRemovedFromParentLayer() }
         hasChildLayers = false
+        // Drop previous SkPicture; keep RenderNode shell for reuse.
+        runCatching {
+            val rn = renderNode ?: return@runCatching
+            rn.beginRecording()
+            rn.endRecording()
+        }
         setOutsets(0, 0, 0, 0)
         compositingStrategy = CompositingStrategy.Auto
         topLeft = IntOffset.Zero
