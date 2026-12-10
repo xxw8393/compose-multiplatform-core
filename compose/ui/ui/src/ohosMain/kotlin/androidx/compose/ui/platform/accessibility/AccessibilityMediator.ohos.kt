@@ -6063,6 +6063,7 @@ internal class AccessibilityMediator(
         }
     }
 
+    @Volatile
     internal var providerUnregistered: Boolean = false
 
     private var disposed: Boolean = false
@@ -6109,22 +6110,15 @@ internal class AccessibilityMediator(
                 kLog.d("ComposeA11y:", "Disposing focused mediator: clearing system focus for node $accessibilityFocusedId")
             }
             // Overlay open and close: PAGE_CLOSE was already sent before unregister, and the
-            // subtree is closed as a whole. Another FOCUS_CLEARED on the child queues a CLEAR
-            // for a removed split id. FindAccessibilityNodeInfosByIdFromProvider then returns
-            // -10002, and the default GAIN is Back.
-            val skipPerNodeFocusCleared =
-                providerUnregistered ||
-                    (isOverlayMediator && COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED)
-            if (!skipPerNodeFocusCleared) {
-                sendEvent(accessibilityFocusedId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED)
-            } else {
-                if (COMPOSE_A11Y_INTERNAL_DIAG) {
-                    kLog.d(
-                        "ComposeA11y:",
-                        "dispose overlay: skip FOCUS_CLEARED on id=$accessibilityFocusedId " +
-                            "(PAGE_CLOSE already emitted pre-unregister)",
-                    )
-                }
+            // subtree is closed as a whole. providerUnregistered is already true above, so a
+            // FOCUS_CLEARED here would only queue a CLEAR for a removed split id and take the
+            // null-provider path (destroy without sending). Skip it unconditionally.
+            if (COMPOSE_A11Y_INTERNAL_DIAG) {
+                kLog.d(
+                    "ComposeA11y:",
+                    "dispose: skip FOCUS_CLEARED on id=$accessibilityFocusedId " +
+                        "(provider unregistered; PAGE_CLOSE already emitted pre-unregister)",
+                )
             }
             // Overlay: PAGE_CLOSE is sent before unregister. Do not send PAGE_STATE here for
             // the overlay root, so a lookup of the removed subtree id does not return -10002.
