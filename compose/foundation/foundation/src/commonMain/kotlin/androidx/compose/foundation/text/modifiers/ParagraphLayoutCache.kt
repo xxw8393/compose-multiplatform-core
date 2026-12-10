@@ -108,6 +108,7 @@ internal class ParagraphLayoutCache(
         }
 
     private var _paragraph: Paragraph? = null
+    private var retainedBtmLayout: RetainedTextStringSimpleLayout? = null
 
     /** The last computed paragraph; may be null after LRU eviction until [ensureParagraph]. */
     internal var paragraph: Paragraph?
@@ -119,17 +120,23 @@ internal class ParagraphLayoutCache(
             return current
         }
         set(value) {
-            val old = _paragraph
-            if (old !== value) {
-                old?.releaseNativeResources()
-            }
-            _paragraph = value
-            if (value != null) {
-                ParagraphLayoutCacheRegistry.markUsed(this)
-            } else {
-                ParagraphLayoutCacheRegistry.unregister(this)
-            }
+            replaceParagraph(value, null)
         }
+
+    private fun replaceParagraph(value: Paragraph?, retained: RetainedTextStringSimpleLayout?) {
+        val old = _paragraph
+        if (old !== value) {
+            val previous = retainedBtmLayout
+            _paragraph = value
+            retainedBtmLayout = retained
+            if (previous != null) previous.release() else old?.releaseNativeResources()
+        }
+        if (value != null) {
+            ParagraphLayoutCacheRegistry.markUsed(this)
+        } else {
+            ParagraphLayoutCacheRegistry.unregister(this)
+        }
+    }
 
     /**
      * Returns a laid-out [Paragraph], reconstructing from [prevConstraints] if LRU evicted the cache.
@@ -250,7 +257,14 @@ internal class ParagraphLayoutCache(
             }
 
         val localDensity = density
-        val prefetchedKey =
+        val useBtm = btmEnabled
+        if (useBtm && paragraph == null && localDensity != null &&
+            applyBtmLayout(finalConstraints, layoutDirection, localDensity)) {
+            trace("compose:text:prefetch:fast_path") { observeFontChanges }
+            traceTextMeasureOutcome(textMeasureAttemptId, nodeId, "paragraph_reused")
+            return true
+        }
+        val prefetchedKey = if (useBtm) null else
             buildPrefetchKeyOrNull(
                 text = text,
                 style = style,
@@ -349,6 +363,58 @@ internal class ParagraphLayoutCache(
             if (intrinsicsPrefetchResultId != null) "intrinsics_reused" else "fallback_no_prefetch",
         )
         return true
+    }
+
+    private fun applyBtmLayout(
+        constraints: Constraints, direction: LayoutDirection, density: Density,
+    ): Boolean {
+        val key =
+            buildTextStringSimplePreparationKey(
+                text,
+                style,
+                density,
+                direction,
+                fontFamilyResolver,
+                overflow,
+                softWrap,
+                maxLines,
+                minLines,
+            )
+        val retained =
+            TextPreparationCoordinator.acquireTextStringSimpleForLayout(key) ?: return false
+        var adopted = false
+        try {
+            val prepared = retained.result
+            val intrinsics = prepared.paragraphIntrinsics
+            if (intrinsics.hasStaleResolvedFonts) {
+                TextPreparationCoordinator.invalidateKey(key, prepared)
+                return false
+            }
+            paragraphIntrinsics = intrinsics
+            intrinsicsLayoutDirection = direction
+            intrinsicsPrefetchResultId = if (LazyPrefetchTrace.isEnabled(LazyPrefetchTraceLevel.Full)) {
+                LazyPrefetchTrace.shortId(prepared.paragraph)
+            } else 0L
+            val result = prepared.paragraph
+            val target = finalConstraints(constraints, softWrap, overflow, intrinsics.maxIntrinsicWidth)
+            if (!canReuseBtmParagraph(result.width.ceilToIntPx(), result.height.ceilToIntPx(), target)) {
+                trace("btm_text_string_simple:intrinsics_only:textHash=${text.hashCode()}") {}
+                return false
+            }
+            adopted = true
+            replaceParagraph(result, retained)
+            paragraphPrefetchResultId = intrinsicsPrefetchResultId
+            prevConstraints = constraints
+            layoutSize = constraints.constrain(IntSize(result.width.ceilToIntPx(), result.height.ceilToIntPx()))
+            didOverflow = overflow != TextOverflow.Visible &&
+                (layoutSize.width < result.width || layoutSize.height < result.height)
+            if (retainTextStringSimpleForReentry) {
+                TextPreparationCoordinator.retainConsumedTextStringSimpleLayout(key, prepared)
+            }
+            return true
+        } finally {
+            if (!adopted) retained.release()
+        }
     }
 
     private fun useMinLinesConstrainer(

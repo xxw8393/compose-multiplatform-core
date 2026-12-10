@@ -607,7 +607,7 @@ internal fun ParagraphLayoutCache.maybeSchedulePrefetchedParagraph(
     constraints: Constraints,
 ) {
     if (!ComposeFoundationFlags.isTextLayoutOffloadInPrefetchEnabled) return
-    if (!TextPrefetchMeasureContext.isActive()) return
+    if (btmEnabled || !TextPrefetchMeasureContext.isActive()) return
     if (!isSimpleTextPrefetchEligible(text, maxLines)) return
 
     val key =
@@ -717,7 +717,7 @@ internal fun ParagraphLayoutCache.buildPrefetchKeyOrNull(
     )
 }
 
-private fun createPrefetchedParagraphLayout(
+internal fun createPrefetchedParagraphLayout(
     key: TextPrefetchKey,
     text: String,
     resolvedStyle: TextStyle,
@@ -729,6 +729,7 @@ private fun createPrefetchedParagraphLayout(
     maxLines: Int,
     minLines: Int,
     constraints: Constraints,
+    btmPreparation: Boolean = false,
 ): PrefetchedParagraphLayout? {
     val normalizedConstraints =
         Constraints(
@@ -745,6 +746,7 @@ private fun createPrefetchedParagraphLayout(
             density = density,
             fontFamilyResolver = fontFamilyResolver,
             placeholders = listOf(),
+            softWrap = if (btmPreparation) softWrap else true,
         )
     val paragraph =
         Paragraph(
@@ -760,7 +762,7 @@ private fun createPrefetchedParagraphLayout(
             overflow = overflow,
         )
 
-    if (paragraph.lineCount != 1) {
+    if (!btmPreparation && paragraph.lineCount != 1) {
         return null
     }
     val layoutSize =

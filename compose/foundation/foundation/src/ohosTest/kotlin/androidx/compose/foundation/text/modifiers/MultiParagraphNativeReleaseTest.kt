@@ -15,10 +15,14 @@
 
 package androidx.compose.foundation.text.modifiers
 
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutCacheConfig
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
+import androidx.compose.ui.text.releaseNativeResources
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
@@ -47,7 +51,7 @@ class MultiParagraphNativeReleaseTest {
             val mp = assertNotNull(cache.layoutOrNull).multiParagraph
             GlobalMultiParagraphCache.clear()
             // Layout still retains — metrics must remain usable (SkParagraph not closed).
-            assertTrue(mp.height > 0f)
+            assertTrue(mp.getBoundingBox(0).width > 0f)
             assertTrue(mp.lineCount >= 1)
             cache.releaseHeldLayoutResult()
         }
@@ -65,7 +69,7 @@ class MultiParagraphNativeReleaseTest {
             // Idempotent: already closed by last releaseRetained.
             mp.releaseNativeResources()
             // Closed SkParagraph must not UAF on metrics (safe defaults).
-            assertEquals(0f, mp.height)
+            assertEquals(Rect.Zero, mp.getBoundingBox(0))
             assertTrue(mp.lineCount >= 1)
             assertEquals(0, mp.getOffsetForPosition(androidx.compose.ui.geometry.Offset.Zero))
         }
@@ -122,7 +126,7 @@ class MultiParagraphNativeReleaseTest {
             assertTrue(second.layoutWithConstraints(constraints, LayoutDirection.Ltr))
 
             // firstMp was LRU-evicted from the global cache but is still layout-retained.
-            assertTrue(firstMp.height > 0f)
+            assertTrue(firstMp.getBoundingBox(0).width > 0f)
             assertTrue(firstMp.lineCount >= 1)
 
             first.releaseHeldLayoutResult()
@@ -130,11 +134,14 @@ class MultiParagraphNativeReleaseTest {
         }
     }
 
+    @OptIn(ExperimentalFoundationApi::class)
     private inline fun withGlobalMultiParagraphCache(block: () -> Unit) {
         val previousCapacity = TextLayoutCacheConfig.multiParagraphMaxEntries
         val previousEnabled = TextLayoutCacheConfig.multiParagraphCacheEnabled
+        val previousBtm = ComposeFoundationFlags.isBtmTextPreparationEnabled
         GlobalMultiParagraphCache.clear()
         try {
+            ComposeFoundationFlags.isBtmTextPreparationEnabled = false
             TextLayoutCacheConfig.multiParagraphCacheEnabled = true
             TextLayoutCacheConfig.multiParagraphMaxEntries = 4
             block()
@@ -142,6 +149,7 @@ class MultiParagraphNativeReleaseTest {
             GlobalMultiParagraphCache.clear()
             TextLayoutCacheConfig.multiParagraphMaxEntries = previousCapacity
             TextLayoutCacheConfig.multiParagraphCacheEnabled = previousEnabled
+            ComposeFoundationFlags.isBtmTextPreparationEnabled = previousBtm
         }
     }
 }

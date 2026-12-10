@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.layout.LazyLayoutPrefetchState
 import androidx.compose.foundation.lazy.layout.NestedPrefetchScope
 import androidx.compose.foundation.lazy.layout.PrefetchScheduler
 import androidx.compose.foundation.lazy.layout.UnspecifiedNestedPrefetchCount
+import androidx.compose.foundation.text.modifiers.isOhosBtmPlatform
 import androidx.compose.runtime.Stable
 
 /**
@@ -151,10 +152,22 @@ private class DefaultLazyListPrefetchStrategy(private val initialNestedPrefetchI
      */
     private var wasScrollingForward = false
 
+    private val aheadWindow = if (isOhosBtmPlatform) LazyListPrefetchWindow() else null
+
     private var previousPassItemCount = UnsetItemCount
     private var previousPassDelta = 0f
 
     override fun LazyListPrefetchScope.onScroll(delta: Float, layoutInfo: LazyListLayoutInfo) {
+        if (aheadWindow != null && this is LazyListWindowScope) {
+            if (delta != 0f) {
+                previousPassDelta = delta
+                val nearest = aheadWindow.update(this, layoutInfo, delta, refreshKeys = false)
+                if (nearest != null && layoutInfo.willReachAdjacentItem(delta)) {
+                    nearest.markAsUrgent()
+                }
+            }
+            return
+        }
         if (layoutInfo.visibleItemsInfo.isNotEmpty()) {
             val scrollingForward = delta < 0
             val indexToPrefetch = layoutInfo.calculateIndexToPrefetch(scrollingForward)
@@ -171,23 +184,7 @@ private class DefaultLazyListPrefetchStrategy(private val initialNestedPrefetchI
                     this@DefaultLazyListPrefetchStrategy.indexToPrefetch = indexToPrefetch
                     currentPrefetchHandle = schedulePrefetch(indexToPrefetch)
                 }
-                if (scrollingForward) {
-                    val lastItem = layoutInfo.visibleItemsInfo.last()
-                    val spacing = layoutInfo.mainAxisItemSpacing
-                    val distanceToPrefetchItem =
-                        lastItem.offset + lastItem.size + spacing - layoutInfo.viewportEndOffset
-                    // if in the next frame we will get the same delta will we reach the item?
-                    if (distanceToPrefetchItem < -delta) {
-                        currentPrefetchHandle?.markAsUrgent()
-                    }
-                } else {
-                    val firstItem = layoutInfo.visibleItemsInfo.first()
-                    val distanceToPrefetchItem = layoutInfo.viewportStartOffset - firstItem.offset
-                    // if in the next frame we will get the same delta will we reach the item?
-                    if (distanceToPrefetchItem < delta) {
-                        currentPrefetchHandle?.markAsUrgent()
-                    }
-                }
+                if (layoutInfo.willReachAdjacentItem(delta)) currentPrefetchHandle?.markAsUrgent()
             }
         }
         previousPassDelta = delta
@@ -195,6 +192,12 @@ private class DefaultLazyListPrefetchStrategy(private val initialNestedPrefetchI
 
     override fun LazyListPrefetchScope.onVisibleItemsUpdated(layoutInfo: LazyListLayoutInfo) {
 
+        if (aheadWindow != null && this is LazyListWindowScope) {
+            if (previousPassDelta != 0f) {
+                aheadWindow.update(this, layoutInfo, previousPassDelta, refreshKeys = true)
+            }
+            return
+        }
         layoutInfo.evaluatePrefetchForCancellation(indexToPrefetch, wasScrollingForward)
 
         val currentPassItemCount = layoutInfo.totalItemsCount
@@ -227,10 +230,27 @@ private class DefaultLazyListPrefetchStrategy(private val initialNestedPrefetchI
         }
     }
 
+    fun onLayoutDisposed() {
+        aheadWindow?.clear()
+        resetPrefetchState()
+        previousPassItemCount = UnsetItemCount
+        previousPassDelta = 0f
+    }
+
     private fun resetPrefetchState() {
         indexToPrefetch = -1
         currentPrefetchHandle?.cancel()
         currentPrefetchHandle = null
+    }
+
+    private fun LazyListLayoutInfo.willReachAdjacentItem(delta: Float): Boolean {
+        return if (delta < 0) {
+            val last = visibleItemsInfo.last()
+            last.offset + last.size + mainAxisItemSpacing - viewportEndOffset < -delta
+        } else {
+            val first = visibleItemsInfo.first()
+            viewportStartOffset - first.offset < delta
+        }
     }
 
     private fun LazyListLayoutInfo.calculateIndexToPrefetch(scrollingForward: Boolean): Int {
@@ -273,5 +293,10 @@ internal class LazyListPrefetchResultScopeImpl(
     override val index: Int,
     override val mainAxisSize: Int,
 ) : LazyListPrefetchResultScope
+
+@OptIn(ExperimentalFoundationApi::class)
+internal fun LazyListPrefetchStrategy.resetOnLayoutDisposal() {
+    (this as? DefaultLazyListPrefetchStrategy)?.onLayoutDisposed()
+}
 
 private const val UnsetItemCount = -1

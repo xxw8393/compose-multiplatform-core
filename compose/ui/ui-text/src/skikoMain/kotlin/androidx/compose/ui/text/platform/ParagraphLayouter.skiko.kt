@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
@@ -225,7 +226,7 @@ internal class ParagraphLayouter(
     }
 
     fun setDrawStyle(drawStyle: DrawStyle?) {
-        if (builder.drawStyle != drawStyle) {
+        if ((builder.drawStyle ?: Fill) != (drawStyle ?: Fill)) {
             builder.drawStyle = drawStyle
             invalidateParagraph(onlyForeground = true)
         }
@@ -260,16 +261,17 @@ internal class ParagraphLayouter(
                 layoutRequired = true
             }
             if (!this.width.sameValueAs(width)) {
-                this.width = width
                 layoutRequired = true
             }
             if (layoutRequired) {
                 paragraph.layout(width)
+                this.width = width
             }
             paragraph
         } else {
             paragraph = builder.build()
             paragraph.layout(width)
+            this.width = width
             paragraphCache = paragraph
             unresolvedCodepoints = paragraph.unresolvedCodepoints
             updateForeground = false

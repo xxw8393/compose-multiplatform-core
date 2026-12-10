@@ -16,6 +16,8 @@
 
 package androidx.compose.foundation.text.modifiers
 
+import androidx.compose.foundation.ComposeFoundationFlags
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.text.ceilToIntPx
 import androidx.compose.ui.text.TextLayoutCacheConfig
 import androidx.compose.ui.text.AnnotatedString
@@ -40,7 +42,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
-@OptIn(NativeRuntimeApi::class, ExperimentalNativeApi::class)
+@OptIn(NativeRuntimeApi::class, ExperimentalNativeApi::class, ExperimentalFoundationApi::class)
 class TextDensityRetentionTest {
     private val resolver = createFontFamilyResolver()
     private val style = TextStyle(fontSize = 16.sp)
@@ -228,13 +230,8 @@ class TextDensityRetentionTest {
 
     @Test
     fun intrinsicFirstLayoutReleasesScopeWithGlobalCacheEnabledOrDisabled() {
-        val previousCapacity = TextLayoutCacheConfig.multiParagraphMaxEntries
-        val previousEnabled = TextLayoutCacheConfig.multiParagraphCacheEnabled
-        try {
-            TextLayoutCacheConfig.multiParagraphMaxEntries = 4
-            for (enabled in listOf(true, false)) {
-                GlobalMultiParagraphCache.clear()
-                TextLayoutCacheConfig.multiParagraphCacheEnabled = enabled
+        for (enabled in listOf(true, false)) {
+            withGlobalMultiParagraphCache(enabled) {
                 val text = AnnotatedString("intrinsic-first cache-independent density")
                 val (paragraph, ownerRef) = createIntrinsicFirstParagraph(text)
                 GC.collect()
@@ -253,10 +250,6 @@ class TextDensityRetentionTest {
                     assertNotSame(paragraph, nextParagraph)
                 }
             }
-        } finally {
-            GlobalMultiParagraphCache.clear()
-            TextLayoutCacheConfig.multiParagraphMaxEntries = previousCapacity
-            TextLayoutCacheConfig.multiParagraphCacheEnabled = previousEnabled
         }
     }
 
@@ -275,18 +268,21 @@ class TextDensityRetentionTest {
         return paragraph to WeakReference(owner)
     }
 
-    private inline fun withGlobalMultiParagraphCache(block: () -> Unit) {
+    private inline fun withGlobalMultiParagraphCache(enabled: Boolean = true, block: () -> Unit) {
         val previousCapacity = TextLayoutCacheConfig.multiParagraphMaxEntries
         val previousEnabled = TextLayoutCacheConfig.multiParagraphCacheEnabled
+        val previousBtm = ComposeFoundationFlags.isBtmTextPreparationEnabled
         GlobalMultiParagraphCache.clear()
         try {
-            TextLayoutCacheConfig.multiParagraphCacheEnabled = true
+            ComposeFoundationFlags.isBtmTextPreparationEnabled = false
+            TextLayoutCacheConfig.multiParagraphCacheEnabled = enabled
             TextLayoutCacheConfig.multiParagraphMaxEntries = 4
             block()
         } finally {
             GlobalMultiParagraphCache.clear()
             TextLayoutCacheConfig.multiParagraphMaxEntries = previousCapacity
             TextLayoutCacheConfig.multiParagraphCacheEnabled = previousEnabled
+            ComposeFoundationFlags.isBtmTextPreparationEnabled = previousBtm
         }
     }
 

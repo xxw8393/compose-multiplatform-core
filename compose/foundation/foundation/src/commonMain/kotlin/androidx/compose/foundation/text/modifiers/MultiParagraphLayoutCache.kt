@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.constrain
 import androidx.compose.ui.unit.isUnspecified
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.trace
 import kotlin.math.min
 
 /**
@@ -277,9 +278,9 @@ internal class MultiParagraphLayoutCache(
             style = style.copy(fontSize = optimalFontSize)
         }
 
-        val multiParagraph = layoutText(finalConstraints, layoutDirection)
-
-        layoutCache = textLayoutResult(layoutDirection, finalConstraints, multiParagraph)
+        withLayoutText(finalConstraints, layoutDirection) { multiParagraph ->
+            layoutCache = textLayoutResult(layoutDirection, finalConstraints, multiParagraph)
+        }
         prevConstraints = finalConstraints
         return true
     }
@@ -338,10 +339,12 @@ internal class MultiParagraphLayoutCache(
             } else {
                 constraints
             }
-        val multiParagraph = layoutText(finalConstraints, layoutDirection)
-        val result = multiParagraph.height.ceilToIntPx().coerceAtLeast(finalConstraints.minHeight)
-        // layoutText may have retained via GlobalMultiParagraphCache; only close if unretained.
-        multiParagraph.releaseEphemeralNativeResourcesIfUnretained()
+        val result = withLayoutText(finalConstraints, layoutDirection) { multiParagraph ->
+            val height = multiParagraph.height.ceilToIntPx().coerceAtLeast(finalConstraints.minHeight)
+            // A layout cache may retain the paragraph after this intrinsic measurement.
+            multiParagraph.releaseEphemeralNativeResourcesIfUnretained()
+            height
+        }
 
         cachedIntrinsicHeightInputWidth = width
         cachedIntrinsicHeight = result
@@ -373,6 +376,19 @@ internal class MultiParagraphLayoutCache(
         markDirty()
     }
 
+    private fun consumeBtmIntrinsics(direction: LayoutDirection): MultiParagraphIntrinsics? {
+        if (!btmEnabled || autoSize != null || !placeholders.isNullOrEmpty()) return null
+        val key = buildTextAnnotatedStringPreparationKey(text, style, density ?: return null,
+            direction, fontFamilyResolver, softWrap)
+        val prepared = TextPreparationCoordinator.tryConsumeTextAnnotatedString(key) ?: return null
+        if (prepared.hasStaleResolvedFonts) {
+            TextPreparationCoordinator.invalidateTextAnnotatedStringKey(key, prepared)
+            return null
+        }
+        trace("btm_text_annotated_string:consume_hit:textHash=${key.textHash}") {}
+        return prepared
+    }
+
     /**
      * Minimum information required to compute [MultiParagraphIntrinsics].
      *
@@ -387,6 +403,10 @@ internal class MultiParagraphLayoutCache(
                     localIntrinsics.hasStaleResolvedFonts
             ) {
                 intrinsicsLayoutDirection = layoutDirection
+                consumeBtmIntrinsics(layoutDirection)?.let {
+                    paragraphIntrinsics = it
+                    return it
+                }
                 // Cached intrinsics must not retain a measure scope, even before culling is
                 // enabled.
                 val layoutDensity = density!!
@@ -396,14 +416,16 @@ internal class MultiParagraphLayoutCache(
                     } else {
                         layoutDensity
                     }
-                MultiParagraphIntrinsics(
-                    annotatedString = text,
-                    style = resolveDefaults(style, layoutDirection),
-                    density = intrinsicsDensity,
-                    fontFamilyResolver = fontFamilyResolver,
-                    placeholders = placeholders.orEmpty(),
-                    softWrap = softWrap,
-                )
+                trace("compose:text:multi:create_intrinsics") {
+                    MultiParagraphIntrinsics(
+                        annotatedString = text,
+                        style = resolveDefaults(style, layoutDirection),
+                        density = intrinsicsDensity,
+                        fontFamilyResolver = fontFamilyResolver,
+                        placeholders = placeholders.orEmpty(),
+                        softWrap = softWrap,
+                    )
+                }
             } else {
                 localIntrinsics
             }
@@ -418,10 +440,11 @@ internal class MultiParagraphLayoutCache(
      * The text will layout with a width that's as close to its max intrinsic width as possible
      * while still being greater than or equal to `minWidth` and less than or equal to `maxWidth`.
      */
-    private fun layoutText(
+    private inline fun <T> withLayoutText(
         constraints: Constraints,
         layoutDirection: LayoutDirection,
-    ): MultiParagraph {
+        use: (MultiParagraph) -> T,
+    ): T {
         val localParagraphIntrinsics = setLayoutDirection(layoutDirection)
         val finalConstraints =
             finalConstraints(
@@ -431,6 +454,49 @@ internal class MultiParagraphLayoutCache(
                 localParagraphIntrinsics.maxIntrinsicWidth,
             )
         val finalMaxLines = finalMaxLines(softWrap, overflow, maxLines)
+
+        if (
+            btmEnabled &&
+                autoSize == null &&
+                placeholders.isNullOrEmpty() &&
+                text.length in 1..768 &&
+                !localParagraphIntrinsics.hasStaleResolvedFonts
+        ) {
+            val reuseCache = textAnnotatedStringLayoutReuseCache()
+            if (reuseCache != null) {
+                val key = TextAnnotatedStringLayoutKey(
+                    text = text,
+                    style = style,
+                    density = density!!.density,
+                    fontScale = density!!.fontScale,
+                    constraints = finalConstraints,
+                    maxLines = finalMaxLines,
+                    overflow = overflow,
+                    softWrap = softWrap,
+                    direction = layoutDirection,
+                    resolver = fontFamilyResolver,
+                )
+                val cached = reuseCache.acquire(key)
+                if (cached != null) {
+                    trace("compose:text:multi:cache_hit") {}
+                }
+                val paragraph =
+                    cached ?: trace("compose:text:multi:create_paragraph") {
+                        MultiParagraph(
+                            intrinsics = localParagraphIntrinsics,
+                            constraints = finalConstraints,
+                            maxLines = finalMaxLines,
+                            overflow = overflow,
+                        )
+                    }.also { it.retainNativeResources() }
+                try {
+                    if (cached == null) reuseCache.put(key, paragraph)
+                    return use(paragraph)
+                } finally {
+                    paragraph.releaseRetainedNativeResources()
+                }
+            }
+        }
 
         if (TextLayoutCacheConfig.useGlobalMultiParagraphCache) {
             val key =
@@ -447,7 +513,7 @@ internal class MultiParagraphLayoutCache(
                     fontFamilyResolver = fontFamilyResolver,
                 )
             GlobalMultiParagraphCache.get(key)?.let {
-                return it
+                return use(it)
             }
             val newMultiParagraph =
                 MultiParagraph(
@@ -457,14 +523,16 @@ internal class MultiParagraphLayoutCache(
                     overflow = overflow,
                 )
             GlobalMultiParagraphCache.put(key, newMultiParagraph)
-            return newMultiParagraph
+            return use(newMultiParagraph)
         }
 
-        return MultiParagraph(
-            intrinsics = localParagraphIntrinsics,
-            constraints = finalConstraints,
-            maxLines = finalMaxLines,
-            overflow = overflow,
+        return use(
+            MultiParagraph(
+                intrinsics = localParagraphIntrinsics,
+                constraints = finalConstraints,
+                maxLines = finalMaxLines,
+                overflow = overflow,
+            )
         )
     }
 
@@ -577,16 +645,18 @@ internal class MultiParagraphLayoutCache(
                 if (minLines > 1) useMinLinesConstrainer(constraints, intrinsicsLayoutDirection!!)
                 else constraints
 
-            val multiParagraph = layoutText(layoutConstraints, intrinsicsLayoutDirection!!)
-            val layoutResult =
-                textLayoutResult(intrinsicsLayoutDirection!!, layoutConstraints, multiParagraph)
-            val previousMp = lastLayoutResult?.multiParagraph
-            lastLayoutResult = layoutResult
-            if (previousMp != null && previousMp !== multiParagraph) {
-                previousMp.releaseEphemeralNativeResourcesIfUnretained()
+            val direction = intrinsicsLayoutDirection!!
+            val result = withLayoutText(layoutConstraints, direction) { multiParagraph ->
+                val layoutResult = textLayoutResult(direction, layoutConstraints, multiParagraph)
+                val previousMp = lastLayoutResult?.multiParagraph
+                lastLayoutResult = layoutResult
+                if (previousMp != null && previousMp !== multiParagraph) {
+                    previousMp.releaseEphemeralNativeResourcesIfUnretained()
+                }
+                layoutResult
             }
             style = styleBeforeLayout
-            return layoutResult
+            return result
         }
 
         override fun TextUnit.toPx(): Float {
