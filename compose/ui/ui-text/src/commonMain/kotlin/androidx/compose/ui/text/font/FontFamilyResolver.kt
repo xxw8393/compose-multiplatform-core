@@ -307,6 +307,24 @@ internal class TypefaceRequestCache {
         }
     }
 
+    /**
+     * Drop entries whose [TypefaceRequest.resourceLoaderCacheKey] is [key]. Used when a private
+     * [androidx.compose.ui.text.font.PlatformFontLoader] / FontCache is disposed so the global LRU
+     * does not keep that cache strongly reachable.
+     */
+    fun removeByResourceLoaderCacheKey(key: Any?) {
+        if (key == null) return
+        synchronized(lock) {
+            val doomed =
+                resultCache.snapshot().keys.filter { req ->
+                    req.resourceLoaderCacheKey === key || req.resourceLoaderCacheKey == key
+                }
+            for (req in doomed) {
+                resultCache.remove(req)
+            }
+        }
+    }
+
     // @VisibleForTesting
     internal fun get(typefaceRequest: TypefaceRequest) =
         synchronized(lock) { resultCache.get(typefaceRequest) }

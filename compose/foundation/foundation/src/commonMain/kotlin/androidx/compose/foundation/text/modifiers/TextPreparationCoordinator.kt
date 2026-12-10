@@ -19,6 +19,7 @@ package androidx.compose.foundation.text.modifiers
 import androidx.compose.foundation.platform.makeSynchronizedObject
 import androidx.compose.foundation.platform.synchronized
 import androidx.compose.ui.text.MultiParagraphIntrinsics
+import androidx.compose.ui.text.releaseNativeResources
 import androidx.compose.ui.util.trace
 import kotlin.concurrent.Volatile
 import kotlin.time.Duration
@@ -73,11 +74,30 @@ private enum class TaskState {
     Failed,
 }
 
+/** The coordinator and each installed layout hold a reference to the prefetched paragraph. */
+internal class RetainedTextStringSimpleLayout(val result: PrefetchedParagraphLayout) {
+    private val lock = makeSynchronizedObject()
+    private var references = 1
+
+    fun retain() = synchronized(lock) {
+        check(references > 0)
+        references++
+    }
+
+    fun release() {
+        val last = synchronized(lock) {
+            check(references > 0)
+            --references == 0
+        }
+        if (last) result.paragraph.releaseNativeResources()
+    }
+}
+
 private class TaskRecord(
     val key: TextStringSimplePrefetchKey,
     var state: TaskState,
     var generation: Long,
-    var layout: PrefetchedParagraphLayout?,
+    var layout: RetainedTextStringSimpleLayout?,
     var producer: (() -> PrefetchedParagraphLayout?)?,
     var owners: MutableSet<OwnerToken>? = null,
     var discardOnComplete: Boolean = false,
@@ -238,17 +258,17 @@ internal object TextPreparationCoordinator {
     fun tryConsume(key: TextStringSimplePrefetchKey): PrefetchedParagraphLayout? {
         return synchronized(lock) {
             val record = cache[key] ?: return null
-            if (record.state == TaskState.Ready) record.layout else null
+            if (record.state == TaskState.Ready) record.layout?.result else null
         }
     }
 
-    fun consumeTextStringSimpleForLayout(
+    fun acquireTextStringSimpleForLayout(
         key: TextStringSimplePrefetchKey
-    ): PrefetchedParagraphLayout? =
+    ): RetainedTextStringSimpleLayout? =
         synchronized(lock) {
             val record = cache[key] ?: return@synchronized null
-            if (record.state != TaskState.Ready || record.layout == null) return@synchronized null
-            record.layout
+            if (record.state != TaskState.Ready) return@synchronized null
+            record.layout?.also { it.retain() }
         }
 
     fun retainConsumedTextStringSimpleLayout(
@@ -257,7 +277,7 @@ internal object TextPreparationCoordinator {
     ) {
         synchronized(lock) {
             val record = cache[key] ?: return
-            if (record.state != TaskState.Ready || record.layout !== observed) return
+            if (record.state != TaskState.Ready || record.layout?.result !== observed) return
             retainedTextStringSimpleLayouts.remove(key)
             retainedTextStringSimpleLayouts[key] =
                 TimeSource.Monotonic.markNow() + RetainedTextStringSimpleTimeout
@@ -272,7 +292,9 @@ internal object TextPreparationCoordinator {
             val before = cache.size
             for (key in retainedTextStringSimpleLayouts.keys) {
                 val record = cache[key] ?: continue
-                if (record.state == TaskState.Ready && record.owners.isNullOrEmpty()) cache.remove(key)
+                if (record.state == TaskState.Ready && record.owners.isNullOrEmpty()) {
+                    cache.remove(key)?.layout?.release()
+                }
             }
             retainedTextStringSimpleLayouts.clear()
             if (before != cache.size) admissionEpoch++
@@ -282,13 +304,15 @@ internal object TextPreparationCoordinator {
     fun invalidateKey(key: TextStringSimplePrefetchKey, observed: PrefetchedParagraphLayout) {
         synchronized(lock) {
             val record = cache[key] ?: return
-            if (record.layout !== observed) return
+            val layout = record.layout ?: return
+            if (layout.result !== observed) return
             // Preserve other live owners when one consumer observes a font change.
             retainedTextStringSimpleLayouts.remove(key)
             record.layout = null
             record.state = TaskState.Failed
             admissionEpoch++
             recoveryEpoch++
+            layout.release()
         }
     }
 
@@ -453,9 +477,17 @@ internal object TextPreparationCoordinator {
                         retainedTextStringSimpleLayouts.entries.removeAll { (key, deadline) ->
                             deadline.hasPassedNow() || cache[key]?.state != TaskState.Ready
                         }
-                        cache.entries.removeAll {
-                            it.key !in retainedTextStringSimpleLayouts && it.value.owners.isNullOrEmpty() &&
-                                (it.value.state == TaskState.Ready || it.value.state == TaskState.Failed)
+                        val entries = cache.entries.iterator()
+                        while (entries.hasNext()) {
+                            val entry = entries.next()
+                            val record = entry.value
+                            if (entry.key !in retainedTextStringSimpleLayouts &&
+                                record.owners.isNullOrEmpty() &&
+                                (record.state == TaskState.Ready || record.state == TaskState.Failed)
+                            ) {
+                                entries.remove()
+                                record.layout?.release()
+                            }
                         }
                         textAnnotatedStringCache.entries.removeAll {
                             textAnnotatedStringOwners[it.key].isNullOrEmpty() &&
@@ -553,21 +585,22 @@ internal object TextPreparationCoordinator {
                 }
                 totalRunning--
                 val record = cache[key]
-                if (record != null && record.generation == expectedGeneration) {
-                    if (record.discardOnComplete) {
-                        cache.remove(key)
-                    } else if (layout != null) {
-                        record.layout = layout
-                        record.state = TaskState.Ready
-                        record.producer = null
-                    } else {
-                        record.state = TaskState.Failed
-                        recoveryEpoch++
-                        record.producer = null
-                        trace(
-                            "compose:text:prep:failed:key=${key.traceLabel}:gen=$expectedGeneration:sync=false"
-                        ) {}
-                    }
+                if (record == null || record.generation != expectedGeneration) {
+                    layout?.paragraph?.releaseNativeResources()
+                } else if (record.discardOnComplete) {
+                    cache.remove(key)
+                    layout?.paragraph?.releaseNativeResources()
+                } else if (layout != null) {
+                    record.layout = RetainedTextStringSimpleLayout(layout)
+                    record.state = TaskState.Ready
+                    record.producer = null
+                } else {
+                    record.state = TaskState.Failed
+                    recoveryEpoch++
+                    record.producer = null
+                    trace(
+                        "compose:text:prep:failed:key=${key.traceLabel}:gen=$expectedGeneration:sync=false"
+                    ) {}
                 }
                 admissionEpoch++
                 trimLocked()
@@ -705,7 +738,7 @@ internal object TextPreparationCoordinator {
                     it.value.owners.isNullOrEmpty()
             } ?: return false
         retainedTextStringSimpleLayouts.remove(entry.key)
-        cache.remove(entry.key)
+        cache.remove(entry.key)?.layout?.release()
         return true
     }
 
@@ -733,7 +766,9 @@ internal object TextPreparationCoordinator {
                     entry.value.owners.isNullOrEmpty()
             ) {
                 retainedTextStringSimpleLayouts.remove(entry.key)
+                val layout = entry.value.layout
                 iter.remove()
+                layout?.release()
             }
         }
     }

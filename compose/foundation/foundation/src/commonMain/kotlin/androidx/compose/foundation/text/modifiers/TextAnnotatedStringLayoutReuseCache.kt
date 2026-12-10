@@ -54,30 +54,48 @@ internal class TextAnnotatedStringLayoutReuseCache(
     private val layouts = LinkedHashMap<TextAnnotatedStringLayoutKey, MultiParagraph>()
     private var lastUse = TimeSource.Monotonic.markNow()
 
-    fun get(key: TextAnnotatedStringLayoutKey): MultiParagraph? = synchronized(lock) {
-        val layout = layouts.remove(key)
-        if (layout == null || layout.intrinsics.hasStaleResolvedFonts) return@synchronized null
+    /** Acquire a hold that protects the caller while a memory callback can clear the cache. */
+    fun acquire(key: TextAnnotatedStringLayoutKey): MultiParagraph? = synchronized(lock) {
+        val layout = layouts.remove(key) ?: return@synchronized null
+        if (layout.intrinsics.hasStaleResolvedFonts) {
+            layout.releaseRetainedNativeResources()
+            return@synchronized null
+        }
         layouts[key] = layout
         lastUse = TimeSource.Monotonic.markNow()
+        layout.retainNativeResources()
         layout
     }
 
     fun put(key: TextAnnotatedStringLayoutKey, layout: MultiParagraph) {
         synchronized(lock) {
             if (layout.intrinsics.hasStaleResolvedFonts) return
-            layouts.remove(key)
+            val previous = layouts.remove(key)
             layouts[key] = layout
+            if (previous !== layout) {
+                layout.retainNativeResources()
+                previous?.releaseRetainedNativeResources()
+            }
             lastUse = TimeSource.Monotonic.markNow()
-            if (layouts.size > maxEntries) layouts.remove(layouts.keys.first())
+            if (layouts.size > maxEntries) {
+                layouts.remove(layouts.keys.first())?.releaseRetainedNativeResources()
+            }
         }
         onStore()
     }
 
     /** Returns whether this cache still has reusable entries after the sweep. */
     fun retainWhileActive(): Boolean = synchronized(lock) {
-        if (lastUse.elapsedNow() >= TextAnnotatedStringLayoutIdleTimeout) layouts.clear()
+        if (lastUse.elapsedNow() >= TextAnnotatedStringLayoutIdleTimeout) clearLocked()
         layouts.isNotEmpty()
     }
 
-    fun clear() = synchronized(lock) { layouts.clear() }
+    fun clear() = synchronized(lock) { clearLocked() }
+
+    private fun clearLocked() {
+        for (layout in layouts.values) {
+            layout.releaseRetainedNativeResources()
+        }
+        layouts.clear()
+    }
 }

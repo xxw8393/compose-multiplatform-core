@@ -96,6 +96,19 @@ internal class TextStringSimpleNode(
     override val shouldAutoInvalidate: Boolean
         get() = false
 
+    override fun onDetach() {
+        releaseLayoutNativeResources()
+    }
+
+    override fun onReset() {
+        releaseLayoutNativeResources()
+    }
+
+    private fun releaseLayoutNativeResources() {
+        _layoutCache?.paragraph = null
+        textSubstitution?.layoutCache?.paragraph = null
+    }
+
     override val traverseKey: Any = TraversablePrefetchTextNodeKey
 
     @Suppress("PrimitiveInCollection") // Map required for use in public API.

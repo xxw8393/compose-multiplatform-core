@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontFamily.Resolver
 import androidx.compose.ui.text.font.OHOSResolveInterceptor
 import androidx.compose.ui.text.font.preloadGlyphs
 import androidx.compose.ui.text.platform.OhosAppLocaleHolder
+import androidx.compose.ui.text.platform.TextPlatformFontCache
 import kotlin.concurrent.Volatile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,7 +31,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
- * Background glyph prewarm after a [FontFamily.Resolver] is (re)created.
+ * Background glyph prewarm after a private [FontCache] is first materialized.
+ *
+ * Controllers [arm] their [FontFamily.Resolver] at composition time; [schedule] only runs when
+ * [TextPlatformFontCache] notifies that a private FontCache was created (first text resolve).
+ * Text-free pages never allocate FontCollection and never prewarm.
  *
  * Does **not** avoid `SkFontMgr_New_OHOS` / `buildRangeIndex` (skiko -99 process-shares that).
  * It only moves the first FreeType `onCharsToGlyphs` work off the layout/main thread so a second
@@ -93,6 +98,8 @@ internal object OhosFontGlyphPrewarm {
 
     @Volatile private var completedKey: GlyphPrewarmKey? = null
     @Volatile private var inFlight: GlyphPrewarmFlight? = null
+    @Volatile private var armedResolver: Resolver? = null
+    @Volatile private var listenerInstalled = false
     private var nextTaskId: Long = 0L
 
     /**
@@ -101,6 +108,48 @@ internal object OhosFontGlyphPrewarm {
     private const val SAMPLE =
         "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" +
             "的一是不了人我在有他这为之大来以个中上们到说国和地也子时道出而要于就下得可你年生"
+
+    /**
+     * Remember [resolver] for the next FontCache materialization. Does **not** allocate FontCollection.
+     * Call synchronously while composing (before first text layout).
+     *
+     * If this resolver already materialized a FontCache (e.g. after [invalidate] cleared the
+     * completed key on a live controller), attempt [schedule] immediately — still gated by key.
+     */
+    fun arm(resolver: Resolver) {
+        armedResolver = resolver
+        ensureFontCacheCreatedListener()
+        if (TextPlatformFontCache.isFontCacheMaterialized(resolver)) {
+            schedule(resolver)
+        }
+    }
+
+    /**
+     * Drop [armedResolver] when this controller's resolver is about to
+     * [TextPlatformFontCache.hardTrimAndCloseFontCacheOf]. Only clears if [resolver] is still the
+     * armed one so a peer's dispose cannot disarm a live sibling.
+     *
+     * In-flight [schedule] still holds its own [Resolver] ref and is covered by `runCatching`
+     * (closed FontCache → failed prewarm, no UAF). Disarm stops the create-listener from
+     * re-scheduling against a closed cache.
+     */
+    fun disarm(resolver: Resolver) {
+        if (armedResolver === resolver) {
+            armedResolver = null
+        }
+    }
+
+    private fun ensureFontCacheCreatedListener() {
+        if (listenerInstalled) return
+        synchronized(lock) {
+            if (listenerInstalled) return
+            TextPlatformFontCache.setOnPrivateFontCacheCreatedListener {
+                val resolver = armedResolver ?: return@setOnPrivateFontCacheCreatedListener
+                schedule(resolver)
+            }
+            listenerInstalled = true
+        }
+    }
 
     fun schedule(resolver: Resolver) {
         val key =

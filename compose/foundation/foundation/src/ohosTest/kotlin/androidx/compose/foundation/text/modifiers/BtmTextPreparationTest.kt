@@ -17,6 +17,7 @@
 package androidx.compose.foundation.text.modifiers
 
 import androidx.compose.foundation.text.ceilToIntPx
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.createFontFamilyResolver
@@ -101,6 +102,65 @@ class BtmTextPreparationTest {
             }
         } finally {
             requests.release(owner)
+        }
+    }
+
+    @Test
+    fun textStringSimpleLayoutSurvivesOtherHoldersReleasingIt() = runBlocking {
+        val key = retainedTextStringSimpleKey("shared ordinary paragraph")
+        val owner = requests.open(3)
+        val coordinator = TextPreparationCoordinator
+        val prepared = prepareRetainedTextStringSimpleTestResult(owner, key)
+        val first = ParagraphLayoutCache(key.text, TextStyle.Default, key.resolver, maxLines = 8)
+        val second = ParagraphLayoutCache(key.text, TextStyle.Default, key.resolver, maxLines = 8)
+        val constraints = Constraints.fixedWidth(prepared.paragraph.width.ceilToIntPx())
+        try {
+            first.density = Density(2f, 1f)
+            second.density = Density(2f, 1f)
+            first.layoutWithConstraints(constraints, LayoutDirection.Ltr)
+            second.layoutWithConstraints(constraints, LayoutDirection.Ltr)
+            assertSame(prepared.paragraph, first.paragraph)
+            assertSame(prepared.paragraph, second.paragraph)
+            first.paragraph = null
+            assertTrue(prepared.paragraph.height > 0f)
+            coordinator.invalidateKey(key, prepared)
+            assertTrue(prepared.paragraph.height > 0f)
+            second.paragraph = null
+            assertEquals(0f, prepared.paragraph.height)
+        } finally {
+            first.paragraph = null
+            second.paragraph = null
+            coordinator.invalidateKey(key, prepared)
+            requests.release(owner)
+        }
+    }
+
+    @Test
+    fun textAnnotatedStringLayoutCacheOwnsItsNativeParagraph() {
+        val text = AnnotatedString("shared annotated paragraph")
+        val resolver = createFontFamilyResolver()
+        val direction = LayoutDirection.Ltr
+        val reuse = checkNotNull(textAnnotatedStringLayoutReuseCache())
+        val first = MultiParagraphLayoutCache(text, TextStyle.Default, resolver)
+        val second = MultiParagraphLayoutCache(text, TextStyle.Default, resolver)
+        val constraints = Constraints(maxWidth = 300)
+        try {
+            first.density = Density(1f)
+            second.density = Density(1f)
+            assertTrue(first.layoutWithConstraints(constraints, direction))
+            val paragraph = checkNotNull(first.layoutOrNull).multiParagraph
+            first.releaseHeldLayoutResult()
+            assertTrue(paragraph.getBoundingBox(0).width > 0f)
+            assertTrue(second.layoutWithConstraints(constraints, direction))
+            assertSame(paragraph, second.layoutOrNull?.multiParagraph)
+            reuse.clear()
+            assertTrue(paragraph.getBoundingBox(0).width > 0f)
+            second.releaseHeldLayoutResult()
+            assertEquals(Rect.Zero, paragraph.getBoundingBox(0))
+        } finally {
+            first.releaseHeldLayoutResult()
+            second.releaseHeldLayoutResult()
+            reuse.clear()
         }
     }
 
@@ -335,10 +395,10 @@ class BtmTextPreparationTest {
             }
         )
         return withTimeout(5000) {
-            var result = coordinator.consumeTextStringSimpleForLayout(key)
+            var result = coordinator.tryConsume(key)
             while (result == null) {
                 delay(1)
-                result = coordinator.consumeTextStringSimpleForLayout(key)
+                result = coordinator.tryConsume(key)
             }
             result
         }

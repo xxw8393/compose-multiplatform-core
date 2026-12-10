@@ -1,5 +1,4 @@
 /*
- * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -22,9 +21,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class OhosImageCacheBehaviorTest {
     @Test
@@ -123,24 +124,26 @@ class OhosImageCacheBehaviorTest {
             OhosImageCache.recentWindowEvictionEnabled = true
             OhosImageCache.recentWindowMs = 1L
 
-            val putKey = buildSessionAwareDecodedBitmapCacheKey(
-                sourceKey = "path_rawfile/photo.jpg",
-                cacheOwnerKey = "controller",
-                targetWidthPx = 200,
-                targetHeightPx = 120,
-                contentScale = null,
-                targetSizeDecodeEnabled = false,
-                directContextGeneration = 0,
-            )
-            val mismatchedLeaveKey = buildSessionAwareDecodedBitmapCacheKey(
-                sourceKey = "path_rawfile/photo.jpg",
-                cacheOwnerKey = "controller",
-                targetWidthPx = 200,
-                targetHeightPx = 120,
-                contentScale = null,
-                targetSizeDecodeEnabled = true,
-                directContextGeneration = 0,
-            )
+            val putKey =
+                buildSessionAwareDecodedBitmapCacheKey(
+                    sourceKey = "path_rawfile/photo.jpg",
+                    cacheOwnerKey = "controller",
+                    targetWidthPx = 200,
+                    targetHeightPx = 120,
+                    contentScale = null,
+                    targetSizeDecodeEnabled = false,
+                    directContextGeneration = 0,
+                )
+            val mismatchedLeaveKey =
+                buildSessionAwareDecodedBitmapCacheKey(
+                    sourceKey = "path_rawfile/photo.jpg",
+                    cacheOwnerKey = "controller",
+                    targetWidthPx = 200,
+                    targetHeightPx = 120,
+                    contentScale = null,
+                    targetSizeDecodeEnabled = true,
+                    directContextGeneration = 0,
+                )
             assertNotEquals(putKey, mismatchedLeaveKey)
 
             val bitmap = ImageBitmap(1, 1)
@@ -161,6 +164,60 @@ class OhosImageCacheBehaviorTest {
         } finally {
             OhosImageCache.recentWindowEvictionEnabled = prevEnabled
             OhosImageCache.recentWindowMs = prevWindowMs
+            OhosImageCache.setMaxSize(0L)
+        }
+    }
+
+    @Test
+    fun evictAllDisposedEntries_dropsDisposedPinsImmediately() {
+        val prevEnabled = OhosImageCache.recentWindowEvictionEnabled
+        val prevWindowMs = OhosImageCache.recentWindowMs
+        try {
+            OhosImageCache.setMaxSize(1024L)
+            OhosImageCache.recentWindowEvictionEnabled = true
+            // Keep recent window large so only evictAllDisposed (not time) should remove entries.
+            OhosImageCache.recentWindowMs = 60_000L
+
+            val a = ImageBitmap(1, 1)
+            val b = ImageBitmap(1, 1)
+            val live = ImageBitmap(1, 1)
+            assertEquals(
+                OhosImageCachePutResult.Stored,
+                OhosImageCache.putIfCurrentEpoch("a", a, OhosImageCache.snapshot().epoch),
+            )
+            assertEquals(
+                OhosImageCachePutResult.Stored,
+                OhosImageCache.putIfCurrentEpoch("b", b, OhosImageCache.snapshot().epoch),
+            )
+            assertEquals(
+                OhosImageCachePutResult.Stored,
+                OhosImageCache.putIfCurrentEpoch("live", live, OhosImageCache.snapshot().epoch),
+            )
+            assertTrue(OhosNoCopyImageBitmapPins.isPinned(a))
+            assertTrue(OhosNoCopyImageBitmapPins.isPinned(b))
+            assertTrue(OhosNoCopyImageBitmapPins.isPinned(live))
+            val pinsBefore = OhosNoCopyImageBitmapPins.pinnedBitmapCount()
+            assertTrue(pinsBefore >= 3)
+
+            OhosImageCache.markDisposed("a", disposedAtNanos = 1L)
+            OhosImageCache.markDisposed("b", disposedAtNanos = 2L)
+            // Within recent window: stale trim must not remove yet.
+            // Do not get() disposed keys here — a hit clears lastDisposedAtNanos.
+            OhosImageCache.evictStaleRecent(nowNanos = 3L)
+
+            val removed = OhosImageCache.evictAllDisposedEntries()
+            assertEquals(2, removed)
+            assertNull(OhosImageCache.get("a"))
+            assertNull(OhosImageCache.get("b"))
+            assertSame(live, OhosImageCache.get("live"))
+            assertFalse(OhosNoCopyImageBitmapPins.isPinned(a))
+            assertFalse(OhosNoCopyImageBitmapPins.isPinned(b))
+            assertTrue(OhosNoCopyImageBitmapPins.isPinned(live))
+            assertEquals(pinsBefore - 2, OhosNoCopyImageBitmapPins.pinnedBitmapCount())
+        } finally {
+            OhosImageCache.recentWindowEvictionEnabled = prevEnabled
+            OhosImageCache.recentWindowMs = prevWindowMs
+            OhosImageCache.clear()
             OhosImageCache.setMaxSize(0L)
         }
     }

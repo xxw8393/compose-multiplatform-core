@@ -560,9 +560,14 @@ internal fun queryWindowDecorVisibleOrNull(context: Context): Boolean? {
 /**
  * Query whether the current window is in immersive layout state (HarmonyOS implementation)
  *
- * This interface is only effective in free window mode on 2-in-1 devices or tablets; calling on phone devices will throw error code 801.
+ * Two independent signals are OR-ed:
+ * - [window.getWindowProperties].isLayoutFullScreen mirrors [setWindowLayoutFullScreen] and
+ *   flips immediately when the layout toggles at runtime.
+ * - getImmersiveModeEnabledState (API 18 immersive mode) is a related but distinct feature
+ *   whose value may lag behind runtime layout changes; on unsupported devices it throws 801.
+ *
  * Uses [napi_get_and_clear_last_exception] to catch and clear JS-side exceptions to avoid crashes,
- * returns false in case of exceptions.
+ * returns false in case both queries fail.
  *
  * @return true indicates the current window is in immersive layout state, false indicates not in immersive layout state
  */
@@ -585,8 +590,29 @@ private object WindowImmersiveQueryLog {
 internal fun queryImmersiveLayoutOrNull(context: Context): Boolean? {
     val win = context.rawValue.asJsObject()["windowStage"].asJsObject()
         .call("getMainWindowSync").asJsObject()
+    // isLayoutFullScreen is the authoritative mirror of setWindowLayoutFullScreen and flips
+    // immediately when the layout toggles at runtime; getImmersiveModeEnabledState (API 18
+    // immersive mode) is a related but distinct feature whose state may lag behind runtime
+    // layout changes. OR both signals so a layout switch is reflected even when only one of
+    // them has settled, instead of letting either query gate the other as a fallback.
+    val layoutFullScreen: Boolean? = try {
+        win.call("getWindowProperties").asJsObject()["isLayoutFullScreen"].asBoolean()
+    } catch (e: Throwable) {
+        WindowImmersiveQueryLog.failure(
+            "layoutFullScreen",
+            "isLayoutFullScreen failed: ${e.message}"
+        )
+        null
+    }
+    // A failed isLayoutFullScreen query can leave a pending NAPI exception (JS TypeError when
+    // getWindowProperties is not callable). The NAPI wrappers check status codes without
+    // throwing, so the catch above does not clear it; without an explicit clear here the
+    // follow-up napi_get_property / napi_call_function would both fail with
+    // napi_pending_exception and the immersive-mode query could never succeed. No-op when
+    // nothing is pending, keeping the two queries independent.
+    clearNapiException()
     val func = win["getImmersiveModeEnabledState"]
-    val primary: Boolean? = memScoped {
+    val immersiveModeEnabled: Boolean? = memScoped {
         val result = alloc<napi_valueVar>()
         val status = napi_call_function(
             JsEnv.env(),
@@ -600,22 +626,29 @@ internal fun queryImmersiveLayoutOrNull(context: Context): Boolean? {
         if (status != napi_ok || errMsg != null) {
             WindowImmersiveQueryLog.failure(
                 "primary",
-                "getImmersiveModeEnabledState failed: status=$status err=$errMsg, fallback to isLayoutFullScreen"
+                "getImmersiveModeEnabledState failed: status=$status err=$errMsg"
             )
             null
         } else {
             JsEnv.getValueBool(result.value)
         }
     }
-    if (primary != null) {
-        return primary
+    if (layoutFullScreen == null && immersiveModeEnabled == null) {
+        return null
     }
-    return try {
-        win.call("getWindowProperties").asJsObject()["isLayoutFullScreen"].asBoolean()
-    } catch (e: Throwable) {
-        WindowImmersiveQueryLog.failure("fallback", "isLayoutFullScreen failed: ${e.message}")
-        null
-    }
+    return mergeImmersiveLayoutSignals(layoutFullScreen, immersiveModeEnabled)
+}
+
+/**
+ * Merges the two independent immersive signals. A [null] signal means its query failed and it
+ * must not influence the merged result; the merge is [null] only when both queries failed.
+ */
+internal fun mergeImmersiveLayoutSignals(
+    layoutFullScreen: Boolean?,
+    immersiveModeEnabled: Boolean?
+): Boolean? {
+    if (layoutFullScreen == null && immersiveModeEnabled == null) return null
+    return layoutFullScreen == true || immersiveModeEnabled == true
 }
 
 internal data class WindowDecorProbeFailure(val code: Int?, val message: String)

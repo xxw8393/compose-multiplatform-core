@@ -227,6 +227,11 @@ internal fun destroyAccessibilityEventInfo(info: ArkUIAccessibilityEventInfo?) {
     OH_ArkUI_DestoryAccessibilityEventInfo(info)
 }
 
+/** NDK: [OH_ArkUI_DestoryAccessibilityElementInfo] (void). */
+internal fun destroyAccessibilityElementInfo(info: ArkUIAccessibilityElementInfo?) {
+    OH_ArkUI_DestoryAccessibilityElementInfo(info)
+}
+
 operator fun ArkUIAccessibilityActionArguments.get(key: String): String? =
     memScoped {
         if (this@get == null) return@memScoped null

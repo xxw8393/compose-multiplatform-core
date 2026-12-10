@@ -1,5 +1,4 @@
 /*
- * Copyright 2026 The Android Open Source Project
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -29,6 +28,7 @@ import androidx.compose.ui.text.ParagraphIntrinsics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.node.TraversableNode
+import androidx.compose.ui.text.releaseNativeResources
 import androidx.compose.ui.text.resolveDefaults
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -207,12 +207,18 @@ internal object TextPrefetchSupport {
         }
     }
 
+    /**
+     * Transfer ownership of a Ready prefetch entry to the caller.
+     *
+     * Must **remove** the entry (not LRU-touch). Leaving the same [Paragraph] in the cache while
+     * [ParagraphLayoutCache] installs it and later calls [Paragraph.releaseNativeResources]
+     * causes SIGSEGV in `Paragraph.nGetHeight` on the next fast-path install (closed `_ptr`).
+     */
     fun tryConsume(key: TextPrefetchKey): PrefetchedParagraphLayout? {
         return synchronized(lock) {
             when (val entry = cache[key]) {
                 is CacheEntry.Ready -> {
                     cache.remove(key)
-                    cache[key] = entry
                     entry.layout
                 }
                 is CacheEntry.Rejected,
@@ -228,6 +234,24 @@ internal object TextPrefetchSupport {
                     null
                 }
             }
+        }
+    }
+
+    /**
+     * Drop all prefetch entries and eagerly close Ready [Paragraph] natives on the caller thread.
+     * Paired with [androidx.compose.ui.text.platform.TextPlatformLayoutCache.clear] / low-memory trim.
+     */
+    fun clear() {
+        synchronized(lock) {
+            for (entry in cache.values) {
+                releaseReadyNativeLocked(entry)
+            }
+            cache.clear()
+            recentlyEvictedKeys.clear()
+            memoStyleRef = null
+            memoStyleHash = 0
+            memoResolverRef = null
+            memoResolverHash = 0
         }
     }
 
@@ -392,12 +416,19 @@ internal object TextPrefetchSupport {
             val eldestEntry = eldest.value
             cache.remove(eldestKey)
             markEvictedLocked(eldestKey)
+            releaseReadyNativeLocked(eldestEntry)
             val resultId = eldestEntry.resultId
             if (resultId != 0L) {
                 LazyPrefetchTrace.textPoint("text_result_evicted") {
                     "result=$resultId|k=${eldestEntry.keyId}|reason=lru"
                 }
             }
+        }
+    }
+
+    private fun releaseReadyNativeLocked(entry: CacheEntry) {
+        if (entry is CacheEntry.Ready) {
+            entry.layout.paragraph.releaseNativeResources()
         }
     }
 

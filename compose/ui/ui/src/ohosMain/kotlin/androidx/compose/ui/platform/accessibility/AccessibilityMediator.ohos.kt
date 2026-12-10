@@ -3593,6 +3593,11 @@ internal class AccessibilityMediator(
             }
         } else {
             // kLog.w("ComposeA11y:", "sendEvent FAILED: createNodeInfo returned false for id=$elementId type=$eventType")
+            // Nothing was handed to [provider.sendEvent] on this path, so the two native infos
+            // created above are still owned here. Without this they leak one element + one event
+            // per failed dispatch (dead/resolved node, a11y off in the same frame).
+            destroyAccessibilityEventInfo(eventInfo)
+            destroyAccessibilityElementInfo(elementInfo)
         }
     }
 

@@ -24,31 +24,12 @@
 #include "skikobridge/SkikoBridgeOhosTouchEvent.h"
 #include "skikobridge/ComposeDispatcher.h"
 #include "../utils/skiko_napi_utils.h"
-#include <cstdarg>
 #include <cstdio>
 #include <cmath>
 #include <vector>
 #include <hilog/log.h>
 
 static int skikobridge_invalid_type = -9999;
-
-static inline void SLog(int level, const char *log, ...) {
-    if (LOG_OFF_SKIKO) {
-        return;
-    }
-
-    va_list args;
-    va_start(args, log);
-    int len = vsnprintf(nullptr, 0, log, args);
-    va_end(args);
-
-    char *buffer = new char[len + 1];
-    va_start(args, log);
-    vsnprintf(buffer, len + 1, log, args);
-    va_end(args);
-
-    OH_LOG_Print(LOG_APP, (LogLevel)level, 0, "SkiohBridge", "%{public}s", buffer);
-}
 
 static inline bool isArrayProperty(napi_env env, napi_value object, const char *propertyName) {
     napi_value result = nullptr;
@@ -178,16 +159,8 @@ static unsigned long ASHashBytes(void *bytesarg, size_t length) {
     return H;
 }
 
-static inline unsigned long skikobridge_native_touch_object_hash(SkikoBridgeNativeTouchObject *object) {
-    return ASHashBytes((void *)object, sizeof(SkikoBridgeNativeTouchObject));
-}
-
 static inline unsigned long skikobridge_native_touch_event_hash(SkikoBridgeNativeTouchEvent *object) {
     return ASHashBytes((void *)object, sizeof(SkikoBridgeNativeTouchEvent));
-}
-
-static inline unsigned long skikobridge_native_touch_historical_point_hash(SkikoBridgeNativeTouchHistoricalPoint *object) {
-    return ASHashBytes((void *)object, sizeof(SkikoBridgeNativeTouchHistoricalPoint));
 }
 
 SkikoBridgeNativeTouchEvent *skikobridge_create_native_touch_event_from_jsevent(napi_value jsTouchEvent) {

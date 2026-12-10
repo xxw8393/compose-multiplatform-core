@@ -61,7 +61,9 @@ internal object OhosRouteSurfaceSignatures {
  *
  * - **AnimatedContent / single [IsRouteNode]**: maintains a route stack; pop to the previous
  *   signature is back (reclaim leaving screen memory).
- * - **NavHost depth shrink** ([new].size < [old].size): back.
+ * - **AnimatedContent dual frame**: both routes can appear briefly; size shrink alone is **not**
+ *   back (forward settle must push the new top so the real Back can reclaim).
+ * - **NavHost**: growth pushes new entries; shrink that restores a prior stack entry is back.
  */
 internal class OhosRouteNavigationTracker {
     private val routeStack = ArrayDeque<String>()
@@ -75,30 +77,39 @@ internal class OhosRouteNavigationTracker {
         newSignatures: Set<String>,
     ): Boolean {
         if (!OhosRouteSurfaceSignatures.hasRouteLeft(oldSignatures, newSignatures)) {
-            seedIfEmpty(newSignatures)
+            // Forward growth (e.g. main → {main, detail}): keep stack aligned so Back can reclaim.
+            noteForwardGrowth(oldSignatures, newSignatures)
+            return false
+        }
+
+        if (oldSignatures.size == 1 && newSignatures.size == 1) {
+            return handleSingleToSingle(oldSignatures.first(), newSignatures.first())
+        }
+
+        // Settle to one surface: AnimatedContent dual frame or NavHost pop to a single entry.
+        if (newSignatures.size == 1) {
+            val newTop = newSignatures.first()
+            val left = oldSignatures - newSignatures
+            ensureSeedFrom(oldSignatures)
+            // Back: stack top was among the routes that left, and newTop is the previous entry.
+            if (
+                routeStack.size >= 2 &&
+                    newTop in routeStack &&
+                    routeStack.last() in left
+            ) {
+                while (routeStack.isNotEmpty() && routeStack.last() != newTop) {
+                    routeStack.removeLast()
+                }
+                return true
+            }
+            // Forward settle (both → detail): push/clip to detail; do not reclaim as back.
+            ensureStackTop(newTop)
             return false
         }
 
         if (newSignatures.size < oldSignatures.size) {
             reconcileStackAfterPop(newSignatures)
             return true
-        }
-
-        if (oldSignatures.size == 1 && newSignatures.size == 1) {
-            val oldTop = oldSignatures.first()
-            val newTop = newSignatures.first()
-            val isBack =
-                routeStack.size >= 2 &&
-                    routeStack[routeStack.size - 2] == newTop &&
-                    routeStack.last() == oldTop
-            if (isBack) {
-                routeStack.removeLast()
-                return true
-            }
-            if (routeStack.lastOrNull() != newTop) {
-                routeStack.addLast(newTop)
-            }
-            return false
         }
 
         reconcileStackAfterPop(newSignatures)
@@ -110,14 +121,57 @@ internal class OhosRouteNavigationTracker {
         routeStack.addLast(signatures.first())
     }
 
+    private fun handleSingleToSingle(oldTop: String, newTop: String): Boolean {
+        ensureSeedFrom(setOf(oldTop))
+        val isBack =
+            routeStack.size >= 2 &&
+                routeStack[routeStack.size - 2] == newTop &&
+                routeStack.last() == oldTop
+        if (isBack) {
+            routeStack.removeLast()
+            return true
+        }
+        ensureStackTop(newTop)
+        return false
+    }
+
+    private fun noteForwardGrowth(oldSignatures: Set<String>, newSignatures: Set<String>) {
+        if (routeStack.isEmpty()) {
+            when {
+                oldSignatures.size == 1 -> routeStack.addLast(oldSignatures.first())
+                newSignatures.size == 1 -> routeStack.addLast(newSignatures.first())
+            }
+        }
+        for (added in newSignatures - oldSignatures) {
+            if (routeStack.lastOrNull() != added) {
+                routeStack.addLast(added)
+            }
+        }
+    }
+
+    private fun ensureSeedFrom(signatures: Set<String>) {
+        if (routeStack.isNotEmpty()) return
+        if (signatures.size == 1) {
+            routeStack.addLast(signatures.first())
+        }
+    }
+
+    private fun ensureStackTop(top: String) {
+        if (routeStack.lastOrNull() == top) return
+        if (top in routeStack) {
+            while (routeStack.isNotEmpty() && routeStack.last() != top) {
+                routeStack.removeLast()
+            }
+        } else {
+            routeStack.addLast(top)
+        }
+    }
+
     private fun reconcileStackAfterPop(currentSignatures: Set<String>) {
         if (currentSignatures.size != 1) return
-        val top = currentSignatures.first()
-        while (routeStack.size > 1 && routeStack.last() != top) {
-            routeStack.removeLast()
-        }
+        ensureStackTop(currentSignatures.first())
         if (routeStack.isEmpty()) {
-            routeStack.addLast(top)
+            routeStack.addLast(currentSignatures.first())
         }
     }
 }
