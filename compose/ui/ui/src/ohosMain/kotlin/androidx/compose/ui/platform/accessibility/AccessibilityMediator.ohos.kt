@@ -4704,8 +4704,6 @@ internal class AccessibilityMediator(
         
         lastLayoutActivityTimeMs = nowMs
         
-        markSemanticsContentInvalidated()
-        invalidateNavigationOrderCaches()
         accessibilityJob?.cancel()
         accessibilityJob = coroutineScope.launch {
             delay(A11Y_TIME_DEBOUNCE_MS)
