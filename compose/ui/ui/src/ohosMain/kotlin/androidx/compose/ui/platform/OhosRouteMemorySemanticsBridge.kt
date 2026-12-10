@@ -64,6 +64,11 @@ internal object OhosRouteMemorySemanticsBridge {
                     "MEMPROBE:",
                     "routeTrimDelayFired controllerId=$controllerId heavyOnBack=$heavyOnBack from=$from to=$to",
                 ) // MEMPROBE(remove)
+                androidx.compose.ui.arkui.BasicArkUIViewController
+                    .reapOrphanControllersWithoutSurface(
+                        excludeControllerId = controllerId,
+                        minAgeMs = OhosImageMemoryPolicy.NAV_TRANSITION_TRIM_DELAY_MS,
+                    )
                 if (heavyOnBack) {
                     composeMemoryReclaimLog { "autoTrimOnRouteChange heavy(back) controllerId=$controllerId from=$from to=$to" }
                     OhosImageMemoryPolicy.trimOnRouteDisposed(

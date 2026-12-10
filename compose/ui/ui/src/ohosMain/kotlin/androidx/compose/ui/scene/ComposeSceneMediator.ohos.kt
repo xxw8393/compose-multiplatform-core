@@ -363,6 +363,12 @@ internal class ComposeSceneMediator(
 
     internal fun currentSemanticsOwner() = semanticsOwnerListener?.currentSemanticsOwner
 
+    internal fun setAccessibilityProviderUnregistered(unregistered: Boolean) {
+        val id = "CMP_${semanticsOwnerListener?.hashCode() ?: return}"
+        androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
+            .AccessibilityMediatorsByInstance[id]?.forEach { it.providerUnregistered = unregistered }
+    }
+
     // @todo
     fun setSize(width: Int, height: Int) {
         val density = controller.density

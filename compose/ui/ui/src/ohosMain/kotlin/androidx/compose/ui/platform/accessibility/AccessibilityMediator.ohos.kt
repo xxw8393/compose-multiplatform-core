@@ -158,7 +158,7 @@ private class A11yVirtualIdMillisAnchor {
  */
 internal class AccessibilityMediator(
     internal val semanticsOwner: SemanticsOwner,
-    private val provider: ArkUIAccessibilityProvider,
+    private var provider: ArkUIAccessibilityProvider,
     private val onAccessibilityEnabled: () -> Unit = {},
     private val onNavigationStable: (Int) -> Unit = {},
     /**
@@ -485,7 +485,7 @@ internal class AccessibilityMediator(
      * Triggers a focus handoff to ArkUI siblings.
      */
     fun onAccessibilityBoundaryExit() {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         val nowMs = nowMs
         val focusedIdSnapshot = accessibilityFocusedId
         val focusedScrollableAncestor =
@@ -542,7 +542,7 @@ internal class AccessibilityMediator(
         }
         windowOffset = offset
         // Remember host movement while disabled, without scheduling semantics or focus events.
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         
         lastLayoutActivityTimeMs = nowMs
         // Trigger a re-sync of bounds to the system.
@@ -1552,7 +1552,7 @@ internal class AccessibilityMediator(
      * and the screen reader lands on an early DFS node such as the TopBar Back control.
      */
     internal fun restoreAccessibilityFocusAfterOverlayDismiss(virtualId: Int) {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         if (!isUsableOverlayRestoreAnchorId(virtualId)) {
             lastOverlayDismissRestoredFocusId = -1
             lastOverlayDismissRestoredAtMs = 0L
@@ -1614,7 +1614,7 @@ internal class AccessibilityMediator(
      * A PAGE_STATE during dispose makes the host look up an id after the subtree is gone and get -10002.
      */
     internal fun emitOverlayPageCloseBeforeUnregister() {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         if (!isOverlayMediator) return
         if (!COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED) return
         val overlayRootId = semanticsOwner.rootSemanticsNode.id
@@ -1670,7 +1670,7 @@ internal class AccessibilityMediator(
     }
 
     fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         needsInitialFocus = true
         markSemanticsContentInvalidated()
         checkForSemanticsChanges()
@@ -1944,7 +1944,7 @@ internal class AccessibilityMediator(
         requestId: Int,
         info: ArkUIAccessibilityElementInfo
     ): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!accessibilityEnabled || providerUnregistered) return false
         if (COMPOSE_A11Y_HOTPATH_TRACE) {
             kLog.d("ComposeA11y:", "findFocusedNode id=$elementId type=$type req=$requestId currentFocus=$accessibilityFocusedId")
         }
@@ -2480,7 +2480,7 @@ internal class AccessibilityMediator(
     }
 
     fun getAccessibilityNodeCursorPosition(elementId: Int, requestId: Int): Int {
-        if (!accessibilityEnabled) return -1
+        if (!accessibilityEnabled || providerUnregistered) return -1
         val node = getSemanticsNode(elementId) ?: return -1
         val selection = node.semanticsNode.unmergedConfig.getOrNull(SemanticsProperties.TextSelectionRange)
         return selection?.start ?: -1
@@ -2492,7 +2492,7 @@ internal class AccessibilityMediator(
         actionArguments: ArkUIAccessibilityActionArguments,
         requestId: Int
     ): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!accessibilityEnabled || providerUnregistered) return false
         if (COMPOSE_A11Y_HOTPATH_TRACE) {
             kLog.d("ComposeA11y:", "executeAction id=$elementId action=$action req=$requestId")
         }
@@ -3203,7 +3203,7 @@ internal class AccessibilityMediator(
      * Match the traversal used for a text field on mobile.
      */
     private fun tryMoveEditableCursorOnVerticalScroll(elementId: Int, forward: Boolean): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!accessibilityEnabled || providerUnregistered) return false
         return try {
             val sn = getSemanticsNode(elementId) ?: return false
             val node = sn.semanticsNode
@@ -3251,7 +3251,7 @@ internal class AccessibilityMediator(
         elementId: Int,
         isExpand: Boolean
     ): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!accessibilityEnabled || providerUnregistered) return false
         return try {
             val node = getSemanticsNode(elementId) ?: return false
             val config = node.semanticsNode.config
@@ -3274,7 +3274,7 @@ internal class AccessibilityMediator(
     }
 
     private fun executeDismissAction(elementId: Int): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!accessibilityEnabled || providerUnregistered) return false
         return try {
             val node = getSemanticsNode(elementId) ?: return false
             val config = node.semanticsNode.config
@@ -3331,7 +3331,7 @@ internal class AccessibilityMediator(
         actionArguments: ArkUIAccessibilityActionArguments,
         forward: Boolean,
     ): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!accessibilityEnabled || providerUnregistered) return false
         return try {
             val node = getSemanticsNode(elementId) ?: return false
             val config = node.semanticsNode.config
@@ -3427,7 +3427,7 @@ internal class AccessibilityMediator(
         bypassCooldown: Boolean = false,
         rangeInfoCurrentOverride: Float? = null,
     ) {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered || disposed) return
         if (eventType == ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_PAGE_CONTENT_UPDATE &&
             requestFocusId != -1 &&
             COMPOSE_A11Y_ENSURE_VISIBLE_DIAG
@@ -3642,7 +3642,7 @@ internal class AccessibilityMediator(
     }
 
     fun clearFocusedFocusAccessibilityNode(): Boolean {
-        if (!accessibilityEnabled) return false
+        if (!accessibilityEnabled || providerUnregistered) return false
         val oldId = accessibilityFocusedId
         if (oldId != -1) {
             cancelNavigationLandingProtection("clearFocusedFocusAccessibilityNode")
@@ -3665,7 +3665,7 @@ internal class AccessibilityMediator(
      * Aggressively clears focus and notifies the system. Used during page transitions.
      */
     fun forceClearFocus() {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         if (accessibilityFocusedId != -1) {
             lastFocusedIdBeforeNavigation = accessibilityFocusedId
             lastNavigationLandingTime = nowMs
@@ -3962,7 +3962,7 @@ internal class AccessibilityMediator(
         if (layoutFocusBoundsRefreshJob?.isActive == true) return
         layoutFocusBoundsRefreshJob = coroutineScope.launch {
             delay(LAYOUT_FOCUS_BOUNDS_COALESCE_MS)
-            if (!accessibilityEnabled) return@launch
+            if (!accessibilityEnabled || providerUnregistered) return@launch
             val fid = accessibilityFocusedId
             if (fid <= 0) return@launch
             val overCapSticky =
@@ -4007,7 +4007,7 @@ internal class AccessibilityMediator(
     }
 
     internal fun notifyNavigationFinished(targetId: Int) {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         
         // P0 FIX: If we are already handling a navigation, CANCEL IT and start fresh (A-B-C fix).
         // Do not use DEBOUNCE return here.
@@ -4698,13 +4698,9 @@ internal class AccessibilityMediator(
     }
 
     internal fun onSemanticsChange() {
-        // Inspect-only: keep Find* cache fresh without Full event/focus hot path.
-        if (structureQueryEnabled && !accessibilityEnabled) {
-            markSemanticsContentInvalidated()
-            invalidateNavigationOrderCaches()
-            return
-        }
-        if (!accessibilityEnabled) return
+        markSemanticsContentInvalidated()
+        invalidateNavigationOrderCaches()
+        if (!accessibilityEnabled || providerUnregistered) return
         
         lastLayoutActivityTimeMs = nowMs
         
@@ -6067,7 +6063,40 @@ internal class AccessibilityMediator(
         }
     }
 
+    internal var providerUnregistered: Boolean = false
+
+    private var disposed: Boolean = false
+
+    /**
+     * The native NodeHandle of the owning instance was unregistered (XComponent surface destroyed,
+     * controller reaped, or controller disposed): the engine-side provider may already be freed or
+     * replaced, so drop the cached pointer. Teardown keeps emitting semantics between the unregister
+     * and dispose(); a queued post would otherwise reach a freed provider and fault inside
+     * ArkUI_AccessibilityProvider::SendAccessibilityAsyncEvent. Callers that come back to life go
+     * through ensureProviderRegistered() and obtain a fresh pointer.
+     */
+    internal fun onNodeHandleReleased() {
+        providerUnregistered = true
+        provider = null
+    }
+
+    internal fun rebindProvider(newProvider: ArkUIAccessibilityProvider) {
+        if (disposed) return
+        provider = newProvider
+        providerUnregistered = false
+    }
+
     fun dispose() {
+        // Idempotent: aboutToDisappear (page teardown) and onSemanticsOwnerRemoved both reach
+        // this via unregisterAllMediators; a second call must not re-run teardown below.
+        if (disposed) return
+        disposed = true
+        providerUnregistered = true
+        // Release the engine provider before the owning XComponent unregisters the instance:
+        // queued/in-flight OH_ArkUI_SendAccessibilityAsyncEvent posts would otherwise reach the
+        // freed provider (SIGSEGV in ArkUI_AccessibilityProvider::SendAccessibilityAsyncEvent).
+        // sendEvent() then takes the null-provider path in Accessibility.kt and only destroys.
+        provider = null
         AccessibilityExportTreeBindingManager.clearMediator(this)
         val rootId = semanticsOwner.rootSemanticsNode.id
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
@@ -6084,7 +6113,8 @@ internal class AccessibilityMediator(
             // for a removed split id. FindAccessibilityNodeInfosByIdFromProvider then returns
             // -10002, and the default GAIN is Back.
             val skipPerNodeFocusCleared =
-                isOverlayMediator && COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED
+                providerUnregistered ||
+                    (isOverlayMediator && COMPOSE_A11Y_OVERLAY_PAGE_OPEN_CLOSE_ENABLED)
             if (!skipPerNodeFocusCleared) {
                 sendEvent(accessibilityFocusedId, ARKUI_ACCESSIBILITY_NATIVE_EVENT_TYPE_ACCESSIBILITY_FOCUS_CLEARED)
             } else {
@@ -6152,7 +6182,7 @@ internal class AccessibilityMediator(
                 )
             }
             coroutineScope.launch {
-                if (!accessibilityEnabled) return@launch
+                if (!accessibilityEnabled || providerUnregistered) return@launch
                 if (accessibilityFocusedId != elementId) return@launch
                 if (isNavigationPending) return@launch
                 sendFocusNodeUpdateForAccessibilityBounds(elementId)
@@ -6171,7 +6201,7 @@ internal class AccessibilityMediator(
             for (t in delaysMs) {
                 delay(t - prev)
                 prev = t
-                if (!accessibilityEnabled) return@launch
+                if (!accessibilityEnabled || providerUnregistered) return@launch
                 if (accessibilityFocusedId != elementId) {
                     if (COMPOSE_A11Y_ENSURE_VISIBLE_DIAG) {
                         kLog.d("ComposeA11y:", "ensureVisibleOnGain deferred cancel id=$elementId t=${t}ms reason=focus_moved")
@@ -6210,7 +6240,7 @@ internal class AccessibilityMediator(
                     )
                 }
             }
-            if (!accessibilityEnabled) return@launch
+            if (!accessibilityEnabled || providerUnregistered) return@launch
             if (accessibilityFocusedId != elementId) {
                 if (COMPOSE_A11Y_ENSURE_VISIBLE_DIAG) {
                     kLog.d("ComposeA11y:", "ensureVisibleOnGain postPasses cancel id=$elementId reason=focus_moved")
@@ -6256,7 +6286,7 @@ internal class AccessibilityMediator(
         markSemanticsContentInvalidated()
         invalidateNavigationOrderCaches()
         delay(COMPOSE_A11Y_ENSURE_VISIBLE_POST_SCROLL_LAYOUT_SETTLE_MS)
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         if (accessibilityFocusedId != elementId) return
         if (isNavigationPending) return
     }
@@ -6792,7 +6822,7 @@ internal class AccessibilityMediator(
      * reported. That is not two dedupe variables overlapping.
      */
     internal fun onPageShow() {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         val now = nowMs
         val isLikelyLayoutTransient = now - lastLayoutActivityTimeMs < COMPOSE_A11Y_LAYOUT_TRANSIENT_WINDOW_MS
         
@@ -7089,7 +7119,7 @@ internal class AccessibilityMediator(
      * Invalidates layout caches and schedules incremental update check
      */
     internal fun onConfigurationUpdate() {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         if (COMPOSE_A11Y_INTERNAL_DIAG) {
             kLog.d("ComposeA11y:", "onConfigurationUpdate: invalidating layout caches")
         }
@@ -7136,7 +7166,7 @@ internal class AccessibilityMediator(
      * Preserves the current focus ID so ArkUI can re-query its new bounds.
      */
     internal fun onOrientationChanged(orientation: androidx.compose.ui.platform.InterfaceOrientation) {
-        if (!accessibilityEnabled) return
+        if (!accessibilityEnabled || providerUnregistered) return
         
         // 1. Root level de-duplication interception: If the physical attributes of the horizontal and vertical screens are exactly the same as the last time, it means that this is only a redundant system confirmation notice, and it is intercepted directly!
         if (lastPhysicalOrientation != null && lastPhysicalOrientation == orientation) {
