@@ -54,6 +54,7 @@ import androidx.compose.ui.arkui.mediaquery.LocalMediaQueryManager
 import androidx.compose.ui.arkui.mediaquery.MediaQueryManager
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle
+import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed
 import androidx.compose.ui.asComposeSystemTheme
 import androidx.compose.ui.backhandler.PlatformBackHandlerDispatcherProviderRegistry
 import androidx.compose.ui.extention.DelicateComposeApi
@@ -914,6 +915,7 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
+        if (surfaceCallbacksClosed || isDisposed) return
         updateRootColumnOverflowViewportHeight(height)
         surfaceHandler.onSurfaceCreated(component, width, height)
         refreshWindowStatusAfterResize()
@@ -1406,7 +1408,9 @@ internal class ComposeArkUIViewContainer(
 
     // Render Backend Isolation Mediator Wiring
     internal fun createMediatorIfNeeded(component: OHNativeXComponent?) {
-        if (mediator != null || nativeSurfaceHasBeenDestroyed) return
+        if (mediator != null || surfaceCallbacksClosed || nativeSurfaceHasBeenDestroyed || isDisposed) {
+            return
+        }
         try {
             mediator = createMediator(component)
         } catch (e: Throwable) {
@@ -1430,7 +1434,19 @@ internal class ComposeArkUIViewContainer(
         LtpoControllerRegistry.register(id, ltpoReportingContext)
     }
 
+    private fun isXComponentAlive(expectedRender: COpaquePointer?): Boolean {
+        if (surfaceCallbacksClosed || nativeSurfaceHasBeenDestroyed || isDisposed) {
+            return false
+        }
+        val currentRender = render ?: return false
+        if (expectedRender != null && currentRender != expectedRender) {
+            return false
+        }
+        return !androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(currentRender)
+    }
+
     private fun createMediator(component: OHNativeXComponent?): ComposeSceneMediator {
+        val expectedRender = render
         val mediator =
             ComposeSceneMediator(
                 controller = this,
@@ -1441,7 +1457,10 @@ internal class ComposeArkUIViewContainer(
                 frameRateSink = frameRateSink,
                 accessibilityProviderHost =
                     if (component != null) {
-                        XComponentAccessibilityProviderHost(component)
+                        XComponentAccessibilityProviderHost(
+                            component = component,
+                            isComponentAlive = { isXComponentAlive(expectedRender) },
+                        )
                     } else {
                         FrameNodeAccessibilityProviderHost(id)
                     },

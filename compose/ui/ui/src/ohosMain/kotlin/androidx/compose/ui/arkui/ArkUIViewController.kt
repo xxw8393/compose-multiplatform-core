@@ -1676,6 +1676,9 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     /** True after [disposeAnything] runs once; a repeated onSurfaceDestroyed is a no-op. */
     protected var anythingDisposed = false
 
+    internal val isDisposed: Boolean
+        get() = anythingDisposed
+
     /**
      * Drop the owned native XComponentRender while disposing this controller. Run hide cleanup
      * first so EGL/surface is quiet, then delete; reversing that order can leave ArkUI reading a
@@ -2075,9 +2078,25 @@ fun _ArkUIViewController_onSurfaceCreated(
         val mainDispatcher = MainDispatcherFactory.getDispatcher()
         CoroutineScope(mainDispatcher + SupervisorJob()).launch {
             try {
-                controllerRef.getController()?.let { controller ->
-                    controller.onSurfaceCreated(xcomponentPtr?.reinterpret(), width, height)
+                val controller = controllerRef.getController() ?: return@launch
+                if (controller.isDisposed) return@launch
+                if (controller is ComposeArkUIViewContainer && controller.surfaceCallbacksClosed) {
+                    return@launch
                 }
+                if (xcomponentPtr != null) {
+                    val currentRender = controller.render
+                    if (
+                        currentRender == null ||
+                            androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(currentRender)
+                    ) {
+                        kLog.w(
+                            "ArkUIViewController(${controller.id}) _ArkUIViewController_onSurfaceCreated " +
+                                "skipped: xcomponent render destroyed (hasRender=${currentRender != null})"
+                        )
+                        return@launch
+                    }
+                }
+                controller.onSurfaceCreated(xcomponentPtr?.reinterpret(), width, height)
             } catch (e: Throwable) {
                 kLog.e("_ArkUIViewController_onSurfaceCreated CRASH: ${e.message}")
                 e.printStackTrace()

@@ -112,7 +112,7 @@ internal fun canUseNativeRawFileImageSource(
 internal fun canUseNativeFileImageSource(filePath: String?): Boolean =
     OhosImageLoadConfig.useNativeFileImageSourceWhenAvailable &&
         !filePath.isNullOrEmpty() &&
-        filePath.startsWith("/")
+        OhosAssetReader.normalizeLocalFilePath(filePath).startsWith("/")
 
 @OptIn(ExperimentalForeignApi::class)
 private fun peekEncodedDimensionsFromRawFile(
@@ -1922,18 +1922,19 @@ fun loadImageBitmapFromFile(
     sourceKey: String = filePath,
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
-): ImageBitmap =
-    rememberSessionAwareOhosImageBitmap(
+): ImageBitmap {
+    val resolvedPath = OhosAssetReader.normalizeLocalFilePath(filePath)
+    return rememberSessionAwareOhosImageBitmap(
         sourceKey = sourceKey,
         targetWidthPx = targetWidthPx,
         targetHeightPx = targetHeightPx,
         contentScale = contentScale,
         enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
-        reloadKey = filePath,
-        intrinsicSizeHint = { peekEncodedDimensionsFromFile(filePath) },
+        reloadKey = resolvedPath,
+        intrinsicSizeHint = { peekEncodedDimensionsFromFile(resolvedPath) },
     ) { ctx, controllerId, decodeWidthPx, decodeHeightPx ->
         loadImageBitmapFromFile(
-            filePath = filePath,
+            filePath = resolvedPath,
             directContext = ctx,
             controllerId = controllerId,
             targetWidthPx = decodeWidthPx,
@@ -1943,6 +1944,7 @@ fun loadImageBitmapFromFile(
             enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
         )
     }
+}
 
 /**
  * Session-aware [ImageBitmap] for [androidx.compose.foundation.Image] with a custom bytes loader.
@@ -2284,25 +2286,26 @@ fun loadImageBitmapFromFile(
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
 ): ImageBitmap {
-    val backendDecoded =
-        runCatching {
-                OhosImageDecodeBackendProvider.decodeRawFile(
-                    OhosRawFileDecodeRequest(
-                        path = filePath,
-                        controllerId = controllerId,
-                        skiaDirectContext = directContext,
-                        targetWidthPx = targetWidthPx,
-                        targetHeightPx = targetHeightPx,
-                        contentScale = contentScale,
-                        sourceKey = sourceKey,
-                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
-                    )
-                )
-            }
-            .getOrNull()
-    if (backendDecoded != null) return backendDecoded
+    val resolvedPath = OhosAssetReader.normalizeLocalFilePath(filePath)
+    if (!resolvedPath.startsWith("/")) {
+        val backendDecoded = runCatching {
+            OhosImageDecodeBackendProvider.decodeRawFile(
+                OhosRawFileDecodeRequest(
+                    path = resolvedPath,
+                    controllerId = controllerId,
+                    skiaDirectContext = directContext,
+                    targetWidthPx = targetWidthPx,
+                    targetHeightPx = targetHeightPx,
+                    contentScale = contentScale,
+                    sourceKey = sourceKey,
+                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                ),
+            )
+        }.getOrNull()
+        if (backendDecoded != null) return backendDecoded
+    }
     return loadImageBitmapFromFileInternal(
-        filePath = filePath,
+        filePath = resolvedPath,
         directContext = directContext,
         targetWidthPx = targetWidthPx,
         targetHeightPx = targetHeightPx,
@@ -2332,8 +2335,9 @@ suspend fun loadImageBitmapFromFileWithNativeDma(
     contentScale: ContentScale? = null,
     enableTargetSizeDecodeOverride: Boolean? = null,
 ): ImageBitmap? {
-    if (filePath.isEmpty()) return null
-    val decodeSourceKey = buildExternalFileSourceIdentity(sourceKey, filePath)
+    val resolvedPath = OhosAssetReader.normalizeLocalFilePath(filePath)
+    if (resolvedPath.isEmpty()) return null
+    val decodeSourceKey = buildExternalFileSourceIdentity(sourceKey, resolvedPath)
     val (decodeTargetWidthPx, decodeTargetHeightPx) = resolveExternalNativeDmaTargetSize(
         targetWidthPx,
         targetHeightPx,
@@ -2353,7 +2357,7 @@ suspend fun loadImageBitmapFromFileWithNativeDma(
         ) {
             OhosImageDecodeBackendProvider.decodeExternalFileWithNativeDma(
                 OhosExternalFileDecodeRequest(
-                    path = filePath,
+                    path = resolvedPath,
                     decodeContext = decodeContext,
                     targetWidthPx = decodeTargetWidthPx,
                     targetHeightPx = decodeTargetHeightPx,
@@ -2386,7 +2390,8 @@ internal fun loadImageBitmapFromFileInternal(
     trySkia: Boolean = true,
     skipSessionWrap: Boolean = false,
 ): ImageBitmap? {
-    if (filePath.isEmpty()) return null
+    val resolvedPath = OhosAssetReader.normalizeLocalFilePath(filePath)
+    if (resolvedPath.isEmpty()) return null
     val decodeSession = resolveOhosImageDecodeSessionKey(controllerId, directContext)
     val sessionBinding = gpuSessionBindingForDecodeSession(decodeSession)
     val reloadContext = if (skipSessionWrap) {
@@ -2401,7 +2406,7 @@ internal fun loadImageBitmapFromFileInternal(
             tryNativeDma = tryNativeDma,
             trySkia = trySkia,
             controllerId = controllerId,
-            filePath = filePath,
+            filePath = resolvedPath,
         )
     }
     fun wrap(result: ImageBitmap?): ImageBitmap? =
@@ -2441,11 +2446,11 @@ internal fun loadImageBitmapFromFileInternal(
 
     val scaleKey = contentScaleCacheKey(contentScale)
     val nativeDmaRequest = if (
-        canUseNativeFileImageSource(filePath) &&
+        canUseNativeFileImageSource(resolvedPath) &&
         targetSizeDecodeEnabled
     ) {
         resolveNativeDmaDecodeRequestFromFile(
-            filePath = filePath,
+            filePath = resolvedPath,
             targetWidthPx = targetWidthPx,
             targetHeightPx = targetHeightPx,
             contentScale = contentScale,
@@ -2453,9 +2458,9 @@ internal fun loadImageBitmapFromFileInternal(
     } else {
         OhosNativeDmaDecodeRequest()
     }
-    if (tryNativeDma && canUseNativeFileImageSource(filePath)) {
+    if (tryNativeDma && canUseNativeFileImageSource(resolvedPath)) {
         tryLoadImageBitmapWithNativeDmaFromFile(
-            filePath = filePath,
+            filePath = resolvedPath,
             directContext = directContext,
             controllerId = controllerId,
             sourceKey = sourceKey,
@@ -2468,12 +2473,12 @@ internal fun loadImageBitmapFromFileInternal(
     }
     if (!trySkia) return null
     val bytes = runCatching {
-        if (filePath.startsWith("/")) {
-            OhosAssetReader.readSandboxFile(filePath)
+        if (resolvedPath.startsWith("/")) {
+            OhosAssetReader.readSandboxFile(resolvedPath)
         } else if (!controllerId.isNullOrEmpty()) {
-            OhosAssetReader.read(filePath, controllerId)
+            OhosAssetReader.read(resolvedPath, controllerId)
         } else {
-            OhosAssetReader.readWithImplicitController(filePath)
+            OhosAssetReader.readWithImplicitController(resolvedPath)
         }
     }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
     return wrap(

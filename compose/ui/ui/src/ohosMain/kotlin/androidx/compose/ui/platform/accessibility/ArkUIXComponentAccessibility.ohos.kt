@@ -72,10 +72,15 @@ internal sealed interface AccessibilityProviderHost {
 
 internal class XComponentAccessibilityProviderHost(
     private val component: OHNativeXComponent,
+    private val isComponentAlive: () -> Boolean = { true },
 ) : AccessibilityProviderHost {
     override fun obtainProvider(): ArkUIAccessibilityProvider {
         if (component == null) {
             kLog.w("ComposeA11y:", "XComponent provider host has no component")
+            return null
+        }
+        if (!isComponentAlive()) {
+            kLog.w("ComposeA11y:", "XComponent provider host skipped: component no longer alive")
             return null
         }
         return memScoped {
