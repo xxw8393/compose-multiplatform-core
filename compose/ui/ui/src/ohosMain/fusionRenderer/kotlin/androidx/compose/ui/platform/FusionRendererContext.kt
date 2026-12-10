@@ -262,6 +262,8 @@ internal class FusionRendererContext(
         frameMgr = null
         FUSION_RENDERER_VIEW_MAP.remove(renderNode?.id)
         if (accessibilityRootNodeRegistered) {
+            androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
+                .onNodeHandleReleased(container.id)
             memScoped {
                 androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(container.id.cstr.ptr)
             }

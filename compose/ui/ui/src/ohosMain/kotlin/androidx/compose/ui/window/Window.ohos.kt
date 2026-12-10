@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.arkui.ArkUIViewController
+import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
@@ -878,8 +879,10 @@ class WindowDecorManager internal constructor(val owner: ArkUIViewController){
     }
 
     internal fun refreshImmersiveLayout() {
+        val controller = owner as? BasicArkUIViewController
+        if (controller == null || controller.lifecycleDestroyed || controller.internalContext == null) return
         try {
-            queryImmersiveLayoutOrNull(owner.context)?.let { isImmersiveLayout = it }
+            queryImmersiveLayoutOrNull(controller.context)?.let { isImmersiveLayout = it }
         } catch (e: Throwable) {
             kLog.w("WindowDecorManager: refreshImmersiveLayout failed: ${e.message}")
         }

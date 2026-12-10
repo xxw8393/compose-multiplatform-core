@@ -996,6 +996,7 @@ internal class ComposeArkUIViewContainer(
     override fun onSurfaceDestroyed() {
         ltpoSurfaceVisible = false
         updateLtpoHostActive()
+        mediator?.setAccessibilityProviderUnregistered(true)
         surfaceHandler.onSurfaceDestroyed()
         // Page-hide unmount keeps the Skia scene. onPageShow puts the asset context back.
         OhosAssetReader.removeContext(id)
@@ -1013,6 +1014,8 @@ internal class ComposeArkUIViewContainer(
         try {
             memScoped {
                 AccessibilityExportTreeBindingManager.unbindAllForComposeId(id)
+                androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
+                    .onNodeHandleReleased(id)
                 androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(id.cstr.ptr)
             }
         } catch (t: Throwable) {
@@ -1073,6 +1076,7 @@ internal class ComposeArkUIViewContainer(
     }
 
     override fun aboutToDisappear() {
+        mediator?.setAccessibilityProviderUnregistered(true)
         ltpoDisposed = true
         updateLtpoHostActive()
         touchFrameRateVoteController.dispose()
