@@ -5,8 +5,16 @@
 
 package androidx.compose.ui.platform
 
+import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.LinearMotionBackend
+import androidx.compose.ui.interop.OhosTrace
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.graphics.activateOhosFusionImageDecode
 import androidx.compose.ui.graphics.kLog
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import org.jetbrains.skiko.node.clearLinearTranslation
+import org.jetbrains.skiko.node.requestLinearTranslation
 import androidx.compose.ui.interop.FusionInteropViewStrategy
 import androidx.compose.ui.res.registerFusionImageDecodeBackend
 import androidx.compose.ui.text.InternalTextApi
@@ -28,11 +36,39 @@ private object FusionLoadedFontTypefaceLoader : LoadedFontTypefaceLoader {
         SkTypeface.makeFromData(Data.makeFromBytes(data), ttcIndex)
 }
 
+@OptIn(InternalComposeUiApi::class)
+private object FusionLayerMotion : LinearMotionBackend {
+    override fun clear(layer: GraphicsLayer, x: Float, y: Float) {
+        layer.animateForMotionFrame {
+            it.clearLinearTranslation(x, y)
+            false
+        }
+    }
+
+    override fun animate(
+        layer: GraphicsLayer,
+        canvas: Canvas,
+        targetX: Float,
+        targetY: Float,
+        durationMillis: Int,
+    ): Boolean {
+        val result =
+            layer.animateForMotionFrame {
+                it.requestLinearTranslation(canvas.skiaCanvas, targetX, targetY, durationMillis)
+            }
+        if (result && durationMillis > 0) {
+            OhosTrace.traceValue("ArkUINative:submittedDurationMs", durationMillis.toLong())
+        }
+        return result
+    }
+}
+
 @OptIn(ExperimentalForeignApi::class, InternalTextApi::class)
 internal fun registerFusionRendererStrategies() {
     registerFusionImageDecodeBackend()
     registerFusionRendererFactories(
         StrategyFactories(
+            layerMotion = FusionLayerMotion,
             surfaceHandler = { container ->
                 FusionRendererSurfaceLifecycleHandler(
                     container,

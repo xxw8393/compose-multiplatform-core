@@ -23,6 +23,7 @@
 )
 package androidx.compose.ui.scene
 
+import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ExperimentalComposeApi
@@ -31,10 +32,14 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.LocalCmpAnimationMode
+import androidx.compose.ui.LocalLinearMotionBackend
+import androidx.compose.ui.LocalMotionClock
 import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.arkui.TouchEvent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CmpAnimationMode
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.pointer.HistoricalChange
 import androidx.compose.ui.input.key.KeyEvent
@@ -50,6 +55,7 @@ import androidx.compose.ui.platform.OhosLtpoDiagnostics
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.platform.LocalKeyboardAvoidFocusOffset
 import androidx.compose.ui.platform.LocalKeyboardOverlapHeight
+import androidx.compose.ui.platform.activeLayerMotionStrategy
 import androidx.compose.ui.platform.OhosFrameRateSink
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_initHiAppEventXperfBridge
 import androidx.compose.ui.platform.OhosNativeDvsync
@@ -214,6 +220,23 @@ internal class ComposeSceneMediator(
             prefetchScheduler = prefetchSchedulerOwner,
             sendImeKeyEvent = { scene.sendKeyEvent(it) },
         )
+    }
+
+    private val layerMotion =
+        if (configuration.animationMode == CmpAnimationMode.Official) null
+        else activeLayerMotionStrategy()
+    private val animationMode =
+        if (layerMotion != null) configuration.animationMode else CmpAnimationMode.Official
+    private val motionClock =
+        if (animationMode == CmpAnimationMode.ShortPath) {
+            BroadcastFrameClock(controller::invalidate)
+        } else null
+    private val nativeMotionBackend =
+        if (animationMode == CmpAnimationMode.ArkUINative) layerMotion else null
+
+    internal fun dispatchMotionFrame(timestamp: Long) {
+        val clock = motionClock ?: return
+        if (clock.hasAwaiters) clock.sendFrame(timestamp)
     }
 
     private val frameRecomposer = FrameRecomposer(coroutineContext, controller::invalidate)
@@ -475,7 +498,19 @@ internal class ComposeSceneMediator(
     }
 
     fun setContent(content: @Composable () -> Unit) {
-        scene.setContent { ProvideComposeSceneMediatorCompositionLocals(content) }
+        scene.setContent {
+            if (animationMode == CmpAnimationMode.Official) {
+                ProvideComposeSceneMediatorCompositionLocals(content)
+            } else {
+                CompositionLocalProvider(
+                    LocalCmpAnimationMode provides animationMode,
+                    LocalMotionClock provides motionClock,
+                    LocalLinearMotionBackend provides nativeMotionBackend,
+                ) {
+                    ProvideComposeSceneMediatorCompositionLocals(content)
+                }
+            }
+        }
     }
 
     fun onDraw(

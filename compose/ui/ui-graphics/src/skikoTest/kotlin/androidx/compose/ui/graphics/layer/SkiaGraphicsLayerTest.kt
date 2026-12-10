@@ -56,6 +56,24 @@ import org.jetbrains.skia.Surface
 class SkiaGraphicsLayerTest {
 
     @Test
+    fun testOnlyAcceptedNativeMotionPreventsRecycling() {
+        val context = SkiaGraphicsContext()
+        val accepted = context.createGraphicsLayer()
+        val rejected = context.createGraphicsLayer()
+        try {
+            assertTrue(accepted.animateForMotionFrame { true })
+            assertFalse(accepted.recycleForPool())
+
+            assertFalse(rejected.animateForMotionFrame { false })
+            assertTrue(rejected.recycleForPool())
+        } finally {
+            context.releaseGraphicsLayer(accepted)
+            context.releaseGraphicsLayer(rejected)
+            context.dispose()
+        }
+    }
+
+    @Test
     fun testDrawLayer() {
         var layer: GraphicsLayer? = null
         graphicsLayerTest(

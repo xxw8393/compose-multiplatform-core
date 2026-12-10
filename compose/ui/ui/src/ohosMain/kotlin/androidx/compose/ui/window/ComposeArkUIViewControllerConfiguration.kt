@@ -67,6 +67,10 @@ class ComposeArkUIViewControllerConfiguration {
      */
     var id: String = ""
 
+    /** Immutable for the lifetime of the controller. Fusion supports both optimized modes. */
+    var animationMode: androidx.compose.ui.graphics.CmpAnimationMode =
+        androidx.compose.ui.graphics.CmpAnimationMode.Official
+
     /**
      * Whether to enable offscreen layer snapshot cache for this instance (OHOS).
      * When true, [CompositingStrategy.Offscreen] layers may reuse cached snapshots to reduce redraw cost.

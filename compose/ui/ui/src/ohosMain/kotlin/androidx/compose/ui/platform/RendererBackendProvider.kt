@@ -7,12 +7,15 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.InternalComposeUiApi
+import androidx.compose.ui.LinearMotionBackend
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_getHarmonyApiVersion
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.scene.ComposeScene
 import androidx.compose.ui.scene.SceneDrawStrategy
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import kotlin.concurrent.Volatile
+
+internal fun activeLayerMotionStrategy(): LinearMotionBackend? = activeFactories().layerMotion
 
 internal data class StrategyFactories(
     val surfaceHandler: (ComposeArkUIViewContainer) -> SurfaceLifecycleHandler,
@@ -26,6 +29,7 @@ internal data class StrategyFactories(
     val interopWrapping: (ComposeArkUIViewContainer) -> InteropContentWrappingDelegate,
     val interopViewStrategy: () -> InteropViewStrategy,
     val uiDvsyncStrategy: UiDvsyncStrategy = NoOpUiDvsyncStrategy,
+    val layerMotion: LinearMotionBackend? = null,
     val sceneDrawStrategy: (() -> SceneDrawStrategy)? = null,
     /**
      * Nested-scroll support is fusion-only. The default [NoOpNestedScrollSupport] lets backends

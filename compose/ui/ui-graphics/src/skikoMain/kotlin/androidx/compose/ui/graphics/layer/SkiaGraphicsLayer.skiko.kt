@@ -101,6 +101,18 @@ actual class GraphicsLayer internal constructor(
             }
         }
 
+    // A queued native transform may still target this RenderNode after the layer is released.
+    private var usedForNativeMotion = false
+
+    /** [animate] returns true when the native backend accepts a new motion request. */
+    @InternalComposeUiApi
+    fun animateForMotionFrame(animate: (RenderNode) -> Boolean): Boolean {
+        val node = renderNode ?: return false
+        if (isReleased || !animate(node)) return false
+        usedForNativeMotion = true
+        return true
+    }
+
     actual var topLeft: IntOffset = IntOffset.Zero
         set(value) {
             if (field != value) {
@@ -603,6 +615,7 @@ actual class GraphicsLayer internal constructor(
      * keep SkPicture nets (nativehook SkPicture/createGraphicsLayer) until the next [record].
      */
     internal fun recycleForPool(): Boolean {
+        if (usedForNativeMotion) return false
         if (isReleased || parentLayerUsages != 0 || renderNode == null) return false
         invalidateCachedSnapshot()
         childDependenciesTracker.removeDependencies { it.onRemovedFromParentLayer() }

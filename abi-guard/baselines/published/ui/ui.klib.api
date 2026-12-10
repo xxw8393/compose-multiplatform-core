@@ -2669,6 +2669,12 @@ final class androidx.compose.ui/ImageComposeScene { // androidx.compose.ui/Image
     final fun setContent(kotlin/Function2<androidx.compose.runtime/Composer, kotlin/Int, kotlin/Unit>) // androidx.compose.ui/ImageComposeScene.setContent|setContent(kotlin.Function2<androidx.compose.runtime.Composer,kotlin.Int,kotlin.Unit>){}[0]
 }
 
+final class androidx.compose.ui/LinearMotionState { // androidx.compose.ui/LinearMotionState|null[0]
+    constructor <init>() // androidx.compose.ui/LinearMotionState.<init>|<init>(){}[0]
+
+    final fun update(kotlin/Float, kotlin/Float, kotlin/Float, kotlin/Float, kotlin/Long, kotlin/Boolean, kotlin/Any, kotlin/Float = ..., kotlin/Boolean = ..., kotlin/Boolean = ..., kotlin/Function0<kotlin/Unit>? = ..., kotlin/Function0<kotlin/Unit>? = ...) // androidx.compose.ui/LinearMotionState.update|update(kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Float;kotlin.Long;kotlin.Boolean;kotlin.Any;kotlin.Float;kotlin.Boolean;kotlin.Boolean;kotlin.Function0<kotlin.Unit>?;kotlin.Function0<kotlin.Unit>?){}[0]
+}
+
 final value class androidx.compose.ui.draw/BlurredEdgeTreatment { // androidx.compose.ui.draw/BlurredEdgeTreatment|null[0]
     constructor <init>(androidx.compose.ui.graphics/Shape?) // androidx.compose.ui.draw/BlurredEdgeTreatment.<init>|<init>(androidx.compose.ui.graphics.Shape?){}[0]
 
@@ -4343,6 +4349,8 @@ final val androidx.compose.ui.window/androidx_compose_ui_window_DialogProperties
 final val androidx.compose.ui.window/androidx_compose_ui_window_PopupProperties$stableprop // androidx.compose.ui.window/androidx_compose_ui_window_PopupProperties$stableprop|#static{}androidx_compose_ui_window_PopupProperties$stableprop[0]
 final val androidx.compose.ui/LocalBusinessFrameRateVoteController // androidx.compose.ui/LocalBusinessFrameRateVoteController|{}LocalBusinessFrameRateVoteController[0]
     final fun <get-LocalBusinessFrameRateVoteController>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.ui/BusinessFrameRateVoteController> // androidx.compose.ui/LocalBusinessFrameRateVoteController.<get-LocalBusinessFrameRateVoteController>|<get-LocalBusinessFrameRateVoteController>(){}[0]
+final val androidx.compose.ui/LocalCmpAnimationMode // androidx.compose.ui/LocalCmpAnimationMode|{}LocalCmpAnimationMode[0]
+    final fun <get-LocalCmpAnimationMode>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.ui.graphics/CmpAnimationMode> // androidx.compose.ui/LocalCmpAnimationMode.<get-LocalCmpAnimationMode>|<get-LocalCmpAnimationMode>(){}[0]
 final val androidx.compose.ui/LocalSplitPaneContainerOffset // androidx.compose.ui/LocalSplitPaneContainerOffset|{}LocalSplitPaneContainerOffset[0]
     final fun <get-LocalSplitPaneContainerOffset>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.ui.unit/IntOffset> // androidx.compose.ui/LocalSplitPaneContainerOffset.<get-LocalSplitPaneContainerOffset>|<get-LocalSplitPaneContainerOffset>(){}[0]
 final val androidx.compose.ui/LocalSplitPaneContainerSize // androidx.compose.ui/LocalSplitPaneContainerSize|{}LocalSplitPaneContainerSize[0]
@@ -4364,6 +4372,7 @@ final val androidx.compose.ui/androidx_compose_ui_BiasAlignment_Vertical$stablep
 final val androidx.compose.ui/androidx_compose_ui_CombinedModifier$stableprop // androidx.compose.ui/androidx_compose_ui_CombinedModifier$stableprop|#static{}androidx_compose_ui_CombinedModifier$stableprop[0]
 final val androidx.compose.ui/androidx_compose_ui_ComposeUiFlags$stableprop // androidx.compose.ui/androidx_compose_ui_ComposeUiFlags$stableprop|#static{}androidx_compose_ui_ComposeUiFlags$stableprop[0]
 final val androidx.compose.ui/androidx_compose_ui_ImageComposeScene$stableprop // androidx.compose.ui/androidx_compose_ui_ImageComposeScene$stableprop|#static{}androidx_compose_ui_ImageComposeScene$stableprop[0]
+final val androidx.compose.ui/androidx_compose_ui_LinearMotionState$stableprop // androidx.compose.ui/androidx_compose_ui_LinearMotionState$stableprop|#static{}androidx_compose_ui_LinearMotionState$stableprop[0]
 final val androidx.compose.ui/androidx_compose_ui_Modifier_Node$stableprop // androidx.compose.ui/androidx_compose_ui_Modifier_Node$stableprop|#static{}androidx_compose_ui_Modifier_Node$stableprop[0]
 
 final var androidx.compose.ui.platform/isDebugInspectorInfoEnabled // androidx.compose.ui.platform/isDebugInspectorInfoEnabled|{}isDebugInspectorInfoEnabled[0]
@@ -4674,6 +4683,7 @@ final fun (androidx.compose.ui/Modifier).androidx.compose.ui/composed(kotlin/Str
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui/composed(kotlin/String, kotlin/Any?, kotlin/Function1<androidx.compose.ui.platform/InspectorInfo, kotlin/Unit> = ..., kotlin/Function3<androidx.compose.ui/Modifier, androidx.compose.runtime/Composer, kotlin/Int, androidx.compose.ui/Modifier>): androidx.compose.ui/Modifier // androidx.compose.ui/composed|composed@androidx.compose.ui.Modifier(kotlin.String;kotlin.Any?;kotlin.Function1<androidx.compose.ui.platform.InspectorInfo,kotlin.Unit>;kotlin.Function3<androidx.compose.ui.Modifier,androidx.compose.runtime.Composer,kotlin.Int,androidx.compose.ui.Modifier>){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui/composed(kotlin/String, kotlin/Array<out kotlin/Any?>..., kotlin/Function1<androidx.compose.ui.platform/InspectorInfo, kotlin/Unit> = ..., kotlin/Function3<androidx.compose.ui/Modifier, androidx.compose.runtime/Composer, kotlin/Int, androidx.compose.ui/Modifier>): androidx.compose.ui/Modifier // androidx.compose.ui/composed|composed@androidx.compose.ui.Modifier(kotlin.String;kotlin.Array<out|kotlin.Any?>...;kotlin.Function1<androidx.compose.ui.platform.InspectorInfo,kotlin.Unit>;kotlin.Function3<androidx.compose.ui.Modifier,androidx.compose.runtime.Composer,kotlin.Int,androidx.compose.ui.Modifier>){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui/keepScreenOn(): androidx.compose.ui/Modifier // androidx.compose.ui/keepScreenOn|keepScreenOn@androidx.compose.ui.Modifier(){}[0]
+final fun (androidx.compose.ui/Modifier).androidx.compose.ui/linearMotion(androidx.compose.ui/LinearMotionState, androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.ui/Modifier // androidx.compose.ui/linearMotion|linearMotion@androidx.compose.ui.Modifier(androidx.compose.ui.LinearMotionState;androidx.compose.runtime.Composer?;kotlin.Int){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui/preferredFrameRate(androidx.compose.ui/FrameRateCategory): androidx.compose.ui/Modifier // androidx.compose.ui/preferredFrameRate|preferredFrameRate@androidx.compose.ui.Modifier(androidx.compose.ui.FrameRateCategory){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui/preferredFrameRate(kotlin/Float): androidx.compose.ui/Modifier // androidx.compose.ui/preferredFrameRate|preferredFrameRate@androidx.compose.ui.Modifier(kotlin.Float){}[0]
 final fun (androidx.compose.ui/Modifier).androidx.compose.ui/sensitiveContent(kotlin/Boolean = ...): androidx.compose.ui/Modifier // androidx.compose.ui/sensitiveContent|sensitiveContent@androidx.compose.ui.Modifier(kotlin.Boolean){}[0]
@@ -4887,9 +4897,11 @@ final fun androidx.compose.ui/androidx_compose_ui_BiasAlignment_Vertical$stablep
 final fun androidx.compose.ui/androidx_compose_ui_CombinedModifier$stableprop_getter(): kotlin/Int // androidx.compose.ui/androidx_compose_ui_CombinedModifier$stableprop_getter|androidx_compose_ui_CombinedModifier$stableprop_getter(){}[0]
 final fun androidx.compose.ui/androidx_compose_ui_ComposeUiFlags$stableprop_getter(): kotlin/Int // androidx.compose.ui/androidx_compose_ui_ComposeUiFlags$stableprop_getter|androidx_compose_ui_ComposeUiFlags$stableprop_getter(){}[0]
 final fun androidx.compose.ui/androidx_compose_ui_ImageComposeScene$stableprop_getter(): kotlin/Int // androidx.compose.ui/androidx_compose_ui_ImageComposeScene$stableprop_getter|androidx_compose_ui_ImageComposeScene$stableprop_getter(){}[0]
+final fun androidx.compose.ui/androidx_compose_ui_LinearMotionState$stableprop_getter(): kotlin/Int // androidx.compose.ui/androidx_compose_ui_LinearMotionState$stableprop_getter|androidx_compose_ui_LinearMotionState$stableprop_getter(){}[0]
 final fun androidx.compose.ui/androidx_compose_ui_Modifier_Node$stableprop_getter(): kotlin/Int // androidx.compose.ui/androidx_compose_ui_Modifier_Node$stableprop_getter|androidx_compose_ui_Modifier_Node$stableprop_getter(){}[0]
 final fun androidx.compose.ui/clearAllLtpoAnimationFrameRates() // androidx.compose.ui/clearAllLtpoAnimationFrameRates|clearAllLtpoAnimationFrameRates(){}[0]
 final fun androidx.compose.ui/clearLtpoAnimationFrameRate(kotlin/Any) // androidx.compose.ui/clearLtpoAnimationFrameRate|clearLtpoAnimationFrameRate(kotlin.Any){}[0]
+final fun androidx.compose.ui/rememberMotionFrameClock(androidx.compose.runtime/Composer?, kotlin/Int): androidx.compose.runtime/MonotonicFrameClock // androidx.compose.ui/rememberMotionFrameClock|rememberMotionFrameClock(androidx.compose.runtime.Composer?;kotlin.Int){}[0]
 final fun androidx.compose.ui/renderComposeScene(kotlin/Int, kotlin/Int, androidx.compose.ui.unit/Density = ..., kotlin/Function2<androidx.compose.runtime/Composer, kotlin/Int, kotlin/Unit>): org.jetbrains.skia/Image // androidx.compose.ui/renderComposeScene|renderComposeScene(kotlin.Int;kotlin.Int;androidx.compose.ui.unit.Density;kotlin.Function2<androidx.compose.runtime.Composer,kotlin.Int,kotlin.Unit>){}[0]
 final fun androidx.compose.ui/reportLtpoAnimationFrameRate(kotlin/Any, kotlin/Int, androidx.compose.ui/LtpoAnimationRateType, kotlin/Boolean = ...) // androidx.compose.ui/reportLtpoAnimationFrameRate|reportLtpoAnimationFrameRate(kotlin.Any;kotlin.Int;androidx.compose.ui.LtpoAnimationRateType;kotlin.Boolean){}[0]
 final fun androidx.compose.ui/reportLtpoAnimationNormalizedVelocity(kotlin/Any, kotlin/Float, kotlin/Boolean = ...) // androidx.compose.ui/reportLtpoAnimationNormalizedVelocity|reportLtpoAnimationNormalizedVelocity(kotlin.Any;kotlin.Float;kotlin.Boolean){}[0]
@@ -6465,6 +6477,9 @@ final class androidx.compose.ui.scene/ComposeSceneRender { // androidx.compose.u
 final class androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration { // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration|null[0]
     constructor <init>() // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration.<init>|<init>(){}[0]
 
+    final var animationMode // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration.animationMode|{}animationMode[0]
+        final fun <get-animationMode>(): androidx.compose.ui.graphics/CmpAnimationMode // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration.animationMode.<get-animationMode>|<get-animationMode>(){}[0]
+        final fun <set-animationMode>(androidx.compose.ui.graphics/CmpAnimationMode) // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration.animationMode.<set-animationMode>|<set-animationMode>(androidx.compose.ui.graphics.CmpAnimationMode){}[0]
     final var enableComposePhaseMetricsWithAutoTrace // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration.enableComposePhaseMetricsWithAutoTrace|{}enableComposePhaseMetricsWithAutoTrace[0]
         final fun <get-enableComposePhaseMetricsWithAutoTrace>(): kotlin/Boolean // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration.enableComposePhaseMetricsWithAutoTrace.<get-enableComposePhaseMetricsWithAutoTrace>|<get-enableComposePhaseMetricsWithAutoTrace>(){}[0]
         final fun <set-enableComposePhaseMetricsWithAutoTrace>(kotlin/Boolean) // androidx.compose.ui.window/ComposeArkUIViewControllerConfiguration.enableComposePhaseMetricsWithAutoTrace.<set-enableComposePhaseMetricsWithAutoTrace>|<set-enableComposePhaseMetricsWithAutoTrace>(kotlin.Boolean){}[0]

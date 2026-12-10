@@ -88,7 +88,7 @@ export class ComposeNodeController extends NodeController {
     this.controller?.setFusionRendererRootNode(this.rootNode, uiContext)
     const rootRenderNode = this.rootNode.getRenderNode();
     if (rootRenderNode !== null) {
-      this.composeNode = new ComposeJsRenderNode(this.controller as InternalArkUIViewController)
+      this.composeNode = new ComposeJsRenderNode(this.controller as InternalArkUIViewController, uiContext)
       rootRenderNode.appendChild(this.composeNode as ComposeJsRenderNode);
     }
     this.controller?.setAccessibilityFrameNode(this.rootNode)
@@ -167,7 +167,7 @@ export class ComposeJsRenderNode extends RenderNode implements ComposeRenderNode
  	private renderNodeUIView: InternalArkUIViewController | null
  	private child: ComposeChildRenderNode
  
- 	constructor(renderNodeUIView: InternalArkUIViewController) {
+  constructor(renderNodeUIView: InternalArkUIViewController, uiContext?: UIContext) {
  	  super()
  	  this.renderNodeUIView = renderNodeUIView
     const jsNode = this.renderNodeUIView?.getJsNode() as ComposeChildRenderNode | null | undefined
@@ -179,6 +179,7 @@ export class ComposeJsRenderNode extends RenderNode implements ComposeRenderNode
     }
 
     this.child = jsNode
+    this.child.translationUIContext = uiContext
     this.child.renderNodeUIView = this.renderNodeUIView
     this.appendChild(this.child)
  	}
@@ -206,6 +207,7 @@ export class ComposeJsRenderNode extends RenderNode implements ComposeRenderNode
  	}
  
  	dispose() {
+    this.child.translationUIContext = undefined
  	  super.dispose()
  	  if (this.renderNodeUIView) {
  	    this.child.renderNodeUIView = null
@@ -215,6 +217,7 @@ export class ComposeJsRenderNode extends RenderNode implements ComposeRenderNode
 }
 
 export class ComposeChildRenderNode extends RenderNode {
+  translationUIContext?: UIContext
  	renderNodeUIView: InternalArkUIViewController | null  = null
 
   draw(context: DrawContext) {
@@ -237,6 +240,7 @@ class BlurConfig {
 }
 
 export class NodeStatusModify {
+  private animatedTransformOp: number = -1;
   private opArray: Int32Array | null = null;
   private opIndex: number = 0;
   private numberArray: Float32Array | null = null;
@@ -366,7 +370,7 @@ export class NodeStatusModify {
     }
   }
 
-  doModify() {
+  doModify(uiContext?: UIContext) {
     this.opIndex = 0;
     this.numberIndex = 0;
     this.nodeIndex = 0;
@@ -448,6 +452,25 @@ export class NodeStatusModify {
           case 17:
             this.setNativeBlur(node, 'foregroundBlur', this.getNextFloat());
             break;
+          case this.animatedTransformOp: {
+            const duration = this.getNextFloat() * 65536 + this.getNextFloat();
+            const matrix = this.getNextMatrix();
+            if (uiContext) {
+              if (duration === 0) {
+                // A different model value interrupts an animation even when the fixed position equals its target.
+                const reset = matrix.slice() as Matrix4;
+                reset[12] = matrix[12] > 0 ? -1 : 1;
+                reset[13] = matrix[13] > 0 ? -1 : 1;
+                uiContext.animateTo({ duration: 0 }, () => { node.transform = reset; });
+              }
+              uiContext.animateTo({ duration: duration, curve: Curve.Linear }, () => {
+                node.transform = matrix;
+              });
+            } else {
+              node.transform = matrix;
+            }
+            break;
+          }
           default:
             hilog.info(0x0000, 'CanvasPage', `invaild op: ${op}`);
             break;
