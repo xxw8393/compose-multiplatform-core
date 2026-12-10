@@ -32,6 +32,7 @@ internal class SkiaRendererSurfaceLifecycleHandler(
 
     @OptIn(InternalComposeApi::class)
     override fun onSurfaceCreated(component: OHNativeXComponent, width: Int, height: Int) {
+        if (container.surfaceCallbacksClosed || container.isDisposed) return
         container.nativeSurfaceHasBeenDestroyed = false
         val currentEnv = env()
         if (currentEnv != null) {
@@ -125,6 +126,8 @@ internal class SkiaRendererFrameDispatcher(
     private val context: SkiaRendererContext,
 ) : FrameDispatcher {
     // EGL requires finishDraw to flush the GL surface after onDraw.
+    override fun hasPendingRenderRequest(): Boolean = container.hasPendingRenderRequest()
+
     override fun requiresPostDrawFlush(): Boolean = true
 
     override fun onPageActive() {

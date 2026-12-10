@@ -306,6 +306,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
 
     companion object {
         private val controllerMap: MutableMap<String, BasicArkUIViewController> = mutableMapOf()
+        private val aliasMap: MutableMap<String, String> = mutableMapOf()
         // Render backend id (set once from native wrapper during controller init):
         // 0 -> skia (self-render), 1 -> fusion-renderer (unified render)
         @Volatile private var rendererBackendId: Int = 1
@@ -365,6 +366,9 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
                     controllerMap.remove(oldId)
                 }
                 controllerMap[resolvedId] = controller
+                if (newId.isNotEmpty() && newId != resolvedId) {
+                    aliasMap[newId] = resolvedId
+                }
                 kLog.d(
                     "CMP.ControllerRegistry.Register id=$resolvedId " +
                         "previousId=${oldId.ifEmpty { "none" }} count=${controllerMap.size}"
@@ -382,13 +386,16 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         }
 
         fun getController(id: String): BasicArkUIViewController? {
-            return synchronized(controllerMapLock) { controllerMap[id] }
+            return synchronized(controllerMapLock) {
+                controllerMap[id] ?: aliasMap[id]?.let { controllerMap[it] }
+            }
         }
 
         private fun unregisterControllerId(id: String, controller: BasicArkUIViewController) {
             synchronized(controllerMapLock) {
                 if (controllerMap[id] === controller) {
                     controllerMap.remove(id)
+                    aliasMap.entries.removeAll { it.value == id }
                     kLog.d("CMP.ControllerRegistry.Unregister id=$id count=${controllerMap.size}")
                 }
             }
@@ -400,6 +407,37 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
          */
         internal fun getControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.size }
+
+        /**
+         * Reap controllers whose surface has been destroyed (or non-container controllers that never
+         * attached a surface) and have aged past [minAgeMs].
+         */
+        internal fun reapOrphanControllersWithoutSurface(
+            excludeControllerId: String,
+            minAgeMs: Long,
+        ): Int {
+            val nowMs = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
+            val orphans =
+                synchronized(controllerMapLock) {
+                    controllerMap.values.filter { ctrl ->
+                        if (ctrl.id == excludeControllerId) return@filter false
+                        if ((nowMs - ctrl.createdAtMonoMs) < minAgeMs) return@filter false
+                        if (ctrl is ComposeArkUIViewContainer) {
+                            ctrl.surfaceCallbacksClosed || ctrl.nativeSurfaceHasBeenDestroyed
+                        } else {
+                            !ctrl.hasEverShownSurface
+                        }
+                    }
+                }
+            orphans.forEach { orphan ->
+                kLog.w(
+                    "CMP.ControllerRegistry.ReapOrphan id=${orphan.id} " +
+                        "ageMs=${nowMs - orphan.createdAtMonoMs}"
+                )
+                orphan.disposeAnything()
+            }
+            return orphans.size
+        }
 
         /** Conservative experiment gate: at least one Compose page is still visible. */
         internal fun hasVisiblePageForConfigurationRefresh(): Boolean =
@@ -452,7 +490,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     private var hostLifecycleState = Lifecycle.State.INITIALIZED
     private val lifecycleLimits = mutableMapOf<Long, Lifecycle.State>()
     private var nextLifecycleLimitToken = 0L
-    private var lifecycleDestroyed = false
+    internal var lifecycleDestroyed = false
     private val stableViewModelStore = ViewModelStore()
     override val architectureComponentsOwner =
         DefaultArchitectureComponentsOwner(viewModelStore = stableViewModelStore)
@@ -573,6 +611,9 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
             unregisterControllerId(id, this)
         }
     }
+
+    internal var hasEverShownSurface: Boolean = false
+    internal val createdAtMonoMs: Long = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
 
     internal var env: napi_env? = null
     internal var internalContext: ContextImpl? = null
@@ -934,12 +975,18 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         }
     }
 
+    internal open fun onRenderRequest() = Unit
+
+    internal fun hasPendingRenderRequest(): Boolean = invalid
+
     override fun invalidate() {
+        onRenderRequest()
         invalid = true
         frameController?.requireFrameCallback("invalidate")
     }
 
     override fun requestSyncRefresh(): Int {
+        onRenderRequest()
         val id = ++syncRefreshId
         invalid = true
         syncInvalid = true
@@ -1060,6 +1107,12 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         lifecycleLimits.clear()
         updateEffectiveLifecycleState()
         lifecycle.removeObserver(architectureLifecycleObserver)
+        CoroutineScope(kotlinx.coroutines.Dispatchers.Main).launch {
+            delay(500L)
+            if (lifecycleDestroyed) {
+                disposeAnything()
+            }
+        }
     }
 
     /** Surface-backed controllers wait for EGL; other frame strategies can invalidate on show. */
@@ -1621,7 +1674,10 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     override fun isActive(): Boolean = active
 
     /** True after [disposeAnything] runs once; a repeated onSurfaceDestroyed is a no-op. */
-    private var anythingDisposed = false
+    protected var anythingDisposed = false
+
+    internal val isDisposed: Boolean
+        get() = anythingDisposed
 
     /**
      * Drop the owned native XComponentRender while disposing this controller. Run hide cleanup
@@ -1660,7 +1716,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
     }
 
     @OptIn(ExperimentalForeignApi::class)
-    protected fun disposeAnything() {
+    protected open fun disposeAnything() {
         if (anythingDisposed) return
         anythingDisposed = true
         kLog.i("CMP.ControllerRegistry.Dispose id=$id begin")
@@ -1683,6 +1739,7 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         if (id.isNotEmpty()) {
             memScoped {
                 AccessibilityExportTreeBindingManager.unbindAllForComposeId(id)
+                SemanticsOwnerListenerImpl.onNodeHandleReleased(id)
                 androidx_compose_ui_arkui_utils_unregisterAccessibilityNodeHandle(id.cstr.ptr)
             }
         }
@@ -1898,7 +1955,7 @@ fun _ArkUIViewController_sendMessage(
     message: String,
 ): String? =
     try {
-        controllerRef.getController()?.messenger?.handle(type, message)
+        controllerRef.getLiveController()?.messenger?.handle(type, message)
     } finally {
         // JS APIs like getWindowDecorVisible throw on phones; must not leak pending exceptions to
         // ArkTS.
@@ -1941,17 +1998,34 @@ fun _ArkUIViewController_aboutToAppear(controllerRef: COpaquePointer) {
 
 @InternalComposeApi
 fun _ArkUIViewController_aboutToDisappear(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.aboutToDisappear()
+    val controller = controllerRef.getController()
+    val container = controller as? androidx.compose.ui.window.ComposeArkUIViewContainer
+    controllerRef.getLiveController()?.aboutToDisappear()
+    // Host only invokes this on ArkTS component teardown (MI / router.back / remove Compose).
+    // Hide remount must NOT enter here: Ability hide → onPageHide (+ optional onSurfaceDestroyed
+    // keepForRemount while surfaceCallbacksClosed=false). ComposeArkUIViewContainer.aboutToDisappear
+    // sets surfaceCallbacksClosed=true first, so the gate below is always true for Compose after
+    // that call — it documents intent / guards non-Compose controllers, not a hide skip path.
+    // Waiting solely for onSurfaceDestroyed/onFinalize previously left +1 ctrl StableRef per
+    // instance when those CBs were skipped (kn_root_s / sr_live +2/round for A+B).
+    // onSurfaceDestroyed/onFinalize still gate on activeControllerRefs (idempotent).
+    val fullTeardown = container == null || container.surfaceCallbacksClosed
+    if (!fullTeardown) return
+    val wasActive =
+        synchronized(activeControllerLock) { activeControllerRefs.remove(controllerRef) }
+    if (wasActive) {
+        controllerRef.asStableRef<DisposableRef<BasicArkUIViewController>>().dispose()
+    }
 }
 
 @InternalComposeApi
 fun _ArkUIViewController_onPageShow(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.onPageShow()
+    controllerRef.getLiveController()?.onPageShow()
 }
 
 @InternalComposeApi
 fun _ArkUIViewController_onPageHide(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.onPageHide()
+    controllerRef.getLiveController()?.onPageHide()
 }
 
 @InternalComposeApi
@@ -1976,12 +2050,12 @@ fun _ArkUIViewController_releaseLifecycleLimit(controllerRef: COpaquePointer, to
 
 @InternalComposeApi
 fun _ArkUIViewController_onConfigurationUpdate(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.onConfigurationUpdate()
+    controllerRef.getLiveController()?.onConfigurationUpdate()
 }
 
 @InternalComposeApi
 fun _ArkUIViewController_onBackPress(controllerRef: COpaquePointer): Boolean =
-    controllerRef.getController()?.onBackPress() ?: false
+    controllerRef.getLiveController()?.onBackPress() ?: false
 
 @InternalComposeApi
 fun _ArkUIViewController_disposeOnDetach(controllerRef: COpaquePointer) {
@@ -2004,9 +2078,25 @@ fun _ArkUIViewController_onSurfaceCreated(
         val mainDispatcher = MainDispatcherFactory.getDispatcher()
         CoroutineScope(mainDispatcher + SupervisorJob()).launch {
             try {
-                controllerRef.getController()?.let { controller ->
-                    controller.onSurfaceCreated(xcomponentPtr?.reinterpret(), width, height)
+                val controller = controllerRef.getController() ?: return@launch
+                if (controller.isDisposed) return@launch
+                if (controller is ComposeArkUIViewContainer && controller.surfaceCallbacksClosed) {
+                    return@launch
                 }
+                if (xcomponentPtr != null) {
+                    val currentRender = controller.render
+                    if (
+                        currentRender == null ||
+                            androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(currentRender)
+                    ) {
+                        kLog.w(
+                            "ArkUIViewController(${controller.id}) _ArkUIViewController_onSurfaceCreated " +
+                                "skipped: xcomponent render destroyed (hasRender=${currentRender != null})"
+                        )
+                        return@launch
+                    }
+                }
+                controller.onSurfaceCreated(xcomponentPtr?.reinterpret(), width, height)
             } catch (e: Throwable) {
                 kLog.e("_ArkUIViewController_onSurfaceCreated CRASH: ${e.message}")
                 e.printStackTrace()
@@ -2051,12 +2141,14 @@ private const val SurfaceChangeFailed = 3
 
 @InternalComposeApi
 fun _ArkUIViewController_onSurfaceShow(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.onSurfaceShow()
+    val controller = controllerRef.getActiveController() ?: return
+    controller.hasEverShownSurface = true
+    controller.onSurfaceShow()
 }
 
 @InternalComposeApi
 fun _ArkUIViewController_onSurfaceHide(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.onSurfaceHide()
+    controllerRef.getActiveController()?.onSurfaceHide()
 }
 
 private val onSurfaceDestroyedProbeCount = kotlin.concurrent.AtomicInt(0)
@@ -2167,36 +2259,37 @@ fun _ArkUIViewController_dispatchTouchEvent(
     ignoreInteropView: Boolean,
 ): Boolean =
     OhosTrace.traceSync("ArkUIViewController:dispatchTouchEvent") {
-        controllerRef.getController()?.dispatchTouchEvent(nativeTouchEvent, ignoreInteropView)
-            ?: false
+        controllerRef.getRenderController()?.dispatchTouchEvent(nativeTouchEvent, ignoreInteropView) ?: false
     }
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchComposeMouseEvent(
     controllerRef: COpaquePointer,
     nativeMouseEvent: napi_value,
-): Boolean = controllerRef.getController()?.dispatchComposeMouseEvent(nativeMouseEvent) ?: false
+): Boolean =
+    controllerRef.getRenderController()?.dispatchComposeMouseEvent(nativeMouseEvent) ?: false
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchComposePinchEvent(
     controllerRef: COpaquePointer,
     nativePinchEvent: napi_value,
-): Boolean = controllerRef.getController()?.dispatchComposePinchEvent(nativePinchEvent) ?: false
+): Boolean =
+    controllerRef.getRenderController()?.dispatchComposePinchEvent(nativePinchEvent) ?: false
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchMouseEvent(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.dispatchMouseEvent()
+    controllerRef.getRenderController()?.dispatchMouseEvent()
 }
 
 @InternalComposeApi
 fun _ArkUIViewController_dispatchHoverEvent(controllerRef: COpaquePointer) {
-    controllerRef.getController()?.dispatchHoverEvent()
+    controllerRef.getRenderController()?.dispatchHoverEvent()
 }
 
 @InternalComposeApi
 fun _ArkUIViewController_keyboardWillShow(controllerRef: COpaquePointer, keyboardHeight: Float) {
-    val controller = controllerRef.getController()
-    val controllerId = controller?.id
+    val controller = controllerRef.getLiveController() ?: return
+    val controllerId = controller.id
     if (controllerId != null) {
         val oldToken =
             synchronized(syncRefreshTraceLock) { keyboardTraceChains.remove(controllerId) }
@@ -2207,20 +2300,20 @@ fun _ArkUIViewController_keyboardWillShow(controllerRef: COpaquePointer, keyboar
         synchronized(syncRefreshTraceLock) { keyboardTraceChains[controllerId] = token }
     }
     OhosTrace.traceValue("compose:text_input:ime_height", keyboardHeight.toLong())
-    controller?.keyboardWillShow(keyboardHeight)
+    controller.keyboardWillShow(keyboardHeight)
 }
 
 @InternalComposeApi
 fun _ArkUIViewController_keyboardWillHide(controllerRef: COpaquePointer) {
-    val controller = controllerRef.getController()
-    val controllerId = controller?.id
+    val controller = controllerRef.getLiveController() ?: return
+    val controllerId = controller.id
     if (controllerId != null) {
         val token = synchronized(syncRefreshTraceLock) { keyboardTraceChains.remove(controllerId) }
         if (token != null) {
             OhosTrace.endChain(token)
         }
     }
-    controller?.keyboardWillHide()
+    controller.keyboardWillHide()
 }
 
 @InternalComposeApi
@@ -2439,3 +2532,15 @@ internal fun COpaquePointer.getController(): BasicArkUIViewController? =
             null
         }
     }
+
+// Context-only entries (messaging, page lifecycle, keyboard, configuration).
+private fun COpaquePointer.getLiveController(): BasicArkUIViewController? =
+    getController()?.takeIf { !it.lifecycleDestroyed && it.internalContext != null }
+
+// Render-only entries (input dispatch, hover).
+private fun COpaquePointer.getRenderController(): BasicArkUIViewController? =
+    getController()?.takeIf { !it.lifecycleDestroyed && it.env != null }
+
+// Entries needing both a live context and a render env (surface show/hide).
+private fun COpaquePointer.getActiveController(): BasicArkUIViewController? =
+    getController()?.takeIf { !it.lifecycleDestroyed && it.internalContext != null && it.env != null }

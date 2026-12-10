@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.DrawStyle
+import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.Placeholder
@@ -113,13 +114,32 @@ internal class ParagraphLayouter(
     val defaultFont get() = builder.defaultFont
     val textStyle get() = builder.textStyle
 
+    /**
+     * Drop the cached Skia paragraph on this thread via [SkParagraph.close], instead of only
+     * clearing the Kotlin ref and letting K/N's Finalizer (`Main GC thread`) run
+     * `~ParagraphImpl` / `SkString::~SkString`.
+     *
+     * Observed cppcrash: GC finalizer SIGSEGV in `SkString::~SkString` while destroying
+     * `TextLine`/`ParagraphImpl` after long soak (faultlog 20261124-031557). Same class of
+     * bug as GPU `DirectContext` — native dtor must not be deferred to the finalizer thread.
+     */
+    fun releaseCachedParagraph() {
+        val cached = paragraphCache ?: return
+        paragraphCache = null
+        updateForeground = false
+        width = Float.NaN
+        if (!cached.isClosed) {
+            runCatching { cached.close() }
+        }
+    }
+
     private fun invalidateParagraph(onlyForeground: Boolean = false) {
         // skia's updateForegroundPaint applies the same style to every span,
         // so if we have any, we need to rebuild the entire paragraph :'(
         if (onlyForeground && builder.annotations.isEmpty()) {
             updateForeground = true
         } else {
-            paragraphCache = null
+            releaseCachedParagraph()
         }
     }
 
@@ -206,7 +226,7 @@ internal class ParagraphLayouter(
     }
 
     fun setDrawStyle(drawStyle: DrawStyle?) {
-        if (builder.drawStyle != drawStyle) {
+        if ((builder.drawStyle ?: Fill) != (drawStyle ?: Fill)) {
             builder.drawStyle = drawStyle
             invalidateParagraph(onlyForeground = true)
         }
@@ -221,6 +241,14 @@ internal class ParagraphLayouter(
 
     fun layoutParagraph(width: Float): SkParagraph {
         var paragraph = paragraphCache
+        // Caller-thread close can leave a closed Managed in the Kotlin field; never markDirty /
+        // layout / paint that instance (native UAF). Drop and rebuild.
+        if (paragraph != null && paragraph.isClosed) {
+            paragraphCache = null
+            updateForeground = false
+            this.width = Float.NaN
+            paragraph = null
+        }
         return if (paragraph != null) {
             var layoutRequired = false
             if (updateForeground) {
@@ -233,16 +261,17 @@ internal class ParagraphLayouter(
                 layoutRequired = true
             }
             if (!this.width.sameValueAs(width)) {
-                this.width = width
                 layoutRequired = true
             }
             if (layoutRequired) {
                 paragraph.layout(width)
+                this.width = width
             }
             paragraph
         } else {
             paragraph = builder.build()
             paragraph.layout(width)
+            this.width = width
             paragraphCache = paragraph
             unresolvedCodepoints = paragraph.unresolvedCodepoints
             updateForeground = false

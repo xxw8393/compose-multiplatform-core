@@ -363,6 +363,12 @@ internal class ComposeSceneMediator(
 
     internal fun currentSemanticsOwner() = semanticsOwnerListener?.currentSemanticsOwner
 
+    internal fun setAccessibilityProviderUnregistered(unregistered: Boolean) {
+        val id = "CMP_${semanticsOwnerListener?.hashCode() ?: return}"
+        androidx.compose.ui.platform.accessibility.SemanticsOwnerListenerImpl
+            .AccessibilityMediatorsByInstance[id]?.forEach { it.providerUnregistered = unregistered }
+    }
+
     // @todo
     fun setSize(width: Int, height: Int) {
         val density = controller.density
@@ -710,34 +716,6 @@ internal class ComposeSceneMediator(
 
         val eventType = event.pointerEventType
         suppressGCIfNeed(eventType)
-        when (eventType) {
-            PointerEventType.Press, PointerEventType.Move -> {
-                if (OhosLtpoDiagnostics.LOG_ENABLED) {
-                    kLog.i("CMP_LTPO sendPointerEvent type=$eventType", "touchActive=true")
-                }
-                if (OhosLtpoDiagnostics.TRACE_ENABLED) {
-                    OhosTrace.traceSync("compose:ltpo:input:${eventType.toLtpoTraceEvent()}") {
-                        frameRateSink?.onTouchActive(true)
-                    }
-                } else {
-                    frameRateSink?.onTouchActive(true)
-                }
-            }
-            PointerEventType.Release -> {
-                if (OhosLtpoDiagnostics.LOG_ENABLED) {
-                    kLog.i("CMP_LTPO sendPointerEvent type=$eventType", "touchActive=false")
-                }
-                if (OhosLtpoDiagnostics.TRACE_ENABLED) {
-                    OhosTrace.traceSync("compose:ltpo:input:${eventType.toLtpoTraceEvent()}") {
-                        frameRateSink?.onTouchActive(false)
-                    }
-                } else {
-                    frameRateSink?.onTouchActive(false)
-                }
-            }
-            else -> Unit
-        }
-
         val changedPointers = event.getChangedPointers(density)
         if (changedPointers.isEmpty()) {
             return false
@@ -751,6 +729,15 @@ internal class ComposeSceneMediator(
         // put the changed touches.
         activeChangedPointers.putAll(changedPointers.associateBy { it.id })
         val pointers = activeChangedPointers.values.toList()
+        // A released pointer must not end a different finger's touch window.
+        val touchActive = pointers.any { it.pressed }
+        if (OhosLtpoDiagnostics.TRACE_ENABLED) {
+            OhosTrace.traceSync("compose:ltpo:input:${eventType.toLtpoTraceEvent()}") {
+                frameRateSink?.onTouchActive(touchActive)
+            }
+        } else {
+            frameRateSink?.onTouchActive(touchActive)
+        }
 
         androidx.compose.ui.graphics.kLog.d("ComposeSceneMediator: sendPointerEvent type=$eventType, pointersCount=${pointers.size}")
 

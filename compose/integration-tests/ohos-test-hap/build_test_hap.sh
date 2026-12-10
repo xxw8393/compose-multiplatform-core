@@ -15,7 +15,7 @@
 #                                       both Skia and Fusion backend symbols.
 #
 # Usage:
-#   ./build_test_hap.sh [--debug|--release] [--skip-core] [--skip-kn] [--skip-hap] [--modules <list>] [--renderer-backend <backend>] [--gradle-arg <arg>]...
+#   ./build_test_hap.sh [--debug|--release] [--skip-core] [--skip-kn] [--skip-hap] [--arkts-tests-only] [--modules <list>] [--renderer-backend <backend>] [--gradle-arg <arg>]...
 #
 # Module selection:
 #   --modules all         Include all test modules (default)
@@ -41,6 +41,7 @@ BUILD_TYPE="debug"
 SKIP_CORE=false
 SKIP_KN=false
 SKIP_HAP=false
+ARKTS_TESTS_ONLY=false
 TEST_MODULES="all"
 RENDERER_BACKEND="fusion-renderer"
 CORE_RENDERER_BACKEND="${COMPOSE_OHOS_CORE_RENDERER_BACKEND:-both}"
@@ -53,11 +54,12 @@ while [[ $# -gt 0 ]]; do
         --skip-core) SKIP_CORE=true; shift ;;
         --skip-kn) SKIP_KN=true; shift ;;
         --skip-hap) SKIP_HAP=true; shift ;;
+        --arkts-tests-only) ARKTS_TESTS_ONLY=true; shift ;;
         --modules) TEST_MODULES="$2"; shift 2 ;;
         --renderer-backend) RENDERER_BACKEND="$2"; shift 2 ;;
         --gradle-arg) GRADLE_ARGS+=("$2"); shift 2 ;;
         -h|--help)
-            echo "Usage: $0 [--debug|--release] [--skip-core] [--skip-kn] [--skip-hap] [--modules <list>] [--renderer-backend <backend>] [--gradle-arg <arg>]..."
+            echo "Usage: $0 [--debug|--release] [--skip-core] [--skip-kn] [--skip-hap] [--arkts-tests-only] [--modules <list>] [--renderer-backend <backend>] [--gradle-arg <arg>]..."
             echo ""
             echo "Options:"
             echo "  --debug          Build debug HAP (default)"
@@ -65,6 +67,7 @@ while [[ $# -gt 0 ]]; do
             echo "  --skip-core      Skip core compilation (use cached klibs)"
             echo "  --skip-kn        Skip KN linking (use existing libkn.so)"
             echo "  --skip-hap       Skip HAP build (only produce libkn.so)"
+            echo "  --arkts-tests-only   Run ArkUI host unit tests without building a HAP"
             echo "  --modules        Comma-separated list of test modules (default: all)"
             echo "                   Available: ui, geometry, unit, graphics, animation-core, runtime, material"
             echo "  --renderer-backend fusion-renderer|skia"
@@ -174,6 +177,24 @@ install_ohpm_dependencies() {
         "$ohpm_bin" install
     )
 }
+
+run_arkui_unit_tests() {
+    local module_dir="$CORE_DIR/compose/ui/ui-arkui/src/ohosArm64Main/cpp/compose"
+    local report="$module_dir/.test/default/intermediates/test/coverage_data/test_result.txt"
+    # The SDK can return success even when the previewer reports an assertion failure.
+    rm -f "$report"
+    local hvigorw=hvigorw
+    if [ -x ./hvigorw ]; then hvigorw=./hvigorw; fi
+    "$hvigorw" test --mode module -p module=compose@default -p product=default
+    python3 "$CORE_DIR/busytown/ohos/ohos_arkui_unit_report.py" "$report"
+}
+
+if [ "$ARKTS_TESTS_ONLY" = true ]; then
+    cd "$SCRIPT_DIR"
+    install_ohpm_dependencies
+    run_arkui_unit_tests
+    exit 0
+fi
 
 RENDERER_ARGS=(
     -Pcompose.ohos.rendererbackend="$CORE_RENDERER_BACKEND"
@@ -299,6 +320,7 @@ if [ "$SKIP_HAP" = false ]; then
     echo "[4/4] Building HAP..."
     cd "$SCRIPT_DIR"
     install_ohpm_dependencies
+    run_arkui_unit_tests
     HAP_BUILD_START_NS="$(python3 -c 'import time; print(time.time_ns())')"
 
     if [ -f "hvigorw" ]; then

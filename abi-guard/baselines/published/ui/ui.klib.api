@@ -1186,6 +1186,15 @@ abstract interface androidx.compose.ui.window/PopupPositionProvider { // android
     abstract fun calculatePosition(androidx.compose.ui.unit/IntRect, androidx.compose.ui.unit/IntSize, androidx.compose.ui.unit/LayoutDirection, androidx.compose.ui.unit/IntSize): androidx.compose.ui.unit/IntOffset // androidx.compose.ui.window/PopupPositionProvider.calculatePosition|calculatePosition(androidx.compose.ui.unit.IntRect;androidx.compose.ui.unit.IntSize;androidx.compose.ui.unit.LayoutDirection;androidx.compose.ui.unit.IntSize){}[0]
 }
 
+abstract interface androidx.compose.ui/BusinessFrameRateVote { // androidx.compose.ui/BusinessFrameRateVote|null[0]
+    abstract fun release() // androidx.compose.ui/BusinessFrameRateVote.release|release(){}[0]
+    abstract fun updateFrameRate(kotlin/Int) // androidx.compose.ui/BusinessFrameRateVote.updateFrameRate|updateFrameRate(kotlin.Int){}[0]
+}
+
+abstract interface androidx.compose.ui/BusinessFrameRateVoteController { // androidx.compose.ui/BusinessFrameRateVoteController|null[0]
+    abstract fun requestFrameRate(kotlin/Int): androidx.compose.ui/BusinessFrameRateVote // androidx.compose.ui/BusinessFrameRateVoteController.requestFrameRate|requestFrameRate(kotlin.Int){}[0]
+}
+
 abstract interface androidx.compose.ui/Modifier { // androidx.compose.ui/Modifier|null[0]
     abstract fun <#A1: kotlin/Any?> foldIn(#A1, kotlin/Function2<#A1, androidx.compose.ui/Modifier.Element, #A1>): #A1 // androidx.compose.ui/Modifier.foldIn|foldIn(0:0;kotlin.Function2<0:0,androidx.compose.ui.Modifier.Element,0:0>){0§<kotlin.Any?>}[0]
     abstract fun <#A1: kotlin/Any?> foldOut(#A1, kotlin/Function2<androidx.compose.ui/Modifier.Element, #A1, #A1>): #A1 // androidx.compose.ui/Modifier.foldOut|foldOut(0:0;kotlin.Function2<androidx.compose.ui.Modifier.Element,0:0,0:0>){0§<kotlin.Any?>}[0]
@@ -4332,6 +4341,8 @@ final val androidx.compose.ui.semantics/androidx_compose_ui_semantics_SemanticsP
 final val androidx.compose.ui.spatial/androidx_compose_ui_spatial_RelativeLayoutBounds$stableprop // androidx.compose.ui.spatial/androidx_compose_ui_spatial_RelativeLayoutBounds$stableprop|#static{}androidx_compose_ui_spatial_RelativeLayoutBounds$stableprop[0]
 final val androidx.compose.ui.window/androidx_compose_ui_window_DialogProperties$stableprop // androidx.compose.ui.window/androidx_compose_ui_window_DialogProperties$stableprop|#static{}androidx_compose_ui_window_DialogProperties$stableprop[0]
 final val androidx.compose.ui.window/androidx_compose_ui_window_PopupProperties$stableprop // androidx.compose.ui.window/androidx_compose_ui_window_PopupProperties$stableprop|#static{}androidx_compose_ui_window_PopupProperties$stableprop[0]
+final val androidx.compose.ui/LocalBusinessFrameRateVoteController // androidx.compose.ui/LocalBusinessFrameRateVoteController|{}LocalBusinessFrameRateVoteController[0]
+    final fun <get-LocalBusinessFrameRateVoteController>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.ui/BusinessFrameRateVoteController> // androidx.compose.ui/LocalBusinessFrameRateVoteController.<get-LocalBusinessFrameRateVoteController>|<get-LocalBusinessFrameRateVoteController>(){}[0]
 final val androidx.compose.ui/LocalSplitPaneContainerOffset // androidx.compose.ui/LocalSplitPaneContainerOffset|{}LocalSplitPaneContainerOffset[0]
     final fun <get-LocalSplitPaneContainerOffset>(): androidx.compose.runtime/ProvidableCompositionLocal<androidx.compose.ui.unit/IntOffset> // androidx.compose.ui/LocalSplitPaneContainerOffset.<get-LocalSplitPaneContainerOffset>|<get-LocalSplitPaneContainerOffset>(){}[0]
 final val androidx.compose.ui/LocalSplitPaneContainerSize // androidx.compose.ui/LocalSplitPaneContainerSize|{}LocalSplitPaneContainerSize[0]
@@ -6970,7 +6981,7 @@ final object androidx.compose.ui.platform/OhosImageMemoryPolicy { // androidx.co
 
     final fun requestGcAfterMediatorDisposed(kotlin/String) // androidx.compose.ui.platform/OhosImageMemoryPolicy.requestGcAfterMediatorDisposed|requestGcAfterMediatorDisposed(kotlin.String){}[0]
     final fun runPostCloseCpuRelease() // androidx.compose.ui.platform/OhosImageMemoryPolicy.runPostCloseCpuRelease|runPostCloseCpuRelease(){}[0]
-    final fun softClearOnConfigurationChanged(kotlin/String, kotlin/Boolean, kotlin/Boolean = ...) // androidx.compose.ui.platform/OhosImageMemoryPolicy.softClearOnConfigurationChanged|softClearOnConfigurationChanged(kotlin.String;kotlin.Boolean;kotlin.Boolean){}[0]
+    final fun softClearOnConfigurationChanged(kotlin/String, kotlin/Boolean, kotlin/Boolean = ..., kotlin/Boolean = ...) // androidx.compose.ui.platform/OhosImageMemoryPolicy.softClearOnConfigurationChanged|softClearOnConfigurationChanged(kotlin.String;kotlin.Boolean;kotlin.Boolean;kotlin.Boolean){}[0]
     final fun trimControllerOnHide(kotlin/String, kotlin/Boolean = ...) // androidx.compose.ui.platform/OhosImageMemoryPolicy.trimControllerOnHide|trimControllerOnHide(kotlin.String;kotlin.Boolean){}[0]
     final fun trimOnControllerDisposed(kotlin/String) // androidx.compose.ui.platform/OhosImageMemoryPolicy.trimOnControllerDisposed|trimOnControllerDisposed(kotlin.String){}[0]
     final fun trimOnNavTransitionSettled(kotlin/String, kotlin/String, kotlin/String) // androidx.compose.ui.platform/OhosImageMemoryPolicy.trimOnNavTransitionSettled|trimOnNavTransitionSettled(kotlin.String;kotlin.String;kotlin.String){}[0]
@@ -7107,6 +7118,9 @@ final object androidx.compose.ui.res/OhosImageLoadConfig { // androidx.compose.u
     final var autoTargetIntrinsicCapPx // androidx.compose.ui.res/OhosImageLoadConfig.autoTargetIntrinsicCapPx|{}autoTargetIntrinsicCapPx[0]
         final fun <get-autoTargetIntrinsicCapPx>(): kotlin/Int // androidx.compose.ui.res/OhosImageLoadConfig.autoTargetIntrinsicCapPx.<get-autoTargetIntrinsicCapPx>|<get-autoTargetIntrinsicCapPx>(){}[0]
         final fun <set-autoTargetIntrinsicCapPx>(kotlin/Int) // androidx.compose.ui.res/OhosImageLoadConfig.autoTargetIntrinsicCapPx.<set-autoTargetIntrinsicCapPx>|<set-autoTargetIntrinsicCapPx>(kotlin.Int){}[0]
+    final var autoTargetMaxMeasureHintPx // androidx.compose.ui.res/OhosImageLoadConfig.autoTargetMaxMeasureHintPx|{}autoTargetMaxMeasureHintPx[0]
+        final fun <get-autoTargetMaxMeasureHintPx>(): kotlin/Int // androidx.compose.ui.res/OhosImageLoadConfig.autoTargetMaxMeasureHintPx.<get-autoTargetMaxMeasureHintPx>|<get-autoTargetMaxMeasureHintPx>(){}[0]
+        final fun <set-autoTargetMaxMeasureHintPx>(kotlin/Int) // androidx.compose.ui.res/OhosImageLoadConfig.autoTargetMaxMeasureHintPx.<set-autoTargetMaxMeasureHintPx>|<set-autoTargetMaxMeasureHintPx>(kotlin.Int){}[0]
     final var decodeOnBackgroundThread // androidx.compose.ui.res/OhosImageLoadConfig.decodeOnBackgroundThread|{}decodeOnBackgroundThread[0]
         final fun <get-decodeOnBackgroundThread>(): kotlin/Boolean // androidx.compose.ui.res/OhosImageLoadConfig.decodeOnBackgroundThread.<get-decodeOnBackgroundThread>|<get-decodeOnBackgroundThread>(){}[0]
         final fun <set-decodeOnBackgroundThread>(kotlin/Boolean) // androidx.compose.ui.res/OhosImageLoadConfig.decodeOnBackgroundThread.<set-decodeOnBackgroundThread>|<set-decodeOnBackgroundThread>(kotlin.Boolean){}[0]
@@ -7122,6 +7136,9 @@ final object androidx.compose.ui.res/OhosImageLoadConfig { // androidx.compose.u
     final var dmaSkipFirstWhenTargetToSrcMaxAxisRatio // androidx.compose.ui.res/OhosImageLoadConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio|{}dmaSkipFirstWhenTargetToSrcMaxAxisRatio[0]
         final fun <get-dmaSkipFirstWhenTargetToSrcMaxAxisRatio>(): kotlin/Float // androidx.compose.ui.res/OhosImageLoadConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio.<get-dmaSkipFirstWhenTargetToSrcMaxAxisRatio>|<get-dmaSkipFirstWhenTargetToSrcMaxAxisRatio>(){}[0]
         final fun <set-dmaSkipFirstWhenTargetToSrcMaxAxisRatio>(kotlin/Float) // androidx.compose.ui.res/OhosImageLoadConfig.dmaSkipFirstWhenTargetToSrcMaxAxisRatio.<set-dmaSkipFirstWhenTargetToSrcMaxAxisRatio>|<set-dmaSkipFirstWhenTargetToSrcMaxAxisRatio>(kotlin.Float){}[0]
+    final var enableAutoLayoutTargetDecode // androidx.compose.ui.res/OhosImageLoadConfig.enableAutoLayoutTargetDecode|{}enableAutoLayoutTargetDecode[0]
+        final fun <get-enableAutoLayoutTargetDecode>(): kotlin/Boolean // androidx.compose.ui.res/OhosImageLoadConfig.enableAutoLayoutTargetDecode.<get-enableAutoLayoutTargetDecode>|<get-enableAutoLayoutTargetDecode>(){}[0]
+        final fun <set-enableAutoLayoutTargetDecode>(kotlin/Boolean) // androidx.compose.ui.res/OhosImageLoadConfig.enableAutoLayoutTargetDecode.<set-enableAutoLayoutTargetDecode>|<set-enableAutoLayoutTargetDecode>(kotlin.Boolean){}[0]
     final var enableTargetSizeDecodeExperimental // androidx.compose.ui.res/OhosImageLoadConfig.enableTargetSizeDecodeExperimental|{}enableTargetSizeDecodeExperimental[0]
         final fun <get-enableTargetSizeDecodeExperimental>(): kotlin/Boolean // androidx.compose.ui.res/OhosImageLoadConfig.enableTargetSizeDecodeExperimental.<get-enableTargetSizeDecodeExperimental>|<get-enableTargetSizeDecodeExperimental>(){}[0]
         final fun <set-enableTargetSizeDecodeExperimental>(kotlin/Boolean) // androidx.compose.ui.res/OhosImageLoadConfig.enableTargetSizeDecodeExperimental.<set-enableTargetSizeDecodeExperimental>|<set-enableTargetSizeDecodeExperimental>(kotlin.Boolean){}[0]
@@ -7446,6 +7463,12 @@ final val androidx.compose.ui.platform/androidx_compose_ui_platform_MainDispatch
 
 // Targets: [ohos]
 final val androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop|#static{}androidx_compose_ui_platform_NativeClipboard$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_Defer$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_Defer$stableprop|#static{}androidx_compose_ui_platform_OhosGcCooldownDecision_Defer$stableprop[0]
+
+// Targets: [ohos]
+final val androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_RunNow$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_RunNow$stableprop|#static{}androidx_compose_ui_platform_OhosGcCooldownDecision_RunNow$stableprop[0]
 
 // Targets: [ohos]
 final val androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGpuMemorySnapshot$stableprop // androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGpuMemorySnapshot$stableprop|#static{}androidx_compose_ui_platform_OhosGpuMemorySnapshot$stableprop[0]
@@ -8240,6 +8263,12 @@ final fun androidx.compose.ui.platform/androidx_compose_ui_platform_MainDispatch
 
 // Targets: [ohos]
 final fun androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_NativeClipboard$stableprop_getter|androidx_compose_ui_platform_NativeClipboard$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_Defer$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_Defer$stableprop_getter|androidx_compose_ui_platform_OhosGcCooldownDecision_Defer$stableprop_getter(){}[0]
+
+// Targets: [ohos]
+final fun androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_RunNow$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGcCooldownDecision_RunNow$stableprop_getter|androidx_compose_ui_platform_OhosGcCooldownDecision_RunNow$stableprop_getter(){}[0]
 
 // Targets: [ohos]
 final fun androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGpuMemorySnapshot$stableprop_getter(): kotlin/Int // androidx.compose.ui.platform/androidx_compose_ui_platform_OhosGpuMemorySnapshot$stableprop_getter|androidx_compose_ui_platform_OhosGpuMemorySnapshot$stableprop_getter(){}[0]

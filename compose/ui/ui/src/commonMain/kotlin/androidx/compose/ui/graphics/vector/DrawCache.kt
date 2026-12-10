@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.releaseNativeBackingForCacheDrop
 import androidx.compose.ui.internal.checkPrecondition
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
@@ -94,6 +95,18 @@ internal class DrawCache {
                 "into another destination"
         }
         target.drawImage(targetImage, srcSize = size, alpha = alpha, colorFilter = colorFilter)
+    }
+
+    /**
+     * Drop the cached [ImageBitmap] and release native pixel backing (Skia) so dispose rounds do
+     * not leave jemalloc sticky. Next [drawCachedImage] reallocates. Safe when unused.
+     */
+    fun clearCachedImage() {
+        val image = mCachedImage
+        mCachedImage = null
+        cachedCanvas = null
+        size = IntSize.Zero
+        image?.releaseNativeBackingForCacheDrop()
     }
 
     /**

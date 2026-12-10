@@ -116,6 +116,13 @@ internal class VectorComponent(val root: GroupComponent) : VNode() {
     internal val cacheBitmapConfig: ImageBitmapConfig
         get() = cacheDrawScope.mCachedImage?.config ?: ImageBitmapConfig.Argb8888
 
+    /** Release cached raster pixels; next [draw] rebuilds the cache. */
+    fun clearDrawCache() {
+        cacheDrawScope.clearCachedImage()
+        isDirty = true
+        previousDrawSize = Unspecified
+    }
+
     internal var invalidateCallback = {}
 
     internal var intrinsicColorFilter: ColorFilter? by mutableStateOf(null)

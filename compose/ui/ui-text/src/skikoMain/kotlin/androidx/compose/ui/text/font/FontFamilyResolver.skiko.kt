@@ -21,6 +21,7 @@ package androidx.compose.ui.text.font
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.platform.FontCache
 import androidx.compose.ui.text.platform.FontLoadResult
+import androidx.compose.ui.text.platform.fontCacheForNewResolver
 import kotlin.coroutines.CoroutineContext
 import kotlin.jvm.JvmName
 import org.jetbrains.skia.Typeface
@@ -33,11 +34,17 @@ import org.jetbrains.skia.Typeface
  * - Creating Paragraph objects on background thread
  *
  * Usages inside of Composition should use LocalFontFamilyResolver.current
+ *
+ * Default resolvers use a **private** [androidx.compose.ui.text.platform.FontCache] per call
+ * ([androidx.compose.ui.text.platform.fontCacheForNewResolver]). OHOS controllers create once and
+ * close on dispose; [FontCache.Shared] is opt-in for A/B only.
  */
 fun createFontFamilyResolver(): FontFamily.Resolver {
+    // Defer FontCache until first resolve / cacheKey read so text-free controllers can dispose
+    // without materializing FontCollection (SkiaFontLoader.hardTrimAndCloseFontCache no-ops).
     return FontFamilyResolverImpl(
-        SkiaFontLoader(),
-        createPlatformResolveInterceptor()
+        SkiaFontLoader { fontCacheForNewResolver() },
+        createPlatformResolveInterceptor(),
     )
 }
 
@@ -51,9 +58,9 @@ fun createFontFamilyResolver(): FontFamily.Resolver {
  *
  * Usages inside of Composition should use LocalFontFamilyResolver.current
  *
- * Any [kotlinx.coroutines.CoroutineExceptionHandler] provided will be called with
- * exceptions related to fallback font loading. These exceptions are not fatal, and indicate
- * that font fallback continued to the next font load.
+ * Any [kotlinx.coroutines.CoroutineExceptionHandler] provided will be called with exceptions
+ * related to fallback font loading. These exceptions are not fatal, and indicate that font fallback
+ * continued to the next font load.
  *
  * If no [kotlinx.coroutines.CoroutineExceptionHandler] is provided, a default implementation will
  * be added that ignores all exceptions.
@@ -61,22 +68,16 @@ fun createFontFamilyResolver(): FontFamily.Resolver {
  * @param coroutineContext context to launch async requests in during resolution.
  */
 @ExperimentalTextApi
-fun createFontFamilyResolver(
-    coroutineContext: CoroutineContext
-): FontFamily.Resolver {
+fun createFontFamilyResolver(coroutineContext: CoroutineContext): FontFamily.Resolver {
     return FontFamilyResolverImpl(
-        SkiaFontLoader(),
+        SkiaFontLoader { fontCacheForNewResolver() },
         createPlatformResolveInterceptor(),
         GlobalTypefaceRequestCache,
-        FontListFontFamilyTypefaceAdapter(
-            GlobalAsyncTypefaceCache,
-            coroutineContext
-        )
+        FontListFontFamilyTypefaceAdapter(GlobalAsyncTypefaceCache, coroutineContext),
     )
 }
-/**
- * For bridging between FontLoader and FontFamily.ResourceLoader. Can remove with FontLoader.
- */
+
+/** For bridging between FontLoader and FontFamily.ResourceLoader. Can remove with FontLoader. */
 internal fun createFontFamilyResolver(fontCache: FontCache): FontFamily.Resolver {
     return FontFamilyResolverImpl(SkiaFontLoader(fontCache), createPlatformResolveInterceptor())
 }
@@ -92,8 +93,8 @@ internal expect fun createPlatformResolveInterceptor(): PlatformResolveIntercept
  * second Compose instance) then wait on the cache's semaphore and can trip `THREAD_BLOCK_6S`.
  * Warming the cache here keeps later layouts on the shared fast path.
  *
- * Call this from a background dispatcher before composing the screen that renders [text]; the
- * cost is one native glyph lookup per character and it is not safe to rely on it as a rendering
+ * Call this from a background dispatcher before composing the screen that renders [text]; the cost
+ * is one native glyph lookup per character and it is not safe to rely on it as a rendering
  * optimization once the first frame has already been drawn.
  *
  * @param fontFamily family to warm up; every weight/style reachable in it is covered

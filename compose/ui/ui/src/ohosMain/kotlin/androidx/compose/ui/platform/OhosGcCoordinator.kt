@@ -42,9 +42,9 @@ import kotlinx.coroutines.launch
  */
 @OptIn(NativeRuntimeApi::class)
 internal object OhosGcCoordinator {
-    private const val TAG = "OhosGcCoordinator"
-
     internal const val MIN_GC_INTERVAL_MS = 500L
+
+    private const val TAG = "OhosGcCoordinator"
 
     private val orchestrator = OhosGcSuppressCooldownOrchestrator(MIN_GC_INTERVAL_MS)
 

@@ -49,8 +49,7 @@ internal object OhosNoCopyImageBitmapPins {
      * deferred `OhosTextureReleaseProc` queue on the GL owner. Set from
      * [androidx.compose.ui.platform.OhosImageMemoryPolicy] to avoid a module cycle.
      */
-    @Volatile
-    var onNoCopySkiaImageClosed: ((controllerId: String) -> Unit)? = null
+    @Volatile var onNoCopySkiaImageClosed: ((controllerId: String) -> Unit)? = null
 
     private fun ImageBitmap.hasReleasableSkiaBacking(): Boolean =
         asSkiaImageOrNull() != null || asSkiaBitmapOrNull() != null
@@ -66,8 +65,9 @@ internal object OhosNoCopyImageBitmapPins {
 
     fun pin(bitmap: ImageBitmap, controllerId: String? = null) {
         if (!bitmap.hasReleasableSkiaBacking()) return
-        val targetControllerId = controllerId?.takeIf { it.isNotBlank() }
-            ?: bitmap.gpuSessionBinding()?.controllerId?.takeIf { it.isNotBlank() }
+        val targetControllerId =
+            controllerId?.takeIf { it.isNotBlank() }
+                ?: bitmap.gpuSessionBinding()?.controllerId?.takeIf { it.isNotBlank() }
         synchronized(lock) {
             counts[bitmap] = (counts[bitmap] ?: 0) + 1
             if (targetControllerId != null) {
@@ -80,22 +80,23 @@ internal object OhosNoCopyImageBitmapPins {
         // Always clear the pin table entry even if the Skia backing was already closed; otherwise
         // the diagnostic pin count leaks forever and a purge can never reclaim.
         var releasedControllerId: String? = null
-        val shouldRelease = synchronized(lock) {
-            val count = counts[bitmap]
-            if (count == null) {
-                if (OHOS_GPU_PROBE_API_ENABLED) probeUnpinMissCount++
-                return
+        val shouldRelease =
+            synchronized(lock) {
+                val count = counts[bitmap]
+                if (count == null) {
+                    if (OHOS_GPU_PROBE_API_ENABLED) probeUnpinMissCount++
+                    return
+                }
+                if (count <= 1) {
+                    counts.remove(bitmap)
+                    releasedControllerId =
+                        controllerBinding.remove(bitmap) ?: bitmap.gpuSessionBinding()?.controllerId
+                    true
+                } else {
+                    counts[bitmap] = count - 1
+                    false
+                }
             }
-            if (count <= 1) {
-                counts.remove(bitmap)
-                releasedControllerId = controllerBinding.remove(bitmap)
-                    ?: bitmap.gpuSessionBinding()?.controllerId
-                true
-            } else {
-                counts[bitmap] = count - 1
-                false
-            }
-        }
         if (shouldRelease && bitmap.hasReleasableSkiaBacking()) {
             // SkImages::BorrowTextureFrom only enqueues OhosTextureReleaseProc on destroy; the
             // NativeBuffer stays mapped until DrainOhosReleaseQueue runs with EGL current.
@@ -125,11 +126,15 @@ internal object OhosNoCopyImageBitmapPins {
         }
     }
 
+    /** Unique bitmaps with pin>0 (for foreground maintenance GPU reclaim pin gate). */
+    fun pinnedBitmapCount(): Int = synchronized(lock) { counts.size }
+
     /** Diagnostic: unique bitmaps with pin>0 and total refcount (for GLES / Native Heap A/B). */
-    fun diagnosticSummary(): String = synchronized(lock) {
-        val refs = counts.values.sum()
-        "pinBitmaps=${counts.size} pinRefs=$refs unpinMiss=$probeUnpinMissCount"
-    }
+    fun diagnosticSummary(): String =
+        synchronized(lock) {
+            val refs = counts.values.sum()
+            "pinBitmaps=${counts.size} pinRefs=$refs unpinMiss=$probeUnpinMissCount"
+        }
 
     /**
      * Hide / close teardown: composition may still hold SessionBound pins after an L2 clear, which
@@ -142,16 +147,18 @@ internal object OhosNoCopyImageBitmapPins {
      */
     fun forceReleaseBackingsForController(controllerId: String): Int {
         val id = controllerId.takeIf { it.isNotBlank() } ?: return 0
-        val toRelease = synchronized(lock) {
-            val matched = counts.keys.filter { bmp ->
-                controllerBinding[bmp] == id || bmp.gpuSessionBinding()?.controllerId == id
+        val toRelease =
+            synchronized(lock) {
+                val matched =
+                    counts.keys.filter { bmp ->
+                        controllerBinding[bmp] == id || bmp.gpuSessionBinding()?.controllerId == id
+                    }
+                matched.forEach {
+                    counts.remove(it)
+                    controllerBinding.remove(it)
+                }
+                matched
             }
-            matched.forEach {
-                counts.remove(it)
-                controllerBinding.remove(it)
-            }
-            matched
-        }
         // Holders (painters, L2-less composables) may still reference these; they only stop drawing
         // and reload when their binding generation is stale. Bump before closing if nobody did.
         val session = OhosSkiaDirectContextRegistry.peekSession(id)
@@ -229,10 +236,8 @@ object OhosNoCopyImageBitmapPinsForTesting {
     ): ImageBitmap =
         OhosSessionBoundImageBitmap(
             initial = delegate,
-            binding = GpuImageBitmapSessionBinding(
-                controllerId = controllerId,
-                generation = generation,
-            ),
+            binding =
+                GpuImageBitmapSessionBinding(controllerId = controllerId, generation = generation),
             reloadContext =
                 OhosImageReloadContext.Bytes(
                     bytes = byteArrayOf(0x1),

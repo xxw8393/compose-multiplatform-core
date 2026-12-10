@@ -323,16 +323,39 @@ constructor(
 
     internal val beyondBoundsInfo = LazyLayoutBeyondBoundsInfo()
 
+    private var initialPrefetchViewport: IntRange? = null
+
     @Suppress("DEPRECATION") // b/420551535
     internal val prefetchState =
         LazyLayoutPrefetchState(prefetchStrategy.prefetchScheduler) {
             with(prefetchStrategy) {
                 onNestedPrefetch(Snapshot.withoutReadObservation { firstVisibleItemIndex })
             }
+        }.also {
+            if (androidx.compose.foundation.text.modifiers.isOhosBtmPlatform) {
+                it.onPrefetchProviderDisposed = {
+                    initialPrefetchViewport = null
+                    prefetchStrategy.resetOnLayoutDisposal()
+                }
+                it.shouldRetainTextStringSimple = { index ->
+                    initialPrefetchViewport?.let { viewport ->
+                        viewport.first - index in 1..2 || index - viewport.last in 1..2
+                    } == true
+                }
+            }
         }
 
     private val prefetchScope: LazyListPrefetchScope =
-        object : LazyListPrefetchScope {
+        object : LazyListWindowScope {
+            override val prefetchConstraints: Constraints
+                get() = Snapshot.withoutReadObservation { layoutInfoState.value.childConstraints }
+
+            override fun itemKey(index: Int): Any? =
+                Snapshot.withoutReadObservation { prefetchState.prefetchHandleProvider?.itemKey(index) }
+
+            override fun scheduleLookahead(index: Int): LazyLayoutPrefetchState.PrefetchHandle =
+                prefetchState.scheduleLookahead(index, prefetchConstraints)
+
             override fun schedulePrefetch(
                 index: Int,
                 onPrefetchFinished: (LazyListPrefetchResultScope.() -> Unit)?,
@@ -619,6 +642,15 @@ constructor(
         // update the prefetch state with the number of nested prefetch items this layout
         // should use.
         prefetchState.idealNestedPrefetchCount = result.visibleItemsInfo.size
+        if (
+            !isLookingAhead &&
+                initialPrefetchViewport == null &&
+                prefetchState.shouldRetainTextStringSimple != null &&
+                result.visibleItemsInfo.isNotEmpty()
+        ) {
+            initialPrefetchViewport =
+                result.visibleItemsInfo.first().index..result.visibleItemsInfo.last().index
+        }
 
         if (!isLookingAhead && hasLookaheadOccurred) {
             // If there was already a lookahead pass, record this result as approach result

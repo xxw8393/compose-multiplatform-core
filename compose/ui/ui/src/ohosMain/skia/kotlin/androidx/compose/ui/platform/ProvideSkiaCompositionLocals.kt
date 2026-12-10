@@ -16,15 +16,20 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.ExperimentalComposeUiApi
-import androidx.compose.ui.text.font.createFontFamilyResolver
-import androidx.compose.ui.text.platform.OhosAppLocaleHolder
 import androidx.compose.ui.window.ComposeArkUIViewContainer
 import org.jetbrains.skia.OhosImageInteropSession
 import org.jetbrains.skiko.ExperimentalSkikoApi
 
+/**
+ * Skia composition locals for an OHOS Compose controller.
+ *
+ * **FontCache / Resolver:** one private cache per controller (container field). Epoch / weight /
+ * locale clear layout caches — they must **not** call createFontFamilyResolver again (M×C ladder).
+ */
 @OptIn(ExperimentalComposeUiApi::class, ExperimentalSkikoApi::class)
 @Composable
 internal fun ProvideSkiaCompositionLocals(
@@ -48,28 +53,16 @@ internal fun ProvideSkiaCompositionLocals(
             imageDecodeContext?.let(::SkiaOhosImageInteropSession)
                 ?: OhosImageInteropSession.Unsupported
         }
-    val textLayoutRefreshEpoch by skiaSession.textLayoutRefreshEpochState
-    val fontWeightScale by container.fontWeightScaleState
-    val locale by OhosAppLocaleHolder.localeState
-    // Recreate the resolver on text-cache refresh, font-weight scale, or locale — not on
-    // DirectContext identity. DC object churn (hide→show / ensureSurface) used to rebuild
-    // FontCache/FontMgr on every republish while `@gen` stays image bookkeeping only. Text
-    // invalidation must bump [textLayoutRefreshEpoch] (full_text_image / font-weight bridge).
-    val skiaGenerationFontFamilyResolver = remember(
-        textLayoutRefreshEpoch,
-        fontWeightScale,
-        locale,
-    ) {
-        createFontFamilyResolver().also { resolver ->
-            // Keep Container.fontFamilyResolver identical so config / TextSkiaReload paths do not
-            // allocate a second FontMgr alongside this CompositionLocal.
-            container.adoptSkiaFontFamilyResolver(resolver)
-            OhosFontGlyphPrewarm.schedule(resolver)
-            androidx.compose.ui.graphics.kLog.d(
-                "FONT_DIAG resolver controller=${container.id} resolver=${resolver.hashCode()} " +
-                    "generation=$skiaDirectContextGeneration epoch=$textLayoutRefreshEpoch " +
-                    "scale=$fontWeightScale locale=$locale"
-            )
+    // Subscribe to container's mutableState resolver (normally never replaced after init).
+    val fontFamilyResolver = container.fontFamilyResolver
+    // Arm only — do not schedule here. Glyph prewarm runs when FontCache is first materialized
+    // (first text resolve); text-free controllers never pay FontCollection / preloadGlyphs.
+    OhosFontGlyphPrewarm.arm(fontFamilyResolver)
+
+    LaunchedEffect(container.id) {
+        composeMemoryReclaimLog {
+            "FONT_DIAG resolver once controller=${container.id} " +
+                "resolver=${fontFamilyResolver.hashCode()}"
         }
     }
 
@@ -78,7 +71,7 @@ internal fun ProvideSkiaCompositionLocals(
         LocalOhosSkiaDirectContextGeneration provides skiaDirectContextGeneration,
         LocalOhosImageDecodeContext provides imageDecodeContext,
         LocalOhosImageInteropSession provides imageInteropSession,
-        LocalFontFamilyResolver provides skiaGenerationFontFamilyResolver,
+        LocalFontFamilyResolver provides fontFamilyResolver,
     ) {
         content()
     }

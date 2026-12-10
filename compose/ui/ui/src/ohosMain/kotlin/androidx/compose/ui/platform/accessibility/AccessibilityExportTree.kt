@@ -193,7 +193,10 @@ internal object AccessibilityExportTreeBindingManager {
 
     fun unbindAllForComposeId(composeId: String) {
         val targets = recordsByInstanceId.values.filter { it.composeId == composeId }
-        targets.forEach { unbindRecord(it, keepWaiting = false) }
+        targets.forEach {
+            it.mediator?.providerUnregistered = true
+            unbindRecord(it, keepWaiting = false)
+        }
         recordsByInstanceId.keys.filter { id ->
             recordsByInstanceId[id]?.composeId == composeId
         }.toList().forEach { recordsByInstanceId.remove(it) }

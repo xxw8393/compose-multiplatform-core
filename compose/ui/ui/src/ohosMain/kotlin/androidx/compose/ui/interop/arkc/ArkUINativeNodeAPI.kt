@@ -446,8 +446,11 @@ internal fun ArkUI_NodeHandle.measureNode(constraints: Constraints) {
         percentReferenceWidth = constraints.maxWidth
         percentReferenceHeight = constraints.maxHeight
     }
-    KArkUINativeNodeAPI.measureNode(this, arkConstraints)
-    arkConstraints.dispose()
+    try {
+        KArkUINativeNodeAPI.measureNode(this, arkConstraints)
+    } finally {
+        arkConstraints.dispose()
+    }
 }
 
 internal fun ArkUI_NodeHandle.layoutNode(position: IntOffset) {

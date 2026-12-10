@@ -44,6 +44,7 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_call_function
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_call_threadsafe_function
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_callback
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_callback_info
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_array_with_length
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_double
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_function
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_int32
@@ -52,14 +53,12 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_object
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_reference
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_string_utf8
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_threadsafe_function
-import platform.ArkTS.ArkTS_Napi_NativeModule.napi_create_array_with_length
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_delete_reference
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_array_length
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_arraybuffer_info
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_boolean
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_cb_info
-import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_arraybuffer_info
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_element
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_global
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_named_property
@@ -77,18 +76,18 @@ import platform.ArkTS.ArkTS_Napi_NativeModule.napi_get_value_string_utf8
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_is_array
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_is_arraybuffer
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_is_typedarray
-import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ok
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_new_instance
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ok
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ref
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_refVar
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_set_element
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_set_property
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_status
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_strict_equals
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_threadsafe_function
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_threadsafe_functionVar
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_threadsafe_function_call_js
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_threadsafe_function_call_mode
-import platform.ArkTS.ArkTS_Napi_NativeModule.napi_strict_equals
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_typeof
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_valueVar
@@ -129,9 +128,8 @@ object JsEnv {
     private fun allowNapiCall(): Boolean = isOnNapiOwnerThread()
 
     /**
-     * Register the Locale and string provider object from ETS (ArkTS).
-     * Called by ETS after init() so that OhosNapiTextPlatformProvider can call provider functions
-     * without using globalThis.
+     * Register the Locale and string provider object from ETS (ArkTS). Called by ETS after init()
+     * so that OhosNapiTextPlatformProvider can call provider functions without using globalThis.
      */
     fun registerLocaleAndStringProvider(provider: napi_value?) {
         localeProviderRef?.let { deleteReference(it) }
@@ -140,9 +138,7 @@ object JsEnv {
         localeProviderRef = createReference(provider)
     }
 
-    /**
-     * Get the registered locale/string provider object, or null if not yet registered.
-     */
+    /** Get the registered locale/string provider object, or null if not yet registered. */
     fun getLocaleProvider(): napi_value? {
         if (!isOnNapiOwnerThread()) return null
         return localeProviderRef?.let { getReferenceValue(it) }
@@ -221,7 +217,10 @@ object JsEnv {
         `object` ?: return null
         return memScoped {
             val result = alloc<napi_valueVar>()
-            checkStatus(napi_get_named_property(env(), `object`, str, result.ptr), "getNamedProperty($str)")
+            checkStatus(
+                napi_get_named_property(env(), `object`, str, result.ptr),
+                "getNamedProperty($str)",
+            )
             result.value
         }
     }
@@ -265,7 +264,10 @@ object JsEnv {
     fun createFunction(name: String?, cb: napi_callback?, data: COpaquePointer?): napi_value? {
         memScoped {
             val func = alloc<napi_valueVar>()
-            checkStatus(napi_create_function(env(), name, NAPI_AUTO_LENGTH, cb, data, func.ptr), "createFunction($name)")
+            checkStatus(
+                napi_create_function(env(), name, NAPI_AUTO_LENGTH, cb, data, func.ptr),
+                "createFunction($name)",
+            )
             return func.value
         }
     }
@@ -289,20 +291,44 @@ object JsEnv {
         )
     }
 
+    /**
+     * Finalizer for [JsFunction] call handles: idempotent [releaseJsFunctionCallHandle] so Kotlin
+     * `dispose()` and deferred JS GC cannot double-free the StableRef.
+     */
+    fun addCallHandleFinalizer(value: napi_value?, handlePtr: COpaquePointer?): Boolean {
+        value ?: return false
+        handlePtr ?: return false
+        return checkStatus(
+            napi_add_finalizer(
+                env(),
+                value,
+                handlePtr,
+                staticCFunction { _: napi_env?, data: COpaquePointer?, _: COpaquePointer? ->
+                    releaseJsFunctionCallHandle(data)
+                    Unit
+                },
+                null,
+                null,
+            ),
+            "addCallHandleFinalizer",
+        )
+    }
+
     fun newInstance(constructor: napi_value?, vararg args: napi_value?): napi_value? {
         constructor ?: return null
         return memScoped {
             val result = alloc<napi_valueVar>()
-            val ok = checkStatus(
-                napi_new_instance(
-                    env(),
-                    constructor,
-                    args.size.toULong(),
-                    cValuesOf(*args),
-                    result.ptr
-                ),
-                "newInstance"
-            )
+            val ok =
+                checkStatus(
+                    napi_new_instance(
+                        env(),
+                        constructor,
+                        args.size.toULong(),
+                        cValuesOf(*args),
+                        result.ptr,
+                    ),
+                    "newInstance",
+                )
             if (ok) result.value else null
         }
     }
@@ -310,7 +336,7 @@ object JsEnv {
     fun callFunction(
         receiver: napi_value?,
         func: napi_value?,
-        vararg args: napi_value?
+        vararg args: napi_value?,
     ): napi_value? {
         func ?: return null
         if (!allowNapiCall()) return null
@@ -324,9 +350,9 @@ object JsEnv {
                     func,
                     args.size.toULong(),
                     cValuesOf(*args),
-                    result.ptr
+                    result.ptr,
                 ),
-                "callFunction"
+                "callFunction",
             )
             result.value
         }
@@ -335,7 +361,10 @@ object JsEnv {
     fun createStringUtf8(str: String): napi_value? {
         return memScoped {
             val result = alloc<napi_valueVar>()
-            checkStatus(napi_create_string_utf8(env(), str, NAPI_AUTO_LENGTH, result.ptr), "createStringUtf8")
+            checkStatus(
+                napi_create_string_utf8(env(), str, NAPI_AUTO_LENGTH, result.ptr),
+                "createStringUtf8",
+            )
             result.value
         }
     }
@@ -362,9 +391,10 @@ object JsEnv {
                         if (data == null) return@staticCFunction
                         data.asStableRef<Any>().dispose()
                     },
-                    null, null
+                    null,
+                    null,
                 ),
-                "napi_wrap"
+                "napi_wrap",
             )
             result.value
         }
@@ -464,7 +494,12 @@ object JsEnv {
 
         return memScoped {
             val size = alloc<size_tVar>()
-            if (!checkStatus(napi_get_value_string_utf8(env(), value, null, 0U, size.ptr), "getValueStringUtf8(size)")) {
+            if (
+                !checkStatus(
+                    napi_get_value_string_utf8(env(), value, null, 0U, size.ptr),
+                    "getValueStringUtf8(size)",
+                )
+            ) {
                 return null
             }
 
@@ -475,9 +510,9 @@ object JsEnv {
                         value,
                         buf.getPointer(this),
                         size.value + 1u,
-                        size.ptr
+                        size.ptr,
                     ),
-                    "getValueStringUtf8(content)"
+                    "getValueStringUtf8(content)",
                 )
             ) {
                 buf.toKStringFromUtf8()
@@ -553,7 +588,12 @@ object JsEnv {
             if (isArrayBuffer(value)) {
                 val data = alloc<COpaquePointerVar>()
                 val length = alloc<size_tVar>()
-                if (checkStatus(napi_get_arraybuffer_info(env(), value, data.ptr, length.ptr), "getArrayBufferData")) {
+                if (
+                    checkStatus(
+                        napi_get_arraybuffer_info(env(), value, data.ptr, length.ptr),
+                        "getArrayBufferData",
+                    )
+                ) {
                     val len = length.value.toInt()
                     val bytes = ByteArray(len)
                     if (len > 0) {
@@ -569,8 +609,22 @@ object JsEnv {
             } else if (isTypedArray(value)) {
                 val data = alloc<COpaquePointerVar>()
                 val length = alloc<size_tVar>()
-                // napi_get_typedarray_info(env, value, type, length, data, arraybuffer, byte_offset)
-                if (checkStatus(napi_get_typedarray_info(env(), value, null, length.ptr, data.ptr, null, null), "getTypedArrayData")) {
+                // napi_get_typedarray_info(env, value, type, length, data, arraybuffer,
+                // byte_offset)
+                if (
+                    checkStatus(
+                        napi_get_typedarray_info(
+                            env(),
+                            value,
+                            null,
+                            length.ptr,
+                            data.ptr,
+                            null,
+                            null,
+                        ),
+                        "getTypedArrayData",
+                    )
+                ) {
                     // For image data, we expect Uint8Array where length == byte length
                     val len = length.value.toInt()
                     val bytes = ByteArray(len)
@@ -616,7 +670,10 @@ object JsEnv {
     fun getCbInfo(callbackInfo: napi_callback_info?): JsCallContext {
         return memScoped {
             val argc = alloc<size_tVar>()
-            checkStatus(napi_get_cb_info(env(), callbackInfo, argc.ptr, null, null, null), "getCbInfo(argc)")
+            checkStatus(
+                napi_get_cb_info(env(), callbackInfo, argc.ptr, null, null, null),
+                "getCbInfo(argc)",
+            )
 
             val length = argc.value.toInt()
             val args = allocArray<napi_valueVar>(length)
@@ -630,9 +687,9 @@ object JsEnv {
                     argc.ptr,
                     args.getPointer(this),
                     jsThis.ptr,
-                    data.ptr
+                    data.ptr,
                 ),
-                "getCbInfo(full)"
+                "getCbInfo(full)",
             )
 
             val arguments = ArrayList<napi_value?>()
@@ -653,7 +710,7 @@ object JsEnv {
 
     fun createThreadsafeFunction(
         workName: String,
-        callback: napi_threadsafe_function_call_js?
+        callback: napi_threadsafe_function_call_js?,
     ): napi_threadsafe_function? {
         return memScoped {
             val jsWorkName = createStringUtf8(workName)
@@ -661,7 +718,13 @@ object JsEnv {
             napi_create_threadsafe_function(
                 env(), 0.nApiValue(), null,
                 jsWorkName?.getPointer(this),
-                0UL, 1UL, null, null, null, callback, result.ptr
+                0UL,
+                1UL,
+                null,
+                null,
+                null,
+                callback,
+                result.ptr,
             )
             result.value
         }
@@ -670,7 +733,9 @@ object JsEnv {
     fun callThreadsafeFunction(function: napi_threadsafe_function?, data: COpaquePointer?) {
         napi_acquire_threadsafe_function(function)
         napi_call_threadsafe_function(
-            function, data, napi_threadsafe_function_call_mode.napi_tsfn_nonblocking
+            function,
+            data,
+            napi_threadsafe_function_call_mode.napi_tsfn_nonblocking,
         )
     }
 
@@ -703,7 +768,10 @@ object JsEnv {
     fun createArray(length: Int): napi_value? {
         return memScoped {
             val result = alloc<napi_valueVar>()
-            checkStatus(napi_create_array_with_length(env(), length.toULong(), result.ptr), "createArray")
+            checkStatus(
+                napi_create_array_with_length(env(), length.toULong(), result.ptr),
+                "createArray",
+            )
             result.value
         }
     }

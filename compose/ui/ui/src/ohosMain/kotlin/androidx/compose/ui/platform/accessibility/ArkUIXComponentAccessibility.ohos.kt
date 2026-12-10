@@ -72,10 +72,15 @@ internal sealed interface AccessibilityProviderHost {
 
 internal class XComponentAccessibilityProviderHost(
     private val component: OHNativeXComponent,
+    private val isComponentAlive: () -> Boolean = { true },
 ) : AccessibilityProviderHost {
     override fun obtainProvider(): ArkUIAccessibilityProvider {
         if (component == null) {
             kLog.w("ComposeA11y:", "XComponent provider host has no component")
+            return null
+        }
+        if (!isComponentAlive()) {
+            kLog.w("ComposeA11y:", "XComponent provider host skipped: component no longer alive")
             return null
         }
         return memScoped {
@@ -139,6 +144,12 @@ internal class SemanticsOwnerListenerImpl(
             ListenersByControllerId.remove(controllerId)
         }
         AllListeners.remove(this)
+        // Arm the mediator guard *before* the engine forgets this instance: a concurrent
+        // sendEvent would otherwise reach OH_ArkUI_SendAccessibilityAsyncEvent with a provider
+        // whose instance callbacks are already gone (crash inside
+        // ArkUI_AccessibilityProvider::SendAccessibilityAsyncEvent). dispose() also sets this,
+        // but only after the unregister below.
+        AccessibilityMediatorsByInstance[instanceId]?.forEach { it.providerUnregistered = true }
         // You must always log out of the native provider; session may be false when the session is closed, skipping can cause leaks and ghost callbacks.
         provider?.let { currentProvider ->
             val unregisterCode = platform.ArkUI.ArkUI_Accessibility.OH_ArkUI_AccessibilityProviderRegisterCallbackWithInstance(
@@ -169,7 +180,10 @@ internal class SemanticsOwnerListenerImpl(
     }
 
     private fun ensureProviderRegistered(reason: String): Boolean {
-        if (provider != null) return true
+        if (provider != null) {
+            rebindMediatorProviders(provider)
+            return true
+        }
         val obtainedProvider = host.obtainProvider()
         if (obtainedProvider == null) {
             kLog.w("ComposeA11y:", "accessibility provider unavailable", reason)
@@ -190,7 +204,12 @@ internal class SemanticsOwnerListenerImpl(
             return false
         }
         kLog.d("ComposeA11y:", "accessibility provider registered", reason, instanceId)
+        rebindMediatorProviders(obtainedProvider)
         return true
+    }
+
+    private fun rebindMediatorProviders(newProvider: ArkUIAccessibilityProvider) {
+        AccessibilityMediatorsByInstance[instanceId]?.forEach { it.rebindProvider(newProvider) }
     }
 
 
@@ -375,13 +394,27 @@ internal class SemanticsOwnerListenerImpl(
     }
 
     internal companion object ArkUIXComponentAccessibility {
-        private val AccessibilityMediatorsByInstance = mutableMapOf<String, MutableList<AccessibilityMediator>>()
+        internal val AccessibilityMediatorsByInstance = mutableMapOf<String, MutableList<AccessibilityMediator>>()
+        private val MediatorsByControllerId = mutableMapOf<String, MutableList<AccessibilityMediator>>()
         /** Skia owner FrameNode ready → rebind Provider to same NodeHandle as ExportTree Bind. */
         private val ListenersByControllerId = mutableMapOf<String, SemanticsOwnerListenerImpl>()
 
         internal fun notifyOwnerFrameNodeReady(controllerId: String) {
             if (controllerId.isEmpty()) return
             ListenersByControllerId[controllerId]?.onAccessibilityOwnerFrameNodeReady()
+        }
+
+        /**
+         * The native NodeHandle of [composeId] is being unregistered, so the engine-side provider
+         * may be freed (or replaced by a new object Kotlin cannot track). Drop every cached
+         * pointer for that instance before the native call: Accessibility.sendEvent() dereferences
+         * any non-null pointer, so a flag alone still faults inside
+         * ArkUI_AccessibilityProvider::SendAccessibilityAsyncEvent during teardown.
+         */
+        internal fun onNodeHandleReleased(composeId: String) {
+            if (composeId.isEmpty()) return
+            ListenersByControllerId[composeId]?.provider = null
+            MediatorsByControllerId[composeId]?.forEach { it.onNodeHandleReleased() }
         }
         
         internal val mediatorCount: Int get() = AccessibilityMediatorsByInstance.values.sumOf { it.size }
@@ -418,13 +451,30 @@ internal class SemanticsOwnerListenerImpl(
             }
             val list = AccessibilityMediatorsByInstance.getOrPut(id) { mutableListOf() }
             list.add(mediator)
+            val controllerId = mediator.hostArkUIViewControllerId
+            if (!controllerId.isNullOrEmpty()) {
+                MediatorsByControllerId.getOrPut(controllerId) { mutableListOf() }.add(mediator)
+            }
+        }
+
+        private fun removeMediatorFromControllerIndex(mediator: AccessibilityMediator) {
+            val controllerId = mediator.hostArkUIViewControllerId ?: return
+            if (controllerId.isEmpty()) return
+            val list = MediatorsByControllerId[controllerId] ?: return
+            list.remove(mediator)
+            if (list.isEmpty()) {
+                MediatorsByControllerId.remove(controllerId)
+            }
         }
         
         internal fun unregisterAllMediators(id: String) {
             if (COMPOSE_A11Y_PLATFORM_TRACE) {
                 kLog.d("ComposeA11y:", "Unregistering all mediators for instanceId $id")
             }
-            AccessibilityMediatorsByInstance.remove(id)?.forEach { it.dispose() }
+            AccessibilityMediatorsByInstance.remove(id)?.forEach {
+                removeMediatorFromControllerIndex(it)
+                it.dispose()
+            }
         }
         
         internal fun unregisterMediator(id: String, semanticsOwner: SemanticsOwner): AccessibilityMediator? {
@@ -435,6 +485,7 @@ internal class SemanticsOwnerListenerImpl(
             val removed = list.find { it.semanticsOwner == semanticsOwner }
             if (removed != null) {
                 list.remove(removed)
+                removeMediatorFromControllerIndex(removed)
                 if (list.isEmpty()) {
                     AccessibilityMediatorsByInstance.remove(id)
                 }

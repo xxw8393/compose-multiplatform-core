@@ -123,11 +123,17 @@ fun LazyLayout(
             val executor = prefetchState.prefetchScheduler ?: rememberDefaultPrefetchScheduler()
             DisposableEffect(prefetchState, itemContentFactory, subcomposeLayoutState, executor) {
                 prefetchState.prefetchHandleProvider =
-                    PrefetchHandleProvider(itemContentFactory, subcomposeLayoutState, executor)
+                    PrefetchHandleProvider(
+                        itemContentFactory,
+                        subcomposeLayoutState,
+                        executor,
+                        prefetchState.shouldRetainTextStringSimple,
+                    )
                 onDispose {
                     // clean up prefetch handle provider
                     prefetchState.prefetchHandleProvider?.onDisposed()
                     prefetchState.prefetchHandleProvider = null
+                    prefetchState.onPrefetchProviderDisposed?.invoke()
                 }
             }
         }
