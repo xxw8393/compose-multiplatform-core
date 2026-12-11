@@ -1385,6 +1385,7 @@ internal sealed interface OhosImageCachePutResult {
     data object RejectedTooLarge : OhosImageCachePutResult
 
     data object RejectedStaleEpoch : OhosImageCachePutResult
+    data object RejectedPinFailure : OhosImageCachePutResult
 }
 
 object OhosImageCache {
@@ -1416,6 +1417,7 @@ object OhosImageCache {
     private data class CacheEntry(
         val bitmap: ImageBitmap,
         @Volatile var lastDisposedAtNanos: Long = 0L,
+        val purgeableEntry: OhosPurgeableImageCache.Entry? = null,
     )
 
     private var cache = createCache(DEFAULT_MAX_SIZE)
@@ -1457,6 +1459,7 @@ object OhosImageCache {
             maxSizeBytes = size,
             sizeOf = { entry -> entry.bitmap.width.toLong() * entry.bitmap.height.toLong() * 4L },
             onEvicted = { entry ->
+                entry.purgeableEntry?.let { OhosPurgeableImageCache.releaseCache(it) }
                 // Same pin key as composition/painter (Skia delegate), not the SessionBound
                 // wrapper.
                 OhosNoCopyImageBitmapPins.unpinDisplayBitmap(entry.bitmap)
@@ -1531,9 +1534,12 @@ object OhosImageCache {
         "l2Entries=${cache.entryCount()} l2Bytes=${cache.sizeBytes()} l2Max=$maxSizeBytes"
     }
 
-    fun get(key: String): ImageBitmap? {
-        val entry = synchronized(lock) { cache.get(key) }
+    fun get(key: String): ImageBitmap? = synchronized(lock) {
+        val entry = cache.get(key)
         if (entry != null) {
+            if (!OhosPurgeableImageCache.borrowUnmanaged(entry.bitmap)) {
+                return null
+            }
             if (recentWindowEvictionEnabled && entry.lastDisposedAtNanos != 0L) {
                 entry.lastDisposedAtNanos = 0L
             }
@@ -1631,10 +1637,35 @@ object OhosImageCache {
         putIfCurrentEpoch(key, bitmap, snapshot().epoch)
     }
 
+    /**
+     * Transfers an unused image to the cache for explicit-use management. The caller must stop
+     * using the image and obtain [acquire] leases for every subsequent use. Existing raw cache
+     * entries are not upgraded. Ordinary [put]/[get] callers retain their existing behavior.
+     */
+    fun putManaged(key: String, bitmap: ImageBitmap): Boolean = synchronized(lock) {
+        if (OhosPurgeableImageMemory.backend?.identity?.invoke(bitmap) == null) return false
+        val existing = cache.get(key)
+        if (existing != null) {
+            return existing.bitmap === bitmap && existing.purgeableEntry != null
+        }
+        putIfCurrentEpoch(key, bitmap, epoch, managed = true) == OhosImageCachePutResult.Stored
+    }
+
+    /**
+     * Pins before returning a use of a managed cache entry. Returns null on a miss, an unmanaged
+     * entry or pin failure. Keep the lease until every derived use of its bitmap has ended.
+     */
+    fun acquire(key: String): OhosCachedImageLease? = synchronized(lock) {
+        val entry = cache.get(key) ?: return null
+        val managed = entry.purgeableEntry ?: return null
+        OhosPurgeableImageCache.acquire(managed)
+    }
+
     internal fun putIfCurrentEpoch(
         key: String,
         bitmap: ImageBitmap,
         expectedEpoch: Long,
+        managed: Boolean = false,
     ): OhosImageCachePutResult {
         val sizeBytes = bitmap.width.toLong() * bitmap.height.toLong() * 4L
         val result =
@@ -1643,6 +1674,9 @@ object OhosImageCache {
                     expectedEpoch != epoch -> return OhosImageCachePutResult.RejectedStaleEpoch
                     maxSizeBytes <= 0L -> return OhosImageCachePutResult.Disabled
                     sizeBytes > maxSizeBytes -> return OhosImageCachePutResult.RejectedTooLarge
+                }
+                if (!managed && !OhosPurgeableImageCache.borrowUnmanaged(bitmap)) {
+                    return OhosImageCachePutResult.RejectedPinFailure
                 }
                 val existing = cache.get(key)
                 // Overlapping requests can receive the same ImageBitmap. Replacing the entry drops
@@ -1662,10 +1696,18 @@ object OhosImageCache {
                 }
                 // Pin the Skia delegate (not SessionBound wrapper) so L2 shares refcount with
                 // composition.
+                val purgeableEntry = if (managed) OhosPurgeableImageCache.retain(bitmap) else null
+                val retainedBitmap = purgeableEntry?.bitmap ?: bitmap
                 val accepted =
-                    cache.put(key, CacheEntry(bitmap)) { entry ->
+                    cache.put(key, CacheEntry(retainedBitmap, purgeableEntry = purgeableEntry)) {
+                        entry ->
                         OhosNoCopyImageBitmapPins.pinDisplayBitmap(entry.bitmap)
                     }
+                if (accepted) {
+                    purgeableEntry?.let { OhosPurgeableImageCache.allowIdleReclamation(it) }
+                } else {
+                    purgeableEntry?.let { OhosPurgeableImageCache.releaseCache(it) }
+                }
                 if (accepted) {
                     OhosImageCachePutResult.Stored
                 } else {
@@ -1673,7 +1715,9 @@ object OhosImageCache {
                 }
             }
         if (result == OhosImageCachePutResult.Stored && CACHE_DEBUG_LOGGING) {
-            kLog.d("OhosImageCache: Putting bitmap into cache for key: $key, size: ${sizeBytes / 1024L} KB")
+            kLog.d(
+                "OhosImageCache: Putting bitmap into cache for key: $key, size: ${sizeBytes / 1024L} KB"
+            )
         }
         return result
     }

@@ -58,6 +58,7 @@ internal fun registerFusionRendererStrategies() {
             // is confirmed as fusion. onActivated is invoked by setRendererBackendId(fusion)
             // after the runtime backend choice is known — guaranteed to run AFTER bootstrap.
             onActivated = {
+                installPurgeableSupport()
                 activateOhosFusionImageDecode()
                 LoadedFontTypefaceLoaders.fusionLoader = FusionLoadedFontTypefaceLoader
             },

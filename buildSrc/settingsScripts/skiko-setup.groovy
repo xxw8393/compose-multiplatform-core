@@ -35,9 +35,12 @@ class SkikoSetup {
                     }
                     //region ohos
                     def ohosSkikoOverride = settings.providers.gradleProperty("ohosSkikoVersion").orNull
+                    if (ohosSkikoOverride == null) {
+                        ohosSkikoOverride = System.getenv("SKIKO_OHOS_VERSION")
+                    }
                     if (ohosSkikoOverride != null && !ohosSkikoOverride.trim().isEmpty()) {
                         org.gradle.api.logging.Logging.getLogger(SkikoSetup.class).warn("Using custom OHOS Skiko version ${ohosSkikoOverride} due to " +
-                                "ohosSkikoVersion being set.")
+                                "ohosSkikoVersion or SKIKO_OHOS_VERSION being set.")
                         version('skikoOhos', ohosSkikoOverride)
                     }
                     //endregion
