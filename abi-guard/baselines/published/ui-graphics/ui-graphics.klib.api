@@ -27,6 +27,18 @@ open annotation class androidx.compose.ui.graphics/ExperimentalGraphicsApi : kot
     constructor <init>() // androidx.compose.ui.graphics/ExperimentalGraphicsApi.<init>|<init>(){}[0]
 }
 
+final enum class androidx.compose.ui.graphics/CmpAnimationMode : kotlin/Enum<androidx.compose.ui.graphics/CmpAnimationMode> { // androidx.compose.ui.graphics/CmpAnimationMode|null[0]
+    enum entry ArkUINative // androidx.compose.ui.graphics/CmpAnimationMode.ArkUINative|null[0]
+    enum entry Official // androidx.compose.ui.graphics/CmpAnimationMode.Official|null[0]
+    enum entry ShortPath // androidx.compose.ui.graphics/CmpAnimationMode.ShortPath|null[0]
+
+    final val entries // androidx.compose.ui.graphics/CmpAnimationMode.entries|#static{}entries[0]
+        final fun <get-entries>(): kotlin.enums/EnumEntries<androidx.compose.ui.graphics/CmpAnimationMode> // androidx.compose.ui.graphics/CmpAnimationMode.entries.<get-entries>|<get-entries>#static(){}[0]
+
+    final fun valueOf(kotlin/String): androidx.compose.ui.graphics/CmpAnimationMode // androidx.compose.ui.graphics/CmpAnimationMode.valueOf|valueOf#static(kotlin.String){}[0]
+    final fun values(): kotlin/Array<androidx.compose.ui.graphics/CmpAnimationMode> // androidx.compose.ui.graphics/CmpAnimationMode.values|values#static(){}[0]
+}
+
 final enum class androidx.compose.ui.graphics/KLogLevel : kotlin/Enum<androidx.compose.ui.graphics/KLogLevel> { // androidx.compose.ui.graphics/KLogLevel|null[0]
     enum entry DEBUG // androidx.compose.ui.graphics/KLogLevel.DEBUG|null[0]
     enum entry ERROR // androidx.compose.ui.graphics/KLogLevel.ERROR|null[0]

@@ -293,6 +293,7 @@ internal class FusionRendererFrameDispatcher(
             container.fusionRendererInvalid = false
             container.fusionRendererVsyncTimeStamp = canonicalTimestamp
             container.fusionRendererRawVsyncTimeStamp = timestamp
+            container.mediator?.dispatchMotionFrame(canonicalTimestamp)
             context.notifyRedraw()
         }
     }
