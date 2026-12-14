@@ -4,8 +4,7 @@
  */
 
 import { Configuration } from '@ohos.app.ability.Configuration';
-import { InternalArkUIViewController } from 'libcompose_arkui_utils.so';
-import * as arkuiUtils from 'libcompose_arkui_utils.so';
+import { ensureProcessStateObserver, InternalArkUIViewController } from 'libcompose_arkui_utils.so';
 import { ArkUIRootView } from './ArkUIRootView';
 import { RotateScreenManager } from './RotateScreenManager';
 import { TextToolbarParams } from './texttoolbar/TextToolbar';
@@ -250,7 +249,7 @@ export class ComposeComponentHost {
     }
 
     try {
-      arkuiUtils.ensureProcessStateObserver?.();
+      ensureProcessStateObserver?.();
     } catch (e) {
       ComposeLogger.w('ComposeComponentHost', `Process state observer registration failed: ${e}`);
     }
