@@ -332,8 +332,15 @@ fun rememberOhosComposeResourcePainter(
     val targetHeightPx = target.heightPx ?: intrinsicSize.height.roundToInt().takeIf { it > 0 }
     val targetReady = resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY
     val shouldDecode = target.shouldStartDecode(targetReady)
-    val decodeTargetWidthPx = if (decodeConfig.targetSizeDecodeEnabled) targetWidthPx else null
-    val decodeTargetHeightPx = if (decodeConfig.targetSizeDecodeEnabled) targetHeightPx else null
+    val targetWidth = if (decodeConfig.targetSizeDecodeEnabled) targetWidthPx else null
+    val targetHeight = if (decodeConfig.targetSizeDecodeEnabled) targetHeightPx else null
+    // Default scaling never decodes above source resolution. Share the full-size entry
+    // between larger destinations while leaving the painter's layout and density unchanged.
+    val fullSize =
+        targetWidth != null && targetHeight != null &&
+            targetWidth >= metadata.width && targetHeight >= metadata.height
+    val decodeTargetWidthPx = if (fullSize) metadata.width else targetWidth
+    val decodeTargetHeightPx = if (fullSize) metadata.height else targetHeight
     val sourceIdentity =
         OhosPainterSourceIdentity(
             sourceKey = "compose_resource_$path",

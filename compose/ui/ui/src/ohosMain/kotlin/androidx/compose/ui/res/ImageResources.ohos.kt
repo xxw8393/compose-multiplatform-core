@@ -34,7 +34,8 @@ import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.OhosDmaNativeDecodePayload
+import androidx.compose.ui.graphics.KLogConfig
+import androidx.compose.ui.graphics.KLogLevel
 import androidx.compose.ui.graphics.OhosNativeDmaDecodeRequest
 import androidx.compose.ui.graphics.OhosResourceImageDecodeRequest
 import androidx.compose.ui.graphics.OhosResourceImageSource
@@ -42,8 +43,6 @@ import androidx.compose.ui.graphics.OhosTargetSizeContentScaleMode
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.decodeImageBitmapWithNativeDma
-import androidx.compose.ui.graphics.decodeImageBitmapWithTargetSizeDma
-import androidx.compose.ui.graphics.decodeNativeImagePhase
 import androidx.compose.ui.graphics.decodeNativeImagePhaseFromFile
 import androidx.compose.ui.graphics.decodeNativeImagePhaseFromRawFile
 import androidx.compose.ui.graphics.decodeResourceImage
@@ -56,7 +55,6 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromData
 import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromFile
 import androidx.compose.ui.graphics.peekEncodedImageDimensionsFromRawFile
-import androidx.compose.ui.graphics.releaseNativeImageDecodePayload
 import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmapNoCopy
@@ -76,16 +74,11 @@ import androidx.compose.ui.platform.isOhosImageDecodeSessionCacheable
 import androidx.compose.ui.platform.resolveOhosImageDecodeSessionKey
 import androidx.compose.ui.platform.shouldHonorCurrentReclaimDispatch
 import androidx.compose.ui.res.internal.OhosAssetReader
-import kotlin.concurrent.Volatile
-import kotlin.math.roundToInt
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.Codec
@@ -94,11 +87,13 @@ import org.jetbrains.skia.Data
 import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.ImageInfo
-import org.jetbrains.skia.Paint as SkPaint
-import org.jetbrains.skia.Rect as SkRect
 import org.jetbrains.skia.SamplingMode
 import org.jetbrains.skia.Surface
 import org.jetbrains.skiko.currentNanoTime
+import kotlin.concurrent.Volatile
+import kotlin.math.roundToInt
+import org.jetbrains.skia.Paint as SkPaint
+import org.jetbrains.skia.Rect as SkRect
 
 internal fun canUseNativeRawFileImageSource(
     rawFilePath: String?,
@@ -129,7 +124,7 @@ private fun peekEncodedDimensionsFromRawFile(
 private fun peekEncodedDimensionsFromFile(filePath: String): Pair<Int, Int>? =
     runCatching { peekEncodedImageDimensionsFromFile(filePath) }.getOrNull()
 
-private fun resolveEncodedBytesForSkiaFallback(
+internal fun resolveEncodedBytesForSkiaFallback(
     encodedBytes: ByteArray,
     rawFilePath: String?,
     controllerId: String,
@@ -148,9 +143,11 @@ private fun resolveEncodedBytesForSkiaFallback(
         if (elapsed > 16L) {
             // Debug-level only: main-thread NAPI media read is expected; avoid warn spam in
             // production.
-            kLog.d(
-                "OhosImageDecode: mediaResId IO on main thread took ${elapsed}ms [key=$sourceKey resId=$mediaResId]"
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "OhosImageDecode: mediaResId IO on main thread took ${elapsed}ms [key=$sourceKey resId=$mediaResId]"
+                )
+            }
         }
         return result
     }
@@ -344,6 +341,26 @@ object OhosImageLoadConfig {
      * evict tends to thrash under scroll; not a product toggle.
      */
     internal var evictL2OnPainterDispose: Boolean = false
+
+    /** Submit packaged images to FFRT. Disable to decode sequentially on the UI thread. */
+    var parallelDecodeEnabled: Boolean = true
+        private set
+
+    fun setParallelDecodeEnabled(enabled: Boolean) {
+        parallelDecodeEnabled = enabled
+    }
+
+    fun setAutoTargetIntrinsicCapPx(capPx: Int) {
+        autoTargetIntrinsicCapPx = capPx
+    }
+
+    fun setDecodeOnlyWhenVisibleDefault(enabled: Boolean) {
+        decodeOnlyWhenVisibleDefault = enabled
+    }
+
+    fun setSkipNativeDmaForSmallIntrinsic(enabled: Boolean) {
+        skipNativeDmaForSmallIntrinsic = enabled
+    }
 }
 
 /** Immutable decode configuration captured when one image request is created. */
@@ -665,7 +682,7 @@ internal fun buildSessionAwareDecodedBitmapCacheKey(
     return "$base$targetDecodePart$ctrlPart@gen$directContextGeneration"
 }
 
-private fun buildTargetSizeDmaCacheKey(
+internal fun buildTargetSizeDmaCacheKey(
     sourceKey: String,
     decodeSession: OhosImageDecodeSessionKey,
     targetWidthPx: Int,
@@ -709,7 +726,7 @@ internal fun requiresActiveGraphicsSessionForCache(
     OhosImageCacheSessionPolicy.InferFromBitmap -> isSessionBoundBitmap
 }
 
-private fun maybeGetCachedNoCopyImageBitmap(
+internal fun maybeGetCachedNoCopyImageBitmap(
     cacheKey: String?,
     decodeSession: OhosImageDecodeSessionKey,
     directContext: DirectContext?,
@@ -770,7 +787,7 @@ private fun maybePutNoCopyImageBitmapInCache(
     }
 }
 
-private fun cacheAndReturn(
+internal fun cacheAndReturn(
     cacheKey: String?,
     bitmap: ImageBitmap,
     decodeSession: OhosImageDecodeSessionKey? = null,
@@ -808,7 +825,7 @@ private fun wrapSkiaImageForDecodeSession(
         image.toComposeImageBitmap()
     }
 
-private fun shouldSkipNativeDmaForSmallIntrinsic(
+internal fun shouldSkipNativeDmaForSmallIntrinsic(
     bytes: ByteArray,
     rawFilePath: String?,
     controllerId: String?,
@@ -830,33 +847,37 @@ private fun shouldSkipNativeDmaForSmallIntrinsic(
     val h = dims.second
     if (w > 0 && h > 0 && w < minPx && h < minPx) {
         if (targetReady) {
-            kLog.d(
-                "ImageDecode:",
-                "dma_skip source=$sourceKey reason=intrinsic_below_min minPx=$minPx intrinsic=${w}x$h scale=$scaleKey",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "dma_skip source=$sourceKey reason=intrinsic_below_min minPx=$minPx intrinsic=${w}x$h scale=$scaleKey",
+                )
+            }
         }
         return true
     }
     return false
 }
 
-private fun logDmaDecodeSuccess(
+internal fun logDmaDecodeSuccess(
     sourceKey: String,
     targetWidthPx: Int?,
     targetHeightPx: Int?,
     dmaRequest: OhosNativeDmaDecodeRequest,
     scaleKey: String,
 ) {
-    kLog.d(
-        "ImageDecode:",
-        "path=dma source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} " +
-            "nativeDesired=${dmaRequest.desiredWidthPx}x${dmaRequest.desiredHeightPx} " +
-            "crop=${dmaRequest.cropX},${dmaRequest.cropY} " +
-            "${dmaRequest.cropWidth}x${dmaRequest.cropHeight} scale=$scaleKey",
-    )
+    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+        kLog.d(
+            "ImageDecode:",
+            "path=dma source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} " +
+                "nativeDesired=${dmaRequest.desiredWidthPx}x${dmaRequest.desiredHeightPx} " +
+                "crop=${dmaRequest.cropX},${dmaRequest.cropY} " +
+                "${dmaRequest.cropWidth}x${dmaRequest.cropHeight} scale=$scaleKey",
+        )
+    }
 }
 
-private fun ceilToBucket(value: Int, step: Int): Int {
+internal fun ceilToBucket(value: Int, step: Int): Int {
     if (value <= 0) return 0
     return ((value + step - 1) / step) * step
 }
@@ -945,7 +966,7 @@ internal fun resolveTargetSizeDecodeEnabled(
     return targetReady && (override ?: OhosImageLoadConfig.enableTargetSizeDecodeExperimental)
 }
 
-private fun canUseTargetSizeDmaDecode(
+internal fun canUseTargetSizeDmaDecode(
     targetWidthPx: Int?,
     targetHeightPx: Int?,
     enableTargetSizeDecodeOverride: Boolean?,
@@ -960,7 +981,7 @@ private fun canUseTargetSizeDmaDecode(
             enableTargetSizeDecodeOverride ?: decodeConfig?.targetSizeDecodeEnabled,
         )
 
-private fun canUseResourceImageDecode(decodeConfig: OhosImageDecodeConfigSnapshot? = null): Boolean =
+internal fun canUseResourceImageDecode(decodeConfig: OhosImageDecodeConfigSnapshot? = null): Boolean =
     // Fusion / Skia source sets own hook registration and fallback behavior; the common path only
     // checks whether the native resource decode capability is enabled and installed.
     (decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) &&
@@ -1032,7 +1053,7 @@ internal class OhosDecodeFlightRegistry<K : Any, T> {
     }
 }
 
-private val NativeDmaDecodeFlightRegistry =
+internal val NativeDmaDecodeFlightRegistry =
     OhosDecodeFlightRegistry<String, ImageBitmap?>()
 
 /**
@@ -1063,33 +1084,6 @@ internal data class OhosPainterDecodeFlightKey(
 
 private val OhosPainterDecodeFlightRegistry =
     OhosDecodeFlightRegistry<OhosPainterDecodeFlightKey, ImageBitmap?>()
-
-private class ResourceImageDecodeLock {
-    val mutex = Mutex()
-    var users = 0
-}
-
-private object ResourceImageDecodeLockRegistry {
-    private val guard = platformLockObject()
-    private val locks = mutableMapOf<String, ResourceImageDecodeLock>()
-
-    suspend fun <T> withLock(key: String?, block: () -> T): T {
-        if (key == null) return block()
-        val entry = synchronized(guard) {
-            locks.getOrPut(key) { ResourceImageDecodeLock() }.also { it.users++ }
-        }
-        return try {
-            entry.mutex.withLock { block() }
-        } finally {
-            synchronized(guard) {
-                entry.users--
-                if (entry.users == 0 && locks[key] === entry) {
-                    locks.remove(key)
-                }
-            }
-        }
-    }
-}
 
 private fun buildExternalNativeDmaFlightKey(
     sourceKind: String,
@@ -1133,64 +1127,7 @@ private fun resolveExternalNativeDmaTargetSize(
     return bucketDecodeTargetSize(targetWidthPx!!, targetHeightPx!!)
 }
 
-private const val RAW_FILE_RESOURCE_DECODE_PARALLELISM = 6
-private const val MEDIA_RESOURCE_DECODE_PARALLELISM = 4
-
-private enum class PackagedResourceSource {
-    RawFile,
-    MediaResource,
-}
-
-private object PackagedResourceDecodeLimiter {
-    private val rawFileSemaphore = Semaphore(RAW_FILE_RESOURCE_DECODE_PARALLELISM)
-    private val mediaResourceSemaphore = Semaphore(MEDIA_RESOURCE_DECODE_PARALLELISM)
-
-    suspend fun <T> withPermitIfNeeded(source: PackagedResourceSource?, block: suspend () -> T): T {
-        val semaphore =
-            when (source) {
-                PackagedResourceSource.RawFile -> rawFileSemaphore
-                PackagedResourceSource.MediaResource -> mediaResourceSemaphore
-                null -> return block()
-            }
-        var acquired = false
-        return try {
-            semaphore.acquire()
-            acquired = true
-            block()
-        } finally {
-            // Release only when the permit was acquired; a cancelled acquire must not release a
-            // permit it never held.
-            if (acquired) semaphore.release()
-        }
-    }
-}
-
-private fun decodeTargetSizeDmaImage(
-    bytes: ByteArray,
-    request: OhosNativeDmaDecodeRequest,
-    sourceKey: String,
-): ImageBitmap? {
-    val bitmap =
-        try {
-            decodeImageBitmapWithTargetSizeDma(bytes, request)
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            // Catch only Exception, not Error/OOM/LinkageError — CancellationException is rethrown
-            // above.
-            kLog.e("Target-size DMA decode failed for $sourceKey: ${error.message}")
-            null
-        }
-    return bitmap?.also {
-        kLog.d(
-            "ImageDecode:",
-            "path=target_size_dma source=$sourceKey decoded=${request.desiredWidthPx}x${request.desiredHeightPx} " +
-                "crop=${request.cropX},${request.cropY} ${request.cropWidth}x${request.cropHeight}",
-        )
-    }
-}
-
-private fun decodePackagedResourceImage(
+internal fun decodePackagedResourceImage(
     source: OhosResourceImageSource,
     request: OhosResourceImageDecodeRequest,
     sourceKey: String,
@@ -1203,18 +1140,22 @@ private fun decodePackagedResourceImage(
         } catch (error: Exception) {
             // Catch only Exception, not Error/OOM/LinkageError — CancellationException is rethrown
             // above.
-            kLog.e("Resource image decode failed for $sourceKey: ${error.message}")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                kLog.e("Resource image decode failed for $sourceKey: ${error.message}")
+            }
             null
         }
     return bitmap?.also {
-        kLog.d(
-            "ImageDecode:",
-            "path=resource_handle source=$sourceKey decoded=${it.width}x${it.height}",
-        )
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d(
+                "ImageDecode:",
+                "path=resource_handle source=$sourceKey decoded=${it.width}x${it.height}",
+            )
+        }
     }
 }
 
-private fun resolveTargetSizeContentScaleMode(
+internal fun resolveTargetSizeContentScaleMode(
     contentScale: ContentScale?
 ): OhosTargetSizeContentScaleMode? =
     when (contentScale) {
@@ -1229,7 +1170,7 @@ private fun resolveTargetSizeContentScaleMode(
         else -> null
     }
 
-private fun contentScaleCacheKey(contentScale: ContentScale?): String = when (contentScale) {
+internal fun contentScaleCacheKey(contentScale: ContentScale?): String = when (contentScale) {
     null -> "default"
     ContentScale.Crop -> "crop"
     ContentScale.Fit -> "fit"
@@ -1431,9 +1372,11 @@ object OhosImageCache {
      */
     private val lowMemoryCallback = OnLowMemoryCallback { level, foreground ->
         if (!OhosImageMemoryPolicy.shouldHonorCurrentReclaimDispatch()) return@OnLowMemoryCallback
-        kLog.i(
-            "LowMemory: OhosImageCache reclaim level=${level.name} foreground=$foreground enabled=$isEnabled"
-        )
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.INFO_LEVEL) {
+            kLog.i(
+                "LowMemory: OhosImageCache reclaim level=${level.name} foreground=$foreground enabled=$isEnabled"
+            )
+        }
         if (!isEnabled) return@OnLowMemoryCallback
         when (level) {
             LowMemoryLevel.Critical -> clear()
@@ -1490,7 +1433,9 @@ object OhosImageCache {
     /** Configure the maximum size of the image cache in bytes. Set to 0 to disable caching. */
     fun setMaxSize(sizeBytes: Long) {
         synchronized(lock) {
-            androidx.compose.ui.graphics.kLog.d("OhosImageCache: Setting max size to ${sizeBytes / 1024 / 1024} MB")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                androidx.compose.ui.graphics.kLog.d("OhosImageCache: Setting max size to ${sizeBytes / 1024 / 1024} MB")
+            }
             val safeSizeBytes = sizeBytes.coerceAtLeast(0L)
             epoch++
             baselineMaxSizeBytes = safeSizeBytes
@@ -1523,9 +1468,11 @@ object OhosImageCache {
             } else {
                 cache.trimToMaxSize(newMax)
             }
-            kLog.i(
-                "LowMemory: OhosImageCache shrink retainRatio=$ratio baseline=$baselineMaxSizeBytes newMax=$newMax"
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.INFO_LEVEL) {
+                kLog.i(
+                    "LowMemory: OhosImageCache shrink retainRatio=$ratio baseline=$baselineMaxSizeBytes newMax=$newMax"
+                )
+            }
         }
     }
 
@@ -1544,7 +1491,9 @@ object OhosImageCache {
                 entry.lastDisposedAtNanos = 0L
             }
             if (CACHE_DEBUG_LOGGING) {
-                androidx.compose.ui.graphics.kLog.d("OhosImageCache: Hit for key: $key")
+                if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                    androidx.compose.ui.graphics.kLog.d("OhosImageCache: Hit for key: $key")
+                }
             }
             return entry.bitmap
         }
@@ -1575,7 +1524,9 @@ object OhosImageCache {
         synchronized(lock) {
             if (cache.remove(key) != null) {
                 if (CACHE_DEBUG_LOGGING) {
-                    kLog.d("OhosImageCache: Evicted key: $key")
+                    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                        kLog.d("OhosImageCache: Evicted key: $key")
+                    }
                 }
             }
         }
@@ -1591,7 +1542,9 @@ object OhosImageCache {
             cache.update(key) { entry -> entry.lastDisposedAtNanos = disposedAtNanos }
         }
         if (CACHE_DEBUG_LOGGING) {
-            kLog.d("OhosImageCache: mark_disposed key=$key")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d("OhosImageCache: mark_disposed key=$key")
+            }
         }
     }
 
@@ -1606,7 +1559,9 @@ object OhosImageCache {
             }
         }
         if (CACHE_DEBUG_LOGGING) {
-            kLog.d("OhosImageCache: recent_trim windowMs=$recentWindowMs")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d("OhosImageCache: recent_trim windowMs=$recentWindowMs")
+            }
         }
     }
 
@@ -1628,7 +1583,9 @@ object OhosImageCache {
                 cache.removeMatching { _, entry -> entry.lastDisposedAtNanos != 0L }
             }
         if (CACHE_DEBUG_LOGGING) {
-            kLog.d("OhosImageCache: evict_all_disposed removed=$removed")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d("OhosImageCache: evict_all_disposed removed=$removed")
+            }
         }
         return removed
     }
@@ -1715,9 +1672,11 @@ object OhosImageCache {
                 }
             }
         if (result == OhosImageCachePutResult.Stored && CACHE_DEBUG_LOGGING) {
-            kLog.d(
-                "OhosImageCache: Putting bitmap into cache for key: $key, size: ${sizeBytes / 1024L} KB"
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "OhosImageCache: Putting bitmap into cache for key: $key, size: ${sizeBytes / 1024L} KB"
+                )
+            }
         }
         return result
     }
@@ -2504,6 +2463,7 @@ internal fun loadImageBitmapFromFileInternal(
     }
     if (tryNativeDma && canUseNativeFileImageSource(resolvedPath)) {
         tryLoadImageBitmapWithNativeDmaFromFile(
+            decodeSessionKey = decodeSession,
             filePath = resolvedPath,
             directContext = directContext,
             controllerId = controllerId,
@@ -2527,6 +2487,7 @@ internal fun loadImageBitmapFromFileInternal(
     }.getOrNull()?.takeIf { it.isNotEmpty() } ?: return null
     return wrap(
         loadImageBitmapInternal(
+            decodeSessionKey = decodeSession,
             bytes = bytes,
             directContext = directContext,
             targetWidthPx = targetWidthPx,
@@ -2563,9 +2524,10 @@ internal fun loadImageBitmapInternal(
     decodeConfig: OhosImageDecodeConfigSnapshot? = null,
     publishToCache: Boolean = true,
     allowCpuFallbackWithoutContext: Boolean = false,
+    decodeSessionKey: OhosImageDecodeSessionKey? = null,
 ): ImageBitmap? {
 
-    val decodeSession = resolveOhosImageDecodeSessionKey(controllerId, directContext)
+    val decodeSession = decodeSessionKey ?: resolveOhosImageDecodeSessionKey(controllerId, directContext)
     val sessionBinding = gpuSessionBindingForDecodeSession(decodeSession)
     val reloadContext = if (skipSessionWrap) {
         null
@@ -2729,16 +2691,19 @@ internal fun loadImageBitmapInternal(
                     )
                     ?.let {
                         if (targetReady) {
-                            kLog.d(
-                                "ImageDecode:",
-                                "path=yuv_dma source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-                            )
+                            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                                kLog.d(
+                                    "ImageDecode:",
+                                    "path=yuv_dma source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
+                                )
+                            }
                         }
                         return it
                     }
             }
         }
         tryLoadImageBitmapWithNativeDma(
+            decodeSessionKey = decodeSession,
                 bytes = bytes,
                 directContext = directContext,
                 controllerId = controllerId,
@@ -2781,6 +2746,7 @@ internal fun loadImageBitmapInternal(
     if (decodeConfig != null && (directContext != null || allowCpuFallbackWithoutContext)) {
         return wrap(
             decodeBytesToImageBitmapWithTargetFallback(
+                decodeSessionKey = decodeSession,
                 bytes = skiaEncodedBytes(),
                 targetWidthPx = targetWidthPx,
                 targetHeightPx = targetHeightPx,
@@ -2799,6 +2765,7 @@ internal fun loadImageBitmapInternal(
     val sessionControllerId = controllerId ?: return null
     return wrap(
         decodeBytesToImageBitmapWithTargetFallback(
+            decodeSessionKey = decodeSession,
             bytes = skiaEncodedBytes(),
             targetWidthPx = targetWidthPx,
             targetHeightPx = targetHeightPx,
@@ -3034,10 +3001,12 @@ private fun trySkiaEncodedTargetSizedDecode(
                 allowUpscale = false,
                 decodeConfig = decodeConfig,
             )
-            kLog.d(
-                "ImageDecode:",
-                "plan source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey out=${plan.outWidth}x${plan.outHeight} sample=${plan.sampleSize}",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "plan source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey out=${plan.outWidth}x${plan.outHeight} sample=${plan.sampleSize}",
+                )
+            }
             outputImage =
                 tryBuildTargetSizedImage(
                     sourceImage = image,
@@ -3051,15 +3020,19 @@ private fun trySkiaEncodedTargetSizedDecode(
                 } else {
                     "skia_makeFromEncoded_scaled_no_copy"
                 }
-            kLog.d(
-                "ImageDecode:",
-                "path=$actualPath source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "path=$actualPath source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
+                )
+            }
         } else {
-            kLog.d(
-                "ImageDecode:",
-                "path=skia_makeFromEncoded_no_copy source=$sourceKey scale=$scaleKey",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "path=skia_makeFromEncoded_no_copy source=$sourceKey scale=$scaleKey",
+                )
+            }
         }
         cacheAndReturn(
             cacheKey,
@@ -3068,10 +3041,12 @@ private fun trySkiaEncodedTargetSizedDecode(
             directContext,
         )
     } catch (t: Throwable) {
-        kLog.d(
-            "ImageDecode:",
-            "path=skia_encoded_skip source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey reason=${t.message}",
-        )
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d(
+                "ImageDecode:",
+                "path=skia_encoded_skip source=$sourceKey target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey reason=${t.message}",
+            )
+        }
         null
     }
 }
@@ -3088,8 +3063,9 @@ private fun decodeBytesToImageBitmapWithTargetFallback(
     directContext: DirectContext?,
     controllerId: String,
     decodeConfig: OhosImageDecodeConfigSnapshot? = null,
+    decodeSessionKey: OhosImageDecodeSessionKey? = null,
 ): ImageBitmap {
-    val decodeSession = resolveOhosImageDecodeSessionKey(controllerId, directContext)
+    val decodeSession = decodeSessionKey ?: resolveOhosImageDecodeSessionKey(controllerId, directContext)
     if (targetSizeDecodeEnabled &&
         resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY
     ) {
@@ -3123,10 +3099,12 @@ private fun decodeBytesToImageBitmapWithTargetFallback(
                         contentScale = contentScale,
                     )
                     ?.let { scaled ->
-                        kLog.d(
-                            "ImageDecode:",
-                            "path=skia_fallback_raster source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey",
-                        )
+                        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                            kLog.d(
+                                "ImageDecode:",
+                                "path=skia_fallback_raster source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey",
+                            )
+                        }
                         return cacheAndReturn(
                             cacheKey,
                             wrapSkiaImageForDecodeSession(scaled, decodeSession, directContext),
@@ -3136,15 +3114,19 @@ private fun decodeBytesToImageBitmapWithTargetFallback(
                     }
             }
         } catch (t: Throwable) {
-            kLog.d(
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "path=skia_fallback_raster_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey reason=${t.message}",
+                )
+            }
+        }
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+            kLog.w(
                 "ImageDecode:",
-                "path=skia_fallback_raster_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey reason=${t.message}",
+                "path=decodeToImageBitmap_full_intrinsic source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey reason=target_sized_paths_exhausted",
             )
         }
-        kLog.w(
-            "ImageDecode:",
-            "path=decodeToImageBitmap_full_intrinsic source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey reason=target_sized_paths_exhausted",
-        )
     }
     // Target-sized paths are exhausted: finish on the CPU only. Never route back through
     // loadImageBitmap / SkiaImageDecodeBackend from here — decodeBytes() re-enters
@@ -3159,10 +3141,12 @@ private fun decodeBytesToImageBitmapWithTargetFallback(
             }
         }
         .getOrElse {
-            kLog.w(
-                "ImageDecode:",
-                "path=cpu_fulldecode_failed source=$sourceKey reason=${it.message}",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+                kLog.w(
+                    "ImageDecode:",
+                    "path=cpu_fulldecode_failed source=$sourceKey reason=${it.message}",
+                )
+            }
             throwIllegalImageDecodeFailure(sourceKey)
         }
 }
@@ -3191,7 +3175,7 @@ fun ByteArray.decodeToImageBitmap(
 )
 
 /** Returns null so [loadImageBitmap] falls back when disabled or context is null. */
-private fun tryLoadImageBitmapWithNativeDma(
+internal fun tryLoadImageBitmapWithNativeDma(
     bytes: ByteArray,
     directContext: DirectContext?,
     controllerId: String?,
@@ -3203,18 +3187,21 @@ private fun tryLoadImageBitmapWithNativeDma(
     cacheKey: String?,
     rawFilePath: String? = null,
     decodeConfig: OhosImageDecodeConfigSnapshot? = null,
+    decodeSessionKey: OhosImageDecodeSessionKey? = null,
 ): ImageBitmap? {
     val targetReady = resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY
     if (!(decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) || directContext == null) {
         if (targetReady) {
-            kLog.d(
-                "ImageDecode:",
-                "dma_skip source=$sourceKey reason=${if (!(decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable)) "dma_disabled" else "null_direct_context"} target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "dma_skip source=$sourceKey reason=${if (!(decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable)) "dma_disabled" else "null_direct_context"} target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
+                )
+            }
         }
         return null
     }
-    val decodeSession = resolveOhosImageDecodeSessionKey(controllerId, directContext)
+    val decodeSession = decodeSessionKey ?: resolveOhosImageDecodeSessionKey(controllerId, directContext)
     val useRawFile = canUseNativeRawFileImageSource(rawFilePath, controllerId, decodeConfig = decodeConfig)
     if (shouldSkipNativeDmaForSmallIntrinsic(
             bytes = bytes,
@@ -3257,10 +3244,12 @@ private fun tryLoadImageBitmapWithNativeDma(
         )
     }?.let { cacheAndReturn(cacheKey, it, decodeSession, directContext) }
     if (targetReady && result == null) {
-        kLog.w(
-            "ImageDecode:",
-            "dma_fallback source=$sourceKey reason=dma_decode_failed target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-        )
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+            kLog.w(
+                "ImageDecode:",
+                "dma_fallback source=$sourceKey reason=dma_decode_failed target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
+            )
+        }
     }
     return result
 }
@@ -3275,18 +3264,21 @@ private fun tryLoadImageBitmapWithNativeDmaFromFile(
     scaleKey: String,
     dmaRequest: OhosNativeDmaDecodeRequest,
     cacheKey: String?,
+    decodeSessionKey: OhosImageDecodeSessionKey? = null,
 ): ImageBitmap? {
     val targetReady = resolveTargetSizeState(targetWidthPx, targetHeightPx) == TargetSizeState.READY
     if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable || directContext == null) {
         if (targetReady) {
-            kLog.d(
-                "ImageDecode:",
-                "dma_skip source=$sourceKey reason=${if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) "dma_disabled" else "null_direct_context"} target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "dma_skip source=$sourceKey reason=${if (!OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) "dma_disabled" else "null_direct_context"} target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
+                )
+            }
         }
         return null
     }
-    val decodeSession = resolveOhosImageDecodeSessionKey(controllerId, directContext)
+    val decodeSession = decodeSessionKey ?: resolveOhosImageDecodeSessionKey(controllerId, directContext)
     val result = decodeNativeImagePhaseFromFile(
         filePath = filePath,
         desiredWidthPx = dmaRequest.desiredWidthPx,
@@ -3303,458 +3295,16 @@ private fun tryLoadImageBitmapWithNativeDmaFromFile(
         )
     }?.let { cacheAndReturn(cacheKey, it, decodeSession, directContext) }
     if (targetReady && result == null) {
-        kLog.w(
-            "ImageDecode:",
-            "dma_fallback source=$sourceKey reason=dma_file_decode_failed target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-        )
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+            kLog.w(
+                "ImageDecode:",
+                "dma_fallback source=$sourceKey reason=dma_file_decode_failed target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
+            )
+        }
     }
     return result
 }
 
-internal suspend fun loadResourceImagePhase(
-    directContext: DirectContext?,
-    controllerId: String?,
-    sourceKey: String,
-    targetWidthPx: Int?,
-    targetHeightPx: Int?,
-    contentScale: ContentScale?,
-    cacheKey: String?,
-    rawFilePath: String? = null,
-    mediaResId: Int? = null,
-    enableTargetSizeDecodeOverride: Boolean? = null,
-    decodeConfig: OhosImageDecodeConfigSnapshot? = null,
-    publishToCache: Boolean = true,
-    expectedManagerGeneration: Long? = null,
-): ImageBitmap? {
-    val cacheWriteKey = cacheKey.takeIf { publishToCache }
-    if (!canUseResourceImageDecode(decodeConfig = decodeConfig) || controllerId.isNullOrEmpty()) return null
-    if (mediaResId == null && rawFilePath.isNullOrEmpty()) return null
-    val targetSizeDecodeEnabled = resolveTargetSizeDecodeEnabled(
-        targetWidthPx,
-        targetHeightPx,
-        enableTargetSizeDecodeOverride ?: decodeConfig?.targetSizeDecodeEnabled,
-    )
-    val decodeSession = resolveOhosImageDecodeSessionKey(controllerId, directContext)
-    maybeGetCachedNoCopyImageBitmap(
-            cacheKey = cacheKey,
-            decodeSession = decodeSession,
-            directContext = directContext,
-            sessionPolicy =
-                if (publishToCache) {
-                    OhosImageCacheSessionPolicy.SessionIndependent
-                } else {
-                    OhosImageCacheSessionPolicy.InferFromBitmap
-                },
-        )
-        ?.let {
-            return it
-        }
-    val sourceKind =
-        if (mediaResId != null) {
-            PackagedResourceSource.MediaResource
-        } else {
-            PackagedResourceSource.RawFile
-        }
-    val contentScaleMode = resolveTargetSizeContentScaleMode(contentScale)
-    val useTargetSize = targetSizeDecodeEnabled && contentScaleMode != null
-    val request = OhosResourceImageDecodeRequest(
-        targetWidthPx = targetWidthPx.takeIf { useTargetSize },
-        targetHeightPx = targetHeightPx.takeIf { useTargetSize },
-        contentScaleMode = contentScaleMode ?: OhosTargetSizeContentScaleMode.Default,
-        decodeSizeBucketPx = (decodeConfig?.decodeSizeBucketPx ?: OhosImageLoadConfig.decodeSizeBucketPx),
-    )
-    return withContext(Dispatchers.Default) {
-        PackagedResourceDecodeLimiter.withPermitIfNeeded(sourceKind) {
-            ResourceImageDecodeLockRegistry.withLock(cacheKey) {
-                maybeGetCachedNoCopyImageBitmap(
-                    cacheKey = cacheKey,
-                    decodeSession = decodeSession,
-                    directContext = directContext,
-                    sessionPolicy =
-                        if (publishToCache) {
-                            OhosImageCacheSessionPolicy.SessionIndependent
-                        } else {
-                            OhosImageCacheSessionPolicy.InferFromBitmap
-                        },
-                )
-                    ?: OhosAssetReader.withAcquiredNativeResourceManagerLease(
-                        controllerId = controllerId
-                    ) { lease ->
-                        OhosAssetReader.checkGeneration(lease, expectedManagerGeneration)
-                        val nativeManager = lease.manager
-                        val source =
-                            if (mediaResId != null) {
-                                OhosResourceImageSource.MediaResource(
-                                    nativeResourceManager = nativeManager,
-                                    resId = mediaResId,
-                                )
-                            } else {
-                                OhosResourceImageSource.RawFile(
-                                    nativeResourceManager = nativeManager,
-                                    path = OhosAssetReader.normalizeRawFilePath(rawFilePath!!),
-                                )
-                            }
-                        decodePackagedResourceImage(
-                                source = source,
-                                request = request,
-                                sourceKey = sourceKey,
-                            )
-                            ?.let { bitmap ->
-                                cacheAndReturn(
-                                    cacheWriteKey,
-                                    bitmap,
-                                    decodeSession,
-                                    directContext,
-                                    sessionPolicy = OhosImageCacheSessionPolicy.SessionIndependent,
-                                )
-                            }
-                    }
-            }
-        }
-    }
-}
-
-/**
- * DMA async path when [OhosImageLoadConfig.decodeOnBackgroundThread] is true: Phase 1 native decode
- * on [Dispatchers.Default]; Phase 2 import on the caller's coroutine dispatcher (typically Main
- * from [LaunchedEffect]). Import is rejected unless EGL is current
- * ([importNativeImagePayloadToBitmap] GL gate) — no [Dispatchers.Main.immediate] hop.
- */
-internal suspend fun loadImageBitmapDmaPhase(
-    bytes: ByteArray,
-    directContext: DirectContext?,
-    controllerId: String?,
-    sourceKey: String,
-    targetWidthPx: Int?,
-    targetHeightPx: Int?,
-    contentScale: ContentScale?,
-    cacheKey: String?,
-    rawFilePath: String? = null,
-    enableTargetSizeDecodeOverride: Boolean? = null,
-    cropAtDecode: Boolean = true,
-    dispatchTargetSizeDecode: Boolean = true,
-    targetSizeDecodeBucketPx: Int = 1,
-    decodeConfig: OhosImageDecodeConfigSnapshot? = null,
-    publishToCache: Boolean = true,
-    expectedManagerGeneration: Long? = null,
-    cacheEpoch: Long? = null,
-): ImageBitmap? {
-    if (expectedManagerGeneration != null && !rawFilePath.isNullOrEmpty() && !controllerId.isNullOrEmpty()) {
-        return OhosAssetReader.withAcquiredNativeResourceManagerLeaseSuspend(controllerId) { lease ->
-            OhosAssetReader.checkGeneration(lease, expectedManagerGeneration)
-            loadImageBitmapDmaPhase(
-                bytes = bytes,
-                directContext = directContext,
-                controllerId = controllerId,
-                sourceKey = sourceKey,
-                targetWidthPx = targetWidthPx,
-                targetHeightPx = targetHeightPx,
-                contentScale = contentScale,
-                cacheKey = cacheKey,
-                rawFilePath = rawFilePath,
-                enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
-                cropAtDecode = cropAtDecode,
-                dispatchTargetSizeDecode = dispatchTargetSizeDecode,
-                targetSizeDecodeBucketPx = targetSizeDecodeBucketPx,
-                decodeConfig = decodeConfig,
-                publishToCache = publishToCache,
-                cacheEpoch = cacheEpoch,
-            )
-        }
-    }
-    val cacheWriteKey = cacheKey.takeIf { publishToCache }
-    if (!(decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable)) return null
-    val targetSizeDecodeEnabled = resolveTargetSizeDecodeEnabled(
-        targetWidthPx,
-        targetHeightPx,
-        enableTargetSizeDecodeOverride ?: decodeConfig?.targetSizeDecodeEnabled,
-    )
-    val useTargetSizeDma = canUseTargetSizeDmaDecode(
-        targetWidthPx,
-        targetHeightPx,
-        enableTargetSizeDecodeOverride ?: decodeConfig?.targetSizeDecodeEnabled,
-        decodeConfig = decodeConfig,
-    )
-    if (!useTargetSizeDma && directContext == null) return null
-    val decodeSession = resolveOhosImageDecodeSessionKey(controllerId, directContext)
-    val useRawFile = canUseNativeRawFileImageSource(rawFilePath, controllerId, decodeConfig = decodeConfig)
-    val scaleKey = contentScaleCacheKey(contentScale)
-    if (useTargetSizeDma) {
-        val targetSizeBucket = targetSizeDecodeBucketPx.coerceAtLeast(1)
-        val decodeTargetWidthPx = ceilToBucket(targetWidthPx!!, targetSizeBucket)
-        val decodeTargetHeightPx = ceilToBucket(targetHeightPx!!, targetSizeBucket)
-        val targetSizeDmaFlightKey = buildTargetSizeDmaCacheKey(
-            sourceKey = sourceKey,
-            decodeSession = decodeSession,
-            targetWidthPx = decodeTargetWidthPx,
-            targetHeightPx = decodeTargetHeightPx,
-            contentScale = contentScale,
-        )?.let { key ->
-            if (publishToCache) key else "$key@epoch=$cacheEpoch@config=$decodeConfig"
-        }
-        // Use the caller's canonical cache key when available so one physical buffer is stored
-        // once in L2; the target-size identity stays the overlap-only flight key.
-        val targetSizeDmaCacheKey = cacheKey ?: targetSizeDmaFlightKey
-        maybeGetCachedNoCopyImageBitmap(
-            cacheKey = targetSizeDmaCacheKey,
-            decodeSession = decodeSession,
-            directContext = directContext,
-            sessionPolicy = if (publishToCache) {
-                OhosImageCacheSessionPolicy.SessionIndependent
-            } else {
-                OhosImageCacheSessionPolicy.InferFromBitmap
-            },
-        )?.let { return it }
-        suspend fun decodeTargetSizeDma(): ImageBitmap? {
-            return NativeDmaDecodeFlightRegistry.decodeOnce(targetSizeDmaFlightKey) {
-                maybeGetCachedNoCopyImageBitmap(
-                    cacheKey = targetSizeDmaCacheKey,
-                    decodeSession = decodeSession,
-                    directContext = directContext,
-                    sessionPolicy =
-                        if (publishToCache) {
-                            OhosImageCacheSessionPolicy.SessionIndependent
-                        } else {
-                            OhosImageCacheSessionPolicy.InferFromBitmap
-                        },
-                )
-                    ?: run {
-                        val targetSizeDmaBytes =
-                            resolveEncodedBytesForSkiaFallback(
-                                encodedBytes = bytes,
-                                rawFilePath = rawFilePath,
-                                controllerId = controllerId.orEmpty(),
-                            )
-                        val targetSizeDmaRequest =
-                            resolveNativeDmaDecodeRequest(
-                                bytes = targetSizeDmaBytes,
-                                targetWidthPx = decodeTargetWidthPx,
-                                targetHeightPx = decodeTargetHeightPx,
-                                contentScale = contentScale,
-                                allowFullDecode = true,
-                                cropAtDecode = cropAtDecode,
-                                decodeConfig = decodeConfig,
-                            )
-                        if (
-                            targetSizeDmaRequest.desiredWidthPx <= 0 ||
-                                targetSizeDmaRequest.desiredHeightPx <= 0
-                        ) {
-                            return@run null
-                        }
-                        decodeTargetSizeDmaImage(
-                                targetSizeDmaBytes,
-                                targetSizeDmaRequest,
-                                sourceKey,
-                            )
-                            ?.let { bitmap ->
-                                cacheAndReturn(
-                                    targetSizeDmaCacheKey.takeIf { publishToCache },
-                                    bitmap,
-                                    decodeSession,
-                                    directContext,
-                                    sessionPolicy = OhosImageCacheSessionPolicy.SessionIndependent,
-                                )
-                            }
-                    }
-            }
-        }
-        val targetSizeDmaBitmap = if (dispatchTargetSizeDecode) {
-            withContext(Dispatchers.Default) { decodeTargetSizeDma() }
-        } else {
-            decodeTargetSizeDma()
-        }
-        if (targetSizeDmaBitmap != null) {
-            return targetSizeDmaBitmap
-        }
-    }
-    if (directContext == null) return null
-    val dmaRequest = if (!targetSizeDecodeEnabled) {
-        OhosNativeDmaDecodeRequest()
-    } else if (useRawFile) {
-        resolveNativeDmaDecodeRequestFromRawFile(
-            rawFilePath = rawFilePath!!,
-            controllerId = controllerId!!,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
-            contentScale = contentScale,
-            decodeConfig = decodeConfig,
-        )
-    } else {
-        resolveNativeDmaDecodeRequest(
-            bytes = bytes,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
-            contentScale = contentScale,
-            decodeConfig = decodeConfig,
-        )
-    }
-    if (!(decodeConfig?.decodeOnBackgroundThread ?: OhosImageLoadConfig.decodeOnBackgroundThread)) {
-        return tryLoadImageBitmapWithNativeDma(
-            bytes = bytes,
-            directContext = directContext,
-            controllerId = controllerId,
-            sourceKey = sourceKey,
-            targetWidthPx = targetWidthPx,
-            targetHeightPx = targetHeightPx,
-            scaleKey = scaleKey,
-            dmaRequest = dmaRequest,
-            cacheKey = cacheWriteKey,
-            rawFilePath = rawFilePath,
-            decodeConfig = decodeConfig,
-        )
-    }
-    val targetReady = targetSizeDecodeEnabled
-    if (shouldSkipNativeDmaForSmallIntrinsic(
-            bytes = bytes,
-            rawFilePath = rawFilePath,
-            controllerId = controllerId,
-            useRawFile = useRawFile,
-            sourceKey = sourceKey,
-            scaleKey = scaleKey,
-            targetReady = targetReady,
-            decodeConfig = decodeConfig,
-        )
-    ) {
-        return null
-    }
-
-    // Backend-agnostic entry. Correction (2026-10): in `both` builds the skia bridge *is*
-    // registered
-    // here too; what actually keeps fusion safe is that this whole DMA path is unreachable under
-    // fusion (`tryLoadImageBitmapWithNativeDma` short-circuits on `directContext == null`), and
-    // since
-    // the P3 fix the skia registration itself is gated on the active backend (see
-    // `registerSkiaStrategies`), so the bridge really is null under fusion-renderer.
-    if ((decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable)) {
-        kLog.w(
-            "ImageDecodeDiag:",
-            "yuv_bridge_try source=$sourceKey mode=${if (useRawFile) "rawFile" else "bytes"} " +
-                "yuvSwitch=${(decodeConfig?.yuvDecodeEnabled ?: OhosImageLoadConfig.useYuvDecodeWhenAvailable)} " +
-                "bridgeBytes=${OhosImageDecodeYuvBridge.loadFromBytes != null} " +
-                "bridgeRaw=${OhosImageDecodeYuvBridge.loadFromRawFilePath != null}",
-        )
-        val yuvBitmap =
-            if (useRawFile) {
-                // Prefer rawfile even when target size is not ready (full intrinsic decode).
-                // Never feed EmptyEncodedBytes into kind/format sniffing.
-                OhosImageDecodeYuvBridge.loadFromRawFilePath?.invoke(
-                    rawFilePath!!,
-                    controllerId!!,
-                    directContext,
-                    targetWidthPx,
-                    targetHeightPx,
-                    contentScale,
-                    sourceKey,
-                    decodeConfig,
-                )
-            } else if (bytes.isNotEmpty()) {
-                OhosImageDecodeYuvBridge.loadFromBytes?.invoke(
-                    bytes,
-                    directContext,
-                    targetWidthPx,
-                    targetHeightPx,
-                    contentScale,
-                    sourceKey,
-                    false,
-                    decodeConfig,
-                )
-            } else {
-                null
-            }
-        if (yuvBitmap != null) {
-            kLog.w(
-                "ImageDecodeDiag:",
-                "yuv_bridge_hit source=$sourceKey size=${yuvBitmap.width}x${yuvBitmap.height}",
-            )
-            return cacheAndReturn(cacheWriteKey, yuvBitmap, decodeSession, directContext)
-        }
-        kLog.w("ImageDecodeDiag:", "yuv_bridge_miss source=$sourceKey")
-    }
-
-    var payload: OhosDmaNativeDecodePayload? = null
-    return try {
-        // Acquire ref-count *before* suspending into Dispatchers.Default so a concurrent
-        // removeContext cannot release nativeMgr while the background decode is in flight.
-        payload =
-            if (useRawFile) {
-                OhosAssetReader.withAcquiredNativeResourceManagerLeaseSuspend(controllerId!!) {
-                    lease ->
-                    OhosAssetReader.checkGeneration(lease, expectedManagerGeneration)
-                    val nativeMgr = lease.manager
-                    withContext(Dispatchers.Default) {
-                        decodeNativeImagePhaseFromRawFile(
-                            nativeResourceManager = nativeMgr,
-                            rawFilePath = rawFilePath!!,
-                            desiredWidthPx = dmaRequest.desiredWidthPx,
-                            desiredHeightPx = dmaRequest.desiredHeightPx,
-                            cropX = dmaRequest.cropX,
-                            cropY = dmaRequest.cropY,
-                            cropWidth = dmaRequest.cropWidth,
-                            cropHeight = dmaRequest.cropHeight,
-                        )
-                    }
-                }
-            } else {
-                withContext(Dispatchers.Default) {
-                    decodeNativeImagePhase(
-                        bytes = bytes,
-                        desiredWidthPx = dmaRequest.desiredWidthPx,
-                        desiredHeightPx = dmaRequest.desiredHeightPx,
-                        cropX = dmaRequest.cropX,
-                        cropY = dmaRequest.cropY,
-                        cropWidth = dmaRequest.cropWidth,
-                        cropHeight = dmaRequest.cropHeight,
-                    )
-                }
-            }
-                ?: run {
-                    kLog.w("ImageDecodeDiag:", "dma_native_decode_null source=$sourceKey")
-                    if (targetReady) {
-                        kLog.w(
-                            "ImageDecode:",
-                            "dma_fallback source=$sourceKey reason=dma_native_decode_failed target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-                        )
-                    }
-                    return null
-                }
-        val result =
-            importNativeImagePayloadToBitmap(
-                    directContext = directContext,
-                    payload = payload,
-                    controllerId = controllerId,
-                )
-                ?.let { cacheAndReturn(cacheWriteKey, it, decodeSession, directContext) }
-        kLog.w(
-            "ImageDecodeDiag:",
-            "dma_payload_import_result source=$sourceKey success=${result != null} " +
-                "size=${result?.width ?: -1}x${result?.height ?: -1}",
-        )
-        payload = null
-        if (result != null) {
-            logDmaDecodeSuccess(
-                sourceKey = sourceKey,
-                targetWidthPx = targetWidthPx,
-                targetHeightPx = targetHeightPx,
-                dmaRequest = dmaRequest,
-                scaleKey = scaleKey,
-            )
-        } else if (targetReady) {
-            kLog.w(
-                "ImageDecode:",
-                "dma_fallback source=$sourceKey reason=dma_import_failed target=${targetWidthPx ?: -1}x${targetHeightPx ?: -1} scale=$scaleKey",
-            )
-        }
-        result
-    } catch (e: CancellationException) {
-        payload?.let { releaseNativeImageDecodePayload(it) }
-        throw e
-    }
-}
-
-/**
- * Decode via Skia [Codec] directly into a small [Bitmap] (JPEG-friendly subsampled decode).
- * [ContentScale.Crop] uses subsampled full-frame decode + center-crop raster (not full intrinsic).
- */
 private fun tryDecodeImageBitmapWithSkiaCodec(
     bytes: ByteArray,
     targetWidthPx: Int,
@@ -3770,10 +3320,12 @@ private fun tryDecodeImageBitmapWithSkiaCodec(
     // The OHOS codec can crash when sampling PNGs. Fusion also reports a codec format
     // outside Skiko's enum, so inspect the PNG signature before entering either codec.
     if (OhosImageDecodePolicy.isPng(bytes)) {
-        kLog.d(
-            "ImageDecode:",
-            "path=png_codec_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} reason=ohos_extplugin_png_unsafe",
-        )
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d(
+                "ImageDecode:",
+                "path=png_codec_skip source=$sourceKey target=${targetWidthPx}x${targetHeightPx} reason=ohos_extplugin_png_unsafe",
+            )
+        }
         return null
     }
     val data = try {
@@ -3824,10 +3376,12 @@ private fun tryDecodeImageBitmapWithSkiaCodec(
             postSubsampleOut = plan.outWidth to plan.outHeight,
         ) ?: return null
         return try {
-            kLog.d(
-                "ImageDecode:",
-                "path=skia_codec_scaled source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey src=${srcW}x${srcH} out=${plan.outWidth}x${plan.outHeight} sample=${plan.sampleSize}",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "path=skia_codec_scaled source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey src=${srcW}x${srcH} out=${plan.outWidth}x${plan.outHeight} sample=${plan.sampleSize}",
+                )
+            }
             // The Compose wrapper holds the same Bitmap. Keep it open for the caller to draw.
             bitmap.asComposeImageBitmap().reportDecodeSuccess(sourceKey, usedDma = false)
         } catch (error: Throwable) {
@@ -3896,10 +3450,12 @@ private fun decodeCodecWithSamplePlan(
             }
         }
     } catch (t: Throwable) {
-        kLog.d(
-            "ImageDecode:",
-            "codec_sample_skip source=$sourceKey sample=$sampleSize sampled=${sampledW}x${sampledH} out=${outW}x${outH} reason=${t.message}",
-        )
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d(
+                "ImageDecode:",
+                "codec_sample_skip source=$sourceKey sample=$sampleSize sampled=${sampledW}x${sampledH} out=${outW}x${outH} reason=${t.message}",
+            )
+        }
         null
     }
 }
@@ -3933,17 +3489,21 @@ private fun tryDecodeCropWithSkiaCodecSubsample(
                 sourceKey = sourceKey,
                 contentScale = ContentScale.Crop,
             ) ?: return null
-            kLog.d(
-                "ImageDecode:",
-                "path=skia_codec_crop_scaled source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey " +
-                    "src=${srcW}x${srcH} intermediate=${intermediate.width}x${intermediate.height} out=${plan.outWidth}x${plan.outHeight} sample=${plan.sampleSize}",
-            )
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d(
+                    "ImageDecode:",
+                    "path=skia_codec_crop_scaled source=$sourceKey target=${targetWidthPx}x${targetHeightPx} scale=$scaleKey " +
+                        "src=${srcW}x${srcH} intermediate=${intermediate.width}x${intermediate.height} out=${plan.outWidth}x${plan.outHeight} sample=${plan.sampleSize}",
+                )
+            }
             wrapSkiaImageForDecodeSession(cropped, decodeSession, directContext)
         } finally {
             intermediateImage.close()
         }
     } catch (t: Throwable) {
-        kLog.d("ImageDecode:", "codec_crop_skip source=$sourceKey reason=${t.message}")
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d("ImageDecode:", "codec_crop_skip source=$sourceKey reason=${t.message}")
+        }
         null
     } finally {
         intermediate.close()
@@ -3985,7 +3545,9 @@ private fun tryBuildTargetSizedImage(
             surface.close()
         }
     } catch (t: Throwable) {
-        kLog.w("ImageDecode:", "target_scale_fallback source=$sourceKey reason=${t.message}")
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+            kLog.w("ImageDecode:", "target_scale_fallback source=$sourceKey reason=${t.message}")
+        }
         null
     }
 }
@@ -4240,7 +3802,7 @@ internal fun rememberOhosResourcePainterBundle(
     // Function-level copy of the decode L2 key so the DisposableEffect below can evict the entry
     // the
     // decode published (same inputs as the in-effect decodedCacheKey).
-    val l2DecodeSession = remember(controllerId, skiaDirectContext) {
+    val l2DecodeSession = remember(controllerId, skiaDirectContext, LocalOhosSkiaDirectContextGeneration.current) {
         resolveOhosImageDecodeSessionKey(controllerId, skiaDirectContext)
     }
     val l2CacheEnabled = cacheSnapshot.isEnabled
@@ -4317,8 +3879,7 @@ internal fun rememberOhosResourcePainterBundle(
         try {
             val decodedBitmap =
                 try {
-                    val decodeSession =
-                        resolveOhosImageDecodeSessionKey(controllerId, skiaDirectContext)
+                    val decodeSession = l2DecodeSession
                     val sessionBinding = gpuSessionBindingForDecodeSession(decodeSession)
                     // Prefer path/id reload recipes; only pin non-empty bytes as last resort.
                     val reloadBytes =
@@ -4490,6 +4051,7 @@ internal fun rememberOhosResourcePainterBundle(
                                 sourceKey = resourceSourceKey,
                                 loadResource = {
                                     loadResourceImagePhase(
+                                        decodeSessionKey = decodeSession,
                                         directContext = skiaDirectContext,
                                         controllerId = controllerId,
                                         sourceKey = resourceSourceKey,
@@ -4506,6 +4068,7 @@ internal fun rememberOhosResourcePainterBundle(
                                 },
                                 loadDma = {
                                     loadImageBitmapDmaPhase(
+                                        decodeSessionKey = decodeSession,
                                         bytes =
                                             if (preparedBytes.isEmpty() && mediaResId != null) {
                                                 resolveMediaFallbackBytes()
@@ -4523,7 +4086,6 @@ internal fun rememberOhosResourcePainterBundle(
                                         decodeConfig = decodeConfig,
                                         expectedManagerGeneration =
                                             managerGeneration.takeIf { it != 0L },
-                                        cacheEpoch = cacheSnapshot.epoch,
                                     )
                                 },
                                 loadSkia = {
@@ -4544,14 +4106,17 @@ internal fun rememberOhosResourcePainterBundle(
                                             preparedBytes
                                         }
                                     if (finalBytes.isEmpty()) {
-                                        kLog.e(
-                                            "OhosImageDecode: Skia fallback missing input source [key=$sourceKey]"
-                                        )
+                                        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                                            kLog.e(
+                                                "OhosImageDecode: Skia fallback missing input source [key=$sourceKey]"
+                                            )
+                                        }
                                         throw IllegalStateException(
                                             "Skia fallback missing input source"
                                         )
                                     }
                                     loadImageBitmapInternal(
+                                        decodeSessionKey = decodeSession,
                                         bytes = finalBytes, // Avoid repeated readings
                                         rawFilePath = rawFilePath,
                                         directContext = skiaDirectContext,
@@ -4584,9 +4149,11 @@ internal fun rememberOhosResourcePainterBundle(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    androidx.compose.ui.graphics.kLog.e(
-                        "Failed to load ohos resource $cacheKey: ${e.message}"
-                    )
+                    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                        androidx.compose.ui.graphics.kLog.e(
+                            "Failed to load ohos resource $cacheKey: ${e.message}"
+                        )
+                    }
                     ImageBitmap(1, 1)
                 }
             try {
@@ -4718,6 +4285,7 @@ internal suspend fun loadOhosComposeResourceImage(
                     decodeConfig = decodeConfig,
                     loadResource = {
                         loadResourceImagePhase(
+                            decodeSessionKey = decodeSession,
                             directContext = directContext,
                             controllerId = controllerId,
                             sourceKey = sourceKey,
@@ -4733,6 +4301,7 @@ internal suspend fun loadOhosComposeResourceImage(
                     },
                     loadDma = {
                         loadImageBitmapDmaPhase(
+                            decodeSessionKey = decodeSession,
                             bytes =
                                 if (decodeConfig.nativeRawFileEnabled) EmptyEncodedBytes
                                 else bytes(),
@@ -4747,11 +4316,11 @@ internal suspend fun loadOhosComposeResourceImage(
                             decodeConfig = decodeConfig,
                             publishToCache = false,
                             expectedManagerGeneration = expectedManagerGeneration,
-                            cacheEpoch = cacheEpoch,
                         )
                     },
                     loadSkia = {
                         loadImageBitmapInternal(
+                            decodeSessionKey = decodeSession,
                             bytes = bytes(),
                             directContext = directContext,
                             targetWidthPx = targetWidthPx,
@@ -4861,21 +4430,14 @@ internal suspend fun runOhosImageDecodeLoad(
     loadResource: (suspend () -> ImageBitmap?)? = null,
     decodeConfig: OhosImageDecodeConfigSnapshot? = null,
 ): ImageBitmap {
-    val resourceResult = loadResource?.let { load ->
-        withContext(MainDispatcherFactory.getDispatcher()) { load() }
+    loadResource?.invoke()?.let { return it }
+    loadDma()?.let { return it }
+    if ((decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) &&
+        directContext != null
+    ) {
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d("OhosImageDecode: using Skia CPU decode [key=$sourceKey]")
+        }
     }
-    if (resourceResult != null) return resourceResult
-    // DMA EGL import must run on Main; Skia CPU decode can run on Default even when
-    // [decodeOnBackgroundThread] is false (session-bound reload batches must not block Main).
-    val dmaResult = withContext(MainDispatcherFactory.getDispatcher()) { loadDma() }
-    if (dmaResult != null) return dmaResult
-    val dmaExpected =
-        (decodeConfig?.nativeDmaEnabled ?: OhosImageLoadConfig.useNativeDmaDecodeWhenAvailable) &&
-            directContext != null
-    if (dmaExpected) {
-        kLog.d(
-            "OhosImageDecode: DMA phase returned null (skipped or fallback), using Skia CPU decode [key=$sourceKey]"
-        )
-    }
-    return withContext(Dispatchers.Default) { loadSkia() } ?: ImageBitmap(1, 1)
+    return runOnDecodeDefault { loadSkia() } ?: ImageBitmap(1, 1)
 }

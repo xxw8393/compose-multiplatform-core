@@ -33,6 +33,20 @@ import kotlin.test.assertTrue
 
 class OhosImageDecodePlanningTest {
     @Test
+    fun parallelDecodeEnabledDefaultsOnAndCanBeTurnedOff() {
+        val original = OhosImageLoadConfig.parallelDecodeEnabled
+        try {
+            assertTrue(original)
+            OhosImageLoadConfig.setParallelDecodeEnabled(false)
+            assertFalse(OhosImageLoadConfig.parallelDecodeEnabled)
+            OhosImageLoadConfig.setParallelDecodeEnabled(true)
+            assertTrue(OhosImageLoadConfig.parallelDecodeEnabled)
+        } finally {
+            OhosImageLoadConfig.setParallelDecodeEnabled(original)
+        }
+    }
+
+    @Test
     fun targetSizeOverrideKeepsGlobalSwitchSemantics() {
         val original = OhosImageLoadConfig.enableTargetSizeDecodeExperimental
         try {
@@ -405,39 +419,23 @@ class OhosImageDecodePlanningTest {
     fun painterFlightKeySeparatesOutputAffectingInputs() {
         val base = OhosPainterDecodeFlightKey(
             sourceKey = "path_rawfile/photo.jpg",
-            sourceKind = "raw_file",
             cacheOwnerKey = "controller",
-            directContextGeneration = 4,
-            hasDirectContext = false,
             targetWidthPx = 320,
             targetHeightPx = 240,
             contentScaleKey = "crop",
             targetSizeDecodeEnabled = true,
-            nativeDmaEnabled = true,
-            skiaEncodedNoCopyEnabled = true,
-            nativeRawFileEnabled = true,
-            skipNativeDmaForSmallIntrinsic = false,
-            minNativeDmaDimensionPx = 64,
-            dmaSkipFirstWhenTargetToSrcMaxAxisRatio = 0.2f,
-            decodeSizeBucketPx = 16,
+            directContextGeneration = 4,
+            hasDirectContext = false,
         )
         val variants = listOf(
             base.copy(sourceKey = "path_rawfile/other.jpg"),
-            base.copy(sourceKind = "encoded_bytes"),
             base.copy(cacheOwnerKey = "other-controller"),
-            base.copy(directContextGeneration = 5),
-            base.copy(hasDirectContext = true),
             base.copy(targetWidthPx = 640),
             base.copy(targetHeightPx = 480),
             base.copy(contentScaleKey = "fit"),
             base.copy(targetSizeDecodeEnabled = false),
-            base.copy(nativeDmaEnabled = false),
-            base.copy(skiaEncodedNoCopyEnabled = false),
-            base.copy(nativeRawFileEnabled = false),
-            base.copy(skipNativeDmaForSmallIntrinsic = true),
-            base.copy(minNativeDmaDimensionPx = 96),
-            base.copy(dmaSkipFirstWhenTargetToSrcMaxAxisRatio = 0.3f),
-            base.copy(decodeSizeBucketPx = 32),
+            base.copy(directContextGeneration = 5),
+            base.copy(hasDirectContext = true),
         )
 
         // Any output-affecting input change must produce a distinct overlap identity so callers

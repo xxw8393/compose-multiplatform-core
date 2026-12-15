@@ -72,5 +72,9 @@ internal object SkiaImageDecodeBackend : OhosImageDecodeBackend {
 internal fun registerSkiaImageDecodeBackend() {
     OhosImageDecodeYuvBridge.loadFromBytes = OhosImageDecodePipeline::loadFromBytes
     OhosImageDecodeYuvBridge.loadFromRawFilePath = OhosImageDecodePipeline::loadFromRawFilePath
+    OhosImageDecodeYuvBridge.decodeSurfaceFromBytes = OhosImageDecodePipeline::decodeSurfaceHandleFromBytes
+    OhosImageDecodeYuvBridge.decodeSurfaceFromRawFile = OhosImageDecodePipeline::decodeSurfaceHandleFromRawFile
+    OhosImageDecodeYuvBridge.importSurface = OhosImageDecodePipeline::importSurfaceHandle
+    OhosImageDecodeYuvBridge.releaseSurface = OhosImageDecodePipeline::releaseSurfaceHandle
     OhosImageDecodeBackendProvider.registerSkia(SkiaImageDecodeBackend)
 }

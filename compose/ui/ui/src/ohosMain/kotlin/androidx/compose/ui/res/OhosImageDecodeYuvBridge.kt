@@ -46,4 +46,42 @@ internal object OhosImageDecodeYuvBridge {
         sourceKey: String,
         decodeConfig: OhosImageDecodeConfigSnapshot?,
     ) -> ImageBitmap?)? = null
+
+    /**
+     * Decode-only half. Fusion leaves this null. The handle owns a native surface until
+     * [importSurface] or [releaseSurface] runs.
+     */
+    var decodeSurfaceFromBytes: ((
+        bytes: ByteArray,
+        targetWidthPx: Int?,
+        targetHeightPx: Int?,
+        contentScale: ContentScale?,
+        sourceKey: String,
+        decodeConfig: OhosImageDecodeConfigSnapshot?,
+    ) -> OhosYuvSurfaceHandle?)? = null
+
+    var decodeSurfaceFromRawFile: ((
+        path: String,
+        controllerId: String,
+        targetWidthPx: Int?,
+        targetHeightPx: Int?,
+        contentScale: ContentScale?,
+        sourceKey: String,
+        decodeConfig: OhosImageDecodeConfigSnapshot?,
+    ) -> OhosYuvSurfaceHandle?)? = null
+
+    /** EGL import. Releases the native surface before returning. */
+    var importSurface: ((
+        surface: OhosYuvSurfaceHandle,
+        skiaDirectContext: DirectContext,
+        sourceKey: String,
+    ) -> ImageBitmap?)? = null
+
+    /** Release a surface that will not be imported (cancellation between decode and import). */
+    var releaseSurface: ((surface: OhosYuvSurfaceHandle) -> Unit)? = null
 }
+
+/** Opaque native DMA surface produced on a background dispatcher and imported on Main. */
+internal class OhosYuvSurfaceHandle internal constructor(
+    internal val native: Any,
+)
