@@ -213,11 +213,11 @@ class ApplyCutoutCoverageRulesTest {
         assertValues(out, 0, 119, 0, 87)
     }
 
-     /**
-      * Bottom slots are intentionally not adjusted: the fold already takes the exposed edge
-      * and per-side max merging in safeDrawing absorbs covered ones. Mate X7 fixture —
-      * a bottom hole partially exposed 11px above the nav bar keeps bottom = 98.
-      */
+    /**
+     * Bottom slots are intentionally not adjusted: the fold already takes the exposed edge
+     * and per-side max merging in safeDrawing absorbs covered ones. Mate X7 fixture —
+     * a bottom hole partially exposed 11px above the nav bar keeps bottom = 98.
+     */
     @Test
     fun bottomSlot_notAdjusted_passesThrough() {
         val bottomHole = area(bottomRect = rect(49, 2142, 70, 70))
