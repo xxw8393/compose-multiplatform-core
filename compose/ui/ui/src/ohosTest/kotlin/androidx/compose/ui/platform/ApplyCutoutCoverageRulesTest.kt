@@ -213,33 +213,15 @@ class ApplyCutoutCoverageRulesTest {
         assertValues(out, 0, 119, 0, 87)
     }
 
-    /**
-     * Bottom slots are intentionally not adjusted: the fold already takes the exposed edge
-     * and per-side max merging in safeDrawing absorbs covered ones. Mate X7 fixture —
-     * a bottom hole partially exposed 11px above the nav bar keeps bottom = 98.
-     */
+     /**
+      * Bottom slots are intentionally not adjusted: the fold already takes the exposed edge
+      * and per-side max merging in safeDrawing absorbs covered ones. Mate X7 fixture —
+      * a bottom hole partially exposed 11px above the nav bar keeps bottom = 98.
+      */
     @Test
     fun bottomSlot_notAdjusted_passesThrough() {
         val bottomHole = area(bottomRect = rect(49, 2142, 70, 70))
         val out = rule(PlatformInsetsValues(0, 0, 0, 98), bottomHole)
         assertValues(out, 0, 0, 0, 98)
-    }
-
-    /**
-     * App opt-out switch contract: default (false) produces the reviewed top-only
-     * behavior at the call site; re-enabling restores the coverage judgment.
-     * These tests verify the function itself (pure) — the top-only projection lives
-     * in resolvedDisplayCutout and is covered by the device scenario cards.
-     */
-    @Test
-    fun coverageRulesDisabled_coveredHoleKeepsSideInset() {
-        // The function is now only called when enabled=true; when disabled the call
-        // site projects to (0, top, 0, 0) instead of calling this function. So this
-        // test verifies the function is a pure no-op when the switch is off — but
-        // since the gate moved to the call site, the function always runs its rules.
-        // We keep this test as documentation of the original opt-out contract.
-        val coveredHole = area(leftRect = rect(30, 49, 70, 70))
-        val out = rule(PlatformInsetsValues(100, 0, 0, 0), coveredHole)
-        assertValues(out, 0, 119, 0, 0)
     }
 }
