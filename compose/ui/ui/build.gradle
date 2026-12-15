@@ -276,6 +276,10 @@ androidXMultiplatform {
 
         //region ohos
         ohosMain {
+            // The published Skiko predates OhosFfrtUi. Paired builds select the new API via
+            // ohosSkikoVersion (or SKIKO_OHOS_VERSION) in the version catalog.
+            def packagedDecode = libs.versions.skikoOhos.get() == "0.150.2-0.2.0-04" ? "coroutines" : "ffrt"
+            kotlin.srcDir("src/ohosMain/packagedDecode/${packagedDecode}/kotlin")
             dependencies {
                 api(project(":compose:ui:ui-arkui"))
             }

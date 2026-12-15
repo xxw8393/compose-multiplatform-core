@@ -38,23 +38,19 @@ import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.graphics.toComposeImageBitmapNoCopy
 import androidx.compose.ui.napi.OhosFfrtUiBridge
 import androidx.compose.ui.platform.MainDispatcherFactory
-import androidx.compose.ui.platform.OhosImageDecodeSessionKey
 import androidx.compose.ui.res.internal.OhosAssetReader
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.staticCFunction
 import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.suspendCancellableCoroutine
-import org.jetbrains.skia.DirectContext
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.OhosFfrtUi
 import org.jetbrains.skia.adopt
 import kotlin.concurrent.Volatile
 import kotlin.coroutines.EmptyCoroutineContext
 
-private const val RAW_FILE_LIMIT = 6
-private const val MEDIA_LIMIT = 4
-private const val SLOT_COUNT = RAW_FILE_LIMIT + MEDIA_LIMIT
+private const val SLOT_COUNT = RAW_FILE_DECODE_LIMIT + MEDIA_DECODE_LIMIT
 private const val KIND_RAW_FILE = 0
 private const val KIND_MEDIA = 1
 
@@ -77,46 +73,25 @@ internal object OhosPackagedDecodeScheduler {
     private var mediaInUse = 0
     private var draining = false
 
-    internal suspend fun decode(
-        controllerId: String,
-        sourceKey: String,
-        cacheKey: String?,
-        rawFilePath: String?,
-        mediaResId: Int?,
-        request: OhosResourceImageDecodeRequest,
-        expectedGeneration: Long?,
-        decodeSession: OhosImageDecodeSessionKey,
-        directContext: DirectContext?,
-    ): ImageBitmap? {
-        maybeGetCachedNoCopyImageBitmap(
-            cacheKey = cacheKey,
-            decodeSession = decodeSession,
-            directContext = directContext,
-            sessionPolicy = OhosImageCacheSessionPolicy.SessionIndependent,
-        )?.let { return it }
-        val source = if (mediaResId != null) PackagedSource.Media else PackagedSource.RawFile
+    internal suspend fun decode(input: OhosPackagedDecode): ImageBitmap? {
+        input.cached()?.let { return it }
+        val source = if (input.mediaResId != null) PackagedSource.Media else PackagedSource.RawFile
         val path =
             if (source == PackagedSource.RawFile) {
-                OhosAssetReader.normalizeRawFilePath(rawFilePath.orEmpty())
+                OhosAssetReader.normalizeRawFilePath(input.rawFilePath.orEmpty())
             } else {
                 null
             }
-        val mediaId = mediaResId ?: 0
-        if (!canSubmit(source, path, mediaId, request)) return null
+        val mediaId = input.mediaResId ?: 0
+        if (!canSubmit(source, path, mediaId, input.request)) return null
         return suspendCancellableCoroutine { continuation ->
             val pending =
                 Pending(
                     continuation = continuation,
                     source = source,
-                    controllerId = controllerId,
-                    sourceKey = sourceKey,
-                    cacheKey = cacheKey,
+                    input = input,
                     path = path,
                     mediaId = mediaId,
-                    request = request,
-                    expectedGeneration = expectedGeneration,
-                    decodeSession = decodeSession,
-                    directContext = directContext,
                 )
             continuation.invokeOnCancellation {
                 pending.cancelled = true
@@ -156,7 +131,7 @@ internal object OhosPackagedDecodeScheduler {
 
     private fun submitLane(source: PackagedSource) {
         val lane = queue(source)
-        val limit = if (source == PackagedSource.RawFile) RAW_FILE_LIMIT else MEDIA_LIMIT
+        val limit = if (source == PackagedSource.RawFile) RAW_FILE_DECODE_LIMIT else MEDIA_DECODE_LIMIT
         while (inUse(source) < limit && lane.isNotEmpty()) {
             val pending = lane.removeFirst()
             if (pending.cancelled || pending.delivered) continue
@@ -169,7 +144,7 @@ internal object OhosPackagedDecodeScheduler {
 
     private fun trySubmit(pending: Pending): Boolean {
         if (pending.cancelled || pending.delivered) return true
-        val key = pending.cacheKey
+        val key = pending.input.cacheKey
         if (key != null) {
             val existing = byKey[key]
             if (existing != null) {
@@ -178,7 +153,7 @@ internal object OhosPackagedDecodeScheduler {
                 return true
             }
         }
-        cached(pending)?.let { bitmap ->
+        pending.input.cached()?.let { bitmap ->
             resumePending(pending, Result.success(bitmap))
             return true
         }
@@ -190,7 +165,7 @@ internal object OhosPackagedDecodeScheduler {
         if (slot < 0) return false
         val permit =
             try {
-                OhosAssetReader.acquireReadPermit(pending.controllerId, pending.expectedGeneration)
+                OhosAssetReader.acquireReadPermit(pending.input.controllerId, pending.input.expectedGeneration)
             } catch (error: IllegalStateException) {
                 resumePending(pending, Result.failure(error))
                 return true
@@ -272,24 +247,17 @@ internal object OhosPackagedDecodeScheduler {
                 val wrapped = image.toComposeImageBitmapNoCopy()
                 if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
                     kLog.d(
-                        "ImageDecode:, path=resource_handle source=${flight.leader.sourceKey} " +
+                        "ImageDecode:, path=resource_handle source=${flight.leader.input.sourceKey} " +
                             "decoded=${wrapped.width}x${wrapped.height}",
                     )
                 }
-                bitmap =
-                    cacheAndReturn(
-                        flight.leader.cacheKey,
-                        wrapped,
-                        flight.leader.decodeSession,
-                        flight.leader.directContext,
-                        sessionPolicy = OhosImageCacheSessionPolicy.SessionIndependent,
-                    )
+                bitmap = flight.leader.input.publish(wrapped)
             }
         } catch (error: Exception) {
             closeImage(image)
             bitmap = null
             if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
-                kLog.e("Resource image decode failed for ${flight.leader.sourceKey}: ${error.message}")
+                kLog.e("Resource image decode failed for ${flight.leader.input.sourceKey}: ${error.message}")
             }
         } catch (error: Throwable) {
             closeImage(image)
@@ -309,7 +277,7 @@ internal object OhosPackagedDecodeScheduler {
                 flight.followers = null
             }
         }
-        if (!handed) releaseUnowned(flight.leader.cacheKey, bitmap)
+        if (!handed) releaseUnowned(flight.leader.input.cacheKey, bitmap)
     }
 
     private fun deliver(
@@ -346,7 +314,7 @@ internal object OhosPackagedDecodeScheduler {
 
     private fun releaseFlight(flight: InFlight) {
         if (bySlot[flight.slot] === flight) bySlot[flight.slot] = null
-        val key = flight.leader.cacheKey
+        val key = flight.leader.input.cacheKey
         if (key != null && byKey[key] === flight) byKey.remove(key)
         if (flight.leader.source == PackagedSource.RawFile) {
             rawInUse -= 1
@@ -368,14 +336,6 @@ internal object OhosPackagedDecodeScheduler {
             flight.followers = unlink(flight.followers, pending)
         }
     }
-
-    private fun cached(pending: Pending): ImageBitmap? =
-        maybeGetCachedNoCopyImageBitmap(
-            cacheKey = pending.cacheKey,
-            decodeSession = pending.decodeSession,
-            directContext = pending.directContext,
-            sessionPolicy = OhosImageCacheSessionPolicy.SessionIndependent,
-        )
 
     private fun queue(source: PackagedSource): ArrayDeque<Pending> =
         when (source) {
@@ -415,15 +375,9 @@ internal object OhosPackagedDecodeScheduler {
 private class Pending(
     val continuation: CancellableContinuation<ImageBitmap?>,
     val source: PackagedSource,
-    val controllerId: String,
-    val sourceKey: String,
-    val cacheKey: String?,
+    val input: OhosPackagedDecode,
     val path: String?,
     val mediaId: Int,
-    val request: OhosResourceImageDecodeRequest,
-    val expectedGeneration: Long?,
-    val decodeSession: OhosImageDecodeSessionKey,
-    val directContext: DirectContext?,
 ) {
     @Volatile
     var cancelled: Boolean = false
@@ -466,10 +420,10 @@ private fun createPayload(
         manager = permit.nativeMgr,
         path = pending.path,
         mediaId = pending.mediaId,
-        targetW = pending.request.targetWidthPx ?: 0,
-        targetH = pending.request.targetHeightPx ?: 0,
-        scale = pending.request.contentScaleMode.nativeValue,
-        bucket = pending.request.decodeSizeBucketPx,
+        targetW = pending.input.request.targetWidthPx ?: 0,
+        targetH = pending.input.request.targetHeightPx ?: 0,
+        scale = pending.input.request.contentScaleMode.nativeValue,
+        bucket = pending.input.request.decodeSizeBucketPx,
     )
 }
 
