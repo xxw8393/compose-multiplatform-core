@@ -167,6 +167,9 @@ def run_self_test() -> None:
         _failure_excerpt,
         write_ohos_test_report,
     )
+    from ohos_vendor_info_self_test import run_vendor_info_self_test
+
+    run_vendor_info_self_test()
 
     # Pure-memory assertion: the failure-report excerpt must keep BOTH the
     # root-cause exception and the failed test name, not just the final
