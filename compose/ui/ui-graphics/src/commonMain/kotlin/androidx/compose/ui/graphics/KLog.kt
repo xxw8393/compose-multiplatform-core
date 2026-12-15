@@ -35,7 +35,7 @@ enum class KLogLevel(val value: Int) {
     ;
 
     companion object {
-        // const，调用方用来写编译期等级判断。用 .value 不是常量，分支折不掉。
+        // Unlike enum values, these constants allow compile-time level checks at call sites.
         const val DEBUG_LEVEL: Int = KLOG_DEBUG_LEVEL
         const val INFO_LEVEL: Int = KLOG_INFO_LEVEL
         const val WARN_LEVEL: Int = KLOG_WARN_LEVEL
@@ -44,12 +44,10 @@ enum class KLogLevel(val value: Int) {
 }
 
 object kLog {
-    // 不要再加跨模块 inline 的 `() -> String` 重载，改名成 dLazy 也不行。
-    // Kotlin/Native 不会给这种函数生成可调用体，sample 启动会抛 IrLinkageError。
-    // 热路径在调用方判断等级后再走这里的 vararg：
+    // Kotlin/Native may omit the callable body of a cross-module inline lambda overload,
+    // causing IrLinkageError at startup. Guard vararg calls before evaluating log messages:
     // if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) kLog.d("...")
-    // i/w/e 用 INFO_LEVEL / WARN_LEVEL / ERROR_LEVEL。这些都是 const，
-    // 等级不符合时字符串模板不会执行。
+    // Use INFO_LEVEL, WARN_LEVEL and ERROR_LEVEL for the corresponding log levels.
     @Suppress("NOTHING_TO_INLINE")
     inline fun d(vararg values: Any?) {
         if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {

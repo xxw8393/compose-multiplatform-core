@@ -25,9 +25,12 @@ package androidx.compose.ui.napi
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.staticCFunction
 import org.jetbrains.skia.OhosFfrtUi
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_add_env_cleanup_hook
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_env
-import platform.ArkTS.ArkTS_Napi_NativeModule.napi_threadsafe_function
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_ok
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_release_threadsafe_function
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_threadsafe_function_call_js
+import platform.ArkTS.ArkTS_Napi_NativeModule.napi_threadsafe_function_release_mode
 import platform.ArkTS.ArkTS_Napi_NativeModule.napi_value
 
 /**
@@ -49,14 +52,29 @@ private val ffrtUiTrampoline: napi_threadsafe_function_call_js =
     }
 
 internal object OhosFfrtUiBridge {
-    private var threadsafeFunction: napi_threadsafe_function? = null
+    private var boundEnv: napi_env? = null
 
     fun ensureBound(): Boolean {
-        if (threadsafeFunction != null) return true
-        if (JsEnv.getEnv() == null || !JsEnv.isOnNapiOwnerThread()) return false
+        if (!JsEnv.isOnNapiOwnerThread()) return false
+        val env = JsEnv.getEnv() ?: return false
+        if (boundEnv != null) return boundEnv == env
         val created = JsEnv.createThreadsafeFunction("ohosFfrtUi", ffrtUiTrampoline) ?: return false
-        if (!OhosFfrtUi.bind(created)) return false
-        threadsafeFunction = created
-        return true
+        try {
+            if (!OhosFfrtUi.bind(created)) return false
+            val cleanup =
+                staticCFunction { data: COpaquePointer? ->
+                    if (data != null) OhosFfrtUi.unbind(data)
+                    OhosFfrtUiBridge.boundEnv = null
+                }
+            if (napi_add_env_cleanup_hook(env, cleanup, created) != napi_ok) {
+                OhosFfrtUi.unbind(created)
+                return false
+            }
+            boundEnv = env
+            return true
+        } finally {
+            // A successful bind holds its own reference until the cleanup hook runs.
+            napi_release_threadsafe_function(created, napi_threadsafe_function_release_mode.napi_tsfn_release)
+        }
     }
 }

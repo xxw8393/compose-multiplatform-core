@@ -160,6 +160,22 @@ private data class OhosComposeResourceMetadata(
     val height: Int,
 )
 
+// Default scaling never decodes above source resolution. Only the decode and cache use this
+// size. The painter still draws at the requested layout size and density.
+internal fun resolveComposeResourceDecodeSize(
+    sourceWidth: Int,
+    sourceHeight: Int,
+    targetWidth: Int?,
+    targetHeight: Int?,
+): Pair<Int?, Int?> {
+    if (targetWidth == null || targetHeight == null) return targetWidth to targetHeight
+    return if (targetWidth >= sourceWidth && targetHeight >= sourceHeight) {
+        sourceWidth to sourceHeight
+    } else {
+        targetWidth to targetHeight
+    }
+}
+
 /**
  * [Painter] plus the [Modifier] chain required for OHOS target-size decode (layout + optional visibility).
  *
@@ -334,13 +350,10 @@ fun rememberOhosComposeResourcePainter(
     val shouldDecode = target.shouldStartDecode(targetReady)
     val targetWidth = if (decodeConfig.targetSizeDecodeEnabled) targetWidthPx else null
     val targetHeight = if (decodeConfig.targetSizeDecodeEnabled) targetHeightPx else null
-    // Default scaling never decodes above source resolution. Share the full-size entry
-    // between larger destinations while leaving the painter's layout and density unchanged.
-    val fullSize =
-        targetWidth != null && targetHeight != null &&
-            targetWidth >= metadata.width && targetHeight >= metadata.height
-    val decodeTargetWidthPx = if (fullSize) metadata.width else targetWidth
-    val decodeTargetHeightPx = if (fullSize) metadata.height else targetHeight
+    val (decodeTargetWidthPx, decodeTargetHeightPx) =
+        remember(metadata, targetWidth, targetHeight) {
+            resolveComposeResourceDecodeSize(metadata.width, metadata.height, targetWidth, targetHeight)
+        }
     val sourceIdentity =
         OhosPainterSourceIdentity(
             sourceKey = "compose_resource_$path",

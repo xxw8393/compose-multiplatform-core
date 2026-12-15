@@ -31,6 +31,11 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
+private const val PHOTO_WIDTH = 320
+private const val PHOTO_HEIGHT = 240
+private const val LARGE_TARGET = 480
+private const val LARGER_TARGET = 640
+
 class OhosImageDecodePlanningTest {
     @Test
     fun parallelDecodeEnabledDefaultsOnAndCanBeTurnedOff() {
@@ -413,6 +418,50 @@ class OhosImageDecodePlanningTest {
         } finally {
             OhosImageLoadConfig.enableTargetSizeDecodeExperimental = original
         }
+    }
+
+    @Test
+    fun composeResourceSharesFullSizeCacheKeyOnlyWhenBothDimensionsReachSourceSize() {
+        fun key(
+            width: Int,
+            height: Int,
+        ): String {
+            val (decodeWidth, decodeHeight) =
+                resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, width, height)
+            return buildSessionAwareDecodedBitmapCacheKey(
+                sourceKey = "compose_resource_photo.jpg",
+                cacheOwnerKey = "controller",
+                targetWidthPx = decodeWidth,
+                targetHeightPx = decodeHeight,
+                contentScale = null,
+                targetSizeDecodeEnabled = true,
+                bucketStepPx = 16,
+            )
+        }
+
+        val original = key(PHOTO_WIDTH, PHOTO_HEIGHT)
+        assertEquals(original, key(LARGE_TARGET, LARGE_TARGET))
+        assertEquals(original, key(LARGER_TARGET, LARGER_TARGET))
+        assertEquals(original, key(PHOTO_WIDTH, LARGE_TARGET))
+        assertEquals(original, key(LARGE_TARGET, PHOTO_HEIGHT))
+        assertNotEquals(original, key(PHOTO_WIDTH - 1, LARGE_TARGET))
+        assertNotEquals(original, key(LARGE_TARGET, PHOTO_HEIGHT - 1))
+    }
+
+    @Test
+    fun composeResourceKeepsUnspecifiedDecodeDimensions() {
+        assertEquals(
+            null to null,
+            resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, null, null),
+        )
+        assertEquals(
+            LARGE_TARGET to null,
+            resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, LARGE_TARGET, null),
+        )
+        assertEquals(
+            null to LARGE_TARGET,
+            resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, null, LARGE_TARGET),
+        )
     }
 
     @Test
