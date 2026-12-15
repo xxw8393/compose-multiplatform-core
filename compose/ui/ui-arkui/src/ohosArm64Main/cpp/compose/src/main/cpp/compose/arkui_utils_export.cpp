@@ -19,6 +19,7 @@
 #include "arkui_view_controller_wrapper.h"
 #include "ohos_hiappevent_xperf_bridge.h"
 #include "page_dpi_notifier.h"
+#include "process_state_observer.h"
 #include "napi/native_api.h"
 #include "xcomponent_common.h"
 #include "xcomponent_holder.h"
@@ -1554,6 +1555,7 @@ void androidx_compose_ui_arkui_utils_init(napi_env env, napi_value exports) {
     LOGD("androidx_compose_ui_arkui_utils_init: start");
     auto holder = androidx::compose::ui::arkui::utils::XComponentHolder::GetInstance();
     holder->InitXComponent(env, exports);
+    androidx::compose::ui::arkui::utils::RegisterProcessStateObserver(env, exports);
 }
 napi_value androidx_compose_ui_arkui_utils_wrapped(napi_env env, void *nativeController) {
     LOGD("androidx_compose_ui_arkui_utils_wrapped: start");
