@@ -18,6 +18,7 @@
 package androidx.compose.ui.platform.textinput
 
 import androidx.compose.runtime.collection.mutableVectorOf
+import androidx.compose.ui.focus.FocusOwner
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -48,8 +49,10 @@ private const val DEBUG = true
 private const val TAG = "OhosTextInputService"
 private const val DEBUG_CLASS = "OhosTextInputService"
 
-internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit) :
-    PlatformTextInputService {
+internal class TextInputService(
+    val focusedLayer: () -> FocusOwner,
+    private val sendImeKeyEvent: (KeyEvent) -> Unit,
+) : PlatformTextInputService {
 
     /**
      * Commands that can be sent into [textInputCommandQueue] to be processed by
@@ -165,6 +168,8 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
     }
 
     override fun stopInput() {
+        // PlatformContextImpl ends modifier-based sessions when their coroutine is cancelled.
+        if (currentInput == null) return
         if (DEBUG) {
             log(TAG, "$DEBUG_CLASS.stopInput")
         }
@@ -183,6 +188,7 @@ internal class TextInputService(private val sendImeKeyEvent: (KeyEvent) -> Unit)
         if (DEBUG) {
             log(TAG, "$DEBUG_CLASS.showSoftwareKeyboard")
         }
+        InputMethodManager.selectEditor(focusedLayer())
         sendInputCommand(ShowKeyboard)
     }
 
