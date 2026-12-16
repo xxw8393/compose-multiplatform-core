@@ -342,7 +342,7 @@ object OhosImageLoadConfig {
      */
     internal var evictL2OnPainterDispose: Boolean = false
 
-    /** Decode packaged images in parallel using FFRT or coroutines. Disable to decode on the UI thread. */
+    /** Submit packaged images to FFRT. Disable to decode sequentially on the UI thread. */
     var parallelDecodeEnabled: Boolean = true
         private set
 

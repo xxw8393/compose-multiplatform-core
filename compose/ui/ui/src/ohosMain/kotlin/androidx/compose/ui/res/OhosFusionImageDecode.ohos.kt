@@ -21,6 +21,7 @@ import androidx.compose.ui.graphics.KLogConfig
 import androidx.compose.ui.graphics.KLogLevel
 import androidx.compose.ui.graphics.OhosNativeDmaDecodeRequest
 import androidx.compose.ui.graphics.OhosResourceImageDecodeRequest
+import androidx.compose.ui.graphics.OhosResourceImageSource
 import androidx.compose.ui.graphics.OhosTargetSizeContentScaleMode
 import androidx.compose.ui.graphics.decodeImageBitmapWithTargetSizeDma
 import androidx.compose.ui.graphics.kLog
@@ -101,23 +102,41 @@ internal suspend fun loadResourceImagePhase(
             contentScaleMode = contentScaleMode ?: OhosTargetSizeContentScaleMode.Default,
             decodeSizeBucketPx = (decodeConfig?.decodeSizeBucketPx ?: OhosImageLoadConfig.decodeSizeBucketPx),
         )
-    val input =
-        OhosPackagedDecode(
-            controllerId = controllerId,
-            sourceKey = sourceKey,
-            cacheKey = cacheWriteKey,
-            rawFilePath = rawFilePath,
-            mediaResId = mediaResId,
-            request = request,
-            expectedGeneration = expectedManagerGeneration,
-            decodeSession = decodeSession,
-            directContext = directContext,
-        )
     return runOnDecodeMain {
         if (OhosImageLoadConfig.parallelDecodeEnabled) {
-            OhosPackagedDecodeScheduler.decode(input)
+            OhosPackagedDecodeScheduler.decode(
+                controllerId = controllerId,
+                sourceKey = sourceKey,
+                cacheKey = cacheWriteKey,
+                rawFilePath = rawFilePath,
+                mediaResId = mediaResId,
+                request = request,
+                expectedGeneration = expectedManagerGeneration,
+                decodeSession = decodeSession,
+                directContext = directContext,
+            )
         } else {
-            input.decodeBlocking()?.let(input::publish)
+            OhosAssetReader.withAcquiredNativeResourceManagerLease(controllerId) { lease ->
+                OhosAssetReader.checkGeneration(lease, expectedManagerGeneration)
+                val source =
+                    if (mediaResId != null) {
+                        OhosResourceImageSource.MediaResource(lease.manager, mediaResId)
+                    } else {
+                        OhosResourceImageSource.RawFile(
+                            lease.manager,
+                            OhosAssetReader.normalizeRawFilePath(rawFilePath!!),
+                        )
+                    }
+                decodePackagedResourceImage(source, request, sourceKey)?.let {
+                    cacheAndReturn(
+                        cacheWriteKey,
+                        it,
+                        decodeSession,
+                        directContext,
+                        sessionPolicy = OhosImageCacheSessionPolicy.SessionIndependent,
+                    )
+                }
+            }
         }
     }
 }
