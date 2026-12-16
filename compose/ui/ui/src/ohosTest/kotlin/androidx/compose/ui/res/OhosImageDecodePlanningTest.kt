@@ -31,7 +31,26 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
+private const val PHOTO_WIDTH = 320
+private const val PHOTO_HEIGHT = 240
+private const val LARGE_TARGET = 480
+private const val LARGER_TARGET = 640
+
 class OhosImageDecodePlanningTest {
+    @Test
+    fun parallelDecodeEnabledDefaultsOnAndCanBeTurnedOff() {
+        val original = OhosImageLoadConfig.parallelDecodeEnabled
+        try {
+            assertTrue(original)
+            OhosImageLoadConfig.setParallelDecodeEnabled(false)
+            assertFalse(OhosImageLoadConfig.parallelDecodeEnabled)
+            OhosImageLoadConfig.setParallelDecodeEnabled(true)
+            assertTrue(OhosImageLoadConfig.parallelDecodeEnabled)
+        } finally {
+            OhosImageLoadConfig.setParallelDecodeEnabled(original)
+        }
+    }
+
     @Test
     fun targetSizeOverrideKeepsGlobalSwitchSemantics() {
         val original = OhosImageLoadConfig.enableTargetSizeDecodeExperimental
@@ -402,42 +421,70 @@ class OhosImageDecodePlanningTest {
     }
 
     @Test
+    fun composeResourceSharesFullSizeCacheKeyOnlyWhenBothDimensionsReachSourceSize() {
+        fun key(
+            width: Int,
+            height: Int,
+        ): String {
+            val (decodeWidth, decodeHeight) =
+                resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, width, height)
+            return buildSessionAwareDecodedBitmapCacheKey(
+                sourceKey = "compose_resource_photo.jpg",
+                cacheOwnerKey = "controller",
+                targetWidthPx = decodeWidth,
+                targetHeightPx = decodeHeight,
+                contentScale = null,
+                targetSizeDecodeEnabled = true,
+                bucketStepPx = 16,
+            )
+        }
+
+        val original = key(PHOTO_WIDTH, PHOTO_HEIGHT)
+        assertEquals(original, key(LARGE_TARGET, LARGE_TARGET))
+        assertEquals(original, key(LARGER_TARGET, LARGER_TARGET))
+        assertEquals(original, key(PHOTO_WIDTH, LARGE_TARGET))
+        assertEquals(original, key(LARGE_TARGET, PHOTO_HEIGHT))
+        assertNotEquals(original, key(PHOTO_WIDTH - 1, LARGE_TARGET))
+        assertNotEquals(original, key(LARGE_TARGET, PHOTO_HEIGHT - 1))
+    }
+
+    @Test
+    fun composeResourceKeepsUnspecifiedDecodeDimensions() {
+        assertEquals(
+            null to null,
+            resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, null, null),
+        )
+        assertEquals(
+            LARGE_TARGET to null,
+            resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, LARGE_TARGET, null),
+        )
+        assertEquals(
+            null to LARGE_TARGET,
+            resolveComposeResourceDecodeSize(PHOTO_WIDTH, PHOTO_HEIGHT, null, LARGE_TARGET),
+        )
+    }
+
+    @Test
     fun painterFlightKeySeparatesOutputAffectingInputs() {
         val base = OhosPainterDecodeFlightKey(
             sourceKey = "path_rawfile/photo.jpg",
-            sourceKind = "raw_file",
             cacheOwnerKey = "controller",
-            directContextGeneration = 4,
-            hasDirectContext = false,
             targetWidthPx = 320,
             targetHeightPx = 240,
             contentScaleKey = "crop",
             targetSizeDecodeEnabled = true,
-            nativeDmaEnabled = true,
-            skiaEncodedNoCopyEnabled = true,
-            nativeRawFileEnabled = true,
-            skipNativeDmaForSmallIntrinsic = false,
-            minNativeDmaDimensionPx = 64,
-            dmaSkipFirstWhenTargetToSrcMaxAxisRatio = 0.2f,
-            decodeSizeBucketPx = 16,
+            directContextGeneration = 4,
+            hasDirectContext = false,
         )
         val variants = listOf(
             base.copy(sourceKey = "path_rawfile/other.jpg"),
-            base.copy(sourceKind = "encoded_bytes"),
             base.copy(cacheOwnerKey = "other-controller"),
-            base.copy(directContextGeneration = 5),
-            base.copy(hasDirectContext = true),
             base.copy(targetWidthPx = 640),
             base.copy(targetHeightPx = 480),
             base.copy(contentScaleKey = "fit"),
             base.copy(targetSizeDecodeEnabled = false),
-            base.copy(nativeDmaEnabled = false),
-            base.copy(skiaEncodedNoCopyEnabled = false),
-            base.copy(nativeRawFileEnabled = false),
-            base.copy(skipNativeDmaForSmallIntrinsic = true),
-            base.copy(minNativeDmaDimensionPx = 96),
-            base.copy(dmaSkipFirstWhenTargetToSrcMaxAxisRatio = 0.3f),
-            base.copy(decodeSizeBucketPx = 32),
+            base.copy(directContextGeneration = 5),
+            base.copy(hasDirectContext = true),
         )
 
         // Any output-affecting input change must produce a distinct overlap identity so callers

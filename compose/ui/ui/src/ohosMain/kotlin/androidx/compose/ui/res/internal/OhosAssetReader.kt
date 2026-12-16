@@ -5,16 +5,18 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
+import androidx.compose.ui.graphics.KLogConfig
+import androidx.compose.ui.graphics.KLogLevel
+import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.napi.JsEnv
 import androidx.compose.ui.napi.JsObject
-import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.platform.Context
 import androidx.compose.ui.res.OhosImageCache
+import cnames.structs.NativeResourceManager
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
-import cnames.structs.NativeResourceManager
 import platform.arkui.OH_ResourceManager_CloseRawFile
 import platform.arkui.OH_ResourceManager_GetRawFileSize
 import platform.arkui.OH_ResourceManager_InitNativeResourceManager
@@ -140,19 +142,25 @@ object OhosAssetReader {
         }
         val env = JsEnv.getEnv()
         if (env == null) {
-            kLog.e("OhosAssetReader: setContext skipped, JsEnv not ready controllerId=$controllerId")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                kLog.e("OhosAssetReader: setContext skipped, JsEnv not ready controllerId=$controllerId")
+            }
             return
         }
         val jsContext = JsObject(context.rawValue)
         val resourceManager = JsObject(jsContext["resourceManager"])
         val jsResMgr = resourceManager.jsValue
         if (jsResMgr == null) {
-            kLog.e("OhosAssetReader: setContext skipped, resourceManager null controllerId=$controllerId")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                kLog.e("OhosAssetReader: setContext skipped, resourceManager null controllerId=$controllerId")
+            }
             return
         }
         val newMgr = OH_ResourceManager_InitNativeResourceManager(env, jsResMgr)
         if (newMgr == null) {
-            kLog.e("OhosAssetReader: setContext failed InitNativeResourceManager controllerId=$controllerId")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                kLog.e("OhosAssetReader: setContext failed InitNativeResourceManager controllerId=$controllerId")
+            }
             return
         }
         synchronized(registryLock) {
@@ -295,10 +303,12 @@ object OhosAssetReader {
                 val fallback = entries.values.firstOrNull { !it.pendingRemoval }
                 if (fallback != null && !loggedImplicitMultiInstanceFallback) {
                     loggedImplicitMultiInstanceFallback = true
-                    kLog.w(
-                        "OhosAssetReader: implicit read with ${entries.size} instances; " +
-                            "using controllerId=${fallback.controllerId} (same HAP rawfile bundle)"
-                    )
+                    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+                        kLog.w(
+                            "OhosAssetReader: implicit read with ${entries.size} instances; using " +
+                                "controllerId=${fallback.controllerId} (same HAP rawfile bundle)",
+                        )
+                    }
                 }
                 fallback
             }
@@ -541,6 +551,31 @@ object OhosAssetReader {
                 "ResourceManager changed during image load"
             )
         }
+    }
+
+    /**
+     * One in-flight native read. [finish] runs after that read returns.
+     * Cancelling the caller must not finish the permit while C still uses [nativeMgr].
+     * The constructor does not take [Entry]: that type is private, and an internal signature cannot expose it.
+     */
+    internal class ReadPermit internal constructor(
+        val nativeMgr: CPointer<NativeResourceManager>,
+        private val release: () -> Unit,
+    ) {
+        fun finish() {
+            release()
+        }
+    }
+
+    internal fun acquireReadPermit(controllerId: String, expectedGeneration: Long?): ReadPermit {
+        val entry = acquireEntry(controllerId)
+        try {
+            checkGeneration(entry, expectedGeneration)
+        } catch (error: Throwable) {
+            finishRead(entry)
+            throw error
+        }
+        return ReadPermit(entry.nativeMgr) { finishRead(entry) }
     }
 
     private fun lookupEntry(controllerId: String?): Entry {

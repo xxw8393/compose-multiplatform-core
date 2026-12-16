@@ -230,16 +230,16 @@ internal fun decodeImageBitmapWithNativeDma(
     isYuv: Boolean,
     sourceKey: String = "unknown",
 ): ImageBitmap? {
-    kLog.w(
-        "ImageDecodeDiag:",
-        "native_dma_import_request source=$sourceKey yuv=$isYuv buffer=$surfaceBuffer",
-    )
+    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+        kLog.w("ImageDecodeDiag:, native_dma_import_request source=$sourceKey yuv=$isYuv buffer=$surfaceBuffer")
+    }
     val result = decodeImageBitmapWithNativeDecoding(surfaceBuffer, directContext, isYuv, sourceKey)
-    kLog.w(
-        "ImageDecodeDiag:",
-        "native_dma_import_result source=$sourceKey yuv=$isYuv success=${result != null} " +
-            "size=${result?.width ?: -1}x${result?.height ?: -1}",
-    )
+    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+        kLog.w(
+            "ImageDecodeDiag:, native_dma_import_result source=$sourceKey yuv=$isYuv success=${result != null} " +
+                "size=${result?.width ?: -1}x${result?.height ?: -1}",
+        )
+    }
     return result
 }
 

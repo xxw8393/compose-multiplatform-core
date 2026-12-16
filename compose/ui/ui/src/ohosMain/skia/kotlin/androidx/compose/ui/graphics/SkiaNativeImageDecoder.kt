@@ -61,25 +61,29 @@ internal object SkiaNativeImageDecoder {
         SessionIdMismatch,
     }
 
-    private fun logDmaSkip(reason: DmaSkipReason, detail: () -> String) {
-        kLog.w("SkiaNativeImageDecoder", "DMA_SKIP reason=${reason.name} ${detail()}")
+    private inline fun logDmaSkip(reason: DmaSkipReason, detail: () -> String) {
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+            kLog.w("SkiaNativeImageDecoder, DMA_SKIP reason=${reason.name} ${detail()}")
+        }
     }
 
     private inline fun logDma(stage: String, message: () -> String) {
         if (DMA_LOG_ENABLED) {
-            kLog.d("SkiaNativeImageDecoder", "[$stage] ${message()}")
+            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                kLog.d("SkiaNativeImageDecoder, [$stage] ${message()}")
+            }
         }
     }
 
     private inline fun logYuvDmaDiag(message: () -> String) {
-        if (yuvDmaDiagnosticsEnabled) {
-            kLog.d("ImageDecodeDiag:", message())
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d("ImageDecodeDiag:, ${message()}")
         }
     }
 
     private inline fun logImageDecodeContract(message: () -> String) {
-        if (yuvDmaDiagnosticsEnabled) {
-            kLog.d("ImageDecodeContract:", message())
+        if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+            kLog.d("ImageDecodeContract:, ${message()}")
         }
     }
 
@@ -482,7 +486,9 @@ internal object SkiaNativeImageDecoder {
                     }
                 } catch (t: Throwable) {
                     importError = t
-                    kLog.w("SkiaNativeImageDecoder: DMA import failed: ${t.message}")
+                    if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+                        kLog.w("SkiaNativeImageDecoder: DMA import failed: ${t.message}")
+                    }
                     null
                 }
             if (skiaImage == null || skiaImage.width <= 0 || skiaImage.height <= 0) {
@@ -539,7 +545,9 @@ internal object SkiaNativeImageDecoder {
                     surfaceBufferPtr = bufferPtr.rawValue,
                 )
             } catch (t: Throwable) {
-                kLog.w("SkiaNativeImageDecoder: DMA import ($pathLabel) failed: ${t.message}")
+                if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+                    kLog.w("SkiaNativeImageDecoder: DMA import ($pathLabel) failed: ${t.message}")
+                }
                 null
             }
         if (skiaImage == null || skiaImage.width <= 0 || skiaImage.height <= 0) {

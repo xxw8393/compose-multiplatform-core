@@ -17,6 +17,8 @@ package androidx.compose.ui.res
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
 import androidx.compose.ui.arkui.BasicArkUIViewController
+import androidx.compose.ui.graphics.KLogConfig
+import androidx.compose.ui.graphics.KLogLevel
 import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.platform.MainDispatcherFactory
@@ -110,11 +112,13 @@ internal object OhosSessionBoundImageReloadScheduler {
                 reloadAbandonedCpuFallbackAttempted[controllerId]?.remove(bitmap)
                 reloadAbandonedAtMark.remove(bitmap)
                 reloadRetryGrantedAtSessionGen[bitmap] = sessionGen
-                kLog.d(
-                    "ImageDecode:",
-                    "sessionBoundReloadRetry controllerId=$controllerId " +
-                        "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen (one-shot)",
-                )
+                if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                    kLog.d(
+                        "ImageDecode:",
+                        "sessionBoundReloadRetry controllerId=$controllerId " +
+                            "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen (one-shot)",
+                    )
+                }
             }
             pending.add(bitmap)
         }
@@ -194,25 +198,31 @@ internal object OhosSessionBoundImageReloadScheduler {
                         val cpuReloaded = try {
                             bitmap.reloadAsyncCpuOnly(ctx, controllerId)
                         } catch (t: Throwable) {
-                            kLog.e("OhosSessionBoundImageReloadScheduler: cpuReloadAsync failed", t)
+                            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                                kLog.e("OhosSessionBoundImageReloadScheduler: cpuReloadAsync failed", t)
+                            }
                             null
                         }
                         if (cpuReloaded != null && cpuReloaded.asSkiaImageOrNull() != null) {
                             clearReloadAbandoned(bitmap)
                             applyReloadOnMain(bitmap, cpuReloaded)
                             controllersToInvalidate.add(controllerId)
-                            kLog.d(
-                                "ImageDecode:",
-                                "sessionBoundCpuFallbackReload controllerId=$controllerId " +
-                                    "source=${bitmap.sourceKeyForLog()}",
-                            )
+                            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                                kLog.d(
+                                    "ImageDecode:",
+                                    "sessionBoundCpuFallbackReload controllerId=$controllerId " +
+                                        "source=${bitmap.sourceKeyForLog()}",
+                                )
+                            }
                         } else {
                             cpuReloaded?.let { discardReloadedNoCopyBitmap(it) }
-                            kLog.w(
-                                "ImageDecode:",
-                                "sessionBoundCpuFallbackFailed controllerId=$controllerId " +
-                                    "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen",
-                            )
+                            if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+                                kLog.w(
+                                    "ImageDecode:",
+                                    "sessionBoundCpuFallbackFailed controllerId=$controllerId " +
+                                        "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen",
+                                )
+                            }
                         }
                     }
                     continue
@@ -221,17 +231,21 @@ internal object OhosSessionBoundImageReloadScheduler {
                 clearCpuFallbackAttempted(bitmap)
                 applyReloadOnMain(bitmap, reloaded)
                 controllersToInvalidate.add(controllerId)
-                kLog.d(
-                    "ImageDecode:",
-                    "sessionBoundAsyncReload controllerId=$controllerId source=${bitmap.sourceKeyForLog()}",
-                )
+                if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.DEBUG_LEVEL) {
+                    kLog.d(
+                        "ImageDecode:",
+                        "sessionBoundAsyncReload controllerId=$controllerId source=${bitmap.sourceKeyForLog()}",
+                    )
+                }
             } catch (t: Throwable) {
                 // An escaping throwable used to kill the flush job after these items had already
                 // been removed from pending, so they were never reloaded or released again.
-                kLog.e(
-                    "OhosSessionBoundImageReloadScheduler: reloadAsync failed for controllerId=$controllerId",
-                    t,
-                )
+                if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.ERROR_LEVEL) {
+                    kLog.e(
+                        "OhosSessionBoundImageReloadScheduler: reloadAsync failed for controllerId=$controllerId",
+                        t,
+                    )
+                }
                 markReloadAbandoned(bitmap, controllerId, sessionGen)
             }
         }
@@ -274,12 +288,12 @@ internal object OhosSessionBoundImageReloadScheduler {
             bucket[bitmap] = sessionGen
             reloadAbandonedAtMark[bitmap] = TimeSource.Monotonic.markNow()
             if (!alreadyAbandoned) {
-                kLog.w(
-                    "ImageDecode:",
-                    "sessionBoundReloadAbandoned controllerId=$controllerId " +
-                        "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen " +
-                        "(trying one-time CPU fallback)",
-                )
+                if (KLogConfig.MIN_LOG_LEVEL <= KLogLevel.WARN_LEVEL) {
+                    kLog.w(
+                        "ImageDecode:, sessionBoundReloadAbandoned controllerId=$controllerId " +
+                            "source=${bitmap.sourceKeyForLog()} sessionGen=$sessionGen (trying one-time CPU fallback)",
+                    )
+                }
             }
         }
     }

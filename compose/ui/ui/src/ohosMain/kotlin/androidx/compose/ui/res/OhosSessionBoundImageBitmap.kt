@@ -278,19 +278,22 @@ internal sealed class OhosImageReloadContext {
         is File -> runOhosImageDecodeLoad(
             directContext = directContext,
             loadDma = {
-                loadImageBitmapFromFileInternal(
-                    filePath = filePath,
-                    directContext = directContext,
-                    controllerId = controllerId,
-                    targetWidthPx = targetWidthPx,
-                    targetHeightPx = targetHeightPx,
-                    sourceKey = sourceKey,
-                    contentScale = contentScale,
-                    enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
-                    tryNativeDma = true,
-                    trySkia = false,
-                    skipSessionWrap = true,
-                )
+                // File import stays on Main. runOhosImageDecodeLoad no longer wraps this lambda.
+                withContext(MainDispatcherFactory.getDispatcher()) {
+                    loadImageBitmapFromFileInternal(
+                        filePath = filePath,
+                        directContext = directContext,
+                        controllerId = controllerId,
+                        targetWidthPx = targetWidthPx,
+                        targetHeightPx = targetHeightPx,
+                        sourceKey = sourceKey,
+                        contentScale = contentScale,
+                        enableTargetSizeDecodeOverride = enableTargetSizeDecodeOverride,
+                        tryNativeDma = true,
+                        trySkia = false,
+                        skipSessionWrap = true,
+                    )
+                }
             },
             loadSkia = {
                 loadImageBitmapFromFileInternal(
