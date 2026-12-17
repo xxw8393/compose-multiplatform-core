@@ -95,6 +95,20 @@ val LocalPlatformInsetsHolder = staticCompositionLocalOf<PlatformInsetsHolder> {
     error("No PlatformInsetsHolder provided")
 }
 
+/**
+ * OHOS-side switch between the reviewed top-only behavior and the smart coverage rules.
+ * - Default (`false`): displayCutout keeps only its top contribution (the reviewed revert
+ *   behavior — sides/bottom are zeroed regardless of coverage).
+ * - Opt-in (`true`): a cutout rect fully contained by a single system avoidance rect no
+ *   longer contributes its side inset, while partially exposed or separated cutouts keep
+ *   their avoidance.
+ * The change takes effect on the next composition.
+ */
+@InternalComposeApi
+object OhosCutoutSideAvoidance {
+    var enabled: Boolean by mutableStateOf(false)
+}
+
 /** Dynamic Compose 1.12 window-insets view over the OHOS avoid-area holder. */
 @OptIn(InternalComposeUiApi::class)
 internal class OhosPlatformWindowInsets(
@@ -159,7 +173,32 @@ internal class OhosPlatformWindowInsets(
         val afterExclusions = cutoutInsets
             .excludeTopCoveredByStatusBar(holder.statusBars, isImmersiveLayout)
             .excludeBottomCoveredByNavigationBar(holder.navigationBars, isImmersiveLayout)
-        return afterExclusions
+        val paneTop =
+            if (contentSize.width > 0 && contentSize.height > 0) contentOffset.y else 0
+        val paneBottom =
+            if (contentSize.width > 0 && contentSize.height > 0) {
+                contentOffset.y + contentSize.height
+            } else {
+                containerSize.height
+            }
+        val hasContainer = containerSize.width > 0 && containerSize.height > 0
+        return if (OhosCutoutSideAvoidance.enabled && isImmersiveLayout && hasContainer) {
+            afterExclusions.applyCutoutCoverageRules(
+                cutoutArea = holder.displayCutoutArea,
+                statusBarRect = holder.statusBarArea.topRect,
+                bottomBarRect = holder.navigationBarArea.bottomRect,
+                keyboardRect = holder.keyboardArea.bottomRect,
+                sideCoverRects = listOfNotNull(
+                    holder.systemGestureArea.leftRect.takeIf { it.width > 0 && it.height > 0 },
+                    holder.systemGestureArea.rightRect.takeIf { it.width > 0 && it.height > 0 },
+                ),
+                paneTop = paneTop,
+                paneBottom = paneBottom,
+            )
+        } else {
+            // Revert behavior: top-only projection, unconditional (matches d68ee64d959)
+            PlatformInsetsValues(0, afterExclusions.top, 0, 0)
+        }
     }
 
     override val captionBar: PlatformInsets = dynamic {
@@ -301,6 +340,54 @@ private fun PlatformInsetsValues.excludeBottomCoveredByNavigationBar(
         }
     return if (adjustedBottom == bottom) this
     else PlatformInsetsValues(left, top, right, adjustedBottom)
+}
+
+/**
+ * Cutout coverage rules: a cutout rect fully contained by a single system avoidance
+ * rect no longer contributes its side inset (the covering bar already keeps content
+ * away from that region). A top-bar cover redirects the requirement to the top edge
+ * using the cutout's bottom edge, a bottom-bar cover to the bottom edge using the
+ * cutout's top edge, so per-side max merging in safeDrawing absorbs it. Horizontal
+ * covers win over side covers; partial overlap or separation keeps the side
+ * avoidance (two rects each covering a part do not count as covered).
+ */
+internal fun PlatformInsetsValues.applyCutoutCoverageRules(
+    cutoutArea: PlatformAvoidArea,
+    statusBarRect: PlatformAvoidRect,
+    bottomBarRect: PlatformAvoidRect,
+    keyboardRect: PlatformAvoidRect,
+    sideCoverRects: List<PlatformAvoidRect>,
+    paneTop: Int,
+    paneBottom: Int,
+): PlatformInsetsValues {
+    var left = left
+    var top = top
+    var right = right
+    var bottom = bottom
+
+    fun fullyCovers(cover: PlatformAvoidRect, hole: PlatformAvoidRect): Boolean =
+        cover.width > 0 && cover.height > 0 &&
+            hole.width > 0 && hole.height > 0 &&
+            cover.left <= hole.left && hole.right <= cover.right &&
+            cover.top <= hole.top && hole.bottom <= cover.bottom
+
+    fun adjustSideHole(rect: PlatformAvoidRect, zeroSide: () -> Unit) {
+        if (rect.width <= 0 || rect.height <= 0) return
+        when {
+            fullyCovers(statusBarRect, rect) -> {
+                zeroSide()
+                if (rect.bottom > paneTop) top = maxOf(top, rect.bottom - paneTop)
+            }
+            fullyCovers(bottomBarRect, rect) || fullyCovers(keyboardRect, rect) -> {
+                zeroSide()
+                if (rect.top < paneBottom) bottom = maxOf(bottom, paneBottom - rect.top)
+            }
+            sideCoverRects.any { fullyCovers(it, rect) } -> zeroSide()
+        }
+    }
+    adjustSideHole(cutoutArea.leftRect) { left = 0 }
+    adjustSideHole(cutoutArea.rightRect) { right = 0 }
+    return PlatformInsetsValues(left, top, right, bottom)
 }
 
 private fun PlatformAvoidRect.toNonImmersiveRightInset(
