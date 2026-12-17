@@ -355,6 +355,9 @@ export function uyghurYmdOrderForApi(
 /**
  * ug-CN only: when skeleton API is unavailable, throws, or (below API 24) returns
  * month-first yMd. Prefer i18n pattern, then manual golden aligned with API 24+.
+ *
+ * Below API 24, ByPattern('d/M/y') throws and leaves a SimpleDateTimeFormat that
+ * crashes in NAPI finalize, so yMd goes straight to the manual golden.
  */
 function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, localeTag: string): string | null {
   if (!isUyghurLocale(localeTag)) {
@@ -362,6 +365,9 @@ function formatUyghurSkeletonFallback(utcMillis: number, skeleton: string, local
   }
   const kitLocale = toKitLocale(localeTag);
   const date = dateForSkeleton(utcMillis, skeleton);
+  if (needsUyghurYmdOverride(skeleton, localeTag)) {
+    return formatUyghurSkeletonManual(utcMillis, skeleton);
+  }
   if (typeof i18n.getSimpleDateTimeFormatByPattern === 'function') {
     try {
       if (skeleton === 'yMd') {
