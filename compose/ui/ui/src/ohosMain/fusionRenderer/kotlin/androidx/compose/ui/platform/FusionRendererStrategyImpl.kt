@@ -161,7 +161,10 @@ internal class FusionRendererFrameDispatcher(
             container.mediator != null &&
             context.frameMgr != null &&
             context.renderNodeId != null &&
-            BasicArkUIViewController.hasVisiblePageForConfigurationRefresh()
+            (
+                container.imageSurfaceVisibility.partiallyVisible ||
+                    BasicArkUIViewController.hasVisiblePageForConfigurationRefresh()
+            )
 
     override fun requestHiddenConfigurationRefresh(): Boolean {
         if (!canRefreshHiddenPage()) {

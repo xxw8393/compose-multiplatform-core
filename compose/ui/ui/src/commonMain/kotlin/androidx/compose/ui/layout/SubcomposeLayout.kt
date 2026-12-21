@@ -817,6 +817,7 @@ internal class LayoutNodeSubcompositionsState(
                     markLazyPrefetchDiscardedIfPending(node, "reuse_pool")
                     clearLazyPrefetchMeasureTrace(node)
                     if (slotId in reusableSlotIdsSet) {
+                        node.isReusableSlot = true
                         reusableCount++
                         if (nodeState.active) {
                             node.resetLayoutState()
@@ -875,6 +876,7 @@ internal class LayoutNodeSubcompositionsState(
                     val node = foldedChildren[i]
                     val nodeState = nodeToNodeState[node]
                     if (nodeState != null && nodeState.active) {
+                        node.isReusableSlot = true
                         markLazyPrefetchDiscardedIfPending(node, "active_reused")
                         clearLazyPrefetchMeasureTrace(node)
                         node.resetLayoutState()
@@ -984,6 +986,7 @@ internal class LayoutNodeSubcompositionsState(
             }
             reusableCount--
             val node = foldedChildren[reusableNodesSectionStart]
+            node.isReusableSlot = false
             val nodeState = nodeToNodeState[node]!!
             // create a new instance to avoid change notifications
             if (ExtraLoggingEnabled) {

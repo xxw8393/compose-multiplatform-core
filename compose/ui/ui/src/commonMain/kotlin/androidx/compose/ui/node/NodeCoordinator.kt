@@ -506,10 +506,12 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
         if (layer != null) {
             //region Ohos
             val claimedTopLayer = drawPhase?.beginLayerDraw(layer) ?: false
-            //endregion
-            layer.drawLayer(canvas, graphicsLayer)
-            //region Ohos
-            drawPhase?.endLayerDraw(layer, claimedTopLayer)
+            try {
+                drawPhase?.imageDraws?.drawLayer(this, claimedTopLayer)
+                layer.drawLayer(canvas, graphicsLayer)
+            } finally {
+                drawPhase?.endLayerDraw(layer, claimedTopLayer)
+            }
             //endregion
         } else {
             //region Ohos
@@ -558,7 +560,14 @@ internal abstract class NodeCoordinator(override val layoutNode: LayoutNode) :
             var block = _drawBlock
             if (block == null) {
                 val drawBlockCallToDrawModifiers = {
-                    drawContainedDrawModifiers(drawBlockCanvas!!, drawBlockParentLayer)
+                    val canvas = drawBlockCanvas!!
+                    val observer = layoutNode.owner?.drawPhase?.imageDraws
+                    observer?.beginRecording(this, canvas)
+                    try {
+                        drawContainedDrawModifiers(canvas, drawBlockParentLayer)
+                    } finally {
+                        observer?.endRecording()
+                    }
                 }
                 block = { canvas, parentLayer ->
                     if (layoutNode.isPlaced) {

@@ -224,6 +224,19 @@ internal class LayoutNode(
      */
     private var _foldedParent: LayoutNode? = null
 
+    // A reusable slot can be inactive before its deferred onDeactivate runs. Virtual slot
+    // parents are skipped by parent, so include them when checking the image lifetime.
+    internal var isReusableSlot = false
+
+    internal fun inReusableSlot(): Boolean {
+        var node: LayoutNode? = this
+        while (node != null) {
+            if (node.isReusableSlot) return true
+            node = node._foldedParent
+        }
+        return false
+    }
+
     /*
      * The parent node in the LayoutNode hierarchy, skipping over virtual nodes.
      */

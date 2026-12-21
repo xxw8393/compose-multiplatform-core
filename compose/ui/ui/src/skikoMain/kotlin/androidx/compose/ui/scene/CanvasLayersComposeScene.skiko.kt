@@ -37,6 +37,7 @@ import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerInputEvent
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.rotary.RotaryScrollEvent
+import androidx.compose.ui.node.ImageDrawObserverProvider
 import androidx.compose.ui.node.RootNodeOwner
 import androidx.compose.ui.platform.FrameRecomposer
 import androidx.compose.ui.platform.PlatformContext
@@ -613,7 +614,12 @@ private class CanvasLayersComposeSceneImpl(
             layoutDirection = layoutDirection,
             coroutineContext = coroutineContext,
             size = this@CanvasLayersComposeSceneImpl.size,
-            platformContext = object : PlatformContext by composeSceneContext.platformContext {
+            platformContext = object :
+                PlatformContext by composeSceneContext.platformContext,
+                ImageDrawObserverProvider {
+                override fun createImageDrawObserver() =
+                    (composeSceneContext.platformContext as? ImageDrawObserverProvider)
+                        ?.createImageDrawObserver()
 
                 /**
                  * Popup/Dialog shouldn't delegate focus to the parent.

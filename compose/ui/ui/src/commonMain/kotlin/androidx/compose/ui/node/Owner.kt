@@ -425,6 +425,8 @@ internal interface Owner : PositionCalculator {
  * [Owner.drawPhase] is null on other platforms, leaving the draw walk at upstream behavior.
  */
 internal interface DrawPhase {
+    val imageDraws: ImageDrawObserver? get() = null
+
     /** Before drawing [layer]: pushes the current pass onto it and claims the owner's top layer if
      *  not yet claimed. Returns true if this call claimed it (so [endLayerDraw] resets the claim). */
     fun beginLayerDraw(layer: OwnedLayer): Boolean
@@ -434,5 +436,26 @@ internal interface DrawPhase {
     /** True during the recording pass before the top layer is found: descend into draw modifiers
      *  without applying this coordinator's position translate. */
     fun shouldRecurseWithoutTranslate(): Boolean
+}
+
+/** Per-owner observer for retained display lists. Installed only by the OHOS Fusion backend. */
+internal interface ImageDrawObserver {
+    fun beginRecording(
+        node: NodeCoordinator,
+        canvas: Canvas,
+    )
+
+    fun endRecording()
+
+    fun drawLayer(
+        node: NodeCoordinator,
+        top: Boolean,
+    )
+
+    fun beforeReplay()
+
+    fun afterReplay()
+
+    fun dispose()
 }
 //endregion

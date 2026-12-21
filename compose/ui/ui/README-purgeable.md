@@ -1,62 +1,28 @@
-# OHOS purgeable image memory
+# OHOS 图片像素回收
 
-Fusion Renderer provides `SkImage::pinPurgeableMemory()` and
-`SkImage::unpinPurgeableMemory()`. Skiko exposes the matching `Image` extension
-functions in its Fusion overlay. Ordinary images and systems without purgeable
-support keep ordinary pixel access. A failed transition preserves the last
-successful state. Decoded images start pinned.
+应用正常使用 `Image`、`painterResource` 或 `Canvas.drawImage` 即可。Fusion 后端自动跟踪
+用 Skiko 解码、由原生 `Image` 直接绘制的图片。系统是否支持回收、何时回收由 OHRender 和系统决定。
 
-## Cache ownership and active uses
+## 从解码到再次显示
 
-`OhosImageCache.putManaged(key, bitmap)` transfers an unused image to the cache.
-After a successful transfer, obtain an `OhosImageCache.acquire(key)` lease for
-every use. Acquisition pins the pixels before returning. Acquisition failure
-returns null; callers must reload or use their normal unavailable-image behavior.
+1. 解码完成时，原生图片的像素已经受保护。Core 创建 `OhosPurgeableImageUsage` 时就尝试
+   `unpin`，让系统有机会回收预加载后一直没有显示的图片。此时图片对象仍然存在。
+2. 第一次绘制前，Core 对已解除保护的图片调用 `pin`。如果失败，就跳过这次图片绘制，后续绘制可以重试。
+3. Core 记录图层实际绘制的图片、目标区域和顺序。重放图层前，Core 判断哪些图片仍会显示。
+   移出可见区域、父图层完全透明、切换页签或被不透明矩形完全遮挡，都可能让图片不再显示。
+   列表条目进入复用池后，其中的图片不再因为这个条目而计入显示。
+4. 对仍要重放的图层，Core 先移除隐藏图片的绘制指令。重放后，最后一个显示这张图的绘制根节点
+   解除对它的使用，Core 检查原生引用后尝试 `unpin`。再次显示时先恢复保护，再恢复绘制指令。
 
-Keep each lease until all uses created from its bitmap have ended, including
-shaders, filters, paints and retained pictures. A copied Kotlin reference does not
-acquire a use. `close()` is idempotent. Multiple leases and cache keys for the same
-native Image share one protection state. Cache eviction preserves active leases.
-The final use releases pixel protection only while the image remains cached and
-there are no additional native Image references. Cache ownership keeps the image
-object alive while its pixels can be reclaimed.
+## 什么时候继续保护像素
 
-```kotlin
-val lease = OhosImageCache.acquire(key) ?: return
-try {
-    consumeImageSynchronously(lease.bitmap)
-} finally {
-    lease.close()
-}
-```
+- `displayRootCount` 只统计正在使用图片的绘制根节点。同一根节点多次绘制同一张图只计一次。
+  两个窗口共用一张图时，只隐藏一个窗口不会解除保护。
+- 应用进入后台、图片被部分遮挡，或复杂裁剪和变换使可见性难以判断时，Core 会保留保护。
+- 其他原生对象仍引用图片时，Core 不调用 `unpin`。着色器、滤镜、像素视图等外部使用可能
+  超过一帧，框架无法确定最后一次使用时间。成功向外部提供像素后，Core 会持续保护这张图。
 
-For retained rendering objects, keep the lease with their owner and close it only
-when those uses end. No frame-number delay or page-visibility inference is used.
-A native reference that prevents reclamation keeps the image pinned; dropping
-that reference alone does not trigger an automatic retry.
+## 验证
 
-## Compatibility and scope
-
-The existing `put`, `get` and resource-loader APIs preserve their ownership
-behavior. They do not opt images into automatic pixel reclamation. Calling raw
-`get` for a managed entry pins it and disables reclamation for that entry because
-its future uses are no longer counted. `putManaged` does not upgrade an existing
-raw entry. Fusion must be active and the image cache must be enabled; otherwise
-managed insertion is unavailable.
-
-The explicit-use API is intended for cache owners that can balance all image
-uses. Existing composables and external loaders need such an ownership adapter
-before enabling reclamation. Lazy slot retention, component classification,
-viewport intersection and app background state do not authorize unpin.
-
-Build Core with the matching Skiko Fusion overlay and OHRender implementation.
-Keep the existing publication versions. `ohosSkikoVersion` selects the coordinated
-Skiko dependency and takes precedence over `SKIKO_OHOS_VERSION`.
-
-## Validation
-
-The image-use state tests cover shared users, idle reuse, transition failures,
-indirect native references, raw escapes, eviction and cache-key aliases. Device
-validation must additionally exercise actual purge/rebuild, image shaders,
-retained pictures and ordinary PixelMaps. Native reference counts are a
-conservative guard, not a replacement for the explicit-use lifetime contract.
+构建时使用配套的 Skiko 基础库和 Fusion 扩展。真机验证应覆盖预加载后不显示、切换页签、列表复用、
+进入后台、部分和完全遮挡、多个窗口共用图片、内存压力下的回收及再次显示。

@@ -187,10 +187,15 @@ internal class RootNodeOwner(
     @Volatile private var isTopLayerInvalid: Boolean = false //region Ohos
 
     //region Ohos
-    private val ohosDrawPhase = OhosDrawPhase()
+    private val ohosDrawPhase =
+        OhosDrawPhase(
+            (platformContext as? ImageDrawObserverProvider)?.createImageDrawObserver(),
+        )
 
     // Holds the recording/replay state machine relocated out of NodeCoordinator.draw.
-    private class OhosDrawPhase : DrawPhase {
+    private class OhosDrawPhase(
+        override val imageDraws: ImageDrawObserver?,
+    ) : DrawPhase {
         var isDrawn: Boolean = false
         var isTopLayerFound: Boolean = false
 
@@ -256,6 +261,7 @@ internal class RootNodeOwner(
         coroutineScope.cancel()
         platformContext.rootForTestListener?.onRootForTestDisposed(rootForTest)
         snapshotObserver.stopObserving()
+        ohosDrawPhase.imageDraws?.dispose()
         graphicsContext.dispose()
         // ProvideCommonCompositionLocals evaluates owner.fontFamilyResolver eagerly even when an
         // outer LocalFontFamilyResolver wins; close that Owner-scoped private FontCache here.
@@ -1100,11 +1106,13 @@ internal class RootNodeOwner(
             }
             dirtyLayers.clear()
 
-            // Draw root node
+            val images = if (ohosDrawPhase.isDrawn) ohosDrawPhase.imageDraws else null
+            images?.beforeReplay()
             owner.root.draw(
                 canvas = canvas,
                 graphicsLayer = null, // the root node will provide the root graphics layer
             )
+            images?.afterReplay()
 
             // updateDisplayList operations performed above (during root.draw and during the explicit
             // layer.updateDisplayList() calls) can result in the same layers being invalidated. These
@@ -1121,6 +1129,10 @@ internal class RootNodeOwner(
             isDrawingContent = false
         }
     }
+}
+
+internal fun interface ImageDrawObserverProvider {
+    fun createImageDrawObserver(): ImageDrawObserver?
 }
 
 private fun IntSize?.toMaxConstraints() =
