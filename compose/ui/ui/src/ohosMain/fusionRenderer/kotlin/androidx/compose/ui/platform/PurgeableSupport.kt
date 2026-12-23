@@ -20,7 +20,9 @@ import androidx.compose.ui.res.OhosPurgeableImageMemory
 import org.jetbrains.skia.impl.SkikoOverlayExports
 import org.jetbrains.skia.pinPurgeableMemory
 import org.jetbrains.skia.unpinPurgeableMemory
+import org.jetbrains.skiko.InternalSkikoApi
 
+@OptIn(InternalSkikoApi::class)
 internal fun installPurgeableSupport() {
     OhosPurgeableImageMemory.backend =
         OhosPurgeableImageBackend(
@@ -32,8 +34,12 @@ internal fun installPurgeableSupport() {
                     null
                 }
             },
-            pin = { it.asSkiaImageOrNull()?.pinPurgeableMemory() ?: true },
-            unpin = { it.asSkiaImageOrNull()?.unpinPurgeableMemory() ?: true },
+            pin = {
+                it.asSkiaImageOrNull()?.let { image -> SkikoOverlayExports.pinPurgeableMemory(image) } ?: true
+            },
+            unpin = {
+                it.asSkiaImageOrNull()?.let { image -> SkikoOverlayExports.unpinPurgeableMemory(image) } ?: true
+            },
             hasExclusiveNativeReference = {
                 it.asSkiaImageOrNull()?.let { image -> !image.isClosed && image.refCount == 1 } ?: false
             },
