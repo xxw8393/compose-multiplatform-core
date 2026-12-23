@@ -17,18 +17,20 @@
 
 package androidx.compose.ui.platform.accessibility
 
+import androidx.compose.runtime.platformLockObject
+import androidx.compose.runtime.synchronized
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.unit.IntRect
+import kotlinx.cinterop.Arena
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.CPointer
 import kotlinx.cinterop.CPointerVar
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.allocArray
-import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.cstr
+import kotlinx.cinterop.LongVar
 import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.ptr
-import kotlinx.cinterop.usePinned
 import kotlinx.cinterop.staticCFunction
 import kotlinx.cinterop.toKString
 import kotlinx.cinterop.value
@@ -93,6 +95,46 @@ import platform.arkui.OH_ArkUI_CreateAccessibilityEventInfo
 import platform.arkui.OH_ArkUI_DestoryAccessibilityElementInfo
 import platform.arkui.OH_ArkUI_DestoryAccessibilityEventInfo
 import platform.arkui.OH_ArkUI_FindAccessibilityActionArgumentByKey
+
+internal var accessibilityActiveQueryArena = Arena()
+
+private val accessibilityQueryDepthLock = platformLockObject()
+private var accessibilityQueryDepth = 0
+
+// Keep the last N query Arenas: only clear the oldest round when the pool overflows, stretching
+// ArkUI's async read window from "next round" to "N rounds later" so back-to-back queries do not
+// reclaim a previous round's pointers while the background still reads them.
+private const val ACCESSIBILITY_QUERY_ARENA_POOL_SIZE = 8
+private val accessibilityQueryArenaPool = ArrayList<Arena>(ACCESSIBILITY_QUERY_ARENA_POOL_SIZE)
+
+private fun resetAccessibilityActiveQueryArenaLocked() {
+    accessibilityQueryArenaPool.add(accessibilityActiveQueryArena)
+    if (accessibilityQueryArenaPool.size > ACCESSIBILITY_QUERY_ARENA_POOL_SIZE) {
+        accessibilityQueryArenaPool.removeAt(0).clear()
+    }
+    accessibilityActiveQueryArena = Arena()
+}
+
+/**
+ * Top-level accessibility native query scope: resets the Arena only when a new top-level query
+ * enters (reclaiming the previous round); nested re-entry does not reset. Do not clear on callback
+ * return: ArkUI reads pointers allocated this round asynchronously after [withMainThread] returns.
+ */
+internal inline fun <T> withAccessibilityQueryArena(block: () -> T): T {
+    synchronized(accessibilityQueryDepthLock) {
+        if (accessibilityQueryDepth++ == 0) {
+            resetAccessibilityActiveQueryArenaLocked()
+        }
+    }
+    try {
+        return block()
+    } finally {
+        synchronized(accessibilityQueryDepthLock) {
+            accessibilityQueryDepth--
+        }
+    }
+}
+
 
 typealias OHNativeXComponent = CPointer<cnames.structs.OH_NativeXComponent>?
 typealias ArkUIAccessibilityProvider = CPointer<cnames.structs.ArkUI_AccessibilityProvider>?
@@ -386,10 +428,12 @@ fun ArkUIAccessibilityElementInfo.setChildNodeIds(childCount: Int, ids: LongArra
         )
         return false
     }
-    return ids.usePinned { pinned ->
-        invokeElementInfoSet(this, "OH_ArkUI_AccessibilityElementInfoSetChildNodeIds") { el ->
-            OH_ArkUI_AccessibilityElementInfoSetChildNodeIds(el, childCount, pinned.addressOf(0))
-        }
+    val arena = accessibilityActiveQueryArena
+    val childNodeIds = arena.allocArray<LongVar>(childCount) { index ->
+        value = ids[index]
+    }
+    return invokeElementInfoSet(this, "OH_ArkUI_AccessibilityElementInfoSetChildNodeIds") { el ->
+        OH_ArkUI_AccessibilityElementInfoSetChildNodeIds(el, childCount, childNodeIds)
     }
 }
 
@@ -423,17 +467,17 @@ fun ArkUIAccessibilityElementInfo.setFocusable(focusable: Boolean): Boolean =
         OH_ArkUI_AccessibilityElementInfoSetFocusable(el, focusable)
     }
 
-fun ArkUIAccessibilityElementInfo.setGridInfo(rowCount: Int, columnCount: Int, selectionMode: Int): Boolean =
-    memScoped {
-        val gridInfo = alloc<ArkUI_AccessibleGridInfo> {
-            this.rowCount = rowCount
-            this.columnCount = columnCount
-            this.selectionMode = selectionMode
-        }
-        invokeElementInfoSet(this@setGridInfo, "OH_ArkUI_AccessibilityElementInfoSetGridInfo") { el ->
-            OH_ArkUI_AccessibilityElementInfoSetGridInfo(el, gridInfo.ptr)
-        }
+fun ArkUIAccessibilityElementInfo.setGridInfo(rowCount: Int, columnCount: Int, selectionMode: Int): Boolean {
+    val arena = accessibilityActiveQueryArena
+    val gridInfo = arena.alloc<ArkUI_AccessibleGridInfo> {
+        this.rowCount = rowCount
+        this.columnCount = columnCount
+        this.selectionMode = selectionMode
     }
+    return invokeElementInfoSet(this@setGridInfo, "OH_ArkUI_AccessibilityElementInfoSetGridInfo") { el ->
+        OH_ArkUI_AccessibilityElementInfoSetGridInfo(el, gridInfo.ptr)
+    }
+}
 
 fun ArkUIAccessibilityElementInfo.setGridItemInfo(
     heading: Boolean,
@@ -442,20 +486,20 @@ fun ArkUIAccessibilityElementInfo.setGridItemInfo(
     rowIndex: Int,
     columnSpan: Int,
     rowSpan: Int,
-): Boolean =
-    memScoped {
-        val gridItemInfo = alloc<ArkUI_AccessibleGridItemInfo> {
-            this.columnIndex = columnIndex
-            this.columnSpan = columnSpan
-            this.heading = heading
-            this.rowIndex = rowIndex
-            this.rowSpan = rowSpan
-            this.selected = selected
-        }
-        invokeElementInfoSet(this@setGridItemInfo, "OH_ArkUI_AccessibilityElementInfoSetGridItemInfo") { el ->
-            OH_ArkUI_AccessibilityElementInfoSetGridItemInfo(el, gridItemInfo.ptr)
-        }
+): Boolean {
+    val arena = accessibilityActiveQueryArena
+    val gridItemInfo = arena.alloc<ArkUI_AccessibleGridItemInfo> {
+        this.columnIndex = columnIndex
+        this.columnSpan = columnSpan
+        this.heading = heading
+        this.rowIndex = rowIndex
+        this.rowSpan = rowSpan
+        this.selected = selected
     }
+    return invokeElementInfoSet(this@setGridItemInfo, "OH_ArkUI_AccessibilityElementInfoSetGridItemInfo") { el ->
+        OH_ArkUI_AccessibilityElementInfoSetGridItemInfo(el, gridItemInfo.ptr)
+    }
+}
 
 fun ArkUIAccessibilityElementInfo.setHintText(hint: String?): Boolean =
     if (hint == null) {
@@ -501,17 +545,16 @@ fun ArkUIAccessibilityElementInfo.setOperationActions(
     if (actions.isEmpty()) {
         return true
     }
-    return memScoped {
-        val descPtrs = actions.map { (_, desc) ->
-            desc.orEmpty().cstr.getPointer(this@memScoped)
-        }
-        val operationActions = allocArray<ArkUI_AccessibleAction>(actions.size) { index ->
-            actionType = actions[index].first
-            description = descPtrs[index]
-        }
-        invokeElementInfoSet(this@setOperationActions, "OH_ArkUI_AccessibilityElementInfoSetOperationActions") { el ->
-            OH_ArkUI_AccessibilityElementInfoSetOperationActions(el, actions.size, operationActions)
-        }
+    val arena = accessibilityActiveQueryArena
+    val descPtrs = actions.map { (_, desc) ->
+        desc.orEmpty().cstr.getPointer(arena)
+    }
+    val operationActions = arena.allocArray<ArkUI_AccessibleAction>(actions.size) { index ->
+        actionType = actions[index].first
+        description = descPtrs[index]
+    }
+    return invokeElementInfoSet(this@setOperationActions, "OH_ArkUI_AccessibilityElementInfoSetOperationActions") { el ->
+        OH_ArkUI_AccessibilityElementInfoSetOperationActions(el, actions.size, operationActions)
     }
 }
 
@@ -520,17 +563,17 @@ fun ArkUIAccessibilityElementInfo.setParentId(id: Int): Boolean =
         OH_ArkUI_AccessibilityElementInfoSetParentId(el, id)
     }
 
-fun ArkUIAccessibilityElementInfo.setRangeInfo(min: Double, max: Double, current: Double): Boolean =
-    memScoped {
-        val rangeInfo = alloc<ArkUI_AccessibleRangeInfo> {
-            this.current = current
-            this.min = min
-            this.max = max
-        }
-        invokeElementInfoSet(this@setRangeInfo, "OH_ArkUI_AccessibilityElementInfoSetRangeInfo") { el ->
-            OH_ArkUI_AccessibilityElementInfoSetRangeInfo(el, rangeInfo.ptr)
-        }
+fun ArkUIAccessibilityElementInfo.setRangeInfo(min: Double, max: Double, current: Double): Boolean {
+    val arena = accessibilityActiveQueryArena
+    val rangeInfo = arena.alloc<ArkUI_AccessibleRangeInfo> {
+        this.current = current
+        this.min = min
+        this.max = max
     }
+    return invokeElementInfoSet(this@setRangeInfo, "OH_ArkUI_AccessibilityElementInfoSetRangeInfo") { el ->
+        OH_ArkUI_AccessibilityElementInfoSetRangeInfo(el, rangeInfo.ptr)
+    }
+}
 
 fun ArkUIAccessibilityElementInfo.setSelected(selected: Boolean): Boolean =
     invokeElementInfoSet(this, "OH_ArkUI_AccessibilityElementInfoSetSelected") { el ->
@@ -557,18 +600,18 @@ fun ArkUIAccessibilityElementInfo.setStartItemIndex(index: Int): Boolean =
         OH_ArkUI_AccessibilityElementInfoSetStartItemIndex(el, index)
     }
 
-fun ArkUIAccessibilityElementInfo.setScreenRect(rect: IntRect): Boolean =
-    memScoped {
-        val cRect = alloc<ArkUI_AccessibleRect> {
-            leftTopX = rect.left
-            leftTopY = rect.top
-            rightBottomX = rect.right
-            rightBottomY = rect.bottom
-        }
-        invokeElementInfoSet(this@setScreenRect, "OH_ArkUI_AccessibilityElementInfoSetScreenRect") { el ->
-            OH_ArkUI_AccessibilityElementInfoSetScreenRect(el, cRect.ptr)
-        }
+fun ArkUIAccessibilityElementInfo.setScreenRect(rect: IntRect): Boolean {
+    val arena = accessibilityActiveQueryArena
+    val cRect = arena.alloc<ArkUI_AccessibleRect> {
+        leftTopX = rect.left
+        leftTopY = rect.top
+        rightBottomX = rect.right
+        rightBottomY = rect.bottom
     }
+    return invokeElementInfoSet(this@setScreenRect, "OH_ArkUI_AccessibilityElementInfoSetScreenRect") { el ->
+        OH_ArkUI_AccessibilityElementInfoSetScreenRect(el, cRect.ptr)
+    }
+}
 
 fun ArkUIAccessibilityElementInfo.setVisible(visible: Boolean): Boolean =
     invokeElementInfoSet(this, "OH_ArkUI_AccessibilityElementInfoSetVisible") { el ->

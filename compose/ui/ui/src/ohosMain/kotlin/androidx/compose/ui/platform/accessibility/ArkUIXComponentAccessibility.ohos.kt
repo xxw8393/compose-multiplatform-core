@@ -1088,9 +1088,11 @@ internal class SemanticsOwnerListenerImpl(
 
         private fun <T> withMainThread(block: () -> T): T {
             return if (Dispatchers.Main.immediate.isDispatchNeeded(EmptyCoroutineContext)) {
-                runBlocking(Dispatchers.Main) { block() }
+                runBlocking(Dispatchers.Main) {
+                    withAccessibilityQueryArena { block() }
+                }
             } else {
-                block()
+                withAccessibilityQueryArena { block() }
             }
         }
     }
