@@ -84,13 +84,24 @@ private class SaveableStateHolderImpl(
                 LocalSavedStateRegistryOwner provides registry,
                 content = content,
             )
-            DisposableEffect(Unit) {
-                require(key !in registries) { "Key $key was used multiple times " }
-                savedStates -= key
-                registries[key] = registry
-                onDispose {
-                    if (registries.remove(key) === registry) {
-                        registry.saveTo(savedStates, key)
+            remember(key, registry) {
+                object : androidx.compose.runtime.RememberObserver {
+                    override fun onRemembered() {
+                        require(key !in registries) { "Key $key was used multiple times " }
+                        savedStates -= key
+                        registries[key] = registry
+                    }
+
+                    override fun onForgotten() {
+                        if (registries.remove(key) === registry) {
+                            registry.saveTo(savedStates, key)
+                        }
+                    }
+
+                    override fun onAbandoned() {
+                        if (registries.remove(key) === registry) {
+                            registry.saveTo(savedStates, key)
+                        }
                     }
                 }
             }

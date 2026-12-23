@@ -967,6 +967,11 @@ internal class LayoutNodeSubcompositionsState(
                     nodeState.slotId === ReusedSlotId ||
                         slotReusePolicy.areCompatible(slotId, nodeState.slotId)
                 ) {
+                    // Dispose the previous composition synchronously before rewriting slotId so
+                    // the old key's SaveableStateProvider registration is released; otherwise the
+                    // stale registration left while resume is suspended in chunks collides with the
+                    // new composition re-registering under the same key and triggers a require crash.
+                    nodeState.composition?.dispose()
                     nodeState.slotId = slotId
                     chosenIndex = index
                     break
