@@ -25,10 +25,13 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.kLog
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.node.ImageDrawObserver
+import androidx.compose.ui.node.ImageDrawObserverProvider
 import androidx.compose.ui.platform.textinput.EnterKeyType
 import androidx.compose.ui.platform.textinput.InputConnection
 import androidx.compose.ui.platform.textinput.InputMethodManager
@@ -69,7 +72,10 @@ internal class PlatformContextImpl(
     private val offscreenLayerSnapshotCacheEnabled: Boolean = false,
     override val prefetchScheduler: PlatformPrefetchScheduler,
     private val sendImeKeyEvent: (KeyEvent) -> Unit,
-) : PlatformContext by PlatformContext.Empty() {
+    private val imageController: InternalArkUIViewController,
+) : PlatformContext by PlatformContext.Empty(),
+    ImageDrawObserverProvider {
+    override fun createImageDrawObserver(): ImageDrawObserver? = imageDrawObserverFactory?.invoke(imageController)
 
     override val windowInfo: WindowInfo
         get() = windowContext.windowInfo
@@ -210,6 +216,8 @@ internal class PlatformContextImpl(
     }
 
     companion object {
+        var imageDrawObserverFactory: ((InternalArkUIViewController) -> ImageDrawObserver)? = null
+
         // android.view.ViewConfiguration#MAXIMUM_FLING_VELOCITY = 8000dp.
         // Refer to iOS flying experience, low initial speed, low friction fling
         private val MAXIMUM_FLING_VELOCITY = 5000.dp

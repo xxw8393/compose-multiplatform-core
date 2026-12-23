@@ -35,7 +35,6 @@ import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.LocalCmpAnimationMode
 import androidx.compose.ui.LocalLinearMotionBackend
 import androidx.compose.ui.LocalMotionClock
-import androidx.compose.ui.arkui.BasicArkUIViewController
 import androidx.compose.ui.arkui.InternalArkUIViewController
 import androidx.compose.ui.arkui.TouchEvent
 import androidx.compose.ui.geometry.Offset
@@ -222,6 +221,7 @@ internal class ComposeSceneMediator(
             offscreenLayerSnapshotCacheEnabled = configuration.offscreenCacheEnabled,
             prefetchScheduler = prefetchSchedulerOwner,
             sendImeKeyEvent = { scene.sendKeyEvent(it) },
+            imageController = controller,
         )
     }
 

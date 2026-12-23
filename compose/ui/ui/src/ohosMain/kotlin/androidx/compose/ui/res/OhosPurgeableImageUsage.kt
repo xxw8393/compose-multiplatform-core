@@ -14,57 +14,57 @@
  */
 package androidx.compose.ui.res
 
-/** Image-use state. The owning cache serializes every call, including the native transitions. */
+import androidx.compose.runtime.platformLockObject
+import androidx.compose.runtime.synchronized
+
+// Serialize display changes and external reads without allocating a native lock per image.
+private val pixelAccessLock = platformLockObject()
+
+/** Drawing roots share the native protection of one decoded image. */
 internal class OhosPurgeableImageUsage(
     private val pin: () -> Boolean,
     private val unpin: () -> Boolean,
     private val hasExclusiveNativeReference: () -> Boolean,
 ) {
-    var cacheReferences = 0
-        private set
-
-    var activeUses = 0
+    var displayRootCount = 0
         private set
 
     var pinned = true
         private set
 
-    private var unmanaged = false
+    private var hasExternalUse = false
 
-    fun retainCache() {
-        cacheReferences++
-    }
-
-    fun releaseCache() {
-        check(cacheReferences > 0)
-        cacheReferences--
-    }
-
-    fun acquire(): Boolean {
-        if (!ensurePinned()) return false
-        activeUses++
-        return true
-    }
-
-    fun release() {
-        check(activeUses > 0)
-        activeUses--
+    init {
+        // A prefetched image may never be drawn. Release the initial pin before publication.
         unpinIfUnused()
     }
 
-    fun borrowUnmanaged(): Boolean {
-        unmanaged = true
-        return ensurePinned()
+    fun acquireDisplay(): Boolean =
+        synchronized(pixelAccessLock) {
+            if (!ensurePinned()) return@synchronized false
+            displayRootCount++
+            true
+        }
+
+    fun releaseDisplay(allowReclaim: Boolean) {
+        synchronized(pixelAccessLock) {
+            check(displayRootCount > 0)
+            displayRootCount--
+            if (allowReclaim) unpinIfUnused()
+        }
     }
 
-    fun unpinIfUnused(): Boolean {
-        if (!pinned) return true
-        val hasActiveUse = activeUses != 0 || unmanaged
-        val cacheIsSoleOwner = cacheReferences > 0 && !hasActiveUse
-        val canReclaim = cacheIsSoleOwner && hasExclusiveNativeReference()
-        val released = canReclaim && unpin()
-        if (released) pinned = false
-        return released
+    fun beforeExternalUse(): Boolean =
+        synchronized(pixelAccessLock) {
+            // A shader or pixel view can outlive the last displayed frame.
+            if (!ensurePinned()) return@synchronized false
+            hasExternalUse = true
+            true
+        }
+
+    private fun unpinIfUnused() {
+        if (!pinned || displayRootCount != 0 || hasExternalUse) return
+        if (hasExclusiveNativeReference() && unpin()) pinned = false
     }
 
     private fun ensurePinned(): Boolean {

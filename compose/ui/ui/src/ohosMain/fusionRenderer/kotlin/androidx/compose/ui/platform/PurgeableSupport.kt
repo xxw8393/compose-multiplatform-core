@@ -14,34 +14,31 @@
  */
 package androidx.compose.ui.platform
 
-import androidx.compose.ui.graphics.asSkiaImageOrNull
-import androidx.compose.ui.res.OhosPurgeableImageBackend
-import androidx.compose.ui.res.OhosPurgeableImageMemory
+import androidx.compose.ui.res.OhosPurgeableImageUsage
+import org.jetbrains.skia.Image
 import org.jetbrains.skia.impl.SkikoOverlayExports
 import org.jetbrains.skia.pinPurgeableMemory
 import org.jetbrains.skia.unpinPurgeableMemory
 import org.jetbrains.skiko.InternalSkikoApi
 
 @OptIn(InternalSkikoApi::class)
-internal fun installPurgeableSupport() {
-    OhosPurgeableImageMemory.backend =
-        OhosPurgeableImageBackend(
-            identity = {
-                val image = it.asSkiaImageOrNull()
-                if (isFusionRenderer() && image != null && !image.isClosed) {
-                    SkikoOverlayExports.ptrOf(image)
-                } else {
-                    null
-                }
-            },
-            pin = {
-                it.asSkiaImageOrNull()?.let { image -> SkikoOverlayExports.pinPurgeableMemory(image) } ?: true
-            },
-            unpin = {
-                it.asSkiaImageOrNull()?.let { image -> SkikoOverlayExports.unpinPurgeableMemory(image) } ?: true
-            },
-            hasExclusiveNativeReference = {
-                it.asSkiaImageOrNull()?.let { image -> !image.isClosed && image.refCount == 1 } ?: false
-            },
+private class FusionPixels(
+    image: Image,
+) : SkikoOverlayExports.PixelAccess {
+    val usage =
+        OhosPurgeableImageUsage(
+            pin = { SkikoOverlayExports.pinPurgeableMemory(image) },
+            unpin = { SkikoOverlayExports.unpinPurgeableMemory(image) },
+            hasExclusiveNativeReference = { !image.isClosed && image.refCount == 1 },
         )
+
+    override fun beforeExternalUse(): Boolean = usage.beforeExternalUse()
+}
+
+internal val Image.displayUsage: OhosPurgeableImageUsage?
+    get() = (SkikoOverlayExports.pixelAccess(this) as? FusionPixels)?.usage
+
+internal fun installPurgeableSupport() {
+    SkikoOverlayExports.createPixelAccess = ::FusionPixels
+    PlatformContextImpl.imageDrawObserverFactory = ::PurgeableImageDraws
 }

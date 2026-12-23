@@ -19,116 +19,182 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
-class OhosPurgeableImageUsageTest {
-    private class NativePixels {
-        val calls = mutableListOf<String>()
-        var pinSucceeds = true
-        var unpinSucceeds = true
-        var exclusive = true
-        val usage =
-            OhosPurgeableImageUsage(
-                pin = {
-                    calls.add("pin")
-                    pinSucceeds
-                },
-                unpin = {
-                    calls.add("unpin")
-                    unpinSucceeds
-                },
-                hasExclusiveNativeReference = { exclusive },
-            )
-    }
+private class NativePixels(
+    var exclusive: Boolean = true,
+    var unpinSucceeds: Boolean = true,
+) {
+    val calls = mutableListOf<String>()
+    var pinSucceeds = true
+    val usage =
+        OhosPurgeableImageUsage(
+            pin = {
+                calls.add("pin")
+                pinSucceeds
+            },
+            unpin = {
+                calls.add("unpin")
+                unpinSucceeds
+            },
+            hasExclusiveNativeReference = { exclusive },
+        )
+}
 
+class OhosPurgeableDisplayTest {
     @Test
-    fun sharedUsersKeepPixelsPinnedUntilTheLastRelease() {
+    fun onlyTheLastHiddenRootUnpinsAndOnlyTheFirstReturningRootPins() {
+        val first = OhosImageDisplaySet()
+        val second = OhosImageDisplaySet()
         val pixels = NativePixels()
-        pixels.usage.retainCache()
-        assertTrue(pixels.usage.acquire())
-        assertTrue(pixels.usage.acquire())
-        pixels.usage.release()
-        assertTrue(pixels.calls.isEmpty())
-        pixels.usage.release()
-        assertEquals(listOf("unpin"), pixels.calls)
-        assertEquals(1, pixels.usage.cacheReferences)
-    }
-
-    @Test
-    fun idleCachedImageIsPinnedBeforeAcquireReturns() {
-        val pixels = NativePixels()
-        pixels.usage.retainCache()
-        assertTrue(pixels.usage.unpinIfUnused())
-        assertTrue(pixels.usage.acquire())
-        assertTrue(pixels.usage.pinned)
+        assertTrue(first.protect(pixels.usage))
+        assertTrue(first.protect(pixels.usage))
+        assertTrue(second.protect(pixels.usage))
+        assertEquals(2, pixels.usage.displayRootCount)
+        first.releaseUnused(emptySet())
+        first.releaseUnused(emptySet())
         assertEquals(listOf("unpin", "pin"), pixels.calls)
+        second.releaseUnused(emptySet())
+        assertEquals(listOf("unpin", "pin", "unpin"), pixels.calls)
+        assertTrue(first.protect(pixels.usage))
+        assertTrue(second.protect(pixels.usage))
+        assertEquals(listOf("unpin", "pin", "unpin", "pin"), pixels.calls)
+        assertEquals(2, pixels.usage.displayRootCount)
+        first.dispose()
+        second.dispose()
+        assertEquals(0, pixels.usage.displayRootCount)
     }
 
     @Test
-    fun failedPinDoesNotHandOutAUse() {
+    fun returningWithDifferentContentLeavesTheOldImageUnpinned() {
+        val page = OhosImageDisplaySet()
+        val old = NativePixels()
+        val current = NativePixels()
+        assertTrue(page.protect(old.usage))
+        page.releaseUnused(emptySet())
+        assertTrue(page.protect(current.usage))
+        page.releaseUnused(setOf(current.usage))
+        assertFalse(old.usage.pinned)
+        assertEquals(listOf("unpin", "pin", "unpin"), old.calls)
+        assertEquals(1, current.usage.displayRootCount)
+        page.dispose()
+    }
+
+    @Test
+    fun onlyImagesNeededForReplayStayProtected() {
+        val page = OhosImageDisplaySet()
+        val item = NativePixels()
+        val other = NativePixels()
+        page.protect(item.usage)
+        page.protect(other.usage)
+        page.releaseUnused(setOf(item.usage))
+        assertEquals(listOf("unpin", "pin"), item.calls)
+        assertEquals(1, item.usage.displayRootCount)
+        assertFalse(other.usage.pinned)
+        assertFalse(page.holds(other.usage))
+        page.dispose()
+        assertEquals(listOf("unpin", "pin", "unpin"), item.calls)
+    }
+
+    @Test
+    fun failedPinDoesNotRegisterDisplayAndCanRetry() {
+        val page = OhosImageDisplaySet()
         val pixels = NativePixels()
-        pixels.usage.retainCache()
-        pixels.usage.unpinIfUnused()
         pixels.pinSucceeds = false
-        assertFalse(pixels.usage.acquire())
-        assertEquals(0, pixels.usage.activeUses)
+        assertFalse(page.protect(pixels.usage))
+        assertFalse(page.holds(pixels.usage))
+        assertEquals(0, pixels.usage.displayRootCount)
         assertFalse(pixels.usage.pinned)
         pixels.pinSucceeds = true
-        assertTrue(pixels.usage.acquire())
+        assertTrue(page.protect(pixels.usage))
+        assertEquals(listOf("unpin", "pin", "pin"), pixels.calls)
+        page.dispose()
     }
 
     @Test
-    fun failedUnpinKeepsTheSuccessfulPinnedState() {
+    fun disposingAHiddenOwnerDoesNotReleaseAnotherOwnersUse() {
+        val hidden = OhosImageDisplaySet()
+        val visible = OhosImageDisplaySet()
         val pixels = NativePixels()
-        pixels.usage.retainCache()
-        pixels.unpinSucceeds = false
-        assertFalse(pixels.usage.unpinIfUnused())
-        assertTrue(pixels.usage.pinned)
-        pixels.unpinSucceeds = true
-        assertTrue(pixels.usage.unpinIfUnused())
-    }
-
-    @Test
-    fun nativeShaderOrPictureReferencePreventsIdleUnpin() {
-        val pixels = NativePixels()
-        pixels.usage.retainCache()
-        pixels.usage.acquire()
-        pixels.exclusive = false
-        pixels.usage.release()
-        assertTrue(pixels.calls.isEmpty())
-        assertTrue(pixels.usage.pinned)
-    }
-
-    @Test
-    fun rawBorrowPermanentlyKeepsThisEntryPinned() {
-        val pixels = NativePixels()
-        pixels.usage.retainCache()
-        pixels.usage.unpinIfUnused()
-        assertTrue(pixels.usage.borrowUnmanaged())
-        pixels.usage.acquire()
-        pixels.usage.release()
+        hidden.protect(pixels.usage)
+        visible.protect(pixels.usage)
+        hidden.releaseUnused(emptySet())
+        hidden.dispose()
         assertEquals(listOf("unpin", "pin"), pixels.calls)
-        assertTrue(pixels.usage.pinned)
+        visible.releaseUnused(emptySet())
+        assertEquals(listOf("unpin", "pin", "unpin"), pixels.calls)
     }
 
     @Test
-    fun removingCacheEntryDoesNotUnpinAnActiveUse() {
+    fun closingInactivePageDoesNotUnpinOrDoublePinOnReturn() {
         val pixels = NativePixels()
-        pixels.usage.retainCache()
-        pixels.usage.acquire()
-        pixels.usage.releaseCache()
-        pixels.usage.release()
-        assertTrue(pixels.calls.isEmpty())
-        assertEquals(0, pixels.usage.activeUses)
+        val first = OhosImageDisplaySet()
+        val second = OhosImageDisplaySet()
+        assertTrue(first.protect(pixels.usage))
+        first.dispose(allowReclaim = false)
+        assertEquals(0, pixels.usage.displayRootCount)
+        assertTrue(second.protect(pixels.usage))
+        assertEquals(listOf("unpin", "pin"), pixels.calls)
+        second.dispose()
+        assertEquals(listOf("unpin", "pin", "unpin"), pixels.calls)
     }
+}
 
+class OhosPurgeableImageUsageTest {
     @Test
-    fun multipleCacheKeysShareOneProtectionState() {
+    fun decodedPixelsCanBeReclaimedEvenIfNeverDrawn() {
         val pixels = NativePixels()
-        repeat(2) { pixels.usage.retainCache() }
-        pixels.usage.acquire()
-        pixels.usage.releaseCache()
-        pixels.usage.release()
         assertEquals(listOf("unpin"), pixels.calls)
-        assertTrue(pixels.usage.acquire())
-        assertEquals(listOf("unpin", "pin"), pixels.calls)
+        assertFalse(pixels.usage.pinned)
+        assertEquals(0, pixels.usage.displayRootCount)
+    }
+
+    @Test
+    fun failedInitialUnpinKeepsProtectionAndRetriesAfterDisplay() {
+        val pixels = NativePixels(unpinSucceeds = false)
+        assertTrue(pixels.usage.pinned)
+        assertTrue(pixels.usage.acquireDisplay())
+        assertEquals(listOf("unpin"), pixels.calls)
+        pixels.unpinSucceeds = true
+        pixels.usage.releaseDisplay(allowReclaim = true)
+        assertFalse(pixels.usage.pinned)
+        assertEquals(listOf("unpin", "unpin"), pixels.calls)
+    }
+
+    @Test
+    fun anotherNativeReferencePreventsUnpinAtDecodeAndAfterDisplay() {
+        val pixels = NativePixels(exclusive = false)
+        assertTrue(pixels.usage.acquireDisplay())
+        pixels.usage.releaseDisplay(allowReclaim = true)
+        assertTrue(pixels.calls.isEmpty())
+        assertTrue(pixels.usage.pinned)
+        pixels.exclusive = true
+        assertTrue(pixels.usage.acquireDisplay())
+        pixels.usage.releaseDisplay(allowReclaim = true)
+        assertEquals(listOf("unpin"), pixels.calls)
+    }
+
+    @Test
+    fun externalPixelUseAfterHideRestoresAndKeepsProtection() {
+        val pixels = NativePixels()
+        val usage = pixels.usage
+        assertTrue(usage.acquireDisplay())
+        usage.releaseDisplay(allowReclaim = true)
+        assertTrue(usage.beforeExternalUse())
+        assertTrue(usage.acquireDisplay())
+        usage.releaseDisplay(allowReclaim = true)
+        assertEquals(0, usage.displayRootCount)
+        assertTrue(usage.pinned)
+        assertEquals(listOf("unpin", "pin", "unpin", "pin"), pixels.calls)
+    }
+
+    @Test
+    fun failedExternalPinDoesNotPreventLaterReclamation() {
+        val pixels = NativePixels()
+        pixels.pinSucceeds = false
+        assertFalse(pixels.usage.beforeExternalUse())
+        pixels.pinSucceeds = true
+        assertTrue(pixels.usage.acquireDisplay())
+        pixels.usage.releaseDisplay(allowReclaim = true)
+        assertFalse(pixels.usage.pinned)
+        assertEquals(listOf("unpin", "pin", "pin", "unpin"), pixels.calls)
     }
 }

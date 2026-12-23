@@ -310,6 +310,12 @@ export struct FusionRendererCompose {
           // SkiaRenderCompose has always clipped its surface (clipShape on the interop container);
           // this is the fusion counterpart.
           .clip(true)
+          // Page activation can lag behind a clipped surface entering its viewport.
+          // Report the two edges without taking over the application's lifecycle.
+          .onVisibleAreaChange([0.0, 1.0], (visible: boolean, ratio: number) => {
+            const state = ratio <= 0 && !visible ? 'outside' : (ratio >= 1 && visible ? 'full' : 'partial');
+            this.host.msgService.messenger?.send('compose.ui:ImageSurface.visibility', state);
+          })
           .onAreaChange((oldValue: Area, newValue: Area) => {
             const widthVp = newValue.width as number;
             const heightVp = newValue.height as number;
