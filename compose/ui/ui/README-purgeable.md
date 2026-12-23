@@ -1,28 +1,49 @@
-# OHOS 图片像素回收
+# OHOS purgeable image memory
 
-应用正常使用 `Image`、`painterResource` 或 `Canvas.drawImage` 即可。Fusion 后端自动跟踪
-用 Skiko 解码、由原生 `Image` 直接绘制的图片。系统是否支持回收、何时回收由 OHRender 和系统决定。
+Applications can use `Image`, `painterResource` and `Canvas.drawImage` as usual.
+The Fusion renderer tracks direct draws of native `Image` objects decoded by Skiko.
+Unpinning lets the system reclaim the pixels while the image object stays alive.
+OHRender and the operating system determine whether and when reclamation occurs.
 
-## 从解码到再次显示
+## From decoding to replay
 
-1. 解码完成时，原生图片的像素已经受保护。Core 创建 `OhosPurgeableImageUsage` 时就尝试
-   `unpin`，让系统有机会回收预加载后一直没有显示的图片。此时图片对象仍然存在。
-2. 第一次绘制前，Core 对已解除保护的图片调用 `pin`。如果失败，就跳过这次图片绘制，后续绘制可以重试。
-3. Core 记录图层实际绘制的图片、目标区域和顺序。重放图层前，Core 判断哪些图片仍会显示。
-   移出可见区域、父图层完全透明、切换页签或被不透明矩形完全遮挡，都可能让图片不再显示。
-   列表条目进入复用池后，其中的图片不再因为这个条目而计入显示。
-4. 对仍要重放的图层，Core 先移除隐藏图片的绘制指令。重放后，最后一个显示这张图的绘制根节点
-   解除对它的使用，Core 检查原生引用后尝试 `unpin`。再次显示时先恢复保护，再恢复绘制指令。
+1. Decoded images start pinned. When Core creates an `OhosPurgeableImageUsage`, it
+   tries to unpin the pixels so that even a prefetched image that never appears
+   on screen can release its memory.
+2. Before drawing an unpinned image, Core tries to pin its pixels. If pinning
+   fails, Core skips that draw and can retry on a later frame.
+3. Core records each layer's image draws, bounds and drawing order. Before replay,
+   it checks which images the drawing root still needs. An image can disappear
+   when it moves out of view, a parent becomes transparent, the user switches
+   tabs or opaque rectangles cover the entire image. An item in the list's
+   reuse pool no longer contributes a visible draw.
+4. Core updates retained layers to remove draws of hidden images before replay.
+   After replay, the root releases images it no longer needs. When an image
+   becomes visible again, Core pins its pixels before restoring the draw.
 
-## 什么时候继续保护像素
+## When pixels stay pinned
 
-- `displayRootCount` 只统计正在使用图片的绘制根节点。同一根节点多次绘制同一张图只计一次。
-  两个窗口共用一张图时，只隐藏一个窗口不会解除保护。
-- 应用进入后台、图片被部分遮挡，或复杂裁剪和变换使可见性难以判断时，Core 会保留保护。
-- 其他原生对象仍引用图片时，Core 不调用 `unpin`。着色器、滤镜、像素视图等外部使用可能
-  超过一帧，框架无法确定最后一次使用时间。成功向外部提供像素后，Core 会持续保护这张图。
+- `displayRootCount` counts drawing roots holding the image. Drawing it several
+  times in one root counts once. If two windows share an image, hiding one
+  leaves the other root's pin in place.
+- Core keeps pixels pinned when the app moves to the background, an image is
+  partly covered or a complex clip or transform makes visibility uncertain.
+- Core can unpin pixels only when the last root has released the image, Core
+  holds the only native reference and there has been no external pixel access.
+  A shader, filter or pixel view may outlive a frame. Once external access
+  succeeds, Core keeps the pixels pinned for the rest of the image's lifetime.
 
-## 验证
+## Compatibility
 
-构建时使用配套的 Skiko 基础库和 Fusion 扩展。真机验证应覆盖预加载后不显示、切换页签、列表复用、
-进入后台、部分和完全遮挡、多个窗口共用图片、内存压力下的回收及再次显示。
+The drawing root now manages pixel protection. This removes
+`OhosImageCache.putManaged`, `OhosImageCache.acquire` and `OhosCachedImageLease`.
+Callers that used leases must migrate and recompile. Use `OhosImageCache.put`
+and `OhosImageCache.get` for caching, draw the bitmap directly and remove the
+lease's `close()` call. Existing callers of the standard drawing APIs need no changes.
+
+## Validation
+
+Build Core with matching Skiko API and Fusion renderer artifacts. On a device,
+check prefetch without display, tab switches, list reuse, backgrounding,
+partial and full occlusion, and images shared across windows. Under memory
+pressure, verify that a reclaimed image draws correctly when it returns to view.
