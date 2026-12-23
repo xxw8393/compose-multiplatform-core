@@ -15,10 +15,34 @@
 package androidx.compose.ui.res
 
 import androidx.compose.ui.node.LayoutNode
+import androidx.compose.ui.platform.PurgeableStartupPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+class PurgeableStartupPolicyTest {
+    @Test
+    fun enabledByDefaultAndInstalledOnceAcrossControllers() {
+        val policy = PurgeableStartupPolicy()
+        var installs = 0
+        policy.installOnce { installs++ }
+        policy.enabled = false
+        policy.installOnce { installs++ }
+        assertTrue(policy.enabled)
+        assertEquals(1, installs)
+    }
+
+    @Test
+    fun disabledAtStartupSkipsInstallationForEveryController() {
+        val policy = PurgeableStartupPolicy()
+        policy.enabled = false
+        policy.installOnce { error("Purgeable was disabled before startup") }
+        policy.enabled = true
+        policy.installOnce { error("A later controller must keep the startup policy") }
+        assertFalse(policy.enabled)
+    }
+}
 
 private class NativePixels(
     var exclusive: Boolean = true,

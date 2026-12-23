@@ -33,10 +33,31 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import org.jetbrains.skia.drainOhosSurfaceBufferReleases
 
+internal class PurgeableStartupPolicy {
+    private val lock = platformLockObject()
+    private var initialized = false
+
+    @Volatile
+    var enabled: Boolean = true
+        set(value) {
+            synchronized(lock) {
+                if (!initialized) field = value
+            }
+        }
+
+    fun installOnce(install: () -> Unit) {
+        synchronized(lock) {
+            if (initialized) return
+            if (enabled) install()
+            initialized = true
+        }
+    }
+}
+
 /**
  * Framework-owned Compose memory reclamation for OHOS (images, text layout, Skia GPU).
  *
- * All reclaim is gated by [autoMemoryReclaimEnabled] (default **true**). Product-level sub-gates:
+ * Framework reclaim is gated by [autoMemoryReclaimEnabled] (default **true**). Product-level sub-gates:
  * - [proactiveReclaimEnabled]: route leave, Nav transition invalidate, page hide trim
  * - [systemLowMemoryReclaimEnabled]: [ComposeMemoryReclaim] with [MemoryReclaimSource.System] (host
  *   onMemoryLevel / [LowMemoryMonitor.notifyLowMemoryFromHost]); Manual/Framework bypass this gate
@@ -71,6 +92,15 @@ object OhosImageMemoryPolicy {
             scheduleDmaDrainAfterImageClose(controllerId)
         }
     }
+
+    internal val purgeablePolicy = PurgeableStartupPolicy()
+
+    /**
+     * Allow Fusion to decode eligible images with system-reclaimable pixels. Defaults to true.
+     * Set before the first Compose controller is created. The first Fusion activation fixes the
+     * value for the process. Later writes are ignored. Independent of [autoMemoryReclaimEnabled].
+     */
+    var purgeableEnabled: Boolean by purgeablePolicy::enabled
 
     /** Master gate: framework auto memory reclaim is enabled by default. */
     var autoMemoryReclaimEnabled: Boolean = true
