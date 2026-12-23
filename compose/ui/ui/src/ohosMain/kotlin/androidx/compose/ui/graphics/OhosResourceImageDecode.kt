@@ -16,9 +16,11 @@
 
 package androidx.compose.ui.graphics
 
-import kotlin.concurrent.Volatile
 import kotlinx.cinterop.COpaquePointer
 import kotlinx.cinterop.ExperimentalForeignApi
+import org.jetbrains.skia.OhosImageDecodeRequest
+import org.jetbrains.skiko.ExperimentalSkikoApi
+import kotlin.concurrent.Volatile
 
 @OptIn(ExperimentalForeignApi::class)
 internal sealed class OhosResourceImageSource {
@@ -50,6 +52,32 @@ internal data class OhosResourceImageDecodeRequest(
     val contentScaleMode: OhosTargetSizeContentScaleMode,
     val decodeSizeBucketPx: Int,
 )
+
+@OptIn(ExperimentalForeignApi::class, ExperimentalSkikoApi::class)
+internal fun OhosResourceImageSource.toSkiaRequest(request: OhosResourceImageDecodeRequest): OhosImageDecodeRequest =
+    when (this) {
+        is OhosResourceImageSource.RawFile -> {
+            OhosImageDecodeRequest.RawFile(
+                nativeResourceManager = nativeResourceManager,
+                path = path,
+                targetWidthPx = request.targetWidthPx,
+                targetHeightPx = request.targetHeightPx,
+                contentScaleMode = request.contentScaleMode.nativeValue,
+                decodeSizeBucketPx = request.decodeSizeBucketPx,
+            )
+        }
+
+        is OhosResourceImageSource.MediaResource -> {
+            OhosImageDecodeRequest.MediaResource(
+                nativeResourceManager = nativeResourceManager,
+                resourceId = resId,
+                targetWidthPx = request.targetWidthPx,
+                targetHeightPx = request.targetHeightPx,
+                contentScaleMode = request.contentScaleMode.nativeValue,
+                decodeSizeBucketPx = request.decodeSizeBucketPx,
+            )
+        }
+    }
 
 internal typealias OhosResourceImageDecodeFn =
     (OhosResourceImageSource, OhosResourceImageDecodeRequest) -> ImageBitmap?
