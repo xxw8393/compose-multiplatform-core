@@ -22,6 +22,7 @@ import {
   resolveComposeComponentId,
 } from '../compose/OhosComposeControllerIdContracts';
 import { NestedScrollInterop } from '../compose/NestedScrollInterop';
+import { isAccessibilityEnabledSync } from '../compose/accessibility/AccessibilityStateManager';
 
 import { FoldDisplayHandler } from '../compose/window/FoldDisplayHandler';
 import { cacheRendererBackendId } from '../compose/RendererBackendState';
@@ -113,6 +114,8 @@ export struct FusionRendererCompose {
   private hostInitialized: boolean = false;
   /** Whether the ExportTree bind owner FrameNode has been written into g_nodeHandles. */
   private accessibilityOwnerFrameNodeRegistered: boolean = false;
+  /** Reset-and-reregister lambda registered with AccessibilityStateManager for a11y state flips / page returns. */
+  private accessibilityOwnerRefreshCallback: (() => void) | undefined = undefined;
   // Opt-in cross-axis nested-scroll gate, passed through from the public Compose (see gateAllowsInner).
   public nestedScrollInnerAxis: string | undefined = undefined;
   private gatePhase: string = 'idle';   // 'detect' | 'inner' | 'outer'
@@ -226,6 +229,11 @@ export struct FusionRendererCompose {
     }
     this.mediaQueryProxy = new MediaQueryProxy(this.host.msgService.messenger);
     this.host.msgService.registerDensitySyncCallback(this.syncFusionDensity);
+    this.accessibilityOwnerRefreshCallback = () => {
+      this.accessibilityOwnerFrameNodeRegistered = false;
+      this.registerAccessibilityOwnerFrameNode('ownerRefresh');
+    };
+    this.host.msgService.accessibilityStateManager?.registerOwnerRefreshCallback(this.accessibilityOwnerRefreshCallback);
     this.hostInitialized = true;
   }
 
@@ -240,6 +248,10 @@ export struct FusionRendererCompose {
     this.host.msgService.windowStateManager?.aboutToDisappear();
     const ctrl = this.requireController();
     this.accessibilityOwnerFrameNodeRegistered = false;
+    if (this.accessibilityOwnerRefreshCallback !== undefined) {
+      this.host.msgService.accessibilityStateManager?.unregisterOwnerRefreshCallback(this.accessibilityOwnerRefreshCallback);
+      this.accessibilityOwnerRefreshCallback = undefined;
+    }
     ctrl.setNestedScrollInterop(undefined);
     this.frameMgr?.onDispose();               // FusionRenderer-specific: dispose frame manager first
     ctrl.aboutToDisappear();
@@ -643,6 +655,9 @@ export struct FusionRendererCompose {
    */
   private registerAccessibilityOwnerFrameNode(source: string): void {
     if (this.accessibilityOwnerFrameNodeRegistered) {
+      return;
+    }
+    if (!isAccessibilityEnabledSync()) {
       return;
     }
     try {

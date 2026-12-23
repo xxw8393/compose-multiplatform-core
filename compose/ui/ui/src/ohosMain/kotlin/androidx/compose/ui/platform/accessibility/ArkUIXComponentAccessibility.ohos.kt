@@ -25,6 +25,7 @@ package androidx.compose.ui.platform.accessibility
 
 import androidx.compose.ui.arkui.OhosComposeControllerIdContracts
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_accessibilityProviderFromComposeId
+import androidx.compose.ui.node.WeakReference
 import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.semantics.SemanticsOwner
 import androidx.compose.ui.geometry.isSpecified
@@ -103,7 +104,7 @@ internal class FrameNodeAccessibilityProviderHost(
 
 internal class SemanticsOwnerListenerImpl(
     private val host: AccessibilityProviderHost,
-    private val controller: androidx.compose.ui.arkui.InternalArkUIViewController? = null,
+    private val controller: WeakReference<androidx.compose.ui.arkui.InternalArkUIViewController>? = null,
     private val accessibilityManager: AccessibilityManager? = null,
     private val onNavigationStable: (Int) -> Unit = {}
 ) :
@@ -114,6 +115,7 @@ internal class SemanticsOwnerListenerImpl(
         get() = semanticsOwners.lastOrNull()
 
     private val instanceId = "CMP_${this.hashCode()}"
+    private val registeredControllerId: String? = controller?.get()?.id
     private var nativeInstanceId: CPointer<ByteVar>? = null
     
     // Zero Ambiguity: Use FQN for struct allocation to ensure correct ABI layout
@@ -130,18 +132,16 @@ internal class SemanticsOwnerListenerImpl(
     private var provider: ArkUIAccessibilityProvider = null
 
     init {
-        val controllerId = controller?.id
-        if (!controllerId.isNullOrEmpty()) {
-            ListenersByControllerId[controllerId] = this
+        if (!registeredControllerId.isNullOrEmpty()) {
+            ListenersByControllerId[registeredControllerId] = this
         }
         AllListeners.add(this)
         ensureProviderRegistered("init")
     }
 
     fun dispose() {
-        val controllerId = controller?.id
-        if (!controllerId.isNullOrEmpty() && ListenersByControllerId[controllerId] === this) {
-            ListenersByControllerId.remove(controllerId)
+        if (!registeredControllerId.isNullOrEmpty() && ListenersByControllerId[registeredControllerId] === this) {
+            ListenersByControllerId.remove(registeredControllerId)
         }
         AllListeners.remove(this)
         // Arm the mediator guard *before* the engine forgets this instance: a concurrent
@@ -237,7 +237,7 @@ internal class SemanticsOwnerListenerImpl(
         semanticsOwners.remove(semanticsOwner)
         semanticsOwners.add(semanticsOwner)
 
-        controller?.semanticsOwner = semanticsOwner
+        controller?.get()?.semanticsOwner = semanticsOwner
 
         // Accessibility off: if the Inspect latch is already open because UI Viewer or
         // hidumper must read the tree, still register the Provider and Mediator.
@@ -283,7 +283,7 @@ internal class SemanticsOwnerListenerImpl(
             {},
             onNavigationStable,
             isOverlayMediator = isOverlay,
-            hostArkUIViewControllerId = controller?.id ?: "",
+            hostArkUIViewControllerId = controller?.get()?.id ?: "",
             accessibilityManager = accessibilityManager,
         )
         registerMediator(instanceId, mediator)
@@ -312,7 +312,7 @@ internal class SemanticsOwnerListenerImpl(
         // reconcileNavigationWinnerFlags is obsolete. shouldEmitPageNavigationAccessibilitySignalsToHost decides.
         
         mediator.onSemanticsOwnerAppended(semanticsOwner)
-        val offset = (controller as? ComposeArkUIViewContainer)?.windowContext?.positionInWindow
+        val offset = (controller?.get() as? ComposeArkUIViewContainer)?.windowContext?.positionInWindow
         if (offset != null && offset.isSpecified) {
             mediator.updateWindowOffset(IntOffset(offset.x.toInt(), offset.y.toInt()))
         }
@@ -367,6 +367,9 @@ internal class SemanticsOwnerListenerImpl(
     }
 
     override fun onSemanticsChange(semanticsOwner: SemanticsOwner) {
+        androidx.compose.ui.window.rotationA11yDiagLog {
+            "onSemanticsChange rootBounds=${semanticsOwner.rootSemanticsNode.boundsInWindow}"
+        }
         // Same as onLayoutChange: Inspect latch (a11y OFF + UI Viewer) still needs to keep Find* cache dirty flag.
         if (!accessibilitySessionEnabled && !hasInspectLatchMediator(instanceId)) return
         findMediatorByInstanceId(instanceId, semanticsOwner)?.onSemanticsChange()

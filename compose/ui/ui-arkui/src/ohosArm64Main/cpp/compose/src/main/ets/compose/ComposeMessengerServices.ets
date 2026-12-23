@@ -91,6 +91,7 @@ export class ComposeMessengerServices {
     // See BasicArkUIViewController.onPageShow.
     this.messenger.onReceive('compose.ui:Accessibility.requestSync', (_msg: string) => {
       syncAccessibilityEnabledToKotlin(this.messenger, 'kotlinPageShow');
+      this.accessibilityStateManager?.notifyOwnerRefresh();
       return '';
     });
     this.messenger.onReceive('compose.ui:Accessibility.notifyPageChanged', (msg: string) => {

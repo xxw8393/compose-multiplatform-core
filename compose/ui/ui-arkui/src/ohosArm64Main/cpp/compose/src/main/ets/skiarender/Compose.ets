@@ -17,6 +17,7 @@ import { FoldDisplayHandler } from '../compose/window/FoldDisplayHandler';
 import { dispatchAxisToCompose } from '../compose/input/InputFallbackDispatcher';
 import { buildComposeMouseDispatchPayload, shouldSkipTouchDispatchForCompose } from '../compose/input/MouseEventBridge';
 import { cacheRendererBackendId } from '../compose/RendererBackendState';
+import { isAccessibilityEnabledSync } from '../compose/accessibility/AccessibilityStateManager';
 import {
   resolveComposeComponentId,
 } from '../compose/OhosComposeControllerIdContracts';
@@ -162,6 +163,8 @@ export struct SkiaRenderCompose {
   private knownNativeIds: Set<number> = new Set();
   /** Whether the XComponent FrameNode owner has been written into g_nodeHandles. */
   private accessibilityOwnerFrameNodeRegistered: boolean = false;
+  /** Reset-and-reregister lambda registered with AccessibilityStateManager for a11y state flips / page returns. */
+  private accessibilityOwnerRefreshCallback: (() => void) | undefined = undefined;
 
   private composeA11yHitDebugLog(message: string): void {
     if (!COMPOSE_A11Y_HIT_DEBUG_ENABLED) {
@@ -246,6 +249,11 @@ export struct SkiaRenderCompose {
     // AccessibilityStateManager is exclusively instantiated in ComposeMessengerServices.init (process hub listener).
     // Re-creating it here would duplicate accessibility.on napi_ref under MultiInstance.
     this.mediaQueryProxy = new MediaQueryProxy(this.host.msgService.messenger);
+    this.accessibilityOwnerRefreshCallback = () => {
+      this.accessibilityOwnerFrameNodeRegistered = false;
+      this.registerAccessibilityOwnerFrameNode('ownerRefresh');
+    };
+    this.host.msgService.accessibilityStateManager?.registerOwnerRefreshCallback(this.accessibilityOwnerRefreshCallback);
     this.hostInitialized = true;
   }
 
@@ -277,6 +285,10 @@ export struct SkiaRenderCompose {
     this.host.msgService.windowStateManager?.aboutToDisappear();
     const ctrl = this.requireController();
     this.accessibilityOwnerFrameNodeRegistered = false;
+    if (this.accessibilityOwnerRefreshCallback !== undefined) {
+      this.host.msgService.accessibilityStateManager?.unregisterOwnerRefreshCallback(this.accessibilityOwnerRefreshCallback);
+      this.accessibilityOwnerRefreshCallback = undefined;
+    }
     this.frameMgr?.onDispose();
     this.frameMgr = undefined;
     ctrl.aboutToDisappear();
@@ -616,6 +628,9 @@ export struct SkiaRenderCompose {
    */
   private registerAccessibilityOwnerFrameNode(source: string): void {
     if (this.accessibilityOwnerFrameNodeRegistered) {
+      return;
+    }
+    if (!isAccessibilityEnabledSync()) {
       return;
     }
     try {
