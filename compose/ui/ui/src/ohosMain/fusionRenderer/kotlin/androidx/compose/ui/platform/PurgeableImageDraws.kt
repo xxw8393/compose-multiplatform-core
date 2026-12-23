@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.skiaCanvas
 import androidx.compose.ui.node.GraphicsLayerOwnerLayer
 import androidx.compose.ui.node.ImageDrawObserver
-import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.node.NodeCoordinator
 import androidx.compose.ui.node.requireOwner
 import androidx.compose.ui.res.OhosImageDisplaySet
@@ -254,8 +253,6 @@ internal class PurgeableImageDraws(
 
     private fun beginFrame() {
         needed.clear()
-        // A reusable slot is not displayed. Keep valid commands for the next visit,
-        // but let afterReplay release images that no visible layer used this frame.
         records.keys.removeAll { !it.isValidOwnerScope }
     }
 
@@ -279,7 +276,7 @@ internal class PurgeableImageDraws(
     }
 
     private fun refresh(node: NodeCoordinator) {
-        if (!node.isValidOwnerScope || node.layoutNode.isDeactivatedInReusableSlot()) return
+        if (!node.isValidOwnerScope) return
         val commands = records[node] ?: return
         var changed = false
         for (command in commands) {
@@ -302,8 +299,8 @@ internal class PurgeableImageDraws(
 
     private fun visit(node: NodeCoordinator) {
         val commands = records[node] ?: return
-        val layoutNode = node.layoutNode
-        if (!node.isValidOwnerScope || !layoutNode.isPlaced || layoutNode.isDeactivatedInReusableSlot()) return
+        // A deactivated list can still replay its placed layers.
+        if (!node.isValidOwnerScope || !node.layoutNode.isPlaced) return
         for (i in commands.indices.reversed()) {
             when (val command = commands[i]) {
                 is Child -> {
@@ -342,9 +339,6 @@ internal class PurgeableImageDraws(
         const val HIDE_GRACE_MS = 240L
     }
 }
-
-// Active nodes skip the ancestor walk. Deactivated content outside the pool can still be visible.
-private fun LayoutNode.isDeactivatedInReusableSlot(): Boolean = isDeactivated && inReusableSlot()
 
 /** Advance across each fully covered strip. Even a narrow gap keeps the image visible. */
 private fun Rect.coveredBy(covers: List<Rect>): Boolean {
