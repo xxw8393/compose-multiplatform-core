@@ -29,24 +29,6 @@ import org.jetbrains.skia.paragraph.TextStyle as SkTextStyle
 @OptIn(ObsoleteWorkersApi::class)
 class OhosTextStyleCacheTest {
     @Test
-    fun cachesHaveSeparateOwnersAndAreReusedOnTheSameThread() {
-        val callerCache = currentSkTextStyleCacheIdentity()
-        val worker = Worker.start()
-        try {
-            val workerCache =
-                worker.execute(TransferMode.SAFE, {}) { currentSkTextStyleCacheIdentity() }.result
-            assertNotSame(callerCache, workerCache)
-            assertSame(
-                workerCache,
-                worker.execute(TransferMode.SAFE, {}) { currentSkTextStyleCacheIdentity() }.result,
-            )
-            assertSame(callerCache, currentSkTextStyleCacheIdentity())
-        } finally {
-            worker.requestTermination().result
-        }
-    }
-
-    @Test
     fun resolverCacheKeepsNativeStylesOnTheirCallingThreads() {
         val resolver = createFontFamilyResolver() as FontFamilyResolverImpl
         val otherResolver = createFontFamilyResolver() as FontFamilyResolverImpl

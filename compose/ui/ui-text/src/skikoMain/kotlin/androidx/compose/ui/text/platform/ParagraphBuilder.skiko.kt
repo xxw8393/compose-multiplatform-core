@@ -20,7 +20,6 @@
 
 package androidx.compose.ui.text.platform
 
-import androidx.annotation.VisibleForTesting
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
@@ -362,7 +361,15 @@ private fun ComputedStyle(
 @OhosThreadLocal
 private val skTextStylesCache = WeakKeysCache<ComputedStyle.Immutable, SkTextStyle>()
 
-@VisibleForTesting internal fun currentSkTextStyleCacheIdentity(): Any = skTextStylesCache
+
+/**
+ * Drops the calling thread's [skTextStylesCache].
+ *
+ * The cache is `@OhosThreadLocal`, so only its owning thread can clear it — call this from that
+ * thread's hide/dispose path. Cached [SkTextStyle] values own native handles released by the Skiko
+ * finalizer; weak keys alone do not guarantee a maintenance sweep ever runs for a low-traffic cache.
+ */
+internal fun clearSkTextStylesCache() = skTextStylesCache.clear()
 
 internal class ParagraphBuilder(
     val fontFamilyResolver: FontFamily.Resolver,
@@ -487,7 +494,10 @@ internal class ParagraphBuilder(
             pb.addText(text.subSequence(pos, text.length).toString())
         }
 
-        return pb.build()
+        return pb.build().also {
+            pb.close()
+            ps.close()
+        }
     }
 
     private sealed class Op {

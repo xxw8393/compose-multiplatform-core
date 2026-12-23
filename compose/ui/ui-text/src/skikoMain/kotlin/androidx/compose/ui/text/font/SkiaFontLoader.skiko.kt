@@ -49,10 +49,12 @@ internal class SkiaFontLoader(fontCacheProvider: () -> FontCache) : PlatformFont
     private val fontCache: FontCache
         get() {
             fontCacheOrNull?.let {
-                return it
+                if (!it.closed) {
+                    return it
+                }
             }
             return synchronized(initLock) {
-                fontCacheOrNull ?: provider().also { fontCacheOrNull = it }
+                fontCacheOrNull?.takeIf { !it.closed } ?: provider().also { fontCacheOrNull = it }
             }
         }
 
@@ -104,6 +106,22 @@ internal class SkiaFontLoader(fontCacheProvider: () -> FontCache) : PlatformFont
      */
     internal fun hardTrimAndCloseFontCache() {
         val cache = synchronized(initLock) { fontCacheOrNull } ?: return
+        GlobalTypefaceRequestCache.removeByResourceLoaderCacheKey(cache)
+        cache.hardTrimAndCloseForDispose()
+    }
+
+    /**
+     * Hide-path FontCache reclaim: close the current cache (if any) and clear the reference so the
+     * next resolve lazily rebuilds a fresh [FontCache]. Unlike [hardTrimAndCloseFontCache], this is
+     * safe while the composition is still alive — the resolver instance is never swapped, so any
+     * retained reference still points here and simply re-materializes on demand.
+     */
+    internal fun trimAndResetFontCacheForHide() {
+        val cache = synchronized(initLock) {
+            val old = fontCacheOrNull
+            fontCacheOrNull = null
+            old
+        } ?: return
         GlobalTypefaceRequestCache.removeByResourceLoaderCacheKey(cache)
         cache.hardTrimAndCloseForDispose()
     }

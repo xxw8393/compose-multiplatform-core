@@ -22,4 +22,6 @@ internal actual class WeakKeysCache<K : Any, V: Any> {
 
     actual fun getOrPut(key: K, loader: (K) -> V): V =
         cache.getOrPut(key) { loader(key) }
+
+    actual fun clear() = cache.clear()
 }

@@ -66,6 +66,20 @@ internal actual class WeakKeysCache<K : Any, V: Any> {
         value
     }
 
+    actual fun clear() = synchronized(lock) {
+        cache.clear()
+        probes.clear()
+        // Maintenance cursors index into `probes`, so they have to restart with it.
+        operationsSinceClean = 0
+        scanCursor = 0
+        sweepLimit = 0
+        windowBatches = 0
+        windowChecked = 0
+        windowRemoved = 0
+        backoffSize = 0
+        intervalSize = -1
+    }
+
     private fun effectiveInterval(size: Int): Int {
         if (size != intervalSize) {
             intervalSize = size

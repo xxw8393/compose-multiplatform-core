@@ -47,7 +47,8 @@ actual sealed class PlatformFont : Font {
     actual abstract val identity: String
     actual abstract val variationSettings: FontVariation.Settings
     internal actual open val cacheKey: String
-        get() = "PlatformFont|$identity|weight=${weight.weight}|style=$style|variationSettings=${variationSettings.settings}"
+        get() =
+            "PlatformFont|$identity|weight=${weight.weight}|style=$style|variationSettings=${variationSettings.settings}"
 }
 
 /**
@@ -61,7 +62,8 @@ actual sealed class PlatformFont : Font {
  * @see FontFamily
  */
 @ExperimentalTextApi
-actual class SystemFont actual constructor(
+actual class SystemFont
+actual constructor(
     actual override val identity: String,
     actual override val weight: FontWeight,
     actual override val style: FontStyle,
@@ -75,7 +77,8 @@ actual class SystemFont actual constructor(
     ) : this(identity, weight, style, variationSettings = FontVariation.Settings())
 
     internal override val cacheKey: String
-        get() = "SystemFont|$identity|weight=${weight.weight}|style=$style|variationSettings=${variationSettings.settings}"
+        get() =
+            "SystemFont|$identity|weight=${weight.weight}|style=$style|variationSettings=${variationSettings.settings}"
 
     @ExperimentalTextApi
     override val loadingStrategy: FontLoadingStrategy = FontLoadingStrategy.Blocking
@@ -113,7 +116,8 @@ actual class SystemFont actual constructor(
  *   font request that is given in a [androidx.compose.ui.text.SpanStyle].
  * @see FontFamily
  */
-internal actual class LoadedFont internal actual constructor(
+internal actual class LoadedFont
+internal actual constructor(
     actual override val identity: String,
     actual val getData: () -> ByteArray,
     actual override val weight: FontWeight,
@@ -122,7 +126,8 @@ internal actual class LoadedFont internal actual constructor(
 ) : PlatformFont() {
 
     internal override val cacheKey: String
-        get() = "LoadedFont|$identity|weight=${weight.weight}|style=$style|variationSettings=${variationSettings.settings}"
+        get() =
+            "LoadedFont|$identity|weight=${weight.weight}|style=$style|variationSettings=${variationSettings.settings}"
 
     @ExperimentalTextApi
     override val loadingStrategy: FontLoadingStrategy = FontLoadingStrategy.Blocking
@@ -149,10 +154,7 @@ internal actual class LoadedFont internal actual constructor(
     }
 }
 
-private class SkiaBackedTypeface(
-    alias: String?,
-    val nativeTypeface: SkTypeface
-) : Typeface {
+private class SkiaBackedTypeface(alias: String?, val nativeTypeface: SkTypeface) : Typeface {
     val alias = alias ?: nativeTypeface.familyName
     override val fontFamily: FontFamily? = null
 }
@@ -245,7 +247,17 @@ internal object PlatformFontLoadHook {
 
     // Installed only by ohosMain. Null keeps ParagraphBuilder's original shared cache policy.
     var paragraphStyleCacheForResolver:
-        ((FontFamilyResolverImpl) -> WeakKeysCache<Any, SkTextStyle>)? = null
+        ((FontFamilyResolverImpl) -> WeakKeysCache<Any, SkTextStyle>)? =
+        null
+
+    /**
+     * Drops the platform's text-style caches. Installed only by ohosMain, where the caches are
+     * thread-local and hold native handles; null means there is nothing platform-specific to drop.
+     *
+     * Must be invoked on the owning (render) thread, which is where the ohosMain-installed
+     * `clearTextStyleCaches` clears its thread-local caches.
+     */
+    var clearTextStyleCaches: (() -> Unit)? = null
 }
 
 /**
@@ -264,11 +276,13 @@ internal class FontCache private constructor() {
     internal val fonts = FontCollection()
     private val fontProvider = TypefaceFontProviderWithFallback()
     private val registered: MutableSet<String> = HashSet()
-    private val typefacesCache = ExpireAfterAccessCache<String, SkTypeface>(
-        60_000_000_000 // 1 minute
-    )
+    private val typefacesCache =
+        ExpireAfterAccessCache<String, SkTypeface>(
+            60_000_000_000 // 1 minute
+        )
     private val lock = makeSynchronizedObject()
     @Volatile private var isClosed = false
+    internal val closed: Boolean get() = isClosed
 
     init {
         fonts.setDefaultFontManager(FontMgrWithFallback(fontProvider))
@@ -377,7 +391,12 @@ internal class FontCache private constructor() {
      * Private-controller dispose: trim nets then close [FontCollection] + fallback
      * [TypefaceFontProviderWithFallback] so jemalloc can drop them without waiting for K/N
      * finalizer. Do **not** call while composition still measures/draws with this cache — invoke
-     * after [disposeMediator]. System FontMgr stays process-shared (skiko SharedSystemFontMgr).
+     * after [disposeMediator].
+     *
+     * Closing [fonts] also drops the native font manager bound to it in [init]
+     * (`fonts.setDefaultFontManager(FontMgrWithFallback(...))`). It is *not* process-shared
+     * (`SharedSystemFontMgr` does not exist), so every rebuild re-creates one and on OHOS that
+     * constructor re-scans the whole system font stack.
      *
      * Holds [lock] for the whole close so concurrent [load] / [loadPlatformTypes] cannot race a
      * half-closed native object. Idempotent.
@@ -467,10 +486,8 @@ internal class FontCache private constructor() {
     private fun ensureRegistered(fontFamily: FontFamily): List<String> =
         when (fontFamily) {
             is FontListFontFamily -> {
-                val fonts = fontFamily.fonts.fastMapNotNull {
-                    if (it is SystemFont) it.identity
-                    else null
-                }
+                val fonts =
+                    fontFamily.fonts.fastMapNotNull { if (it is SystemFont) it.identity else null }
                 if (fonts.size == fontFamily.fonts.size) {
                     fonts
                 } else {
@@ -520,8 +537,7 @@ internal expect fun currentPlatform(): Platform
 internal expect fun loadTypeface(font: Font): SkTypeface
 
 internal val GenericFontFamily.aliases
-    get() = GenericFontFamiliesMapping[name]
-        ?: error("Unknown generic font family $name")
+    get() = GenericFontFamiliesMapping[name] ?: error("Unknown generic font family $name")
 
 private val GenericFontFamiliesMapping: Map<String, List<String>> by lazy {
     when (currentPlatform()) {
@@ -540,7 +556,10 @@ private val GenericFontFamiliesMapping: Map<String, List<String>> by lazy {
                 FontFamily.Monospace.name to listOf("Consolas"),
                 FontFamily.Cursive.name to listOf("Comic Sans MS"),
             )
-        Platform.MacOS, Platform.IOS, Platform.TvOS, Platform.WatchOS ->
+        Platform.MacOS,
+        Platform.IOS,
+        Platform.TvOS,
+        Platform.WatchOS ->
             mapOf(
                 FontFamily.SansSerif.name to
                     listOf(".AppleSystemUIFont", "Helvetica Neue", "Helvetica"),
@@ -561,20 +580,26 @@ private val GenericFontFamiliesMapping: Map<String, List<String>> by lazy {
             mapOf(
                 FontFamily.SansSerif.name to
                     listOf(
-                        "HarmonyOS Sans", "HarmonyOS-Sans",
-                        "HarmonyOS Sans SC", "HarmonyOS-Sans-SC",
+                        "HarmonyOS Sans",
+                        "HarmonyOS-Sans",
+                        "HarmonyOS Sans SC",
+                        "HarmonyOS-Sans-SC",
                     ),
                 FontFamily.Serif.name to
                     listOf(
-                        "HarmonyOS Sans SC", "HarmonyOS-Sans-SC",
-                        "HarmonyOS Sans", "HarmonyOS-Sans",
+                        "HarmonyOS Sans SC",
+                        "HarmonyOS-Sans-SC",
+                        "HarmonyOS Sans",
+                        "HarmonyOS-Sans",
                     ),
                 FontFamily.Monospace.name to
                     listOf("HarmonyOS Sans Mono", "HarmonyOS-Sans-Mono", "Monospace"),
                 FontFamily.Cursive.name to
                     listOf(
-                        "HarmonyOS Sans SC", "HarmonyOS-Sans-SC",
-                        "HarmonyOS Sans", "HarmonyOS-Sans",
+                        "HarmonyOS Sans SC",
+                        "HarmonyOS-Sans-SC",
+                        "HarmonyOS Sans",
+                        "HarmonyOS-Sans",
                     ),
             )
         Platform.Unknown ->
@@ -587,13 +612,16 @@ private val GenericFontFamiliesMapping: Map<String, List<String>> by lazy {
     }
 }
 
-internal fun FontVariation.Settings.toSkiaFontVariationList(): List<org.jetbrains.skia.FontVariation> {
+internal fun FontVariation.Settings.toSkiaFontVariationList():
+    List<org.jetbrains.skia.FontVariation> {
     return settings.fastMap { setting ->
         org.jetbrains.skia.FontVariation(setting.axisName, setting.toVariationValue(null))
     }
 }
 
-internal fun SkTypeface.cloneWithVariationSettings(variationSettings: FontVariation.Settings): SkTypeface {
+internal fun SkTypeface.cloneWithVariationSettings(
+    variationSettings: FontVariation.Settings
+): SkTypeface {
     if (variationSettings.settings.isEmpty()) return this
     val variations = variationSettings.toSkiaFontVariationList()
     return makeClone(variations.toTypedArray())
@@ -623,12 +651,13 @@ internal object GlobalTypefaceCache {
     private val lock = makeSynchronizedObject()
     private val cache = LinkedHashMap<PlatformTypefaceKey, FontLoadResult>(16, 0.75f)
 
-    fun get(aliases: List<String>, weight: Int, slant: Int): FontLoadResult? = synchronized(lock) {
-        val key = PlatformTypefaceKey(aliases, weight, slant)
-        val value = cache.remove(key) ?: return@synchronized null
-        cache[key] = value
-        value
-    }
+    fun get(aliases: List<String>, weight: Int, slant: Int): FontLoadResult? =
+        synchronized(lock) {
+            val key = PlatformTypefaceKey(aliases, weight, slant)
+            val value = cache.remove(key) ?: return@synchronized null
+            cache[key] = value
+            value
+        }
 
     fun put(aliases: List<String>, weight: Int, slant: Int, result: FontLoadResult) =
         synchronized(lock) {
@@ -767,6 +796,7 @@ object TextPlatformFontCache {
         clearGlobalTypefaceCache()
         clearFontLoadCaches()
         resetParagraphCaches()
+        PlatformFontLoadHook.clearTextStyleCaches?.invoke()
     }
 
     /**
@@ -777,6 +807,19 @@ object TextPlatformFontCache {
         val impl = resolver as? FontFamilyResolverImpl ?: return
         val loader = impl.platformFontLoader as? SkiaFontLoader ?: return
         loader.hardTrimAndCloseFontCache()
+        PlatformFontLoadHook.clearTextStyleCaches?.invoke()
+    }
+
+    /**
+     * Hide-path reclaim for one controller's [resolver]: close and forget the current [FontCache]
+     * so the resolver lazily rebuilds on next use. The resolver instance is not swapped, so
+     * retained resolver references stay valid (no "FontCache is closed" crash during hide).
+     */
+    fun trimAndResetFontCacheForHideOf(resolver: Any) {
+        val impl = resolver as? FontFamilyResolverImpl ?: return
+        val loader = impl.platformFontLoader as? SkiaFontLoader ?: return
+        loader.trimAndResetFontCacheForHide()
+        PlatformFontLoadHook.clearTextStyleCaches?.invoke()
     }
 
     /**
