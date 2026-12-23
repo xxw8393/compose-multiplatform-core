@@ -144,7 +144,8 @@ object JsEnv {
         return localeProviderRef?.let { getReferenceValue(it) }
     }
 
-    fun env(): napi_env = globalNApiEnv ?: error("napi_env is not initialized. Call JsEnv.init(env) first.")
+    fun env(): napi_env =
+        globalNApiEnv ?: error("napi_env is not initialized. Call JsEnv.init(env) first.")
 
     private fun checkStatus(status: napi_status, context: String = ""): Boolean {
         if (status != napi_ok) {
@@ -386,7 +387,9 @@ object JsEnv {
             val valueRef = StableRef.create(value)
             checkStatus(
                 napi_wrap(
-                    env(), result.value, valueRef.asCPointer(),
+                    env(),
+                    result.value,
+                    valueRef.asCPointer(),
                     staticCFunction { _: napi_env?, data: COpaquePointer?, _: COpaquePointer? ->
                         if (data == null) return@staticCFunction
                         data.asStableRef<Any>().dispose()
@@ -504,7 +507,8 @@ object JsEnv {
             }
 
             val buf = allocArray<ByteVar>(size.value.toInt() + 1)
-            if (checkStatus(
+            if (
+                checkStatus(
                     napi_get_value_string_utf8(
                         env(),
                         value,
@@ -543,8 +547,7 @@ object JsEnv {
         }
     }
 
-    fun isUndefined(value: napi_value?): Boolean =
-        getType(value) == napi_valuetype.napi_undefined
+    fun isUndefined(value: napi_value?): Boolean = getType(value) == napi_valuetype.napi_undefined
 
     fun isArray(value: napi_value?): Boolean {
         value ?: return false
@@ -644,8 +647,7 @@ object JsEnv {
         }
     }
 
-    fun isNumber(value: napi_value?): Boolean =
-        getType(value) == napi_valuetype.napi_number
+    fun isNumber(value: napi_value?): Boolean = getType(value) == napi_valuetype.napi_number
 
     private fun getNull(): napi_value? {
         return memScoped {
@@ -716,7 +718,9 @@ object JsEnv {
             val jsWorkName = createStringUtf8(workName)
             val result = alloc<napi_threadsafe_functionVar>()
             napi_create_threadsafe_function(
-                env(), 0.nApiValue(), null,
+                env(),
+                0.nApiValue(),
+                null,
                 jsWorkName?.getPointer(this),
                 0UL,
                 1UL,
