@@ -1841,9 +1841,8 @@ internal class AccessibilityMediator(
         if (!enabled) {
             _allSemanticsNodes = null
             _previousSemanticsNodes = null
-        _allSemanticsNodes = null
-        semanticsIdSparseLiveCache.clear()
-        bulkSemanticsLookupMap = null
+            semanticsIdSparseLiveCache.clear()
+            bulkSemanticsLookupMap = null
             transientSnackBarTrackedSemanticsIds.clear()
             markSemanticsContentInvalidated()
             accessibilityJob?.cancel()
@@ -5739,9 +5738,8 @@ internal class AccessibilityMediator(
             markSemanticsContentInvalidated()
             _allSemanticsNodes = null
             _previousSemanticsNodes = null
-        _allSemanticsNodes = null
-        semanticsIdSparseLiveCache.clear()
-        bulkSemanticsLookupMap = null
+            semanticsIdSparseLiveCache.clear()
+            bulkSemanticsLookupMap = null
             transientSnackBarTrackedSemanticsIds.clear()
             needsInitialFocus = true
 
@@ -7130,7 +7128,6 @@ internal class AccessibilityMediator(
         markSemanticsContentInvalidated()
         _allSemanticsNodes = null
         _previousSemanticsNodes = null
-        _allSemanticsNodes = null
         semanticsIdSparseLiveCache.clear()
         bulkSemanticsLookupMap = null
         transientSnackBarTrackedSemanticsIds.clear()

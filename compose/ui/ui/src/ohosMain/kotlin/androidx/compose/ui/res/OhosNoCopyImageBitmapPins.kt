@@ -18,11 +18,11 @@ import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
 import androidx.compose.ui.graphics.GpuImageBitmapSessionBinding
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.asSkiaBitmapOrNull
 import androidx.compose.ui.graphics.asSkiaImageOrNull
 import androidx.compose.ui.graphics.gpuSessionBinding
 import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
-import androidx.compose.ui.platform.OHOS_GPU_PROBE_API_ENABLED
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import kotlin.concurrent.Volatile
 
@@ -36,8 +36,8 @@ import kotlin.concurrent.Volatile
  * (parallel-render decode without a Main DirectContext) previously skipped pin tracking entirely,
  * leaving Native Heap slabs until delayed GC — pin/unpin now closes those [Bitmap]s too.
  *
- * Rising GLES with a high [diagnosticSummary] pin count usually means reclaim needs an
- * unpin/L2-evict first, not a more aggressive GPU purge.
+ * Rising GLES with a high pin count usually means reclaim needs an unpin/L2-evict first, not a
+ * more aggressive GPU purge.
  */
 internal object OhosNoCopyImageBitmapPins {
     private val lock = platformLockObject()
@@ -53,15 +53,6 @@ internal object OhosNoCopyImageBitmapPins {
 
     private fun ImageBitmap.hasReleasableSkiaBacking(): Boolean =
         asSkiaImageOrNull() != null || asSkiaBitmapOrNull() != null
-
-    /** Probe-only: unpin when key absent — distinguishes "dispose never ran" vs "key mismatch". */
-    @Volatile
-    var probeUnpinMissCount: Int = 0
-        private set
-
-    fun resetProbeCounters() {
-        probeUnpinMissCount = 0
-    }
 
     fun pin(bitmap: ImageBitmap, controllerId: String? = null) {
         if (!bitmap.hasReleasableSkiaBacking()) return
@@ -84,7 +75,6 @@ internal object OhosNoCopyImageBitmapPins {
             synchronized(lock) {
                 val count = counts[bitmap]
                 if (count == null) {
-                    if (OHOS_GPU_PROBE_API_ENABLED) probeUnpinMissCount++
                     return
                 }
                 if (count <= 1) {
@@ -129,12 +119,9 @@ internal object OhosNoCopyImageBitmapPins {
     /** Unique bitmaps with pin>0 (for foreground maintenance GPU reclaim pin gate). */
     fun pinnedBitmapCount(): Int = synchronized(lock) { counts.size }
 
-    /** Diagnostic: unique bitmaps with pin>0 and total refcount (for GLES / Native Heap A/B). */
-    fun diagnosticSummary(): String =
-        synchronized(lock) {
-            val refs = counts.values.sum()
-            "pinBitmaps=${counts.size} pinRefs=$refs unpinMiss=$probeUnpinMissCount"
-        }
+    /** Caller must hold [lock]. Single source of truth for "is this pin owned by [id]". */
+    private fun matchesController(bitmap: ImageBitmap, id: String): Boolean =
+        controllerBinding[bitmap] == id || bitmap.gpuSessionBinding()?.controllerId == id
 
     /**
      * Hide / close teardown: composition may still hold SessionBound pins after an L2 clear, which
@@ -150,9 +137,7 @@ internal object OhosNoCopyImageBitmapPins {
         val toRelease =
             synchronized(lock) {
                 val matched =
-                    counts.keys.filter { bmp ->
-                        controllerBinding[bmp] == id || bmp.gpuSessionBinding()?.controllerId == id
-                    }
+                    counts.keys.filter { bmp -> matchesController(bmp, id) }
                 matched.forEach {
                     counts.remove(it)
                     controllerBinding.remove(it)
@@ -221,12 +206,6 @@ object OhosNoCopyImageBitmapPinsForTesting {
         OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
 
     fun displayDelegate(bitmap: ImageBitmap): ImageBitmap = displayDelegateForPin(bitmap)
-
-    fun diagnosticSummary(): String = OhosNoCopyImageBitmapPins.diagnosticSummary()
-
-    fun resetProbeCounters() {
-        OhosNoCopyImageBitmapPins.resetProbeCounters()
-    }
 
     /** Builds a session-bound wrapper so HAP/ohosTest can assert pin-key unwrap. */
     fun sessionBoundForTesting(

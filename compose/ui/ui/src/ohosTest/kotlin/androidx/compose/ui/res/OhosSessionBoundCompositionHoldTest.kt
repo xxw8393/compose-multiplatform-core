@@ -31,13 +31,11 @@ class OhosSessionBoundCompositionHoldTest {
     @BeforeTest
     fun resetPins() {
         OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(TEST_CONTROLLER)
-        OhosNoCopyImageBitmapPins.resetProbeCounters()
     }
 
     @AfterTest
     fun cleanup() {
         OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(TEST_CONTROLLER)
-        OhosNoCopyImageBitmapPins.resetProbeCounters()
     }
 
     @Test

@@ -1473,11 +1473,6 @@ object OhosImageCache {
         }
     }
 
-    /** Compact L2 summary for reclaim logging / GPU-pressure A/B. */
-    fun diagnosticSummary(): String = synchronized(lock) {
-        "l2Entries=${cache.entryCount()} l2Bytes=${cache.sizeBytes()} l2Max=$maxSizeBytes"
-    }
-
     fun get(key: String): ImageBitmap? {
         val entry = synchronized(lock) { cache.get(key) }
         if (entry != null) {

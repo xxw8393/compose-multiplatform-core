@@ -373,7 +373,7 @@ internal class OhosSkiaDirectContextSession(
     }
 
     /** Prefer composition Local context; fall back to parallel render-owned context. */
-    internal fun resolveDirectContextForGpuProbe(): DirectContext? =
+    internal fun resolveDirectContextOrNull(): DirectContext? =
         directContextState.value ?: renderDirectContext
 
     /**
@@ -718,6 +718,32 @@ internal object OhosSkiaDirectContextRegistry {
      * as "not drained" instead of assuming the Main thread can take over: after a dedicated parallel
      * owner was published, Main is not the creator EGL context.
      */
+    /**
+     * Fallback for display-wide `EGLImage` / `OhosSurfaceBuffer` release queue drains when the
+     * creator [controllerId] already tore down its EGL context. `EGLImage` is scoped to the shared
+     * `EGLDisplay`, so any live sibling session on the same display can make its context current and
+     * run `DrainOhosReleaseQueueOnCurrentGLThread`.
+     */
+    internal suspend fun <T> withAnyLiveGlOwnerForDrain(
+        excludeControllerId: String,
+        block: suspend (DirectContext) -> T,
+    ): T? {
+        val candidateIds =
+            synchronized(lock) {
+                sessions.entries
+                    .filter { (id, session) ->
+                        id != excludeControllerId &&
+                            session.resolveDirectContextOrNull() != null
+                    }
+                    .map { it.key }
+            }
+        for (candidateId in candidateIds) {
+            val result = withGlOwnerForDmaImport(candidateId, block = block)
+            if (result != null) return result
+        }
+        return null
+    }
+
     suspend fun <T> withGlOwnerForDmaImport(
         controllerId: String,
         preferredDirectContext: DirectContext? = null,
@@ -878,7 +904,6 @@ internal object OhosSkiaDirectContextRegistry {
      * Gate callers ([OhosImageMemoryPolicy]) so reclaim-off builds stay inert.
      */
     fun invalidateImageCacheSession(controllerId: String) {
-        kLog.i("MEMPROBE:", "registry.invalidateImageCacheSession controllerId=$controllerId") // MEMPROBE(remove)
         sessionFor(controllerId).invalidateImageCacheSession()
     }
 
@@ -904,7 +929,6 @@ internal object OhosSkiaDirectContextRegistry {
         ) {
             invalidateImageCacheSession(controllerId)
         } else {
-            kLog.i("MEMPROBE:", "imageGen skip bump, context alive controllerId=$controllerId") // MEMPROBE(remove)
             session.clearImageCacheKeepGeneration()
         }
         OhosOffscreenGlobalCache.clearSnapshotEntriesIfInstalled()

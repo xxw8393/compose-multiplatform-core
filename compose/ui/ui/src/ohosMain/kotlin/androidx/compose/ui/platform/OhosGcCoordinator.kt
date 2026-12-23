@@ -94,12 +94,14 @@ internal object OhosGcCoordinator {
 
     private fun armCooldownFlush(delayMs: Long) {
         flushJob?.cancel()
-        flushJob = flushScope.launch {
-            delay(delayMs)
-            flushJob = null
-            val nowMs = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
-            // If still suppressed, pending stays in the orchestrator until stopSuppress drains it.
-            applyDecision(orchestrator.onCooldownTimer(nowMs), reason = null)
-        }
+        flushJob =
+            flushScope.launch {
+                delay(delayMs)
+                flushJob = null
+                val nowMs = org.jetbrains.skiko.currentNanoTime() / 1_000_000L
+                // If still suppressed, pending stays in the orchestrator until stopSuppress drains
+                // it.
+                applyDecision(orchestrator.onCooldownTimer(nowMs), reason = null)
+            }
     }
 }

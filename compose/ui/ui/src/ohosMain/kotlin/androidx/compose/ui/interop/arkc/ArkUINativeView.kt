@@ -187,6 +187,7 @@ private class ArkUIViewEventManager(private val handle: ArkUI_NodeHandle) : ArkU
         by CustomEvent(ARKUI_NODE_CUSTOM_EVENT_ON_DRAW, null)
 
     fun dispose() {
+        onTouchIntercept = null
         onClick = null
         onAppear = null
         onDisAppear = null

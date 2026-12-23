@@ -18,20 +18,30 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 
 /**
- * Optional manual route scope for explicit [OhosImageMemoryPolicy.trimOnRouteDisposed].
+ * Optional manual route scope for explicit [OhosImageMemoryPolicy.trimOnRouteLeave].
+ *
  * Framework auto path ([OhosRouteMemoryObserver] + [OhosRouteMemorySemanticsBridge]) already
- * soft-trims on forward leave and heavy-trims on back when routes use
+ * soft-trims on leave (and heavy-trims on Back only when
+ * [OhosImageMemoryPolicy.heavyTrimOnRouteLeaveEnabled]) when routes use
  * [androidx.compose.ui.semantics.accessibilityRoute] / NavHost `IsRouteNode`.
+ *
+ * @param heavyTrim `null` follows [OhosImageMemoryPolicy.heavyTrimOnRouteLeaveEnabled]; `false`
+ *   forces FPS-safe soft leave (L2/DMA/layers only); `true` forces text+Skia heavy leave.
  */
 @Composable
 fun OhosRouteMemoryScope(
     routeKey: String = "route",
+    heavyTrim: Boolean? = null,
     content: @Composable () -> Unit,
 ) {
     val controllerId = LocalOhosComposeControllerId.current
-    DisposableEffect(routeKey, controllerId) {
+    DisposableEffect(routeKey, controllerId, heavyTrim) {
         onDispose {
-            OhosImageMemoryPolicy.trimOnRouteDisposed(controllerId, routeKey = routeKey)
+            OhosImageMemoryPolicy.trimOnRouteLeave(
+                controllerId = controllerId,
+                routeKey = routeKey,
+                heavyTrim = heavyTrim,
+            )
         }
     }
     content()

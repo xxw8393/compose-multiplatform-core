@@ -44,8 +44,6 @@ import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_wrapped
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_bindForGpuTeardown
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_destroyRender
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_finishDraw
-import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_getActiveRenderCount
-import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_getRenderCount
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isEglCurrent
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isEglReady
 import androidx.compose.ui.arkui.utils.androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed
@@ -472,52 +470,6 @@ abstract class BasicArkUIViewController(coroutineContext: CoroutineContext) :
         internal fun getActiveControllerCount(): Int =
             synchronized(controllerMapLock) { controllerMap.values.mapNotNull { it.get() }.count { it.isActive() } }
 
-        /**
-         * Diagnostic reconcile of the live controller pool against its render lifecycle state. Maps
-         * the pool that C++ `GetActiveRenderCount()` reports onto three buckets so a long soak run can
-         * tell lifecycle asymmetry (dead-but-still-holding a render) apart from a clean pool.
-         *
-         * - active: front/visible surface (keep)
-         * - deadWithContext: lifecycleDestroyed / surfaceCallbacksClosed / nativeSurfaceHasBeenDestroyed
-         *   but the controller is still in the map (candidate EGL leak from asymmetric teardown)
-         * - clean: neither active nor dead (no live render expected)
-         */
-        internal fun reconcileRenderStateStats(): String =
-            synchronized(controllerMapLock) {
-                purgeDeadControllerEntriesLocked()
-                val cppRenderCount = androidx_compose_ui_arkui_utils_xcomponent_getRenderCount()
-                val cppActiveRenders = androidx_compose_ui_arkui_utils_xcomponent_getActiveRenderCount()
-                var activeCount = 0
-                var deadWithContext = 0
-                var cleanCount = 0
-                var kotlinLiveRenderCount = 0
-                val deadIds = mutableListOf<String>()
-                for ((id, ref) in controllerMap) {
-                    val ctrl = ref.get() ?: continue
-                    val renderLive = ctrl.render?.let {
-                        !androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(it)
-                    } ?: false
-                    if (renderLive) kotlinLiveRenderCount++
-                    val surfaceClosed =
-                        (ctrl as? androidx.compose.ui.window.ComposeArkUIViewContainer)
-                            ?.let { it.surfaceCallbacksClosed || it.nativeSurfaceHasBeenDestroyed }
-                            ?: false
-                    when {
-                        ctrl.lifecycleDestroyed || surfaceClosed -> {
-                            deadWithContext++
-                            deadIds += id
-                        }
-                        ctrl.isActive() || ctrl.isPageVisible || ctrl.isSurfaceShown -> activeCount++
-                        else -> cleanCount++
-                    }
-                }
-                "reconcileRenderState cppRender=$cppRenderCount cppActive=$cppActiveRenders " +
-                    "kotlinLive=$kotlinLiveRenderCount " +
-                    "orphanDelta=${cppActiveRenders - kotlinLiveRenderCount} " +
-                    "total=${controllerMap.size} active=$activeCount " +
-                    "deadWithContext=$deadWithContext clean=$cleanCount " +
-                    "deadIds=${deadIds.joinToString(",")}"
-            }
     }
 
     /**

@@ -34,6 +34,7 @@ import androidx.compose.ui.arkui._ArkUIViewController_getId
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillHide
 import androidx.compose.ui.arkui._ArkUIViewController_keyboardWillShow
 import androidx.compose.ui.arkui._ArkUIViewController_disposeOnDetach
+import androidx.compose.ui.arkui._ArkUIViewController_setHideHardReclaimMillis
 import androidx.compose.ui.arkui._ArkUIViewController_onBackPress
 import androidx.compose.ui.arkui._ArkUIViewController_onConfigurationUpdate
 import androidx.compose.ui.arkui._ArkUIViewController_onFinalize
@@ -189,6 +190,11 @@ fun _Export_ArkUIViewController_onBackPress(controllerRef: COpaquePointer): Bool
 @CName("androidx_compose_ui_arkui_ArkUIViewController_disposeOnDetach")
 fun _Export_ArkUIViewController_disposeOnDetach(controllerRef: COpaquePointer) =
     _ArkUIViewController_disposeOnDetach(controllerRef)
+
+@InternalExportApi
+@CName("androidx_compose_ui_arkui_ArkUIViewController_setHideHardReclaimMillis")
+fun _Export_ArkUIViewController_setHideHardReclaimMillis(controllerRef: COpaquePointer, millis: Long) =
+    _ArkUIViewController_setHideHardReclaimMillis(controllerRef, millis)
 
 @InternalExportApi
 @CName("androidx_compose_ui_arkui_ArkUIViewController_onSurfaceCreated")

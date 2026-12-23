@@ -372,5 +372,9 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
                 FoldCreaseManager(viewController)
             }
         }
+
+        internal fun remove(viewController: ArkUIViewController) {
+            instances.remove(viewController)
+        }
     }
 }

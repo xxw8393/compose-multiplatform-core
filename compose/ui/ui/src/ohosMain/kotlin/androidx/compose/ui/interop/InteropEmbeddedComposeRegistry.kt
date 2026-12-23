@@ -37,6 +37,8 @@ internal object InteropEmbeddedComposeRegistry {
 
     /** parentId → (holeKey → childControllerId) */
     private val byParent: MutableMap<String, MutableMap<String, String>> = mutableMapOf()
+    private var pendingHoleParentId: String? = null
+    private var pendingHoleKey: String? = null
 
     fun resolveChildId(parameter: JsObject, tag: String?): String? {
         val fromParam = parameter["id"].asString()?.takeIf { it.isNotEmpty() }
@@ -60,8 +62,30 @@ internal object InteropEmbeddedComposeRegistry {
     }
 
     fun bindIfPresent(parentId: String, holeKey: String, parameter: JsObject, tag: String?) {
-        val childId = resolveChildId(parameter, tag) ?: return
-        bind(parentId, holeKey, childId)
+        val childId = resolveChildId(parameter, tag)
+        if (childId != null) {
+            bind(parentId, holeKey, childId)
+        } else if (parentId.isNotEmpty() && holeKey.isNotEmpty()) {
+            pendingHoleParentId = parentId
+            pendingHoleKey = holeKey
+        }
+    }
+
+    fun clearPendingHole(parentId: String, holeKey: String) {
+        if (pendingHoleParentId == parentId && pendingHoleKey == holeKey) {
+            pendingHoleParentId = null
+            pendingHoleKey = null
+        }
+    }
+
+    fun claimPendingHoleIfEmbedded(childId: String) {
+        val pId = pendingHoleParentId ?: return
+        val hKey = pendingHoleKey ?: return
+        pendingHoleParentId = null
+        pendingHoleKey = null
+        if (childId != pId) {
+            bind(pId, hKey, childId)
+        }
     }
 
     /**

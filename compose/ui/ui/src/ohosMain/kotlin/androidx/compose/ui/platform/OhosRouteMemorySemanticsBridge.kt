@@ -16,7 +16,6 @@ package androidx.compose.ui.platform
 
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
-import androidx.compose.ui.graphics.kLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -38,11 +37,6 @@ internal object OhosRouteMemorySemanticsBridge {
         newRouteSignatures: Set<String>,
         reclaimLeavingRouteMemory: Boolean = true,
     ) {
-        kLog.i(
-            "MEMPROBE:",
-            "routeSigChanged controllerId=$controllerId heavyOnBack=$reclaimLeavingRouteMemory " +
-                "old=${oldRouteSignatures.sorted()} new=${newRouteSignatures.sorted()}",
-        ) // MEMPROBE(remove)
         if (!OhosImageMemoryPolicy.proactiveReclaimActive()) return
         if (controllerId.isBlank()) return
         if (oldRouteSignatures.isEmpty()) return
@@ -50,20 +44,14 @@ internal object OhosRouteMemorySemanticsBridge {
         if (oldRouteSignatures == newRouteSignatures) return
         val from = oldRouteSignatures.sorted().joinToString("|")
         val to = newRouteSignatures.sorted().joinToString("|")
-        // Soft settle (L2 keep_gen + dma) is safe on forward — does not bump @gen.
-        // Heavy trim (text/Skia) only on back so newly visible forward screens are not reshaped.
+        // Soft settle (L2 keep_gen + dma + disposed evict) is the default for leave — does not
+        // bump @gen / reshape text. Heavy text/Skia only when Back *and*
+        // [OhosImageMemoryPolicy.heavyTrimOnRouteLeaveEnabled].
         val heavyOnBack = reclaimLeavingRouteMemory
-        if (!heavyOnBack) {
-            composeMemoryReclaimLog { "autoTrimOnRouteChange soft(forward) controllerId=$controllerId from=$from to=$to" }
-        }
         synchronized(lock) {
             pendingJobs.remove(controllerId)?.cancel()
             pendingJobs[controllerId] = scope.launch {
                 delay(OhosImageMemoryPolicy.NAV_TRANSITION_TRIM_DELAY_MS)
-                kLog.i(
-                    "MEMPROBE:",
-                    "routeTrimDelayFired controllerId=$controllerId heavyOnBack=$heavyOnBack from=$from to=$to",
-                ) // MEMPROBE(remove)
                 androidx.compose.ui.arkui.BasicArkUIViewController
                     .reapOrphanControllersWithoutSurface(
                         excludeControllerId = controllerId,
@@ -76,6 +64,10 @@ internal object OhosRouteMemorySemanticsBridge {
                         routeKey = "nav:$from->$to",
                     )
                 } else {
+                    val mode = if (heavyOnBack) "soft(back)" else "soft(forward)"
+                    composeMemoryReclaimLog {
+                        "autoTrimOnRouteChange $mode controllerId=$controllerId from=$from to=$to"
+                    }
                     OhosImageMemoryPolicy.trimOnNavTransitionSettled(
                         controllerId = controllerId,
                         fromRoute = from,

@@ -71,7 +71,6 @@ object UiTestCases {
                 OhosNoCopyImageBitmapPinsForTesting.sessionBoundForTesting(delegate, controller)
             try {
                 OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed = { closed += it }
-                OhosNoCopyImageBitmapPinsForTesting.resetProbeCounters()
 
                 assert(
                     OhosNoCopyImageBitmapPinsForTesting.displayDelegate(wrapper) === delegate
@@ -99,7 +98,6 @@ object UiTestCases {
             } finally {
                 OhosNoCopyImageBitmapPinsForTesting.forceReleaseBackingsForController(controller)
                 OhosNoCopyImageBitmapPinsForTesting.onNoCopySkiaImageClosed = previous
-                OhosNoCopyImageBitmapPinsForTesting.resetProbeCounters()
             }
         }
 

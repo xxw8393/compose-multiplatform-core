@@ -684,6 +684,7 @@ private class EmbeddedInteropView(
 
     override fun addToHierarchy() {
         addViewToHierarchy(component)
+        InteropEmbeddedComposeRegistry.clearPendingHole(composeId, "s:$holeTrackId")
     }
 
     override fun removeFromHierarchy() {

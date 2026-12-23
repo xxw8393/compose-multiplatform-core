@@ -186,7 +186,7 @@ import platform.ArkUI.OH_DisplayManager.DISPLAY_MANAGER_OK
 import platform.ArkUI.OH_DisplayManager.OH_NativeDisplayManager_GetDefaultDisplayOrientation
 
 /** Compile-time switch for rotation/a11y-bounds diagnostics under tag `CMP.RotateA11y`. */
-internal const val OHOS_ROTATION_A11Y_DIAG_ENABLED: Boolean = true
+internal const val OHOS_ROTATION_A11Y_DIAG_ENABLED: Boolean = false
 
 internal inline fun rotationA11yDiagLog(message: () -> String) {
     if (OHOS_ROTATION_A11Y_DIAG_ENABLED) {
