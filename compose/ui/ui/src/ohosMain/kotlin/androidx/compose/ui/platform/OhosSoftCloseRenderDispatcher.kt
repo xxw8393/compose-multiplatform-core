@@ -25,7 +25,7 @@ import kotlinx.coroutines.Runnable
  * Wrapper around the parallel render-thread dispatcher that **never throws** from [dispatch] after
  * the underlying owner is closed.
  *
- * K/N + OHOS FFRT: `MultiWorkerDispatcher` ISE on a closed schedule is often delivered as an
+ * On OHOS, a `MultiWorkerDispatcher` ISE on a closed schedule is often delivered as an
  * **uncaught** exception (process SIGABRT) instead of a catchable failure around `withContext`.
  * [androidx.compose.ui.platform.OhosSkiaDirectContextRegistry.withGlOwnerForDmaImport] therefore
  * hops to this dispatcher, and once a closed-schedule failure is observed the hop is redirected to

@@ -54,25 +54,7 @@ private fun decodeOhosFusionResourceImage(
     source: OhosResourceImageSource,
     request: OhosResourceImageDecodeRequest,
 ): ImageBitmap? {
-    val decodeRequest = when (source) {
-        is OhosResourceImageSource.RawFile -> OhosImageDecodeRequest.RawFile(
-            nativeResourceManager = source.nativeResourceManager,
-            path = source.path,
-            targetWidthPx = request.targetWidthPx,
-            targetHeightPx = request.targetHeightPx,
-            contentScaleMode = request.contentScaleMode.nativeValue,
-            decodeSizeBucketPx = request.decodeSizeBucketPx,
-        )
-        is OhosResourceImageSource.MediaResource -> OhosImageDecodeRequest.MediaResource(
-            nativeResourceManager = source.nativeResourceManager,
-            resourceId = source.resId,
-            targetWidthPx = request.targetWidthPx,
-            targetHeightPx = request.targetHeightPx,
-            contentScaleMode = request.contentScaleMode.nativeValue,
-            decodeSizeBucketPx = request.decodeSizeBucketPx,
-        )
-    }
-    val image = OhosImageDecoder.decode(decodeRequest).imageOrNull() ?: return null
+    val image = OhosImageDecoder.decode(source.toSkiaRequest(request)).imageOrNull() ?: return null
     return image.toComposeImageBitmapNoCopyOrClose()
 }
 
