@@ -1653,6 +1653,16 @@ Boolean androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(void *render) {
     return released;
 }
 
+int androidx_compose_ui_arkui_utils_xcomponent_getRenderCount() {
+    return static_cast<int>(
+        androidx::compose::ui::arkui::utils::XComponentHolder::GetInstance()->GetRenderCount());
+}
+
+int androidx_compose_ui_arkui_utils_xcomponent_getActiveRenderCount() {
+    return static_cast<int>(
+        androidx::compose::ui::arkui::utils::XComponentHolder::GetInstance()->GetActiveRenderCount());
+}
+
 void androidx_compose_ui_arkui_utils_xcomponent_destroyRender(void *render) {
     if (render == nullptr) {
         return;

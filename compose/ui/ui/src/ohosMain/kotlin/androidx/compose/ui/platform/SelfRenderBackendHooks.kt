@@ -20,7 +20,7 @@ package androidx.compose.ui.platform
  */
 internal object SelfRenderBackendHooks {
     var prepareFrameSession: ((controllerId: String, isEglReady: () -> Boolean) -> Int?)? = null
-    var releaseHideCleanup: ((controllerId: String, releaseEgl: () -> Boolean) -> Unit)? = null
+    var releaseHideCleanup: ((controllerId: String, releaseEgl: (() -> Boolean)?) -> Unit)? = null
     var disposeControllerSession: ((controllerId: String) -> Unit)? = null
     var isEglReadyForBackgroundPulse: ((controllerId: String) -> Boolean)? = null
     /** True when EGL is ready and a live [org.jetbrains.skia.DirectContext] exists for compose draw. */

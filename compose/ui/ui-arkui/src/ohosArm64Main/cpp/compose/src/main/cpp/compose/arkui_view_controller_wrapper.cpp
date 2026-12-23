@@ -442,6 +442,22 @@ static napi_value DisposeOnDetach(napi_env env, napi_callback_info info) {
     return nullptr;
 }
 
+static napi_value SetHideHardReclaimMillis(napi_env env, napi_callback_info info) {
+    size_t argc = 1;
+    napi_value args[1] = {nullptr};
+    napi_value thisArg = nullptr;
+    napi_get_cb_info(env, info, &argc, args, &thisArg, nullptr);
+
+    void *controller = nullptr;
+    if (napi_unwrap(env, thisArg, &controller) != napi_ok || controller == nullptr) {
+        return nullptr;
+    }
+    int64_t millis = 0;
+    napi_get_value_int64(env, args[0], &millis);
+    ArkUIViewController_setHideHardReclaimMillis(reinterpret_cast<ArkUIViewController *>(controller), millis);
+    return nullptr;
+}
+
 static napi_value DispatchTouchEvent(napi_env env, napi_callback_info info) {
     size_t argc = 2;
     napi_value args[2] = {nullptr, nullptr};
@@ -1031,9 +1047,8 @@ static napi_value SetAccessibilityFrameNode(napi_env env, napi_callback_info inf
     auto composeId = ArkUIViewController_getId(typedController);
 
     napi_value jsResult = nullptr;
-    // Owner stays on XComponent (provider host). Without Bind/Unbind symbols, registering the
-    // FrameNode still makes ArkUI DetachWithoutDestroy → per-Ability dmabuf ladder. Skip the
-    // GetNodeHandleFromNapiValue path entirely when ExportTree is unavailable on this ROM.
+    // Owner stays on XComponent (provider host). Skip the GetNodeHandleFromNapiValue path
+    // entirely when ExportTree is unavailable on this ROM.
     if (androidx_compose_ui_arkui_utils_accessibilityExportTreeSupported() == 0) {
         LOGW(
             "SetAccessibilityFrameNode SKIP composeId=%{public}s reason=ExportTreeUnsupported",
@@ -1106,6 +1121,7 @@ napi_value Wrapped(napi_env env, void *nativeController) {
     bindFunction(env, result, "onSurfaceHide", OnSurfaceHide);
     bindFunction(env, result, "onBackPress", OnBackPress);
     bindFunction(env, result, "disposeOnDetach", DisposeOnDetach);
+    bindFunction(env, result, "setHideHardReclaimMillis", SetHideHardReclaimMillis);
     bindFunction(env, result, "dispatchTouchEvent", DispatchTouchEvent);
     bindFunction(env, result, "dispatchComposeMouseEvent", DispatchComposeMouseEvent);
     bindFunction(env, result, "dispatchComposePinchEvent", DispatchComposePinchEvent);

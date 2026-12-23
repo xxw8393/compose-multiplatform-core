@@ -201,6 +201,14 @@ void ArkUIViewController_disposeOnDetach(ArkUIViewController *controller) {
     androidx_compose_ui_arkui_ArkUIViewController_disposeOnDetach(controller);
 }
 
+void ArkUIViewController_setHideHardReclaimMillis(ArkUIViewController *controller, int64_t millis) {
+    if (controller == nullptr) {
+        LOGE("ArkUIViewController_setHideHardReclaimMillis: controller is null");
+        return;
+    }
+    androidx_compose_ui_arkui_ArkUIViewController_setHideHardReclaimMillis(controller, millis);
+}
+
 void ArkUIViewController_onSurfaceCreated(ArkUIViewController *controller, OH_NativeXComponent *component,
                                           uint64_t width, uint64_t height) {
     if (controller == nullptr) {

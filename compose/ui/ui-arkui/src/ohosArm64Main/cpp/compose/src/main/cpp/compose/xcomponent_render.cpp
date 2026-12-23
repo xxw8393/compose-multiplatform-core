@@ -23,6 +23,7 @@
 #include "xcomponent_log.h"
 #include "xcomponent_utils.h"
 #include "deviceinfo.h"
+#include <chrono>
 #include <GLES3/gl3.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
@@ -38,7 +39,22 @@ using namespace androidx::compose::ui::arkui::utils::XComponentUtils;
 
 namespace androidx::compose::ui::arkui::utils {
 
+// Weak ref to Skiko's exported drain (OHImageSurfaceBuffer.cc). Resolves at link time when
+// Skia is present; null-checked before use. Draining here — while the EGL context is still
+// current — is the last window to run OhosTextureReleaseProc (eglDestroyImage + DestroyNWB +
+// OH_NativeBuffer_Unreference); skipping it leaves the DMA buffer stuck on the display layer.
+extern "C" __attribute__((weak)) void org_jetbrains_skia_Image__1nDrainOhosSurfaceBufferReleases(void);
+
 namespace {
+
+static void DrainSkikoReleaseQueue() {
+    if (org_jetbrains_skia_Image__1nDrainOhosSurfaceBufferReleases != nullptr) {
+        org_jetbrains_skia_Image__1nDrainOhosSurfaceBufferReleases();
+    } else {
+        LOGW("XComponentRender: DrainEglGpuWork: skiko drain unresolved, DMA release queue may stay stuck");
+    }
+}
+
 std::recursive_mutex gEglDisplayMutex;
 
 /** OH_NativeWindow_CleanCache — public ABI from API 19. Never strong-link it (composeApp min is API 12). */
@@ -113,6 +129,8 @@ static int isNewRenderer = -1;
 
 // SR003 / Mac ARM log tests: stable substrings for cold-start first VSync (see sr003_vsync_utils.py).
 static std::atomic<bool> gFirstVsyncRequestedLogged{false};
+std::atomic<int> gLiveEglContexts{0};
+
 static std::atomic<bool> gFirstVsyncCallbackLogged{false};
 
 static bool newRenderer() {
@@ -419,7 +437,9 @@ void XComponentRender::terminateEGL() {
                 eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
             }
             eglDestroyContext(eglDisplay, eglContext);
+            gLiveEglContexts.fetch_sub(1, std::memory_order_relaxed);
             eglContext = EGL_NO_CONTEXT;
+            contextActive_.store(false, std::memory_order_relaxed);
         }
     }
 }
@@ -450,7 +470,9 @@ bool XComponentRender::EglInit(void *window) {
             }
             if (eglContext != EGL_NO_CONTEXT) {
                 eglDestroyContext(eglDisplay, eglContext);
+                gLiveEglContexts.fetch_sub(1, std::memory_order_relaxed);
                 eglContext = EGL_NO_CONTEXT;
+                contextActive_.store(false, std::memory_order_relaxed);
             }
         } else {
             LOGI("XComponentRender: EglInit: reused Context and recreated Surface successfully, surface=%{public}p", eglSurface);
@@ -461,6 +483,7 @@ bool XComponentRender::EglInit(void *window) {
     }
 
     LOGI("XComponentRender: EglInit: starting full EGL initialization");
+    const auto fullInitStart = std::chrono::steady_clock::now();
     eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
     if (eglDisplay == EGL_NO_DISPLAY) {
         LOGE("XComponentRender: EglInit: unable to get EGL display");
@@ -492,14 +515,21 @@ bool XComponentRender::EglInit(void *window) {
         LOGE("XComponentRender: EglInit: eglCreateContext failed, error=0x%{public}x", eglGetError());
         return false;
     }
+    gLiveEglContexts.fetch_add(1, std::memory_order_relaxed);
 
     // Fast-path: EglInit succeeded; surface is live — clear teardown flag.
     teardownPending_ = false;
+    contextActive_.store(true, std::memory_order_relaxed);
+    const auto fullInitUs = std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now() - fullInitStart).count();
     LOGI("%{public}s: full initialization successful, display=%{public}p, surface=%{public}p, context=%{public}p",
          "XComponentRender: EglInit",
          eglDisplay,
          eglSurface,
          eglContext);
+    LOGD("%{public}s: full initialization took %{public}lld us",
+         "XComponentRender: EglInit",
+         static_cast<long long>(fullInitUs));
     return true;
 }
 
@@ -696,6 +726,9 @@ void XComponentRender::DrainEglGpuWorkBeforeSurfaceTeardown() {
     if (eglGetCurrentContext() == eglContext) {
         // Case A: drain in-flight GPU work, then unbind.
         glFinish();
+        // Drain Skiko's pending OhosTextureReleaseProc queue while EGL is still current;
+        // otherwise the NWB/SurfaceBuffer refs are never Unreferenced (DMA sticky).
+        DrainSkikoReleaseQueue();
         eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
         LOGI("XComponentRender: DrainEglGpuWork: context-current path, glFinish done");
     } else {
@@ -708,6 +741,7 @@ void XComponentRender::DrainEglGpuWorkBeforeSurfaceTeardown() {
 
         if (eglMakeCurrent(eglDisplay, eglSurface, eglSurface, eglContext)) {
             glFinish();
+            DrainSkikoReleaseQueue();
             if (prevContext != EGL_NO_CONTEXT && prevContext != eglContext && prevDisplay != EGL_NO_DISPLAY) {
                 eglMakeCurrent(prevDisplay, prevDraw, prevRead, prevContext);
             } else {
@@ -727,7 +761,8 @@ void XComponentRender::DestroyStaleEglSurface() {
     DrainEglGpuWorkBeforeSurfaceTeardown();
     const EGLSurface surfaceToDestroy = eglSurface;
     eglSurface = EGL_NO_SURFACE;
-    if (!eglDestroySurface(eglDisplay, surfaceToDestroy)) {
+    const bool destroyed = eglDestroySurface(eglDisplay, surfaceToDestroy);
+    if (!destroyed) {
         LOGW("XComponentRender: DestroyStaleEglSurface: destroy failed, error=0x%{public}x", eglGetError());
     } else {
         LOGI("XComponentRender: DestroyStaleEglSurface: surface destroyed");
@@ -762,21 +797,41 @@ bool XComponentRender::releaseEGL() {
     if (eglDisplay != EGL_NO_DISPLAY) {
         DestroyStaleEglSurface();
         if (eglContext != EGL_NO_CONTEXT) {
+            if (eglGetCurrentContext() != eglContext) {
+                if (eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, eglContext)) {
+                    glFinish();
+                    eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+                } else {
+                    LOGW("XComponentRender: releaseEGL: eglMakeCurrent (NO_SURFACE) failed. Surfaceless context may not be supported by driver.");
+                }
+            } else {
+                glFinish();
+                eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+            }
             eglDestroyContext(eglDisplay, eglContext);
+            gLiveEglContexts.fetch_sub(1, std::memory_order_relaxed);
             eglContext = EGL_NO_CONTEXT;
+            contextActive_.store(false, std::memory_order_relaxed);
         }
 
         // Patch behavior: In the patch, eglTerminate(eglDisplay) is called unconditionally.
         // But for multi-instance support, we only terminate if no more renders are active.
-        if (XComponentHolder::GetInstance()->GetRenderCount() == 0) {
+        //
+        // The peer count comes from gLiveEglContexts, not from GetActiveRenderCount(): this
+        // instance has already dropped its own entry above, so a zero here means "nobody else
+        // holds a context". Querying the render map instead would take renderMapMutex_ while
+        // gEglDisplayMutex is held, which is the opposite order from UseIfLive (map -> EGL) and
+        // deadlocks against a concurrent EglInit.
+        const int peerContexts = gLiveEglContexts.load(std::memory_order_relaxed);
+        if (peerContexts <= 0) {
             LOGI("XComponentRender: releaseEGL: No more active renders, terminating EGL display");
             eglTerminate(eglDisplay);
             eglDisplay = EGL_NO_DISPLAY;
             eglConfig = EGL_NO_CONFIG_KHR;
             displayTerminated = true;
         } else {
-            LOGI("XComponentRender: releaseEGL: %{public}zu renders still active, keeping EGL display",
-                 XComponentHolder::GetInstance()->GetRenderCount());
+            LOGI("XComponentRender: releaseEGL: %{public}d renders still active, keeping EGL display",
+                 peerContexts);
         }
         LOGI("XComponentRender: DMA Surface released, Context cleaned.");
     }

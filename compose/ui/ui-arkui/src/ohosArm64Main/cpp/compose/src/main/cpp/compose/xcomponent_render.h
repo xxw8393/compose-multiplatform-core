@@ -74,6 +74,16 @@ public:
     /** OHNativeWindow* from OnSurfaceCreated. Not the EGLSurface. */
     void *nativeWindow = nullptr;
 
+    /**
+     * @return true when this render still holds an EGL context (not yet released).
+     *
+     * Mirrors (eglContext != EGL_NO_CONTEXT) but through an atomic flag: the census in
+     * XComponentHolder::GetActiveRenderCount() reads this under renderMapMutex_, while eglContext
+     * is written under gEglDisplayMutex (EglInit/releaseEGL/terminateEGL), so reading eglContext
+     * across that boundary would be a data race.
+     */
+    bool HasActiveContext() const { return contextActive_.load(std::memory_order_relaxed); }
+
 private:
     EGLNativeWindowType eglWindow;
     EGLSurface eglSurface = EGL_NO_SURFACE;
@@ -90,6 +100,8 @@ private:
      * so it can skip one frame rather than contend on the lock.
      */
     std::atomic<bool> teardownPending_{false};
+    /** Tracks (eglContext != EGL_NO_CONTEXT) for the cross-thread census; see HasActiveContext(). */
+    std::atomic<bool> contextActive_{false};
 
     bool releaseEGL();
     void terminateEGL();

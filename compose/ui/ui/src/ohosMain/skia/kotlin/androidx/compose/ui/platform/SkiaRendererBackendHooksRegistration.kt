@@ -225,17 +225,12 @@ internal fun registerSkiaRendererBackendHooks() {
                 ?.ensureSkiaDirectContextForRefresh()
         }
     SelfRenderBackendHooks.releaseHideCleanup = { controllerId, releaseEgl ->
-        kLog.i("MEMPROBE:", "releaseHideCleanup enter controllerId=$controllerId") // MEMPROBE(remove)
         OhosDeferredNoCopySkiaImageRelease.drainPendingImmediately(controllerId)
         // Second drain on deferred EGL teardown (onSurfaceHide already drained once).
         SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
         OhosSkiaDirectContextRegistry.sessionFor(controllerId)
             .markEglReady(ready = false, bumpGeneration = false)
-        val sharedDisplayTerminated = releaseEgl()
-        kLog.i(
-            "MEMPROBE:",
-            "releaseHideCleanup controllerId=$controllerId sharedDisplayTerminated=$sharedDisplayTerminated",
-        ) // MEMPROBE(remove)
+        val sharedDisplayTerminated = releaseEgl?.invoke() ?: false
         // Per-instance hide cleanup only destroys this instance's surface/context; the shared EGL
         // display is kept while other XComponent renders remain. Resetting active peers in that
         // case

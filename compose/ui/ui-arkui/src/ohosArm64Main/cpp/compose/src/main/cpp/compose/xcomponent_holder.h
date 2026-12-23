@@ -85,6 +85,11 @@ public:
         return renderMap.size();
     }
 
+    /** Renders still holding an EGL context (not yet released). A released render
+     * (eglContext == EGL_NO_CONTEXT) must not block display termination: a background ability
+     * releases its context while keeping the renderMap entry for reuse. */
+    size_t GetActiveRenderCount() const;
+
 private:
     static XComponentHolder instance;
 
