@@ -23,24 +23,26 @@ import kotlin.test.assertTrue
 
 class PurgeableStartupPolicyTest {
     @Test
-    fun enabledByDefaultAndInstalledOnceAcrossControllers() {
+    fun defaultPolicySendsTrueOnlyOnceAcrossControllers() {
         val policy = PurgeableStartupPolicy()
-        var installs = 0
-        policy.installOnce { installs++ }
+        val values = mutableListOf<Boolean>()
+        policy.configureOnce { values.add(it) }
         policy.enabled = false
-        policy.installOnce { installs++ }
+        policy.configureOnce { values.add(it) }
         assertTrue(policy.enabled)
-        assertEquals(1, installs)
+        assertEquals(listOf(true), values)
     }
 
     @Test
-    fun disabledAtStartupSkipsInstallationForEveryController() {
+    fun disabledPolicySendsFalseOnlyOnceAcrossControllers() {
         val policy = PurgeableStartupPolicy()
+        val values = mutableListOf<Boolean>()
         policy.enabled = false
-        policy.installOnce { error("Purgeable was disabled before startup") }
+        policy.configureOnce { values.add(it) }
         policy.enabled = true
-        policy.installOnce { error("A later controller must keep the startup policy") }
+        policy.configureOnce { values.add(it) }
         assertFalse(policy.enabled)
+        assertEquals(listOf(false), values)
     }
 }
 

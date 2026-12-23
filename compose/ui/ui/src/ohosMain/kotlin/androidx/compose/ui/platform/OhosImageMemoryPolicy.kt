@@ -45,10 +45,10 @@ internal class PurgeableStartupPolicy {
             }
         }
 
-    fun installOnce(install: () -> Unit) {
+    fun configureOnce(configure: (Boolean) -> Unit) {
         synchronized(lock) {
             if (initialized) return
-            if (enabled) install()
+            configure(enabled)
             initialized = true
         }
     }
