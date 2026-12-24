@@ -36,7 +36,6 @@ class OhosNoCopyImageBitmapPinsTest {
     fun installCloseHook() {
         previousCloseHook = OhosNoCopyImageBitmapPins.onNoCopySkiaImageClosed
         closedControllerIds.clear()
-        OhosNoCopyImageBitmapPins.resetProbeCounters()
         OhosNoCopyImageBitmapPins.onNoCopySkiaImageClosed = { id -> closedControllerIds += id }
     }
 
@@ -47,7 +46,6 @@ class OhosNoCopyImageBitmapPinsTest {
         OhosNoCopyImageBitmapPins.onNoCopySkiaImageClosed = previousCloseHook
         previousCloseHook = null
         closedControllerIds.clear()
-        OhosNoCopyImageBitmapPins.resetProbeCounters()
     }
 
     @Test
@@ -118,9 +116,6 @@ class OhosNoCopyImageBitmapPinsTest {
         assertFalse(OhosNoCopyImageBitmapPins.isPinned(a))
         assertFalse(OhosNoCopyImageBitmapPins.isPinned(b))
         assertEquals(listOf(TEST_CONTROLLER), closedControllerIds)
-
-        // Other controller still pinned until cleaned in @AfterTest.
-        assertTrue(OhosNoCopyImageBitmapPins.diagnosticSummary().contains("pinBitmaps=1"))
     }
 
     @Test

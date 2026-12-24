@@ -58,7 +58,11 @@ internal class SkiaGlImportSession(
         render.ensureGpuSessionReady(prepareGl, directContextOnly = true) != null
 
     override fun ensureReadyForDrain(): Boolean =
-        render.ensureGpuSessionReady(prepareGlForDrain, directContextOnly = true) != null
+        render.ensureGpuSessionReady(
+            prepareGlForDrain,
+            directContextOnly = true,
+            allowTeardownBind = true,
+        ) != null
 }
 
 internal fun InternalArkUIViewController.prepareGlForDmaImport(): Boolean =

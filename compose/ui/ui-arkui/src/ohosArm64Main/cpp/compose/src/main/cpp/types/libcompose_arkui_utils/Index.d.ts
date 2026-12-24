@@ -85,6 +85,9 @@ export declare interface InternalArkUIViewController extends ArkUIViewController
   /** Classic pop: release this controller without waiting for the napi finalizer. */
   disposeOnDetach(): void
 
+  /** Hide-side hard reclaim window (ms); > 0 enables destroying the native render after that long hidden. */
+  setHideHardReclaimMillis(millis: number): void
+
   onConfigurationUpdate(): void
 
   dispatchTouchEvent(touchEvent: any /*TouchEvent*/, ignoreInteropView: boolean): boolean;

@@ -87,4 +87,15 @@ class MessengerImpl : Messenger, RemoteMessenger {
     override fun onReceive(type: String, receiver: (message: String) -> String) {
         receivers[type] = receiver
     }
+
+    /**
+     * Drops every registered receiver.
+     *
+     * The receivers installed by a controller capture that controller, so keeping them after
+     * dispose pins the whole instance. Retrofit callers that hand the messenger to a singleton
+     * (e.g. the camera plugin) rely on this to stop being dispatched to.
+     */
+    internal fun clear() {
+        receivers.clear()
+    }
 }

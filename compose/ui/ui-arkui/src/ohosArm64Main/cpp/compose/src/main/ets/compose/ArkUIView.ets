@@ -169,6 +169,14 @@ export class ArkUIView extends ArkUINode {
       this.onMeasured = undefined
       this.onRequestDisallowInterceptTouchEvent = undefined
 
+      // Unmount the @BuilderParam child first: builderNode.update() re-runs holderBuilder
+      // with disposed=true, the holder renders empty, and the nested @Component's
+      // aboutToDisappear runs (-> nested XComponent Detach) before dispose() drops the tree.
+      // Without this, BuilderNode.dispose() skips nested @Component aboutToDisappear and the
+      // nested surface dmabuf lingers (洞内嵌套2 tail frame).
+      this.binding.disposed = true
+      this.builderNode.update(this.binding)
+
       // Detach before dispose so the @Component is reclaimed synchronously, not deferred to GC.
       const built = this.builderNode.getFrameNode()
       if (built != null) {

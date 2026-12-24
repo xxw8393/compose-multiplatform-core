@@ -138,6 +138,23 @@ export function syncAccessibilityEnabledToKotlin(
 }
 
 /**
+ * Read-only gate for ExportTree owner registration: only a real a11y-tree *consumer*
+ * (screen reader / touch guide) justifies handing the FrameNode to
+ * OH_ArkUI_GetNodeHandleFromNapiValue. A bare global-a11y flag (e.g. an automation
+ * harness activating the node tree without reading) has no consumer to release the
+ * FrameNode, so ArkUI holds it and never dispatches OnSurfaceDestroyedCB (dmabuf tail-frame leak).
+ */
+export function isAccessibilityEnabledSync(): boolean {
+  try {
+    const isTouchGuideEnabled = accessibility.isOpenTouchGuideSync()
+    const isScreenReaderEnabled = accessibility.isScreenReaderOpenSync()
+    return isTouchGuideEnabled || isScreenReaderEnabled
+  } catch (e) {
+    return false
+  }
+}
+
+/**
  * Process-wide system accessibility listener hub: multiple Compose instances share a single set
  * of accessibility.on callbacks, avoiding duplicate napi_ref under MultiInstance (NotifyJS UAF / SIGSEGV@0x1).
  * retain/release reference counting; stable callback references for accurate off() matching.
@@ -269,6 +286,14 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
   private isComponentAppeared: boolean = false
 
   /**
+   * Owner refresh callbacks: re-register the ExportTree owner FrameNode when a11y state
+   * flips mid-session (screen reader toggled on) or the page returns to foreground after
+   * onPageHide released the native node handle (g_nodeHandles cleared). Components register
+   * their own reset-and-reregister lambda here.
+   */
+  private ownerRefreshCallbacks: Array<() => void> = []
+
+  /**
    * Hub fanout entry point: re-check aggregated switches across instance messenger on system a11y state change.
    * Only active/visible instances need to process and forward system a11y events to Kotlin.
    */
@@ -278,6 +303,32 @@ export class AccessibilityStateManager implements ComponentLifecycleObserver {
     }
     // Avoid single event override: must re-evaluate global|touchGuide|screenReader aggregated state
     syncAccessibilityEnabledToKotlin(this.messenger, source)
+    this.notifyOwnerRefresh()
+  }
+
+  registerOwnerRefreshCallback(cb: () => void): void {
+    if (this.ownerRefreshCallbacks.indexOf(cb) >= 0) {
+      return
+    }
+    this.ownerRefreshCallbacks.push(cb)
+  }
+
+  unregisterOwnerRefreshCallback(cb: () => void): void {
+    const idx = this.ownerRefreshCallbacks.indexOf(cb)
+    if (idx >= 0) {
+      this.ownerRefreshCallbacks.splice(idx, 1)
+    }
+  }
+
+  notifyOwnerRefresh(): void {
+    const snapshot = this.ownerRefreshCallbacks.slice()
+    for (const cb of snapshot) {
+      try {
+        cb()
+      } catch (e) {
+        ComposeLogger.w(TAG, `owner refresh callback failed: ${e}`)
+      }
+    }
   }
 
   /**

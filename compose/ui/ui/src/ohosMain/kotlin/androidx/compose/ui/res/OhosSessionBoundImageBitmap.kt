@@ -28,7 +28,6 @@ import androidx.compose.ui.graphics.releaseSkiaBackingIfHeld
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.platformLockObject
 import androidx.compose.runtime.synchronized
-import androidx.compose.ui.platform.OHOS_GPU_PROBE_API_ENABLED
 import androidx.compose.ui.platform.OhosSkiaDirectContextRegistry
 import androidx.compose.ui.platform.MainDispatcherFactory
 import androidx.compose.ui.res.internal.OhosAssetReader
@@ -604,13 +603,6 @@ internal class OhosSessionBoundImageBitmap(
             releasedFromComposition = true
             OhosSessionBoundImageReloadScheduler.cancel(this)
             OhosNoCopyImageBitmapPins.unpinDisplayBitmap(state.delegate)
-            if (OHOS_GPU_PROBE_API_ENABLED) {
-                kLog.d(
-                    "OhosComposeMemory:",
-                    "sessionBoundReleaseFromComposition source=${sourceKeyForLog()} " +
-                        OhosNoCopyImageBitmapPins.diagnosticSummary(),
-                )
-            }
         }
     }
 

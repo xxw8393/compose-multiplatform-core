@@ -47,6 +47,10 @@ internal object SkiaParagraphIntrinsicsCache {
     fun get(key: ParagraphIntrinsicsKey): SkiaParagraphIntrinsics? =
         synchronized(lock) {
             val value = cache.remove(key) ?: return@synchronized null
+            if (value.hasStaleResolvedFonts) {
+                value.releaseResidualNativeParagraph()
+                return@synchronized null
+            }
             cache[key] = value
             value
         }

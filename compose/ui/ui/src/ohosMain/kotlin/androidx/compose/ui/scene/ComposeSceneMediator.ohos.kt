@@ -52,6 +52,7 @@ import androidx.compose.ui.interop.OhosTrace
 import androidx.compose.ui.interop.performActions
 import androidx.compose.ui.platform.OhosLtpoDiagnostics
 import androidx.compose.ui.napi.JsEnv
+import androidx.compose.ui.node.WeakReference
 import androidx.compose.ui.platform.LocalKeyboardAvoidFocusOffset
 import androidx.compose.ui.platform.LocalKeyboardOverlapHeight
 import androidx.compose.ui.platform.activeLayerMotionStrategy
@@ -140,7 +141,7 @@ internal class ComposeSceneMediator(
     //region Ohos Render Delegate
     private val semanticsOwnerListener = SemanticsOwnerListenerImpl(
         accessibilityProviderHost,
-        controller,
+        WeakReference(controller),
         accessibilityManager
     ) { targetId ->
         kLog.d("ComposeA11y:", "ComposeSceneMediator: onNavigationStable, executing pre-lock for id=$targetId")
@@ -417,6 +418,23 @@ internal class ComposeSceneMediator(
             //region Ohos Render Delegate
             renderDelegate.setRenderSize(width, height)
             //endRegion
+            androidx.compose.ui.window.rotationA11yDiagLog {
+                "setSize id=${controller.id} new=${width}x$height prev=${bounds?.width}x${bounds?.height} " +
+                    "rootBounds=${semanticsOwnerListener?.currentSemanticsOwner?.rootSemanticsNode?.boundsInWindow}"
+            }
+            semanticsOwnerListener?.currentSemanticsOwner?.let { owner ->
+                semanticsOwnerListener.onSemanticsChange(owner)
+                if (androidx.compose.ui.window.OHOS_ROTATION_A11Y_DIAG_ENABLED) {
+                    val rb = owner.rootSemanticsNode.boundsInWindow
+                    val rw = (rb.right - rb.left).toInt()
+                    val rh = (rb.bottom - rb.top).toInt()
+                    if (rw > 0 && rh > 0 && (kotlin.math.abs(rw - width) > 8 || kotlin.math.abs(rh - height) > 8)) {
+                        androidx.compose.ui.window.rotationA11yDiagWarn {
+                            "sizeMismatch id=${controller.id} scene=${width}x$height rootBounds=${rw}x$rh"
+                        }
+                    }
+                }
+            }
         }
         if (densityChanged || (sizeChanged && renderDelegate.shouldInvalidateLayoutOnSurfaceResize())) {
             (scene as BaseComposeScene).invalidateLayoutAfterDensityChange()

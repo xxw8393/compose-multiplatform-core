@@ -61,6 +61,10 @@ Boolean androidx_compose_ui_arkui_utils_xcomponent_isEglReady(void *render);
 Boolean androidx_compose_ui_arkui_utils_xcomponent_isRenderDestroyed(void *render);
 /** @return true when the shared EGL display was terminated (no renders remain). */
 Boolean androidx_compose_ui_arkui_utils_xcomponent_releaseEGL(void *render);
+/** @return total mapped renders in XComponentHolder::renderMap (including EGL-released ones kept for reuse). */
+int androidx_compose_ui_arkui_utils_xcomponent_getRenderCount(void);
+/** @return mapped renders still holding an EGL context (not yet released). */
+int androidx_compose_ui_arkui_utils_xcomponent_getActiveRenderCount(void);
 /**
  * Drop [render] from XComponentHolder::renderMap and delete it.
  * Router.back often skips OnSurfaceDestroyedCB; call from Kotlin aboutToDisappear otherwise
@@ -273,15 +277,6 @@ int androidx_compose_ui_arkui_utils_hiAppEventReportScrollJank(
     const char *scrollPhase,
     int pid);
 
-/**
- * Mounts a C-API [ArkUI_NodeHandle] root into an ArkTS [NodeContent] (same semantics as Skiko's
- * ExternalRenderNode.mountHandleToNodeContent). Used by Skia stacked interop so
- * [ArkUINativeInteropContainer] participates in the host hit-test tree.
- */
-void androidx_compose_ui_arkui_utils_mountHandleToNodeContent(
-    napi_env env,
-    napi_value nodeContent,
-    void *arkUiNodeHandle);
 void ARKUI_UTILS_EXPORT(registerAccessibilityNodeHandle)(const char *composeId, void *nodeHandle);
 void ARKUI_UTILS_EXPORT(registerFusionAccessibilityNodeHandle)(const char *composeId, void *nodeHandle);
 void ARKUI_UTILS_EXPORT(registerFusionAccessibilityRenderNode)(

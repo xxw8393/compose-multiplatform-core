@@ -1841,6 +1841,8 @@ internal class AccessibilityMediator(
         if (!enabled) {
             _allSemanticsNodes = null
             _previousSemanticsNodes = null
+            semanticsIdSparseLiveCache.clear()
+            bulkSemanticsLookupMap = null
             transientSnackBarTrackedSemanticsIds.clear()
             markSemanticsContentInvalidated()
             accessibilityJob?.cancel()
@@ -5736,6 +5738,8 @@ internal class AccessibilityMediator(
             markSemanticsContentInvalidated()
             _allSemanticsNodes = null
             _previousSemanticsNodes = null
+            semanticsIdSparseLiveCache.clear()
+            bulkSemanticsLookupMap = null
             transientSnackBarTrackedSemanticsIds.clear()
             needsInitialFocus = true
 
@@ -6128,6 +6132,9 @@ internal class AccessibilityMediator(
         accessibilityEnabled = false
         structureQueryEnabled = false
         _previousSemanticsNodes = null
+        _allSemanticsNodes = null
+        semanticsIdSparseLiveCache.clear()
+        bulkSemanticsLookupMap = null
         transientSnackBarTrackedSemanticsIds.clear()
         clearNavigationOrderCaches()
         previousLiveRegionText.clear()
@@ -7072,6 +7079,9 @@ internal class AccessibilityMediator(
             _allSemanticsNodes?.let { syncExportTreePlaceholders(it) }
         }
         _previousSemanticsNodes = null
+        _allSemanticsNodes = null
+        semanticsIdSparseLiveCache.clear()
+        bulkSemanticsLookupMap = null
         transientSnackBarTrackedSemanticsIds.clear()
         lightPrefetchUntilMs = nowMs + COMPOSE_A11Y_LIGHT_PREFETCH_WINDOW_MS
 
@@ -7118,6 +7128,8 @@ internal class AccessibilityMediator(
         markSemanticsContentInvalidated()
         _allSemanticsNodes = null
         _previousSemanticsNodes = null
+        semanticsIdSparseLiveCache.clear()
+        bulkSemanticsLookupMap = null
         transientSnackBarTrackedSemanticsIds.clear()
         clearNavigationOrderCaches()
         

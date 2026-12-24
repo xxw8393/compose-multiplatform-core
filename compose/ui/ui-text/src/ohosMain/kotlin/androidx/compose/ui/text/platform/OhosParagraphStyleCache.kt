@@ -32,6 +32,9 @@ internal class OhosFontResolvedStyleCache<K : Any, V : Any> {
 
     fun getOrPut(resolver: FontFamilyResolverImpl, style: K, create: (K) -> V): V =
         cacheForResolver(resolver).getOrPut(style, create)
+
+    /** Drops every per-resolver inner cache. See [clearSkTextStylesCache]. */
+    fun clearAll() = caches.clear()
 }
 
 @ThreadLocal
@@ -42,5 +45,10 @@ internal fun installOhosParagraphStyleCacheIfNeeded() {
     // Look up the cache on the thread calling the hook, even when another thread installed it.
     PlatformFontLoadHook.paragraphStyleCacheForResolver = { resolver ->
         ohosParagraphStyleCaches.cacheForResolver(resolver)
+    }
+    PlatformFontLoadHook.clearTextStyleCaches = {
+        // Runs on the owning (render) thread, where both thread-local caches live.
+        clearSkTextStylesCache()
+        ohosParagraphStyleCaches.clearAll()
     }
 }

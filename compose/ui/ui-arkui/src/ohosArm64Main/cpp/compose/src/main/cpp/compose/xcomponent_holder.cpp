@@ -27,6 +27,19 @@ XComponentHolder XComponentHolder::instance;
 
 XComponentHolder *XComponentHolder::GetInstance() { return &instance; }
 
+size_t XComponentHolder::GetActiveRenderCount() const {
+    std::lock_guard<std::recursive_mutex> lock(renderMapMutex_);
+    size_t count = 0;
+    for (const auto &pair : renderMap) {
+        XComponentRender *render = pair.second;
+        const bool active = render != nullptr && render->HasActiveContext();
+        if (active) {
+            ++count;
+        }
+    }
+    return count;
+}
+
 XComponentHolder::~XComponentHolder() {
     std::lock_guard<std::recursive_mutex> lock(renderMapMutex_);
     // XComponentRender should be destroyed by NativeXComponentFinalizer.

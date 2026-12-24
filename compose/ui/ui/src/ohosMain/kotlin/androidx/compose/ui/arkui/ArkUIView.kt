@@ -353,6 +353,19 @@ class ArkUIRootView(jsArkUIRootView: napi_value) : InteropContainer<ArkUIViewCon
     }
 
     fun dispose() {
+        // Drop every still-attached interop ArkUIView so ArkTS side releases the XComponent node
+        // (ArkUI Detach) — otherwise finalizer fallback only drops renderMap and the ArkUI
+        // BufferQueue (dmabuf) stays stuck.
+        // removeInteropView → removeSubView also drives ArkTS frameNode.removeChild; dispose()
+        // alone leaves the ArkUIView FrameNode attached to the root, leaking the overlay node.
+        if (interopViews.isNotEmpty()) {
+            kLog.w(
+                "ArkUIRootView.dispose: ${interopViews.size} interop views still attached " +
+                    "(VIEW_REMOVED skipped) — fallback unmount drives frameNode.removeChild"
+            )
+        }
+        interopViews.toList().forEach { removeInteropView(it) }
+        interopViews.clear()
         JsEnv.deleteReference(rootViewRef)
         rootViewRef = null
     }

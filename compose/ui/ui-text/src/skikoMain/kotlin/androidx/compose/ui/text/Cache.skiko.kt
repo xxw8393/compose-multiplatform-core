@@ -25,6 +25,16 @@ import org.jetbrains.skiko.currentNanoTime
  */
 internal expect class WeakKeysCache<K : Any, V: Any>()  {
     fun getOrPut(key: K, loader: (K) -> V): V
+
+    /**
+     * Drops every entry, releasing the values as soon as no other reference keeps them alive.
+     *
+     * Weak keys alone are not enough for caches whose values own unmanaged native memory: an entry
+     * only disappears after its key has been collected and a maintenance sweep runs, which may
+     * never happen for a low-traffic cache. Callers that know the owning scope is gone (hide,
+     * dispose) must clear explicitly.
+     */
+    fun clear()
 }
 
 /**

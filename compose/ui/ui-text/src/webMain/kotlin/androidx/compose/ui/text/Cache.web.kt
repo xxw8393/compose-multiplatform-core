@@ -56,6 +56,9 @@ internal actual class WeakKeysCache<K : Any, V: Any>  {
         return value
     }
 
+    // Outstanding registry callbacks become no-ops: they only remove an entry that is already gone.
+    actual fun clear() = cache.clear()
+
     internal class Key<K : Any>(key: K) {
         private val ref = WeakReference(key)
         private val hash: Int = key.hashCode()

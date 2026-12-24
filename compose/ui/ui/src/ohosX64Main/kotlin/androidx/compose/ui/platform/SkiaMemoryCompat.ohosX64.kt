@@ -14,15 +14,11 @@
 package androidx.compose.ui.platform
 
 import org.jetbrains.skia.DirectContext
-import org.jetbrains.skia.Graphics
 
 // Leaf actuals for Skiko entry points declared in `ohosMain/.../SkiaMemoryCompat.kt`.
-// Per-context usage bytes are optional metering only — reclaim does not require them.
 
 internal actual fun directPurgeUnlockedResources(context: DirectContext) {
     context.purgeUnlockedResources()
 }
-
-internal actual fun directResourceBytesOrNull(context: DirectContext): Long? = null
 
 internal actual fun graphicsPurgeFontFaceCache() {}

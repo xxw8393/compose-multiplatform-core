@@ -92,48 +92,26 @@ class ComposeSceneRender(
      */
     fun purgeUnlockedAndDrainOnOwnerThread() {
         invalidateComposeGpuResourcesBeforePurge()
-        val forceClosed = OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
+        OhosNoCopyImageBitmapPins.forceReleaseBackingsForController(controllerId)
         val context = directContext
         if (context == null) {
             SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                 ?: runCatching { drainOhosSurfaceBufferReleases() }
-            // Ungated: the reclaim log is DCE'd when its gate is off; capture/hilog must still see
-            // the hide probe.
-            kLog.w(
-                "Skia render[$controllerId]: purgeUnlockedAndDrain forceClosed=$forceClosed " +
-                    "(noContext)"
-            )
             return
         }
         if (context.isClosed) {
             // submit(purge) on a peer-closed context touches freed driver state; drain only.
             SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                 ?: runCatching { drainOhosSurfaceBufferReleases() }
-            kLog.w(
-                "Skia render[$controllerId]: purgeUnlockedAndDrain skipped (ctx isClosed) " +
-                    "forceClosed=$forceClosed"
-            )
             return
         }
-        val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(context)
         // The caller usually already bound for teardown; if EGL is not current here, rebind once.
         val eglCurrent = when {
             isEglCurrentOnOwner() -> true
             else -> SelfRenderBackendHooks.isEglCurrentOnCallingThread?.invoke(controllerId)
         }
         if (eglCurrent == false) {
-            if (!tryBindAndPurgeUnlockedForTeardown(context, forceClosed)) {
-                kLog.w(
-                    "Skia render[$controllerId]: purgeUnlockedAndDrain rebindFailed " +
-                        "forceClosed=$forceClosed before=$beforeBytes"
-                )
-            } else {
-                val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(context)
-                kLog.w(
-                    "Skia render[$controllerId]: purgeUnlockedAndDrain rebindOk " +
-                        "forceClosed=$forceClosed before=$beforeBytes after=$afterBytes"
-                )
-            }
+            tryBindAndPurgeUnlockedForTeardown(context)
             return
         }
         runCatching { context.submit(syncCpu = false) }
@@ -141,13 +119,6 @@ class ComposeSceneRender(
         Graphics.purgeResourceCache()
         SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
             ?: runCatching { drainOhosSurfaceBufferReleases() }
-        val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(context)
-        // Ungated hide/teardown probe (composeMemoryReclaimLog is DCE'd when its gate is false).
-        kLog.w(
-            "Skia render[$controllerId]: purgeUnlockedAndDrain onOwner " +
-                "forceClosed=$forceClosed before=$beforeBytes after=$afterBytes " +
-                OhosNoCopyImageBitmapPins.diagnosticSummary()
-        )
     }
 
     /**
@@ -272,7 +243,8 @@ class ComposeSceneRender(
         }
         // Prefer bind+purge before abandon: otherwise BorrowTexture stays in GrResourceCache and
         // OhosTextureReleaseProc never runs → Graph/DMA PrivateDirty sticky (1.log hide path).
-        if (tryBindAndPurgeUnlockedForTeardown(context, forceClosed)) {
+        val purgedForTeardown = tryBindAndPurgeUnlockedForTeardown(context)
+        if (purgedForTeardown) {
             composeMemoryReclaimLog {
                 "abandonGpuResourcesLostContext purgedThenAbandon for $controllerId " +
                     "forceClosed=$forceClosed"
@@ -289,9 +261,12 @@ class ComposeSceneRender(
         } else {
             skiaSession.onDirectContextDisposed(bumpGeneration)
         }
-        // Abandon first so ProgramCache zeros fProgramID before delete; then close on this thread
-        // so the Finalizer never owns the GL dtor. Clear surfaces after the context is gone.
-        abandonAndCloseDirectContext(context)
+        // EGL was bound above when purge succeeded, so the close-only path is safe here and keeps
+        // glDeleteProgram reachable; abandon() would zero the program ids instead.
+        abandonAndCloseDirectContext(
+            context,
+            eglUsable = purgedForTeardown,
+        )
         directContext = null
         kLog.d(
             "Skia render[$controllerId]: abandonGpuResourcesLostContext " +
@@ -311,18 +286,22 @@ class ComposeSceneRender(
     fun ensureGpuSessionReady(
         prepareGl: () -> Boolean,
         directContextOnly: Boolean = false,
+        allowTeardownBind: Boolean = false,
     ): DirectContext? {
         var ctx = directContext
         if (ctx != null && (ctx.isClosed || !skiaSession.isDirectContextValid)) {
             // A closed / invalidated DirectContext cannot flush or record; reusing it makes Skia
-            // touch a freed GL iface. Drop the reference (and the surface that depended on it) and
-            // rebuild below.
+            // touch a freed GL iface. When only the registry marks it not-ready (peer teardown on
+            // the shared EGL display) while the DirectContext is still alive, a bare reference drop
+            // leaks its GPU resources (ProgramCache never resets -> glDeleteProgram skipped). Reuse
+            // the teardown release path (bind+purge+abandon+close) before rebuilding below.
             kLog.w("Skia render[$controllerId]: directContext was closed or invalid, clearing reference")
+            abandonGpuResourcesLostContext(bumpGeneration = false)
             clearSurface()
             directContext = null
             ctx = null
         }
-        if (!skiaSession.isEglReady) {
+        if (!allowTeardownBind && !skiaSession.isEglReady) {
             kLog.d("Skia render[$controllerId]: skip DirectContext creation, EGL not ready")
             return null
         }
@@ -429,8 +408,7 @@ class ComposeSceneRender(
         if (context == null) {
             if (forceClosed > 0) {
                 composeMemoryReclaimLog {
-                    "disposeDirectContext forceClosed=$forceClosed for $controllerId (noContext) " +
-                        OhosNoCopyImageBitmapPins.diagnosticSummary()
+                    "disposeDirectContext forceClosed=$forceClosed for $controllerId (noContext)"
                 }
             }
             return
@@ -452,11 +430,11 @@ class ComposeSceneRender(
         // Hide: the teardown mark makes nativeReady=false and the caller's bind may already be
         // released. Rebind for purge only, so BorrowTexture → OhosTextureReleaseProc runs before
         // abandon instead of leaving Graph/DMA PrivateDirty sticky.
-        if (!canSubmitGl && tryBindAndPurgeUnlockedForTeardown(context, forceClosed)) {
+        if (!canSubmitGl && tryBindAndPurgeUnlockedForTeardown(context)) {
             composeMemoryReclaimLog {
                 "disposeDirectContext purgedThenAbandon for $controllerId forceClosed=$forceClosed"
             }
-            abandonAndCloseDirectContext(context)
+            abandonAndCloseDirectContext(context, eglUsable = true)
             directContext = null
             return
         }
@@ -475,7 +453,6 @@ class ComposeSceneRender(
             return
         }
         try {
-            val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(context)
             // Do NOT flush() on teardown: the teardown bind can succeed while the GrDirectContext
             // GPU iface is already null → SIGSEGV at flush ldr [x0] (crash.log 2026-09-23
             // CMPRender_* @ GrDirectContext::flush). submit(syncCpu=false)+purgeUnlocked is enough
@@ -495,21 +472,29 @@ class ComposeSceneRender(
                 Graphics.purgeResourceCache()
                 SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
                     ?: runCatching { drainOhosSurfaceBufferReleases() }
-                val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(context)
                 composeMemoryReclaimLog {
                     "disposeDirectContext purgeUnlocked+drain for $controllerId " +
-                        "(parallel=$skiaParallelRendering forceClosed=$forceClosed " +
-                        "before=$beforeBytes after=$afterBytes " +
-                        OhosNoCopyImageBitmapPins.diagnosticSummary() + ")"
+                        "(parallel=$skiaParallelRendering forceClosed=$forceClosed)"
                 }
             } else if (forceClosed > 0) {
                 composeMemoryReclaimLog {
-                    "disposeDirectContext forceClosed=$forceClosed for $controllerId " +
-                        "(purgeDisabled) " + OhosNoCopyImageBitmapPins.diagnosticSummary()
+                    "disposeDirectContext forceClosed=$forceClosed for $controllerId (purgeDisabled)"
                 }
             }
         } catch (_: Throwable) {}
-        abandonAndCloseDirectContext(context)
+        // Purge needs the surface alive (bind/purge targets the current render target), but close()
+        // needs it gone: Surface -> Device holds sk_sp<GrRecordingContext>, so while the surface
+        // lives the context refcount never reaches 0 and ~GrGLGpu/ProgramCache::reset() never runs,
+        // leaving every glDeleteProgram unexecuted (census: prog del=0 across all teardowns).
+        runCatching { clearSurface() }
+        runCatching { clearRecorder() }
+        // EGL context is current here; close() without abandon() so Skia deletes GrGLProgramCache
+        // (glDeleteProgram) instead of leaking ~11MB/context of shader programs in the driver.
+        runCatching {
+            if (!context.isClosed) {
+                context.close()
+            }
+        }
         directContext = null
     }
 
@@ -521,7 +506,6 @@ class ComposeSceneRender(
      */
     private fun tryBindAndPurgeUnlockedForTeardown(
         context: DirectContext,
-        forceClosed: Int,
     ): Boolean {
         // Prefer captured container bind — getController is often null after Unregister.
         val bound = when {
@@ -530,32 +514,16 @@ class ComposeSceneRender(
             else -> false
         }
         if (!bound) {
-            kLog.w(
-                "Skia render[$controllerId]: teardownBind failed forceClosed=$forceClosed " +
-                    "(no EGL current / bindForGpuTeardown false)"
-            )
             return false
         }
         if (context.isClosed) {
-            kLog.w(
-                "Skia render[$controllerId]: teardownBind skipped purge " +
-                    "(DirectContext already closed) forceClosed=$forceClosed"
-            )
             return false
         }
-        val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(context)
         runCatching { context.submit(syncCpu = false) }
         runCatching { directPurgeUnlockedResources(context) }
         Graphics.purgeResourceCache()
         SelfRenderBackendHooks.drainNativeDmaSurfaceBufferReleases?.invoke()
             ?: runCatching { drainOhosSurfaceBufferReleases() }
-        val afterBytes = SkiaMemoryCompat.resourceBytesOrNull(context)
-        // Ungated: gate-false DCE's composeMemoryReclaimLog; hide-path capture needs before/after.
-        kLog.w(
-            "Skia render[$controllerId]: teardownBind+purgeUnlocked forceClosed=$forceClosed " +
-                "before=$beforeBytes after=$afterBytes " +
-                OhosNoCopyImageBitmapPins.diagnosticSummary()
-        )
         return true
     }
 
@@ -564,11 +532,25 @@ class ComposeSceneRender(
      * a context that is only abandoned keeps its native object alive until the GC finalizer runs,
      * which is both a leak and a source of finalizer-time crashes.
      */
-    private fun abandonAndCloseDirectContext(context: DirectContext) {
+    private fun abandonAndCloseDirectContext(
+        context: DirectContext,
+        eglUsable: Boolean = false,
+    ) {
         if (context.isClosed) {
             return
         }
-        runCatching { context.abandon() }
+        // abandon() is only a crash guard for the case where GL is unusable: GrGLGpu::disconnect
+        // (kAbandon) clears every GrGLProgram::fProgramID, so a later ~GrGLProgram skips
+        // glDeleteProgram and the driver keeps the program forever. When EGL is usable the plain
+        // unref path (close) runs ProgramCache::reset() and actually deletes them.
+        if (!eglUsable) {
+            runCatching { context.abandon() }
+        }
+        // Same reason as disposeDirectContext: the Surface must be gone before close(), otherwise
+        // Surface -> Device keeps sk_sp<GrRecordingContext> alive and ~GrGLGpu never runs.
+        runCatching { clearSurface() }
+        // A recorder opened on the GPU canvas carries the same Device reference chain.
+        runCatching { clearRecorder() }
         runCatching {
             if (!context.isClosed) {
                 context.close()
@@ -653,23 +635,11 @@ class ComposeSceneRender(
                         }
                         // Soft (and hard) in-pipeline: never syncCpu — this runs inside flush
                         // on Main (serial) or render thread (parallel).
-                        val released =
-                            SkiaMemoryCompat.purgeUnlockedOrSqueeze(
-                                ctx,
-                                syncCpu = gpuPurgeSubmitSyncCpu(foregroundInPipeline = true),
-                            )
-                        kLog.i(
-                            "MEMPROBE:",
-                            "gpuPurge controllerId=$controllerId soft=${!invalidateFirst} " +
-                                "released=$released syncCpu=false",
-                        ) // MEMPROBE(remove)
+                        SkiaMemoryCompat.purgeUnlockedOrSqueeze(
+                            ctx,
+                            syncCpu = gpuPurgeSubmitSyncCpu(foregroundInPipeline = true),
+                        )
                     }
-                } else {
-                    kLog.i(
-                        "MEMPROBE:",
-                        "gpuPurge controllerId=$controllerId skipped egl=${skiaSession.isEglReady} " +
-                            "dc=${skiaSession.isDirectContextValid} closed=${ctx.isClosed}",
-                    ) // MEMPROBE(remove)
                 }
             }
         }

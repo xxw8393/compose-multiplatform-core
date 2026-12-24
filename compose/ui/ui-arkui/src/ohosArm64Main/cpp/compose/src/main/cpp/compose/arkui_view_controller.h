@@ -47,6 +47,7 @@ int64_t ArkUIViewController_acquireLifecycleLimit(ArkUIViewController *controlle
 void ArkUIViewController_releaseLifecycleLimit(ArkUIViewController *controller, int64_t token);
 bool ArkUIViewController_onBackPress(ArkUIViewController *controller);
 void ArkUIViewController_disposeOnDetach(ArkUIViewController *controller);
+void ArkUIViewController_setHideHardReclaimMillis(ArkUIViewController *controller, int64_t millis);
 void ArkUIViewController_onSurfaceCreated(ArkUIViewController *controller, OH_NativeXComponent *component,
                                           uint64_t width, uint64_t height);
 void ArkUIViewController_onSurfaceChanged(ArkUIViewController *controller, uint64_t width, uint64_t height);

@@ -28,6 +28,11 @@ import { ArkUIView } from './ArkUIView'
 export class ArkUIViewBinding {
   private view: ArkUIView | null
 
+  /** Set before builderNode.update() in dispose() so the holder renders empty and the
+   *  @BuilderParam child is unmounted (its aboutToDisappear runs -> nested XComponent Detach)
+   *  before BuilderNode.dispose() drops the tree. */
+  disposed: boolean = false
+
   constructor(view: ArkUIView) {
     this.view = view
   }
@@ -62,7 +67,8 @@ export function holderBuilder(binding: Holder) {
   ArkUIHolder({
     holder: binding.attachedView,
     builder: binding.builder,
-    state: binding.parameter
+    state: binding.parameter,
+    disposed: binding.disposed
   })
 }
 
@@ -73,6 +79,7 @@ export struct ArkUIHolder {
   @Require @Provide("compose_arkui_view") holder!: ArkUIView
   @Require @Provide("compose_args") @Watch("stateWatcher") state: object = EmptyObject
   @BuilderParam builder: (param: object) => void
+  @Prop disposed: boolean = false
 
   stateWatcher(name: string) {
     this.holder.updateComposeParameter(this.state)
@@ -89,12 +96,20 @@ export struct ArkUIHolder {
   }
 
   build() {
-    Stack() {
-      this.builder(this.state)
+    if (this.disposed) {
+      // Empty Stack keeps onMeasureSize's children[0] valid while unmounting the
+      // @BuilderParam child so its aboutToDisappear (and nested XComponent
+      // OnSurfaceDestroyedCB) runs before BuilderNode.dispose() drops the tree.
+      Stack() {
+      }
+    } else {
+      Stack() {
+        this.builder(this.state)
+      }
+      .gestureModifier(new PanGestureDetector(disallow => {
+        this.holder.requestDisallowInterceptTouchEvent(disallow)
+      }))
     }
-    .gestureModifier(new PanGestureDetector(disallow => {
-      this.holder.requestDisallowInterceptTouchEvent(disallow)
-    }))
   }
 
   onMeasureSize(selfLayoutInfo: GeometryInfo, children: Measurable[], constraint: ConstraintSizeOptions): SizeResult {

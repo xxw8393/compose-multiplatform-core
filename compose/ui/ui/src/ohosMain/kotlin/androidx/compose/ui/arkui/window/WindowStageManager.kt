@@ -70,6 +70,23 @@ internal class WindowStageManager(
         messenger.onReceive(RECEIVE_ROTATION_REGISTRATION, ::onRotationRegistration)
     }
 
+    /**
+     * Stops dispatching and drops every registered block.
+     *
+     * The `disposed` guards above only stop delivery; the lists still pinned each lambda (and
+     * through it, the caller's state) for as long as the manager was reachable. Clearing here is
+     * what actually releases them.
+     */
+    internal fun dispose() {
+        if (disposed) return
+        disposed = true
+        onWindowStageEventBlocks.clear()
+        onRotationChangedBlocks.clear()
+        onFoldDisplayModeChangedBlocks.clear()
+        onRefreshRateChangedBlocks.clear()
+        registeredWindowId = null
+    }
+
     fun onWindowStageEvent(block: (WindowStageEvent) -> Unit): () -> Unit {
         onWindowStageEventBlocks.add(block)
         return { onWindowStageEventBlocks.remove(block) }
@@ -246,8 +263,7 @@ internal class WindowStageManager(
         private var lastKnownWindowId: Int? = null
 
         internal fun clearActiveManager(expected: WindowStageManager) {
-            expected.disposed = true
-            expected.registeredWindowId = null
+            expected.dispose()
             expected.cachedWindowId = null
             managers.remove(expected)
             synchronizeWindowId()

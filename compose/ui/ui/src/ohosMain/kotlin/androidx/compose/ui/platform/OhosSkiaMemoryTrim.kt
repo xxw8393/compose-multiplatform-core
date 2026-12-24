@@ -24,19 +24,8 @@ import org.jetbrains.skia.Graphics
 import org.jetbrains.skiko.currentNanoTime
 
 /**
- * Compile-time switch for the GPU texture-leak probe public APIs ([OhosGpuMemorySnapshot],
- * [OhosSkiaMemoryTrim.snapshot], [logSnapshot], diag logging).
- *
- * Keep **false** for release so Kotlin/Native DCE strips the probe bodies. Flip to **true** only
- * while investigating GLES growth with the demo page.
- *
- * Production trim (scroll-settle / soft-threshold / memory pressure) is **not** gated here.
- */
-const val OHOS_GPU_PROBE_API_ENABLED: Boolean = false
-
-/**
  * Compile-time gate for production reclaim/trim INFO under tag `OhosComposeMemory:`. Default false
- * for DCE. WARN/ERROR stay ungated. Probe-only INFO uses [OHOS_GPU_PROBE_API_ENABLED].
+ * for DCE. WARN/ERROR stay ungated.
  */
 const val OHOS_COMPOSE_MEMORY_RECLAIM_LOG_ENABLED: Boolean = false
 
@@ -47,39 +36,6 @@ const val OHOS_COMPOSE_MEMORY_RECLAIM_LOG_ENABLED: Boolean = false
 internal inline fun composeMemoryReclaimLog(message: () -> String) {
     if (OHOS_COMPOSE_MEMORY_RECLAIM_LOG_ENABLED) {
         kLog.i("OhosComposeMemory:", message())
-    }
-}
-
-/**
- * Snapshot of Skia DirectContext GPU resource usage for GLES leak A/B (paired with kernel `gles
- * image` dumps).
- *
- * Bodies are DCE'd when [OHOS_GPU_PROBE_API_ENABLED] is false.
- *
- * Note: on this repository's Skiko line there is no per-context `getResourceBytes()`, so
- * [resourceBytes] is the **process-wide** Skia resource-cache total (see [SkiaMemoryCompat]). Read
- * it as a directional indicator, not as this controller's exact footprint.
- */
-data class OhosGpuMemorySnapshot(
-    val controllerId: String,
-    val resourceBytes: Long,
-    val resourceCacheLimit: Long,
-    val softThresholdBytes: Long,
-    val eglReady: Boolean,
-    val directContextValid: Boolean,
-    val l2Summary: String,
-    val pinSummary: String,
-    val gpuPurgeEnabled: Boolean,
-    val probeLoggingEnabled: Boolean,
-) {
-    fun toLogLine(): String {
-        if (!OHOS_GPU_PROBE_API_ENABLED) return "gpuProbe (DCE)"
-        val mb = if (resourceBytes >= 0L) resourceBytes / (1024L * 1024L) else -1L
-        val limitMb = if (resourceCacheLimit >= 0L) resourceCacheLimit / (1024L * 1024L) else -1L
-        return "gpuProbe id=$controllerId resourceBytes=$resourceBytes (${mb}MB) " +
-            "limit=$resourceCacheLimit (${limitMb}MB) soft=${softThresholdBytes / (1024L * 1024L)}MB " +
-            "eglReady=$eglReady dcValid=$directContextValid purgeEnabled=$gpuPurgeEnabled " +
-            "probeLog=$probeLoggingEnabled $l2Summary $pinSummary"
     }
 }
 
@@ -97,13 +53,6 @@ data class OhosGpuMemorySnapshot(
 @OptIn(InternalTextApi::class)
 object OhosSkiaMemoryTrim {
     /**
-     * Compile-time switch for periodic GPU probe diagnostics (L2/pin/limit) on the present path,
-     * and for Skia session lifecycle debug logs (DirectContext `@gen` bump / composition refresh).
-     * Default false for DCE; also a no-op when [OHOS_GPU_PROBE_API_ENABLED] is false.
-     */
-    const val gpuProbeDiagLoggingEnabled: Boolean = false
-
-    /**
      * GPU-side cache limit per DirectContext (GrResourceCache). -1 = use the Skia default (256MB).
      * Read when a DirectContext is created; changing this does not resize already-created contexts
      * unless [applyResourceCacheLimitToLiveContexts] is called.
@@ -116,37 +65,8 @@ object OhosSkiaMemoryTrim {
      */
     var defaultCpuResourceCacheLimitBytes: Long = -1L
 
-    /**
-     * High-water threshold (bytes) for a proactive GPU resource purge. When a session's total GPU
-     * resource bytes exceed this, a GPU purge is scheduled and consumed in-pipeline flush. <=0 =
-     * disabled.
-     */
-    var gpuResourceBytesSoftThreshold: Long = 128L * 1024L * 1024L
-
-    /**
-     * Low-water threshold (bytes) for purge hysteresis. Once a purge is scheduled, no new purge is
-     * scheduled until total bytes fall back to or below this value. <=0 disables hysteresis and
-     * relies only on [gpuPurgeCooldownMs].
-     */
-    var gpuResourceBytesLowThreshold: Long = 96L * 1024L * 1024L
-
-    /** Cooldown (ms) between proactive GPU purge schedules, to avoid purge/reclaim jitter. */
+    /** Cooldown (ms) between GPU purge schedules, to avoid purge/reclaim jitter. */
     var gpuPurgeCooldownMs: Long = 2_000L
-
-    /**
-     * Opt-in: let the proactive budget probe schedule a GPU purge when this session's
-     * [org.jetbrains.skia.DirectContext] resource bytes exceed [gpuResourceBytesSoftThreshold].
-     *
-     * The probe measures **per-context** bytes ([SkiaMemoryCompat.resourceBytesOrNull]); the
-     * historical name came from a Skiko line without a per-context query and no longer selects a
-     * process-wide proxy. It stays off by default because scheduling purges during scrolling trades
-     * texture re-upload cost for Graph headroom — enable it after a device check. Scroll-settle /
-     * hide / memory-pressure purges are unaffected and keep working.
-     *
-     * When the byte probe is blind (no `getResourceBytes`), [maybeForegroundMaintenanceGpuReclaim]
-     * covers DevEco foreground soak — that path is always on (not a product toggle).
-     */
-    var proactiveGpuBudgetProbeEnabled: Boolean = false
 
     /**
      * Cadence for **foreground maintenance** soft GPU reclaim (while the app stays foregrounded).
@@ -156,8 +76,8 @@ object OhosSkiaMemoryTrim {
      * [foregroundMaintenanceGpuReclaimPinThreshold] after
      * [foregroundMaintenanceGpuReclaimPinMinIntervalMs], evict L2 recent-disposed entries and
      * schedule a **soft** unlocked GPU purge. Does **not** need `getResourceBytes`. Independent of
-     * [maybeScheduleGpuPurgeIfOverBudget]. Not exposed to demos — required for long foreground
-     * soak when hide/route trim does not fire.
+     * Not exposed to demos — required for long foreground soak
+     * when hide/route trim does not fire.
      */
     internal var foregroundMaintenanceGpuReclaimIntervalMs: Long = 15_000L
 
@@ -173,16 +93,6 @@ object OhosSkiaMemoryTrim {
      * firing every [gpuPurgeCooldownMs] while the time gate is still armed.
      */
     internal var foregroundMaintenanceGpuReclaimPinMinIntervalMs: Long = 5_000L
-
-    @Deprecated(
-        message = "Renamed: the probe measures per-context bytes, not a process-wide proxy.",
-        replaceWith = ReplaceWith("proactiveGpuBudgetProbeEnabled"),
-    )
-    var gpuResourceBudgetProbeUsesProcessWideProxy: Boolean
-        get() = proactiveGpuBudgetProbeEnabled
-        set(value) {
-            proactiveGpuBudgetProbeEnabled = value
-        }
 
     /**
      * Cooldown (ms) between scroll-settle GPU purges. App-overridable; defaults to 5s to avoid
@@ -204,82 +114,17 @@ object OhosSkiaMemoryTrim {
      * Uses the unlocked-purge path on purpose: textures still referenced by pinned no-copy
      * [androidx.compose.ui.graphics.ImageBitmap] /
      * [androidx.compose.ui.res.OhosNoCopyImageBitmapPins] stay locked and are **not** released.
-     * Investigate GLES growth with [gpuProbeDiagLoggingEnabled] / [snapshot].
      */
     var gpuPurgeEnabled: Boolean = true
 
     @Volatile private var lastGpuPurgeScheduleAtNanos: Long = 0L
 
-    @Volatile private var lastGpuResourceProbeAtNanos: Long = 0L
-
-    @Volatile private var lastGpuResourceProbeLogAtNanos: Long = 0L
-
-    @Volatile private var gpuPurgeArmed: Boolean = true
-
-    /** Set once when the per-context byte probe turns out to be blind (fork Skiko not deployed). */
-    @Volatile private var gpuBudgetProbeBlindLogged: Boolean = false
-
     @Volatile private var lastScrollSettleGpuPurgeAtNanos: Long = 0L
 
     @Volatile private var lastForegroundMaintenanceReclaimAtNanos: Long = 0L
 
-    /**
-     * Cadence for evaluating pin/time gates in [maybeForegroundMaintenanceGpuReclaim]. Must not
-     * share [lastGpuResourceProbeAtNanos] with [maybeScheduleGpuPurgeIfOverBudget] — otherwise a
-     * present-path budget probe starves maintenance reclaim for a full probe interval.
-     */
+    /** Cadence for evaluating pin/time gates in [maybeForegroundMaintenanceGpuReclaim]. */
     @Volatile private var lastForegroundMaintenanceProbeAtNanos: Long = 0L
-
-    /**
-     * Point-in-time GPU / L2 / pin snapshot for [controllerId]. Returns null when there is no
-     * session or when [OHOS_GPU_PROBE_API_ENABLED] is false (DCE).
-     */
-    fun snapshot(controllerId: String): OhosGpuMemorySnapshot? {
-        if (!OHOS_GPU_PROBE_API_ENABLED) return null
-        val session = OhosSkiaDirectContextRegistry.peekSession(controllerId) ?: return null
-        // `DirectContext.getResourceBytes()` / `resourceCacheLimit` are skiko externals that only
-        // exist under the skia backend ([skikoGraphicsCallable]); under fusion they fault instead
-        // of
-        // throwing, so the context is not even resolved here. The snapshot then reports "no
-        // context".
-        val ctx = if (skikoGraphicsCallable) session.resolveDirectContextForGpuProbe() else null
-        val resourceBytes = ctx?.let { SkiaMemoryCompat.resourceBytesOrNull(it) } ?: -1L
-        val limit = ctx?.resourceCacheLimit ?: defaultGpuResourceCacheLimitBytes
-        return OhosGpuMemorySnapshot(
-            controllerId = controllerId,
-            resourceBytes = resourceBytes,
-            resourceCacheLimit = limit,
-            softThresholdBytes = gpuResourceBytesSoftThreshold,
-            eglReady = session.isEglReady,
-            directContextValid = session.isDirectContextValid,
-            l2Summary = OhosImageCache.diagnosticSummary(),
-            pinSummary = OhosNoCopyImageBitmapPins.diagnosticSummary(),
-            gpuPurgeEnabled = gpuPurgeEnabled,
-            probeLoggingEnabled = gpuProbeDiagLoggingEnabled,
-        )
-    }
-
-    /** Snapshots every registered DirectContext session (empty when none / DCE). */
-    fun snapshotAll(): List<OhosGpuMemorySnapshot> {
-        if (!OHOS_GPU_PROBE_API_ENABLED) return emptyList()
-        return OhosSkiaDirectContextRegistry.allSessions().keys.mapNotNull { snapshot(it) }
-    }
-
-    /**
-     * Logs [snapshot] at INFO (`OhosComposeMemory:` / `gpuProbe`) and returns it. No-op when
-     * [OHOS_GPU_PROBE_API_ENABLED] is false.
-     */
-    fun logSnapshot(controllerId: String): OhosGpuMemorySnapshot? {
-        if (!OHOS_GPU_PROBE_API_ENABLED) return null
-        val snap =
-            snapshot(controllerId)
-                ?: run {
-                    kLog.i("OhosComposeMemory:", "gpuProbe id=$controllerId (no session)")
-                    return null
-                }
-        kLog.i("OhosComposeMemory:", snap.toLogLine())
-        return snap
-    }
 
     /**
      * Immediate unlocked GPU purge for [controllerId] (same path as the memory-pressure trim).
@@ -289,17 +134,7 @@ object OhosSkiaMemoryTrim {
      * **schedules** an in-pipeline purge — never a Main-thread GL submit.
      */
     fun purgeUnlocked(controllerId: String) {
-        if (OHOS_GPU_PROBE_API_ENABLED) {
-            kLog.i("OhosComposeMemory:", "purgeUnlocked begin controllerId=$controllerId")
-            logSnapshot(controllerId)
-        }
         trimDirectContextGpuCache(controllerId)
-        if (OHOS_GPU_PROBE_API_ENABLED) {
-            kLog.i(
-                "OhosComposeMemory:",
-                "purgeUnlocked end controllerId=$controllerId (parallel=scheduled)",
-            )
-        }
     }
 
     /**
@@ -343,51 +178,6 @@ object OhosSkiaMemoryTrim {
     }
 
     /**
-     * Probe-only multi-step reclaim: L2 clear → GPU unlock purge → process-wide font/resource →
-     * FaceRec release → hard font reclaim (cooldown bypassed). Use from the GPU texture-leak probe
-     * after emptying the stress list; check DevEco Native Heap live, not only [snapshot].
-     */
-    fun probeAggressiveReclaim(controllerId: String, phase: String = "manual") {
-        if (!OHOS_GPU_PROBE_API_ENABLED) return
-        kLog.i(
-            "OhosComposeMemory:",
-            "probeAggressiveReclaim BEGIN phase=$phase controllerId=$controllerId " +
-                OhosImageCache.diagnosticSummary() +
-                " " +
-                OhosNoCopyImageBitmapPins.diagnosticSummary(),
-        )
-        logSnapshot(controllerId)
-        OhosImageCache.clear()
-        kLog.i("OhosComposeMemory:", "probeAggressiveReclaim phase=$phase step=clearL2")
-        trimDirectContextGpuCache(controllerId)
-        kLog.i("OhosComposeMemory:", "probeAggressiveReclaim phase=$phase step=gpuTrim")
-        purgeProcessWideFontAndResourceCaches()
-        kLog.i("OhosComposeMemory:", "probeAggressiveReclaim phase=$phase step=processWideFont")
-        releaseFontFacesForRss(reason = "probe_$phase")
-        lastHardFontReclaimMs = 0L
-        val hard = tryHardFontReclaim(reason = "probe_$phase")
-        kLog.i("OhosComposeMemory:", "probeAggressiveReclaim phase=$phase step=hardFont ran=$hard")
-        logSnapshot(controllerId)
-        kLog.i(
-            "OhosComposeMemory:",
-            "probeAggressiveReclaim END phase=$phase controllerId=$controllerId " +
-                OhosImageCache.diagnosticSummary() +
-                " " +
-                OhosNoCopyImageBitmapPins.diagnosticSummary(),
-        )
-    }
-
-    /**
-     * Probe-only: request a Kotlin/Native [OhosGcCoordinator] collect so CPU ImageBitmap slabs can
-     * drop from Native Heap after composition releases them. No-op when the probe API is DCE'd.
-     */
-    fun probeRequestGc(reason: String = "probe") {
-        if (!OHOS_GPU_PROBE_API_ENABLED) return
-        kLog.i("OhosComposeMemory:", "probeRequestGc reason=$reason")
-        OhosGcCoordinator.requestCollect("probe_$reason")
-    }
-
-    /**
      * Sets [defaultGpuResourceCacheLimitBytes] and applies [limitBytes] to live DirectContexts.
      * Pass -1 to leave the Skia default on **new** contexts only (live contexts keep their limit).
      */
@@ -405,7 +195,7 @@ object OhosSkiaMemoryTrim {
             return
         }
         for ((id, session) in OhosSkiaDirectContextRegistry.allSessions()) {
-            val ctx = session.resolveDirectContextForGpuProbe() ?: continue
+            val ctx = session.resolveDirectContextOrNull() ?: continue
             runCatching {
                     ctx.resourceCacheLimit = limitBytes
                     composeMemoryReclaimLog {
@@ -475,10 +265,6 @@ object OhosSkiaMemoryTrim {
         controllerId: String,
         purgeProcessWideCaches: Boolean = false,
     ) {
-        kLog.i(
-            "MEMPROBE:",
-            "trimGpuAndGlobalCaches controllerId=$controllerId purgeProcessWide=$purgeProcessWideCaches",
-        ) // MEMPROBE(remove)
         trimDirectContextGpuCache(controllerId)
         if (purgeProcessWideCaches) {
             purgeProcessWideFontAndResourceCaches()
@@ -511,10 +297,6 @@ object OhosSkiaMemoryTrim {
         get() = resolveActiveRendererBackendId() == SKIA_BACKEND_ID
 
     internal fun purgeProcessWideFontAndResourceCaches() {
-        kLog.i(
-            "MEMPROBE:",
-            "purgeProcessWide gpuPurgeEnabled=$gpuPurgeEnabled skikoCallable=$skikoGraphicsCallable",
-        ) // MEMPROBE(remove)
         runCatching {
                 if (gpuPurgeEnabled) {
                     OhosSkiaDirectContextRegistry.scheduleGpuPurgeForActiveSessions()
@@ -586,7 +368,6 @@ object OhosSkiaMemoryTrim {
      * the GPU resource budget. Safe for Hide when [OhosImageMemoryPolicy.reclaimTextSkiaOnHide].
      */
     internal fun releaseFontFacesForRss(reason: String) {
-        kLog.i("MEMPROBE:", "releaseFontFacesForRss reason=$reason") // MEMPROBE(remove)
         runCatching {
                 if (skikoGraphicsCallable) {
                     Graphics.purgeFontCache()
@@ -610,7 +391,6 @@ object OhosSkiaMemoryTrim {
      * @return true if reclaim ran; false if skipped due to cooldown.
      */
     internal fun tryHardFontReclaim(reason: String): Boolean {
-        kLog.i("MEMPROBE:", "tryHardFontReclaim reason=$reason") // MEMPROBE(remove)
         val nowMs = currentNanoTime() / 1_000_000L
         val elapsed = nowMs - lastHardFontReclaimMs
         if (lastHardFontReclaimMs != 0L && elapsed < hardFontReclaimCooldownMs) {
@@ -629,20 +409,12 @@ object OhosSkiaMemoryTrim {
     /** Iterate all active [OhosSkiaDirectContextSession]s and trigger a GPU cache trim. */
     private fun trimAllDirectContexts() {
         val controllers = OhosSkiaDirectContextRegistry.allSessions().keys
-        kLog.i(
-            "MEMPROBE:",
-            "trimAllDirectContexts n=${controllers.size} ids=$controllers",
-        ) // MEMPROBE(remove)
         for (controllerId in controllers) {
             trimDirectContextGpuCache(controllerId)
         }
     }
 
     private fun trimDirectContextGpuCache(controllerId: String) {
-        kLog.i(
-            "MEMPROBE:",
-            "trimDirectContextGpuCache controllerId=$controllerId",
-        ) // MEMPROBE(remove)
         if (!gpuPurgeEnabled) {
             kLog.d(
                 "OhosComposeMemory:",
@@ -650,9 +422,8 @@ object OhosSkiaMemoryTrim {
             )
             return
         }
-        // This path measures and purges through skiko-skia externals
-        // (`SkiaMemoryCompat.resourceBytesOrNull` -> `DirectContext.getResourceBytes`,
-        // `purgeUnlockedOrSqueeze` -> `flush/submit/purgeUnlockedResources`), and skia's
+        // This path purges through skiko-skia externals
+        // (`purgeUnlockedOrSqueeze` -> `flush/submit/purgeUnlockedResources`), and skia's
         // `DirectContext` never exists under fusion — gate before resolving a session so we do not
         // depend on the "directContextState is always null" invariant alone.
         if (!skikoGraphicsCallable) {
@@ -668,11 +439,6 @@ object OhosSkiaMemoryTrim {
         if (BasicArkUIViewController.getController(controllerId)?.isActive() == true) {
             val session = OhosSkiaDirectContextRegistry.sessionFor(controllerId)
             session.scheduleGpuPurgeSoft()
-            kLog.i(
-                "MEMPROBE:",
-                "liveGpuPurge SOFT active session (unlocked only, no invalidate) " +
-                    "controllerId=$controllerId",
-            ) // MEMPROBE(remove)
             return
         }
         // A full unlocked-resource purge must not free textures Compose still references.
@@ -700,118 +466,22 @@ object OhosSkiaMemoryTrim {
             SelfRenderBackendHooks.isEglCurrentOnCallingThread?.invoke(controllerId)
         if (eglCurrentHere == false) {
             session.scheduleGpuPurge()
-            kLog.i(
-                "MEMPROBE:",
-                "purgeOnEglCurrent DEFER egl not current here controllerId=$controllerId",
-            ) // MEMPROBE(remove)
             return
         }
         runCatching {
-                val beforeBytes = SkiaMemoryCompat.resourceBytesOrNull(mainCtx)
                 // Inactive controller reclaim (not scroll-settle in-pipeline): may syncCpu so
                 // unlocked GPU drops before hide returns. Foreground soft path stays async.
-                val released =
-                    SkiaMemoryCompat.purgeUnlockedOrSqueeze(
-                        mainCtx,
-                        syncCpu = gpuPurgeSubmitSyncCpu(foregroundInPipeline = false),
-                    )
-                kLog.i(
-                    "MEMPROBE:",
-                    "purgeUnlockedOrSqueeze controllerId=$controllerId released=$released " +
-                        "before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)}",
-                ) // MEMPROBE(remove)
+                SkiaMemoryCompat.purgeUnlockedOrSqueeze(
+                    mainCtx,
+                    syncCpu = gpuPurgeSubmitSyncCpu(foregroundInPipeline = false),
+                )
                 composeMemoryReclaimLog {
-                    "trimDirectContextGpuCache controllerId=$controllerId " +
-                        "released=$released bytes (before=${SkiaMemoryCompat.formatResourceBytes(beforeBytes)})"
+                    "trimDirectContextGpuCache controllerId=$controllerId"
                 }
             }
             .onFailure {
                 kLog.w("OhosComposeMemory:", "trimDirectContextGpuCache failed: ${it.message}")
             }
-    }
-
-    /**
-     * Proactive GPU pressure probe. Called from
-     * [androidx.compose.ui.window.ComposeArkUIViewContainer.onFrameDrawFinished] (present
-     * completed, not the draw hot path). If the measured GPU resource bytes are over the soft
-     * threshold, marks a pending GPU purge consumed later in-pipeline
-     * ([androidx.compose.ui.scene.ComposeSceneRender] flush via
-     * [OhosSkiaDirectContextSession.consumePendingGpuPurge]).
-     *
-     * **Gating:** the probe reads this session's **per-context** bytes and stays inert unless
-     * [proactiveGpuBudgetProbeEnabled] is set (and [gpuResourceBytesSoftThreshold] > 0); it is
-     * throttled by [gpuResourceProbeIntervalMs], and the purge by [gpuPurgeCooldownMs] with
-     * [gpuResourceBytesLowThreshold] hysteresis.
-     */
-    internal fun maybeScheduleGpuPurgeIfOverBudget(controllerId: String) {
-        // Both the probe below and the diagnostic read `DirectContext.getResourceBytes()` /
-        // `resourceCacheLimit`, which are skiko-skia externals (see [skikoGraphicsCallable]).
-        if (!skikoGraphicsCallable) return
-        if (gpuResourceBytesSoftThreshold <= 0L) return
-        if (!proactiveGpuBudgetProbeEnabled) return
-        val now = currentNanoTime()
-        if (now - lastGpuResourceProbeAtNanos < gpuResourceProbeIntervalMs * 1_000_000L) return
-        lastGpuResourceProbeAtNanos = now
-
-        val session = OhosSkiaDirectContextRegistry.peekSession(controllerId) ?: return
-        if (!session.isDirectContextValid) return
-        val ctx = session.resolveDirectContextForGpuProbe() ?: return
-        val totalBytes = SkiaMemoryCompat.resourceBytesOrNull(ctx)
-        if (totalBytes == null) {
-            // Blind: byte soft-threshold cannot arm. Foreground maintenance reclaim
-            // ([maybeForegroundMaintenanceGpuReclaim]) covers soak without getResourceBytes.
-            if (!gpuBudgetProbeBlindLogged) {
-                gpuBudgetProbeBlindLogged = true
-                kLog.w(
-                    "OhosComposeMemory:",
-                    "gpuBudgetProbe bytes blind (no DirectContext.getResourceBytes) " +
-                        "controllerId=$controllerId; relying on foregroundMaintenanceGpuReclaim " +
-                        "(time/pin gates)",
-                )
-            }
-            return
-        }
-
-        if (
-            OHOS_GPU_PROBE_API_ENABLED &&
-                gpuProbeDiagLoggingEnabled &&
-                now - lastGpuResourceProbeLogAtNanos >= 5_000_000_000L
-        ) {
-            lastGpuResourceProbeLogAtNanos = now
-            val softMb = gpuResourceBytesSoftThreshold / (1024L * 1024L)
-            val totalMb = totalBytes / (1024L * 1024L)
-            val limitMb = ctx.resourceCacheLimit / (1024L * 1024L)
-            kLog.d(
-                "OhosComposeMemory:",
-                "gpuResourceProbe controllerId=$controllerId totalBytes=$totalBytes (${totalMb}MB) " +
-                    "resourceCacheLimit=${ctx.resourceCacheLimit} (${limitMb}MB) softThreshold=${softMb}MB " +
-                    "purgeEnabled=$gpuPurgeEnabled ${OhosImageCache.diagnosticSummary()} " +
-                    OhosNoCopyImageBitmapPins.diagnosticSummary(),
-            )
-        }
-
-        if (!gpuPurgeEnabled) return
-
-        // Dual-threshold hysteresis: after a purge is scheduled, don't schedule again until bytes
-        // fall back to the low-water mark (or hysteresis is disabled).
-        if (!gpuPurgeArmed) {
-            val lowThreshold = gpuResourceBytesLowThreshold
-            if (lowThreshold > 0L && totalBytes > lowThreshold) return
-            gpuPurgeArmed = true
-        }
-
-        if (totalBytes < gpuResourceBytesSoftThreshold) return
-
-        if (now - lastGpuPurgeScheduleAtNanos < gpuPurgeCooldownMs * 1_000_000L) return
-        lastGpuPurgeScheduleAtNanos = now
-        gpuPurgeArmed = false
-
-        session.scheduleGpuPurge()
-        composeMemoryReclaimLog {
-            "proactiveGpuPurge scheduled controllerId=$controllerId totalBytes=$totalBytes " +
-                "softThreshold=${gpuResourceBytesSoftThreshold} " +
-                "lowThreshold=${gpuResourceBytesLowThreshold}"
-        }
     }
 
     /**
@@ -853,8 +523,8 @@ object OhosSkiaMemoryTrim {
         lastForegroundMaintenanceProbeAtNanos = now
 
         val pins = OhosNoCopyImageBitmapPins.pinnedBitmapCount()
-        val intervalNs =
-            foregroundMaintenanceGpuReclaimIntervalMs.coerceAtLeast(1L) * 1_000_000L
+
+        val intervalNs = foregroundMaintenanceGpuReclaimIntervalMs.coerceAtLeast(1L) * 1_000_000L
         val pinMinNs =
             foregroundMaintenanceGpuReclaimPinMinIntervalMs.coerceAtLeast(1L) * 1_000_000L
         // First observe: arm the timer without reclaiming (unless pin gate already trips).
@@ -863,8 +533,7 @@ object OhosSkiaMemoryTrim {
         }
         val elapsed = now - lastForegroundMaintenanceReclaimAtNanos
         val timeDue = elapsed >= intervalNs
-        val pinsDue =
-            pins >= foregroundMaintenanceGpuReclaimPinThreshold && elapsed >= pinMinNs
+        val pinsDue = pins >= foregroundMaintenanceGpuReclaimPinThreshold && elapsed >= pinMinNs
         if (!timeDue && !pinsDue) return
         if (now - lastGpuPurgeScheduleAtNanos < gpuPurgeCooldownMs * 1_000_000L) return
 
@@ -889,4 +558,5 @@ object OhosSkiaMemoryTrim {
                 "controllerId=$controllerId"
         }
     }
+
 }
