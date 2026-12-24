@@ -7,7 +7,7 @@ OHRender and the operating system determine whether and when reclamation occurs.
 
 图片像素回收默认开启。如需关闭，在创建第一个 Compose 控制器之前设置
 `androidx.compose.ui.platform.OhosImageMemoryPolicy.purgeableEnabled = false`。
-首次激活 Fusion 后端时确定该进程的配置，之后赋值无效。关闭后，OHRender 解码时不申请
+Fusion 后端激活时，Core 在每个进程中只读取一次该配置，之后赋值无效。关闭后，OHRender 解码时不申请
 Purgeable 模式，Core 也不注册图片像素保护和绘制观察器。该设置独立于框架的自动内存清理开关。
 
 ## From decoding to replay
