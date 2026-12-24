@@ -18,6 +18,7 @@ import androidx.compose.ui.res.OhosPurgeableImageUsage
 import org.jetbrains.skia.Image
 import org.jetbrains.skia.impl.SkikoOverlayExports
 import org.jetbrains.skia.pinPurgeableMemory
+import org.jetbrains.skia.setPurgeableMemoryEnabled
 import org.jetbrains.skia.unpinPurgeableMemory
 import org.jetbrains.skiko.InternalSkikoApi
 
@@ -38,7 +39,13 @@ private class FusionPixels(
 internal val Image.displayUsage: OhosPurgeableImageUsage?
     get() = (SkikoOverlayExports.pixelAccess(this) as? FusionPixels)?.usage
 
+@OptIn(InternalSkikoApi::class)
 internal fun installPurgeableSupport() {
-    SkikoOverlayExports.createPixelAccess = ::FusionPixels
-    PlatformContextImpl.imageDrawObserverFactory = ::PurgeableImageDraws
+    OhosImageMemoryPolicy.purgeablePolicy.configureOnce { enabled ->
+        if (enabled) {
+            SkikoOverlayExports.createPixelAccess = ::FusionPixels
+            PlatformContextImpl.imageDrawObserverFactory = ::PurgeableImageDraws
+        }
+        SkikoOverlayExports.setPurgeableMemoryEnabled(enabled)
+    }
 }

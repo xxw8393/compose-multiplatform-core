@@ -14,10 +14,36 @@
  */
 package androidx.compose.ui.res
 
+import androidx.compose.ui.platform.PurgeableStartupPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+
+class PurgeableStartupPolicyTest {
+    @Test
+    fun defaultPolicySendsTrueOnlyOnceAcrossControllers() {
+        val policy = PurgeableStartupPolicy()
+        val values = mutableListOf<Boolean>()
+        policy.configureOnce { values.add(it) }
+        policy.enabled = false
+        policy.configureOnce { values.add(it) }
+        assertTrue(policy.enabled)
+        assertEquals(listOf(true), values)
+    }
+
+    @Test
+    fun disabledPolicySendsFalseOnlyOnceAcrossControllers() {
+        val policy = PurgeableStartupPolicy()
+        val values = mutableListOf<Boolean>()
+        policy.enabled = false
+        policy.configureOnce { values.add(it) }
+        policy.enabled = true
+        policy.configureOnce { values.add(it) }
+        assertFalse(policy.enabled)
+        assertEquals(listOf(false), values)
+    }
+}
 
 private class NativePixels(
     var exclusive: Boolean = true,
