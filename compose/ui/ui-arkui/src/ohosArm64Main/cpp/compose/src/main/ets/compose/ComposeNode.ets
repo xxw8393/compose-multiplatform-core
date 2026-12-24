@@ -19,6 +19,7 @@ import { RenderNode, FrameNode, NodeController, DrawContext, ShapeClip, Matrix4,
   BuilderNode,
   NodeContent} from '@kit.ArkUI';
 import { displaySync } from '@kit.ArkGraphics2D';
+import { systemDateTime } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { ControllerManager } from './ControllerManager';
 import { ArkUIViewController, InternalArkUIViewController } from 'libcompose_arkui_utils.so';
@@ -218,6 +219,7 @@ export class ComposeJsRenderNode extends RenderNode implements ComposeRenderNode
 
 export class ComposeChildRenderNode extends RenderNode {
   translationUIContext?: UIContext
+  translationEndTime?: number
  	renderNodeUIView: InternalArkUIViewController | null  = null
 
   draw(context: DrawContext) {
@@ -240,7 +242,9 @@ class BlurConfig {
 }
 
 export class NodeStatusModify {
-  private animatedTransformOp: number = -1;
+  // MPCore checks for this property before sending op 18. Older Fusion sets the op directly.
+  private animationHost: ComposeChildRenderNode | null = null;
+  private animatedTransformOp: number = 18;
   private opArray: Int32Array | null = null;
   private opIndex: number = 0;
   private numberArray: Float32Array | null = null;
@@ -370,7 +374,37 @@ export class NodeStatusModify {
     }
   }
 
-  doModify(uiContext?: UIContext) {
+  private setTranslation(node: ComposeChildRenderNode, matrix: Matrix4, uiContext?: UIContext,
+    duration?: number): void {
+    if (uiContext && duration !== undefined && duration > 0) {
+      node.translationEndTime = systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE) + duration;
+      uiContext.animateTo({ duration: duration, curve: Curve.Linear }, () => {
+        node.transform = matrix;
+      });
+      return;
+    }
+
+    // Older Fusion sends duration 0 to stop. MPCore sends an ordinary transform.
+    const endTime = node.translationEndTime;
+    if (endTime !== undefined) {
+      node.translationEndTime = undefined;
+    }
+    if (uiContext && (duration === 0 ||
+      (endTime !== undefined && systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE) < endTime))) {
+      // ArkUI ignores a repeated target, so replace it before fixing the requested position.
+      const reset = matrix.slice() as Matrix4;
+      reset[12] = matrix[12] > 0 ? -1 : 1;
+      reset[13] = matrix[13] > 0 ? -1 : 1;
+      uiContext.animateTo({ duration: 0 }, () => { node.transform = reset; });
+      uiContext.animateTo({ duration: 0 }, () => { node.transform = matrix; });
+    } else {
+      node.transform = matrix;
+    }
+  }
+
+  doModify(legacyContext?: UIContext) {
+    const uiContext = this.animationHost?.translationUIContext ?? legacyContext;
+    this.animationHost = null;
     this.opIndex = 0;
     this.numberIndex = 0;
     this.nodeIndex = 0;
@@ -407,7 +441,7 @@ export class NodeStatusModify {
             node.position = this.getNextPosition();
             break;
           case 6:
-            node.transform = this.getNextMatrix();
+            this.setTranslation(node, this.getNextMatrix(), uiContext);
             break;
           case 7:
             this.shape.setRectShape(this.getNextRect());
@@ -454,21 +488,7 @@ export class NodeStatusModify {
             break;
           case this.animatedTransformOp: {
             const duration = this.getNextFloat() * 65536 + this.getNextFloat();
-            const matrix = this.getNextMatrix();
-            if (uiContext) {
-              if (duration === 0) {
-                // A different model value interrupts an animation even when the fixed position equals its target.
-                const reset = matrix.slice() as Matrix4;
-                reset[12] = matrix[12] > 0 ? -1 : 1;
-                reset[13] = matrix[13] > 0 ? -1 : 1;
-                uiContext.animateTo({ duration: 0 }, () => { node.transform = reset; });
-              }
-              uiContext.animateTo({ duration: duration, curve: Curve.Linear }, () => {
-                node.transform = matrix;
-              });
-            } else {
-              node.transform = matrix;
-            }
+            this.setTranslation(node, this.getNextMatrix(), uiContext, duration);
             break;
           }
           default:

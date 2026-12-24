@@ -14,7 +14,6 @@
  */
 package androidx.compose.ui.res
 
-import androidx.compose.ui.node.LayoutNode
 import androidx.compose.ui.platform.PurgeableStartupPolicy
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -148,21 +147,6 @@ class OhosPurgeableDisplayTest {
         assertEquals(listOf("unpin", "pin"), pixels.calls)
         visible.releaseUnused(emptySet())
         assertEquals(listOf("unpin", "pin", "unpin"), pixels.calls)
-    }
-
-    @Test
-    fun nestedImageDetectsReusableSlotBeforeDeactivation() {
-        val slot = LayoutNode(isVirtual = true)
-        val item = LayoutNode()
-        val image = LayoutNode()
-        slot.insertAt(0, item)
-        item.insertAt(0, image)
-        assertFalse(image.inReusableSlot())
-        slot.isReusableSlot = true
-        assertFalse(image.isDeactivated)
-        assertTrue(image.inReusableSlot())
-        slot.isReusableSlot = false
-        assertFalse(image.inReusableSlot())
     }
 
     @Test

@@ -20,8 +20,9 @@ Purgeable 模式，Core 也不注册图片像素保护和绘制观察器。该�
 3. Core records each layer's image draws, bounds and drawing order. Before replay,
    it checks which images the drawing root still needs. An image can disappear
    when it moves out of view, a parent becomes transparent, the user switches
-   tabs or opaque rectangles cover the entire image. An item in the list's
-   reuse pool no longer contributes a visible draw.
+   tabs or opaque rectangles cover the entire image. When a list item leaves
+   the layout, its unplaced layers stop contributing visible draws. A deactivated
+   list can retain placed layers, so the same visibility checks still apply.
 4. Core updates retained layers to remove draws of hidden images before replay.
    After replay, the root releases images it no longer needs. When an image
    becomes visible again, Core pins its pixels before restoring the draw.
@@ -33,6 +34,8 @@ Purgeable 模式，Core 也不注册图片像素保护和绘制观察器。该�
   leaves the other root's pin in place.
 - Core keeps pixels pinned when the app moves to the background, an image is
   partly covered or a complex clip or transform makes visibility uncertain.
+  Only opaque rectangles count toward full coverage. A circle covering the
+  entire image does not by itself release the pixels.
 - Core can unpin pixels only when the last root has released the image, Core
   holds the only native reference and there has been no external pixel access.
   A shader, filter or pixel view may outlive a frame. Once external access
