@@ -1103,6 +1103,14 @@ internal class ComposeArkUIViewContainer(
         super.onHideCleanup()
     }
 
+    override fun disposeKotlinResourcesOnly() {
+        // Close the render/DirectContext while the native XComponentRender and EGL context are
+        // still alive (before Unregister), so purgeUnlocked and OhosTextureReleaseProc can run
+        // instead of hitting skip flush/submit -> abandon 8s later in DisappearFallback.
+        mediator?.closeRender()
+        super.disposeKotlinResourcesOnly()
+    }
+
     override fun aboutToDisappear() {
         mediator?.setAccessibilityProviderUnregistered(true)
         ltpoDisposed = true
