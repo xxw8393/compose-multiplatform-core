@@ -293,6 +293,38 @@ object JsEnv {
     }
 
     /**
+     * Keeps an [IdempotentStableRef] alive until the JavaScript value becomes unreachable,
+     * releasing it idempotently even if Kotlin already called [IdempotentStableRef.releaseOnce].
+     */
+    fun addIdempotentStableRefFinalizer(value: napi_value?, ref: IdempotentStableRef<*>): Boolean {
+        value ?: return false
+        val holderRef = StableRef.create(ref)
+        val ok = checkStatus(
+            napi_add_finalizer(
+                env(),
+                value,
+                holderRef.asCPointer(),
+                staticCFunction { _: napi_env?, data: COpaquePointer?, _: COpaquePointer? ->
+                    if (data == null) return@staticCFunction
+                    val stable = data.asStableRef<IdempotentStableRef<*>>()
+                    try {
+                        stable.get().releaseOnce()
+                    } finally {
+                        stable.dispose()
+                    }
+                },
+                null,
+                null,
+            ),
+            "addIdempotentStableRefFinalizer",
+        )
+        if (!ok) {
+            holderRef.dispose()
+        }
+        return ok
+    }
+
+    /**
      * Finalizer for [JsFunction] call handles: idempotent [releaseJsFunctionCallHandle] so Kotlin
      * `dispose()` and deferred JS GC cannot double-free the StableRef.
      */
