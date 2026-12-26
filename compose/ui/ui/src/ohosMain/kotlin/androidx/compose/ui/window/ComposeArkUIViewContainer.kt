@@ -99,6 +99,8 @@ import androidx.compose.ui.platform.LocalInterfaceOrientation
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalLayoutMargins
 import androidx.compose.ui.platform.LocalNapiEnv
+import androidx.compose.ui.platform.OhosDisposableCoordinator
+import androidx.compose.ui.platform.TeardownOrder
 import androidx.compose.ui.platform.LocalOhosComposeControllerId
 import androidx.compose.ui.platform.LocalOhosSkiaDirectContext
 import androidx.compose.ui.platform.LocalOhosSkiaDirectContextGeneration
@@ -1103,12 +1105,25 @@ internal class ComposeArkUIViewContainer(
         super.onHideCleanup()
     }
 
+    private val disposableCoordinator = OhosDisposableCoordinator()
+
     override fun disposeKotlinResourcesOnly() {
         // Close the render/DirectContext while the native XComponentRender and EGL context are
         // still alive (before Unregister), so purgeUnlocked and OhosTextureReleaseProc can run
         // instead of hitting skip flush/submit -> abandon 8s later in DisappearFallback.
-        mediator?.closeRender()
-        super.disposeKotlinResourcesOnly()
+        disposableCoordinator.register(
+            order = TeardownOrder.CLOSE_RENDER_AND_GPU,
+            name = "mediator.closeRender"
+        ) {
+            mediator?.closeRender()
+        }
+        disposableCoordinator.register(
+            order = TeardownOrder.UNREGISTER_REGISTRIES,
+            name = "super.disposeKotlinResourcesOnly"
+        ) {
+            super.disposeKotlinResourcesOnly()
+        }
+        disposableCoordinator.dispose()
     }
 
     override fun aboutToDisappear() {
