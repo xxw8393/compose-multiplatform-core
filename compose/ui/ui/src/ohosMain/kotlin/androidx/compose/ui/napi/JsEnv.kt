@@ -383,9 +383,11 @@ object JsEnv {
     fun createObjectWithWrap(value: Any): napi_value? {
         return memScoped {
             val result = alloc<napi_valueVar>()
-            checkStatus(napi_create_object(env(), result.ptr), "createObjectWithWrap")
+            val created =
+                checkStatus(napi_create_object(env(), result.ptr), "createObjectWithWrap")
+            if (!created) return@memScoped null
             val valueRef = StableRef.create(value)
-            checkStatus(
+            val wrapped = checkStatus(
                 napi_wrap(
                     env(),
                     result.value,
@@ -399,6 +401,10 @@ object JsEnv {
                 ),
                 "napi_wrap",
             )
+            if (!wrapped) {
+                valueRef.dispose()
+                return@memScoped null
+            }
             result.value
         }
     }
