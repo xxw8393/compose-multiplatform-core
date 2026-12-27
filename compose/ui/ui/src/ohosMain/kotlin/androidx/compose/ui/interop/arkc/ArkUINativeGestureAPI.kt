@@ -109,9 +109,17 @@ internal sealed class ArkUIGestureRecognizer(internal val recognizer: CArkUIGest
         }
     }
 
+    private var disposed = false
+
     fun dispose() {
-        ref.dispose()
+        if (disposed) return
+        disposed = true
+        onAccept = null
+        onUpdate = null
+        onEnd = null
+        onCancel = null
         recognizer.dispose()
+        ref.dispose()
     }
 
     companion object {
