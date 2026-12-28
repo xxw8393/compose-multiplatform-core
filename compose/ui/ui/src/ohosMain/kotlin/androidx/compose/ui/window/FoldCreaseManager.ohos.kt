@@ -253,6 +253,11 @@ class FoldCreaseManager private constructor(private val viewController: ArkUIVie
                         registerFoldStatusChangeListener()
                     }
                 }
+
+                override fun onDestroy(owner: LifecycleOwner) {
+                    owner.lifecycle.removeObserver(this)
+                    remove(viewController)
+                }
             }
         )
     }

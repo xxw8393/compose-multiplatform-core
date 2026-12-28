@@ -71,8 +71,9 @@ internal object OhosTextSkiaReloadScheduler {
     private val pendingControllers = LinkedHashSet<String>()
     private var reloadJob: Job? = null
 
-    private val scope: CoroutineScope
-        get() = CoroutineScope(SupervisorJob() + MainDispatcherFactory.getDispatcher())
+    private val scope: CoroutineScope by lazy {
+        CoroutineScope(SupervisorJob() + MainDispatcherFactory.getDispatcher())
+    }
 
     /** Record that text/Skia content caches were cleared and need a deferred UI reload. */
     fun markAfterCacheReclaim(

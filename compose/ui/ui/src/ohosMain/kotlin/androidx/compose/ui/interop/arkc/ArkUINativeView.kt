@@ -186,7 +186,11 @@ private class ArkUIViewEventManager(private val handle: ArkUI_NodeHandle) : ArkU
     override var onDraw: Function1<ArkUIDrawContext, Unit>?
         by CustomEvent(ARKUI_NODE_CUSTOM_EVENT_ON_DRAW, null)
 
+    private var disposed = false
+
     fun dispose() {
+        if (disposed) return
+        disposed = true
         onTouchIntercept = null
         onClick = null
         onAppear = null
